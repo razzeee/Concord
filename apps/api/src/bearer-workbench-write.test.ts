@@ -72,6 +72,7 @@ describe.skipIf(!url)(
     let prevWorktreeRoot: string | undefined;
     let fakeLlmServer: Server | null = null;
     let fakeLlmUrl = "";
+    let guestWrite = false;
 
     const ownerEmail = `wb-pat-owner-${randomUUID()}@example.test`;
     const engineerEmail = `wb-pat-eng-${randomUUID()}@example.test`;
@@ -184,6 +185,8 @@ describe.skipIf(!url)(
           body += chunk;
         });
         req.on("end", () => {
+          const edit = guestWrite;
+          guestWrite = false;
           const chunk1 = {
             id: "chatcmpl-test",
             object: "chat.completion.chunk",
@@ -192,7 +195,25 @@ describe.skipIf(!url)(
             choices: [
               {
                 index: 0,
-                delta: { role: "assistant", content: "Acknowledged." },
+                delta: edit
+                  ? {
+                      role: "assistant",
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: "guest-edit",
+                          type: "function",
+                          function: {
+                            name: "write",
+                            arguments: JSON.stringify({
+                              path: "guest.txt",
+                              content: "shared guest edit\n",
+                            }),
+                          },
+                        },
+                      ],
+                    }
+                  : { role: "assistant", content: "Acknowledged." },
                 finish_reason: null,
               },
             ],
@@ -202,7 +223,13 @@ describe.skipIf(!url)(
             object: "chat.completion.chunk",
             created: Math.floor(Date.now() / 1000),
             model: "gpt-4o-mini",
-            choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+            choices: [
+              {
+                index: 0,
+                delta: {},
+                finish_reason: edit ? "tool_calls" : "stop",
+              },
+            ],
           };
           res.writeHead(200, {
             "Content-Type": "text/event-stream",
@@ -559,6 +586,94 @@ describe.skipIf(!url)(
       }
       expect((await start(randomUUID())).statusCode).toBe(400);
     });
+
+    test.runIf(process.env.TEST_WORKBENCH_GUEST)(
+      "publishes the shared guest edit after a collaborator reloads the thread",
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const branch = `guest-${randomUUID()}`;
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: {
+            title: "Guest edit",
+            branch,
+            agentProfileId: _botProfileId,
+          },
+        });
+        expect(started.statusCode, started.body).toBe(201);
+        const id = started.json().id;
+        const thread = `${root}/${id}`;
+        try {
+          const handle = (await workbench.getCachedInteractiveSession(id))!;
+          guestWrite = true;
+          await handle.submit("Write the shared file");
+          await vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              expect(view.busy).toBe(false);
+              expect(JSON.stringify(view.items)).toContain("Acknowledged.");
+            },
+            { timeout: 5000 },
+          );
+          await workbench.closeInteractiveSession(id);
+          const reload = await app.inject({
+            method: "GET",
+            url: thread,
+            headers: { cookie: teammateCookie },
+          });
+          expect(reload.statusCode, reload.body).toBe(200);
+          expect(reload.body).toContain("+shared guest edit");
+          const generate = vi
+            .spyOn(piDurable, "generateModelText")
+            .mockResolvedValue(
+              JSON.stringify({ title: "Guest edit", body: "Shared file" }),
+            );
+          const forge = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            Response.json({
+              number: 49,
+              html_url: "https://forge.example/acme/app/pulls/49",
+            }),
+          );
+          try {
+            const push = await app.inject({
+              method: "POST",
+              url: `${thread}/push-pr`,
+              headers,
+              payload: {},
+            });
+            expect(push.statusCode, push.body).toBe(200);
+            expect(
+              (
+                await execFileAsync("git", [
+                  "-C",
+                  join(tempRoot, "forge/acme/app.git"),
+                  "show",
+                  `${branch}:guest.txt`,
+                ])
+              ).stdout,
+            ).toBe("shared guest edit\n");
+          } finally {
+            generate.mockRestore();
+            forge.mockRestore();
+          }
+          vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", undefined);
+          vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", undefined);
+          const skills = await app.inject({
+            method: "GET",
+            url: `${thread}/skills`,
+            headers,
+          });
+          expect(skills.statusCode).toBeGreaterThanOrEqual(500);
+        } finally {
+          vi.unstubAllEnvs();
+          await workbench.closeInteractiveSession(id);
+        }
+      },
+      60000,
+    );
 
     test("writes a new pull request using the workspace prompt, conversation and branch changes", async () => {
       const root = `/api/workspaces/${workspaceId}`;

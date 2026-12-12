@@ -283,6 +283,7 @@ import {
   repositoryGuidance,
   formatRunGuidance,
   listWorktreeSkills,
+  openEditingGuest,
   readInteractiveModelContext,
   readInteractiveSubmissionId,
   readInteractiveEntryContext,
@@ -7957,6 +7958,7 @@ export function registerPlatformExtensionRoutes(
               actorId && idSchema.safeParse(actorId).success
                 ? actorId
                 : thread.createdByUserId;
+            await guest?.checkGuest();
             const { base, worktree, reviewDiff } = await captureWorktreeArchive(
               thread.worktreePath,
               thread.baseBranch,
@@ -8241,6 +8243,7 @@ export function registerPlatformExtensionRoutes(
       },
     };
 
+    const guest = await openEditingGuest(thread);
     if (requestCommand) {
       const cancelCommand = async (commandId: string, actorUserId?: string) => {
         if (!idSchema.safeParse(commandId).success) return;
@@ -8319,16 +8322,21 @@ export function registerPlatformExtensionRoutes(
 
       return {
         ...baseConfig,
-        env: createWorktreeExecutionEnv(thread.worktreePath),
+        ...(guest ?? { env: createWorktreeExecutionEnv(thread.worktreePath) }),
         requestCommand,
         cancelCommand,
         lookupCommandResult,
       };
     }
-    return {
-      ...baseConfig,
-      worktreeDir: thread.worktreePath,
-    };
+    if (guest)
+      return {
+        ...baseConfig,
+        ...guest,
+        requestCommand: async () => {
+          throw new Error("Workbench command review unavailable");
+        },
+      };
+    return { ...baseConfig, worktreeDir: thread.worktreePath };
   }
 
   const threadUpdateListeners = new Map<string, Set<() => void>>();
@@ -9726,6 +9734,8 @@ export function registerPlatformExtensionRoutes(
         .select({
           id: interactiveThreads.id,
           worktreePath: interactiveThreads.worktreePath,
+          storagePath: interactiveThreads.storagePath,
+          baseRevision: interactiveThreads.baseRevision,
           storyRevision: interactiveThreads.storyRevision,
         })
         .from(interactiveThreads)
@@ -9746,15 +9756,20 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         thread.storyRevision,
       );
-      const skills = await listWorktreeSkills(
-        thread.worktreePath,
-        workspaceSkills,
-        repositoryGuidance(
-          await readGuidanceFiles(ctx.workspaceId, thread.storyRevision),
-          "context",
-        ),
-      );
-      return skills.map((s) => workbenchSkillSummarySchema.parse(s));
+      const guest = await openEditingGuest(thread);
+      try {
+        const skills = await listWorktreeSkills(
+          guest?.env ?? thread.worktreePath,
+          workspaceSkills,
+          repositoryGuidance(
+            await readGuidanceFiles(ctx.workspaceId, thread.storyRevision),
+            "context",
+          ),
+        );
+        return skills.map((s) => workbenchSkillSummarySchema.parse(s));
+      } finally {
+        guest?.closeEnvironment();
+      }
     },
   );
 

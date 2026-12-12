@@ -26,6 +26,7 @@ import { idSchema, type WorkbenchThreadViewer } from "@concord/contracts";
 import { promisify } from "node:util";
 import {
   openInteractivePiSession,
+  withWorkbenchFiles,
   readInteractivePendingQuestions,
   type InteractiveSessionHandle,
   type InteractiveSessionReport,
@@ -211,6 +212,16 @@ export async function readWorktreeDiff(
   worktreePath: string,
   baseBranch: string,
   baseRevision?: string | null,
+) {
+  return withWorkbenchFiles(worktreePath, () =>
+    readStableDiff(worktreePath, baseBranch, baseRevision),
+  );
+}
+
+async function readStableDiff(
+  worktreePath: string,
+  baseBranch: string,
+  baseRevision?: string | null,
 ): Promise<{
   changedFiles: Array<{ status: string; path: string }>;
   diff: string;
@@ -373,7 +384,15 @@ export async function readPullRequestChanges(input: {
   }
 }
 
-export async function commitAndPushWorktree(input: {
+export async function commitAndPushWorktree(
+  input: Parameters<typeof pushStableWorktree>[0],
+) {
+  return withWorkbenchFiles(input.worktreePath, () =>
+    pushStableWorktree(input),
+  );
+}
+
+async function pushStableWorktree(input: {
   worktreePath: string;
   repositoryUrl: string;
   branch: string;
@@ -567,6 +586,16 @@ export async function captureWorktreeArchive(
   worktreePath: string,
   baseBranch: string,
   baseRevision: string,
+) {
+  return withWorkbenchFiles(worktreePath, () =>
+    captureStableArchive(worktreePath, baseBranch, baseRevision),
+  );
+}
+
+async function captureStableArchive(
+  worktreePath: string,
+  baseBranch: string,
+  baseRevision: string,
 ): Promise<{
   base: Buffer;
   worktree: Buffer;
@@ -588,7 +617,7 @@ export async function captureWorktreeArchive(
         timeout: 60_000,
       },
     ),
-    readWorktreeDiff(worktreePath, baseBranch, baseRevision),
+    readStableDiff(worktreePath, baseBranch, baseRevision),
   ]);
   return {
     base: Buffer.from(baseRes.stdout),
@@ -853,7 +882,10 @@ export async function getOrOpenInteractiveSession(
   let entry!: ActiveHandleEntry;
   const rawPromise = (async () => {
     const { threadExport, ...config } = await loader();
-    const raw = await openInteractivePiSession(config);
+    const raw = await openInteractivePiSession(config).catch((error) => {
+      config.closeEnvironment?.();
+      throw error;
+    });
     if (
       threadExport &&
       threadExport.workspaceId === process.env.AGENTSVIEW_WORKSPACE_ID

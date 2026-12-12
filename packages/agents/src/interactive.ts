@@ -2541,13 +2541,17 @@ export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
   return new NodeExecutionEnv({ cwd });
 }
 
+export { openEditingGuest, withWorkbenchFiles } from "./workbench-guest.js";
+
 export async function listWorktreeSkills(
-  worktreeDir: string,
+  worktreeDir: string | ExecutionEnv,
   workspaceSkills: readonly WorkspaceSkillInput[],
   guidance?: WorktreeSkillContext,
 ): Promise<WorkbenchSkillSummary[]> {
   const worktree = await discoverWorktreeContext(
-    new NodeExecutionEnv({ cwd: worktreeDir }),
+    typeof worktreeDir === "string"
+      ? createWorktreeExecutionEnv(worktreeDir)
+      : worktreeDir,
     BACKGROUND_CONTEXT,
   );
   return mergeAvailableSkills(
@@ -2794,6 +2798,7 @@ export async function openInteractivePiSession(
     storageDir: string;
     openForAbort?: boolean;
     closeEnvironment?: () => void;
+    attachmentPath?: (path: string) => string;
     onReport?: (report: Report) => void;
     onMcpError?: (error: unknown, toolName: string) => void;
     cacheRetention?: CacheRetention;
@@ -3360,8 +3365,11 @@ export async function openInteractivePiSession(
             ? `${trimmedContent}\n\n${primedBlocks.join("\n\n")}`
             : trimmedContent;
       }
-      const filePromptLines = (submittedFiles ?? []).map(
-        formatAttachedFilePromptLine,
+      const filePromptLines = (submittedFiles ?? []).map((file) =>
+        formatAttachedFilePromptLine({
+          ...file,
+          diskPath: config.attachmentPath?.(file.diskPath) ?? file.diskPath,
+        }),
       );
       if (filePromptLines.length > 0) {
         expanded = expanded
