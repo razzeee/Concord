@@ -2,7 +2,7 @@
 
 **What to build:** On a configured rootless runner, exercise a pinned application preview with `specpi-browser-qa`, pinned Chromium, and disposable local fixtures. Demonstrate that the browser can distinguish an application failure from an unavailable prerequisite.
 
-**Blocked by:** None (can start immediately).
+**Blocked by:** None for the current runner. Repeat the checks on the replacement guest in [Issue #52](../../product-context-platform/issues/52-qualify-guest-integrations.md). The Pi transport probe does not run Chromium.
 
 **Status:** ready-for-agent
 

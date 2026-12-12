@@ -15,6 +15,7 @@
     "test:runner-host": "node --test scripts/check-runner-host.test.mjs scripts/check-command-runtime-config.test.mjs scripts/command-acceptance-fixtures.test.mjs",
     "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs scripts/oxlint-concord-plugin.test.mjs",
     "test:isolation": "vitest run tests/isolation/command-runtime.test.ts --maxWorkers=1 --no-file-parallelism",
+    "test:guest": "node tests/guest/probe.mjs",
     "test:integration": "pnpm --filter @concord/api test && pnpm --filter @concord/worker test",
     "test:e2e": "playwright test",
     "test:acceptance": "bash scripts/acceptance.sh",
@@ -24,6 +25,8 @@
     "db:bootstrap": "pnpm --filter @concord/auth bootstrap"
   },
   "devDependencies": {
+    "@earendil-works/chord": "1.8.0",
+    "@earendil-works/pi-env": "1.8.0",
     "@playwright/test": "^1.62.1",
     "@shadcn/lint": "0.2.5",
     "@types/node": "^26.6.11",
