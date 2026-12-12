@@ -13,7 +13,7 @@ Record the release commit, Compose project, image digests, profiles, and volume 
 | `forgejo-data`: Forgejo database, context and application repositories, reviews                                        | Forgejo administrator       | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs.                                                      |
 | `penpot-db` and `penpot-assets`: design data and corresponding files                                                   | Penpot administrator        | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled.                                                 |
 | `worktree-data`, `agentsview-data`: uncommitted work, conversations and views                                          | Workspace operator          | Reopen a retained thread and compare its edits and conversation.                                                                                      |
-| `runner-cache`: checkout and execution receipts                                                                        | Runner operator             | Reconcile outstanding commands against recorded receipts before allowing dispatch.                                                                    |
+| `runner-cache`: checkout, command sources, journals and receipts                                                       | Runner operator             | [Verify the restored command journals](runner-host.md#upgrade-or-restore) before allowing dispatch.                                                   |
 | Deployment environment: connector encryption key, signing keys, service configuration                                  | Installation administrator  | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately.                      |
 
 Keep two independent copies and offline recovery keys. A suggested retention period is seven daily and four weekly bundles, plus the last verified pre-upgrade bundle. Verify a replacement before expiring a whole bundle.
@@ -73,6 +73,14 @@ Confirm a changed upstream revision marks the old evidence stale and an
 unavailable source retains the last snapshot. Record the script's elapsed
 time, service readiness time, checksums and pinned revisions compared,
 unresolved work, operator actions, and time to restore traffic.
+
+For command guests, restore the entire `RUNNER_CHECKOUT_ROOT` from the same
+stopped interval as PostgreSQL. Include `command-state`, `command-runtime`,
+`command-sources`, locks and SQLite sidecars. Older deployments used bind
+mounts outside `runner-cache`. Restore those separately. Keep the trusted
+image and digests with the deployment configuration. Run the
+[journal check](runner-host.md#upgrade-or-restore) before starting dispatch.
+Never initialize a fresh journal to replace missing replay records.
 
 For a reproducible drill with disposable services, run `pnpm build`, then
 `bash scripts/reference-recovery-test.sh`. It creates separate source and

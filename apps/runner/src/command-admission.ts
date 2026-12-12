@@ -141,12 +141,7 @@ async function readRuntimeJournalId(root: string) {
     requireJournalIdentity(db, id);
     if (
       !db
-        .prepare(
-          `SELECT 1 FROM bootstrap JOIN inventory USING (id)
-      WHERE id=1 AND json_extract(value, '$.state')='inventory_finalized'
-        AND json_extract(value, '$.journalId')=?
-        AND json_extract(value, '$.inventoryDigest')=digest`,
-        )
+        .prepare("SELECT 1 FROM guest_binding WHERE id=1 AND journal_id=?")
         .get(id)
     )
       throw new Error("command_runtime_journal_lost");

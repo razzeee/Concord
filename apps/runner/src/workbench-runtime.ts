@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, constants, mkdir, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { openCommandGuest } from "@concord/agents/command-guest";
 import {
@@ -19,30 +19,32 @@ import type { createDestinationReader } from "./command-destination.js";
 import { retainCommandOutput } from "./artifacts.js";
 import type { WorkbenchRuntime } from "./commands.js";
 
-export function createWorkbenchRuntime(
-  root: string,
-  hostReady: () => Promise<boolean>,
-): WorkbenchRuntime | undefined {
+export function commandGuestConfiguration() {
   const directory = process.env.CONCORD_WORKBENCH_GUEST_DIR;
   const digest = process.env.CONCORD_WORKBENCH_GUEST_SHA256;
   const store = createCommandArtifactStore();
   if (!directory || !digest || !/^[a-f0-9]{128}$/.test(digest) || !store)
     return;
+  return {
+    image: { directory, digest },
+    store,
+    artifactRoot: process.env.CONCORD_ARTIFACT_DIR!.trim(),
+  };
+}
+
+export function createWorkbenchRuntime(
+  root: string,
+  hostReady: () => Promise<boolean>,
+): WorkbenchRuntime | undefined {
+  const config = commandGuestConfiguration();
+  if (!config) return;
+  const { image, store } = config;
   const running = new Map<string, AbortController>();
   const slot = join(root, "command-state", "workbench-slot");
   const cleanup = () => rm(slot, { recursive: true, force: true });
   return {
     reconcile: cleanup,
-    async available() {
-      return (
-        process.getuid?.() !== 0 &&
-        (await hostReady()) &&
-        (await access("/dev/kvm", constants.R_OK | constants.W_OK).then(
-          () => true,
-          () => false,
-        ))
-      );
-    },
+    available: hostReady,
     async cancel({ executionOperationId }) {
       const current = running.get(executionOperationId);
       if (!current) return { state: "unknown" };
@@ -57,21 +59,19 @@ export function createWorkbenchRuntime(
       await mkdir(slot, { mode: 0o700 });
       const guest = await openCommandGuest(
         slot,
-        { directory, digest },
-        capture,
-        body.capture.reviewDiffChecksum,
+        image,
+        { ...capture, reviewDiffChecksum: body.capture.reviewDiffChecksum },
         controller.signal,
         leaseFd,
       );
       running.set(executionOperationId, controller);
       try {
-        if (!(await hostReady())) throw Error("command_runtime_unavailable");
         const verificationDigest = await claim();
         if (!verificationDigest) return;
         checkpoint(
           await collectGuestCommand(
             guest,
-            digest,
+            image.digest,
             body,
             verificationDigest,
             controller,

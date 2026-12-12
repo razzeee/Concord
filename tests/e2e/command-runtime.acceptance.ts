@@ -815,7 +815,7 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
             exitCode: 0,
             cleanup: "completed",
             sourceCleanup: "completed",
-            runtime: { kind: "rootless-podman" },
+            runtime: { kind: "qemu-kvm" },
           });
           expect(result.changedFiles).toEqual({
             complete: true,

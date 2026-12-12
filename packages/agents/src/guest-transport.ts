@@ -11,6 +11,7 @@ export function guestConnection(
     timeout: number;
     diagnostics?: boolean;
     leaseFd?: number | undefined;
+    contextDisk?: boolean;
   },
 ) {
   let started = false;
@@ -60,6 +61,9 @@ export function guestConnection(
           "file=workspace.raw,format=raw,if=virtio",
           "-drive",
           "file=base.raw,format=raw,if=virtio,readonly=on",
+          ...(options?.contextDisk
+            ? ["-drive", "file=context.raw,format=raw,if=virtio,readonly=on"]
+            : []),
         ],
         {
           cwd: directory,

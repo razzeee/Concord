@@ -25,8 +25,13 @@ export async function checkCaptureFailure(root, image) {
     const guest = await openCommandGuest(
       root,
       image,
-      { base: archive, worktree: archive },
-      createHash("sha256").update("(no diff)").digest("hex"),
+      {
+        base: archive,
+        worktree: archive,
+        reviewDiffChecksum: createHash("sha256")
+          .update("(no diff)")
+          .digest("hex"),
+      },
       AbortSignal.timeout(90000),
     );
     try {

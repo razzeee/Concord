@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Next step:** Connect a Workbench thread to its pinned guest in [Issue #49](49-workbench-editing-guest.md). The [QEMU/KVM probe](../../../docs/research/2026-12-12-workbench-sandboxes.md) passed with trusted fixtures. The [Workbench session setup](../../../apps/api/src/platform-extensions.ts) already offers `request_command` when artifact storage and a base revision are available. Reuse its capture and review path. The current runner still requires XFS until the replacement passes acceptance.
+**Cutover evidence:** [Issue #53](53-retire-command-pool.md#verification) records the disposable KVM acceptance run. The runner no longer requires XFS. Follow [runner host operations](../../../docs/runner-host.md) to qualify a production image.
 
 1. [Issue #48](48-probe-pi-guest.md): Exercise Pi and resource limits in a disposable guest.
 2. [Issue #49](49-workbench-editing-guest.md): Give each Workbench thread a pinned editing guest.
