@@ -26,6 +26,7 @@ import { idSchema, type WorkbenchThreadViewer } from "@concord/contracts";
 import { promisify } from "node:util";
 import {
   openInteractivePiSession,
+  withWorkbenchFiles,
   readInteractivePendingQuestions,
   type InteractiveSessionHandle,
   type InteractiveSessionReport,
@@ -207,11 +208,53 @@ export async function worktreeContainsRevision(
   }
 }
 
+type WorktreeRevision = {
+  worktreePath: string;
+  baseBranch: string;
+  baseRevision: string | null | undefined;
+};
+
 export async function readWorktreeDiff(
   worktreePath: string,
   baseBranch: string,
   baseRevision?: string | null,
-): Promise<{
+) {
+  return withWorkbenchFiles(worktreePath, () =>
+    readStableDiff({ worktreePath, baseBranch, baseRevision }),
+  );
+}
+
+const diffLimit = 60_000;
+function boundedDiff(diff: string) {
+  const notice = "\n\nDiff truncated";
+  return diff.length > diffLimit
+    ? diff.slice(0, diffLimit - notice.length) + notice
+    : diff;
+}
+async function readPatch(cwd: string, ...args: string[]) {
+  try {
+    return await runGit(["diff", "--no-ext-diff", "--no-textconv", ...args], {
+      cwd,
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
+      "stdout" in error &&
+      typeof error.stdout === "string" &&
+      error.stdout.length > diffLimit
+    )
+      return boundedDiff(error.stdout);
+    throw error;
+  }
+}
+
+async function readStableDiff({
+  worktreePath,
+  baseBranch,
+  baseRevision,
+}: WorktreeRevision): Promise<{
   changedFiles: Array<{ status: string; path: string }>;
   diff: string;
   headSha: string | null;
@@ -230,15 +273,20 @@ export async function readWorktreeDiff(
     /* empty repo */
   }
 
-  const statusOut = await runGit(["status", "--porcelain"], {
-    cwd: worktreePath,
-  }).catch(() => null);
+  const statusOut = await runGit(
+    ["status", "--porcelain", "-z", "--untracked-files=all"],
+    {
+      cwd: worktreePath,
+    },
+  ).catch(() => null);
   const changedFiles: Array<{ status: string; path: string }> = [];
   const untrackedPaths: string[] = [];
-  for (const line of (statusOut ?? "").split(/\r?\n/)) {
-    if (!line.trim()) continue;
+  const records = (statusOut ?? "").split("\0").values();
+  for (const line of records) {
+    if (!line) continue;
     const status = line.slice(0, 2).trim() || "M";
-    const filePath = line.slice(3).trim();
+    const filePath = line.slice(3);
+    if (/[RC]/.test(status)) records.next();
     if (filePath) {
       changedFiles.push({ status, path: filePath });
       if (status === "??") untrackedPaths.push(filePath);
@@ -254,17 +302,12 @@ export async function readWorktreeDiff(
         cwd: worktreePath,
       })
     ).trim();
-    baseDiff = await runGit(
-      ["diff", "--no-ext-diff", "--no-textconv", baseSha, headSha ?? "HEAD"],
-      { cwd: worktreePath },
-    );
   } catch {
     /* ignore if base ref missing */
   }
-  const workingDiff = await runGit(
-    ["diff", "--no-ext-diff", "--no-textconv", "HEAD"],
-    { cwd: worktreePath },
-  ).catch(() => "");
+  if (baseSha)
+    baseDiff = await readPatch(worktreePath, baseSha, headSha ?? "HEAD");
+  const workingDiff = headSha ? await readPatch(worktreePath, "HEAD") : "";
 
   const untrackedBlocks: string[] = [];
   for (const rel of untrackedPaths.slice(0, 12)) {
@@ -313,11 +356,10 @@ export async function readWorktreeDiff(
 
   const combinedDiff = [baseDiff.trim(), workingDiff.trim(), ...untrackedBlocks]
     .filter(Boolean)
-    .join("\n\n")
-    .slice(0, 60_000);
+    .join("\n\n");
   return {
     changedFiles,
-    diff: combinedDiff,
+    diff: boundedDiff(combinedDiff),
     ...(baseSha !== undefined ? { baseSha } : {}),
     headSha,
     ...(statusOut === null
@@ -353,18 +395,13 @@ export async function readPullRequestChanges(input: {
         ["log", "--format=%h %s%n%b", `${baseRef}..${input.headSha}`, "--"],
         git,
       ),
-      runGit(
-        [
-          "diff",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--no-color",
-          "--stat",
-          "--patch",
-          `${baseRef}...${input.headSha}`,
-          "--",
-        ],
-        git,
+      readPatch(
+        input.worktreePath,
+        "--no-color",
+        "--stat",
+        "--patch",
+        `${baseRef}...${input.headSha}`,
+        "--",
       ),
     ]);
     return { commits, diff };
@@ -386,34 +423,40 @@ export async function commitAndPushWorktree(input: {
   expectedHead?: string;
   beforePush?: (headSha: string) => Promise<void>;
 }): Promise<{ committed: boolean; headSha: string }> {
-  const statusOut = await runGit(["status", "--porcelain"], {
-    cwd: input.worktreePath,
-  });
-  let committed = false;
-  if (
-    input.expectedHead &&
-    (
-      await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
-    ).trim() !== input.expectedHead
-  )
-    throw new WorkbenchReviewHeadChangedError();
-  if (statusOut.trim().length > 0) {
-    await runGit(["add", "-A"], { cwd: input.worktreePath });
-    if (
-      input.expectedTree &&
-      (await runGit(["write-tree"], { cwd: input.worktreePath })).trim() !==
-        input.expectedTree
-    )
-      throw new WorkbenchReviewHeadChangedError();
-    await runGit(["commit", "-m", input.commitMessage], {
-      cwd: input.worktreePath,
-      author: input.author,
-    });
-    committed = true;
-  }
-  const headSha = (
-    await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
-  ).trim();
+  const { committed, headSha } = await withWorkbenchFiles(
+    input.worktreePath,
+    async () => {
+      const statusOut = await runGit(["status", "--porcelain"], {
+        cwd: input.worktreePath,
+      });
+      let committed = false;
+      if (
+        input.expectedHead &&
+        (
+          await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
+        ).trim() !== input.expectedHead
+      )
+        throw new WorkbenchReviewHeadChangedError();
+      if (statusOut.trim().length > 0) {
+        await runGit(["add", "-A"], { cwd: input.worktreePath });
+        if (
+          input.expectedTree &&
+          (await runGit(["write-tree"], { cwd: input.worktreePath })).trim() !==
+            input.expectedTree
+        )
+          throw new WorkbenchReviewHeadChangedError();
+        await runGit(["commit", "-m", input.commitMessage], {
+          cwd: input.worktreePath,
+          author: input.author,
+        });
+        committed = true;
+      }
+      const headSha = (
+        await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
+      ).trim();
+      return { committed, headSha };
+    },
+  );
   const destination = `refs/heads/${input.branch}`;
   if (
     input.expectedTree &&
@@ -591,11 +634,20 @@ export async function captureWorktreeArchive(
   worktreePath: string,
   baseBranch: string,
   baseRevision: string,
+) {
+  return withWorkbenchFiles(worktreePath, () =>
+    captureStableArchive({ worktreePath, baseBranch, baseRevision }),
+  );
+}
+
+async function captureStableArchive(
+  revision: WorktreeRevision & { baseRevision: string },
 ): Promise<{
   base: Buffer;
   worktree: Buffer;
   reviewDiff: string;
 }> {
+  const { worktreePath, baseRevision } = revision;
   const [baseRes, worktreeRes, diffRes] = await Promise.all([
     execFileAsync("git", ["archive", "--format=tar.gz", baseRevision], {
       cwd: worktreePath,
@@ -612,7 +664,7 @@ export async function captureWorktreeArchive(
         timeout: 60_000,
       },
     ),
-    readWorktreeDiff(worktreePath, baseBranch, baseRevision),
+    readStableDiff(revision),
   ]);
   return {
     base: Buffer.from(baseRes.stdout),
@@ -881,7 +933,10 @@ export async function getOrOpenInteractiveSession(
   let entry!: ActiveHandleEntry;
   const rawPromise = (async () => {
     const { threadExport, ...config } = await loader();
-    const raw = await openInteractivePiSession(config);
+    const raw = await openInteractivePiSession(config).catch((error) => {
+      config.closeEnvironment?.();
+      throw error;
+    });
     if (
       threadExport &&
       threadExport.workspaceId === process.env.AGENTSVIEW_WORKSPACE_ID

@@ -6,7 +6,14 @@
 
 **Status:** ready-for-agent
 
-**Next step:** Move the Workbench conversation from the local `NodeExecutionEnv` into its pinned remote sandbox. The [Workbench session setup](../../../apps/api/src/platform-extensions.ts) already offers `request_command` when artifact storage and a base revision are available, captures the uncommitted worktree, and binds the request to that capture. Reuse that path and verify it through the remote conversation. The unchecked criteria below apply to the replacement backend; the historical host provisioning work does not block starting this cutover.
+**Next step:** Connect a Workbench thread to its pinned guest in [Issue #49](49-workbench-editing-guest.md). The [QEMU/KVM probe](../../../docs/research/2026-12-12-workbench-sandboxes.md) passed with trusted fixtures. The [Workbench session setup](../../../apps/api/src/platform-extensions.ts) already offers `request_command` when artifact storage and a base revision are available. Reuse its capture and review path. The current runner still requires XFS until the replacement passes acceptance.
+
+1. [Issue #48](48-probe-pi-guest.md): Exercise Pi and resource limits in a disposable guest.
+2. [Issue #49](49-workbench-editing-guest.md): Give each Workbench thread a pinned editing guest.
+3. [Issue #50](50-execute-reviewed-capture.md): Execute the reviewed capture in a fresh guest.
+4. [Issue #51](51-recover-guest-execution.md): Prove isolation, cancellation and recovery.
+5. [Issue #52](52-qualify-guest-integrations.md): Qualify grants and browser checks.
+6. [Issue #53](53-retire-command-pool.md): Retire the Podman/XFS command pool.
 
 - [ ] Policy classifies a requested command as allowed, denied, or approval-required before the runner receives it.
 - [ ] A reviewer can approve or deny an approval-required command, and stale or reused approval records are rejected.

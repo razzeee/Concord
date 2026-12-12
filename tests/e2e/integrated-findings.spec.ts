@@ -101,6 +101,8 @@ for (const theme of ["light", "dark"] as const) {
       baseBranch: "main",
       pullRequestNumber: 42,
       pullRequestUrl: "http://localhost:3000/acme/billing/pulls/42",
+      agentProfileId: "agent-1",
+      activeModel: "claude-sonnet-4.5",
       updatedAt: now,
     };
 
@@ -263,6 +265,9 @@ for (const theme of ["light", "dark"] as const) {
           });
         }
         if (path.endsWith("/code-reviews/run") && method === "POST") {
+          expect(route.request().postDataJSON()).not.toHaveProperty(
+            "agentProfileId",
+          );
           expect(route.request().postDataJSON()).toMatchObject({
             recheckReviewId: REVIEW_ID,
             recheckFindingId: findings[0]!.id,

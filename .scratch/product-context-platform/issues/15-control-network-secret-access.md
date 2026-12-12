@@ -2,7 +2,9 @@
 
 **What to build:** Let reviewers grant narrowly scoped network or secret access to one approved command while Concord denies undeclared access and removes granted material after execution.
 
-**Blocked by:** 14: Approve and execute an isolated command.
+**Blocked by:** [Issue #51](51-recover-guest-execution.md) for guest qualification.
+
+Track guest verification in [Issue #52](52-qualify-guest-integrations.md). Checked items describe the current runner. Prove the same behavior across the VM boundary before switching.
 
 **Status:** ready-for-agent
 

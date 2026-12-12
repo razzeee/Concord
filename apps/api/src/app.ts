@@ -1,5 +1,6 @@
 import { workbenchActor, requestUser } from "./workbench-actions.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
+import { loadEnabledAgentProfiles } from "./agent-profiles.js";
 import { piDurableAdapterName } from "@concord/agents";
 import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
 import { reportException } from "@concord/reporting/node";
@@ -8036,31 +8037,16 @@ export async function createApp(options: AppOptions) {
               model: input.model?.trim() || profile.model,
             };
           } else {
-            const candidates = await tx
-              .select()
-              .from(workspaceAgentProfiles)
-              .where(
-                and(
-                  eq(workspaceAgentProfiles.workspaceId, workspaceId),
-                  eq(workspaceAgentProfiles.enabled, true),
-                ),
-              );
-            const eligible = candidates
-              .filter(
-                (p) =>
-                  (p.scope === "workspace_bot" || p.ownerUserId === user.id) &&
-                  input.capabilities.every((capability) =>
-                    (p.allowedCapabilities as Capability[]).includes(
-                      capability,
-                    ),
-                  ),
-              )
-              .sort(
-                (a, b) =>
-                  (a.scope === "workspace_bot" ? -1 : 1) -
-                  (b.scope === "workspace_bot" ? -1 : 1),
-              );
-            const defaultProfile = eligible[0];
+            const profiles = await loadEnabledAgentProfiles(
+              tx,
+              workspaceId,
+              user.id,
+            );
+            const defaultProfile = profiles.find((profile) =>
+              input.capabilities.every((capability) =>
+                profile.allowedCapabilities.includes(capability),
+              ),
+            );
             if (defaultProfile) {
               resolvedProfileId = defaultProfile.id;
               executionProvenance = {

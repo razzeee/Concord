@@ -3943,6 +3943,7 @@ describe.skipIf(!url)(
       let advanceBaseDuringDiff = false;
       let failBaseRead = false;
       let headAfterInference: string | undefined;
+      const reviewCredentials: Array<string | undefined> = [];
       const mrUrl = "https://gitlab.example/team/context/-/merge_requests/7";
       const basePassage = " ".repeat(4200) + "Ask for confirmation";
       const headPassage = " ".repeat(4200) + "Approve refunds";
@@ -3998,6 +3999,7 @@ describe.skipIf(!url)(
       const provider = createServer((req, res) => {
         const url = new URL(req.url!, "http://localhost");
         if (url.pathname.endsWith("/chat/completions")) {
+          reviewCredentials.push(req.headers.authorization);
           const output = responses.shift();
           if (headAfterInference) head = headAfterInference;
           res.writeHead(200, { "content-type": "text/event-stream" });
@@ -4126,6 +4128,28 @@ describe.skipIf(!url)(
             credential: "fixture",
           },
         });
+        const personal = await app.inject({
+          method: "POST",
+          url: `${prefix}/agents`,
+          headers,
+          payload: {
+            scope: "user_agent",
+            name: "Z personal reviewer",
+            provider: "openai",
+            model: "test-model",
+            baseUrl: `${baseUrl}/v1`,
+            credential: "personal-fixture",
+          },
+        });
+        expect(personal.statusCode, personal.body).toBe(201);
+        const catalog = await app.inject({
+          url: `${prefix}/agents/models`,
+          headers,
+        });
+        expect(catalog.statusCode, catalog.body).toBe(200);
+        expect(
+          catalog.json().map((entry: { agentId: string }) => entry.agentId),
+        ).toEqual([personal.json().id, bot.json().id]);
         const run = (extra: Record<string, string> = {}) =>
           app.inject({
             method: "POST",
@@ -4135,7 +4159,6 @@ describe.skipIf(!url)(
               repositoryKind: "context",
               pullRequestNumber: 7,
               expectedPullRequestUrl: mrUrl,
-              agentProfileId: bot.json().id,
               ...extra,
             },
           });
@@ -4279,6 +4302,11 @@ describe.skipIf(!url)(
         failBaseRead = false;
         const first = await run();
         expect(first.statusCode, first.body).toBe(201);
+        expect(reviewCredentials).toEqual([
+          "Bearer personal-fixture",
+          "Bearer personal-fixture",
+          "Bearer personal-fixture",
+        ]);
         const review = first.json();
         expect(review.findings).toHaveLength(2);
         const [confirmed, unknown] = review.findings;
@@ -4350,8 +4378,12 @@ describe.skipIf(!url)(
             },
           ],
         });
-        const result = await run(selected);
+        const result = await run({
+          ...selected,
+          agentProfileId: bot.json().id,
+        });
         expect(result.statusCode, result.body).toBe(201);
+        expect(reviewCredentials.at(-1)).toBe("Bearer fixture");
         const checkedFinding = result
           .json()
           .findings.find(

@@ -13,7 +13,6 @@ import {
   recordProfileUsage,
   repositoryConnections,
   storyDesignLinks,
-  workspaceAgentProfiles,
   type createDatabase,
 } from "@concord/database";
 import { decryptRepositoryCredential } from "@concord/git";
@@ -29,6 +28,7 @@ import {
   loadWorkspaceDesignContext,
 } from "@concord/penpot/design-context";
 import type { Capability, StoryMockupRequest } from "@concord/contracts";
+import { loadEnabledAgentProfiles } from "./agent-profiles.js";
 import { getWorkspacePrompt } from "./workspace-prompts.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -38,6 +38,7 @@ export interface StoryMockupInput extends StoryMockupRequest {
   user: { id: string; email: string; name: string };
   requestId: string;
   storyArtifactId: string;
+  workspaceBotsOnly?: boolean;
   capabilities: Capability[];
   encryptionKey: string;
   loadDesignGuidance: (
@@ -665,23 +666,14 @@ export async function createOrIterateStoryPenpotMockup(
     board = sanitizeDesignBoard(input.board, `${storyTitle} Mockup`);
     generator = { mode: "explicit" };
   } else {
-    // Select enabled agent profile (explicit, or first available user/workspace profile)
-    const profiles = await db
-      .select()
-      .from(workspaceAgentProfiles)
-      .where(
-        and(
-          eq(workspaceAgentProfiles.workspaceId, input.workspaceId),
-          eq(workspaceAgentProfiles.enabled, true),
-          or(
-            eq(workspaceAgentProfiles.scope, "workspace_bot"),
-            and(
-              eq(workspaceAgentProfiles.scope, "user_agent"),
-              eq(workspaceAgentProfiles.ownerUserId, input.user.id),
-            ),
-          ),
-        ),
-      );
+    const enabledProfiles = await loadEnabledAgentProfiles(
+      db,
+      input.workspaceId,
+      input.user.id,
+    );
+    const profiles = input.workspaceBotsOnly
+      ? enabledProfiles.filter((profile) => profile.scope === "workspace_bot")
+      : enabledProfiles;
     const chosenProfile =
       (input.agentProfileId
         ? profiles.find((p) => p.id === input.agentProfileId)

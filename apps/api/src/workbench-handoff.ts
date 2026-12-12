@@ -9,6 +9,7 @@ import { commitShaSchema, idSchema } from "@concord/contracts";
 import {
   MAX_MCP_TOOL_OUTPUT_BYTES,
   redactToolSecrets,
+  withWorkbenchFiles,
 } from "@concord/agents/interactive";
 import {
   interactiveThreads as threads,
@@ -357,13 +358,17 @@ export function lockedHandoff(
     origin.id < target.id ? [origin, target] : [target, origin];
   return withThreadMutation(first.id, () =>
     withThreadMutation(second.id, () =>
-      handoff(
-        origin.worktreePath,
-        target.worktreePath,
-        base,
-        target.id,
-        input,
-        audit,
+      withWorkbenchFiles(first.worktreePath, () =>
+        withWorkbenchFiles(second.worktreePath, () =>
+          handoff(
+            origin.worktreePath,
+            target.worktreePath,
+            base,
+            target.id,
+            input,
+            audit,
+          ),
+        ),
       ),
     ),
   );
@@ -376,9 +381,9 @@ export async function previewPush(
   remoteHead: string | null,
   description: Omit<z.infer<typeof pushInput>, "applyDigest">,
 ) {
-  const { tree, head, patch, names } = await previewTree(
+  const { tree, head, patch, names } = await withWorkbenchFiles(
     thread.worktreePath,
-    thread.baseRevision,
+    () => previewTree(thread.worktreePath, thread.baseRevision),
   );
   const pin = {
     tree,

@@ -34,6 +34,7 @@ import {
 } from "./workbench-actions.js";
 import type { SessionUser } from "@concord/auth";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
+import { loadEnabledAgentProfiles } from "./agent-profiles.js";
 import { queueBrowserCheck } from "./browser-check-command.js";
 import {
   auditRepositoryGeneration,
@@ -328,6 +329,8 @@ import {
   repositoryGuidance,
   formatRunGuidance,
   listWorktreeSkills,
+  openEditingGuest,
+  withEditingGuest,
   readInteractiveModelContext,
   readInteractiveSubmissionId,
   readInteractiveEntryContext,
@@ -2663,26 +2666,11 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const profiles = await db
-        .select()
-        .from(workspaceAgentProfiles)
-        .where(
-          and(
-            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-            eq(workspaceAgentProfiles.enabled, true),
-            or(
-              eq(workspaceAgentProfiles.scope, "workspace_bot"),
-              and(
-                eq(workspaceAgentProfiles.scope, "user_agent"),
-                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
-              ),
-            ),
-          ),
-        )
-        .orderBy(
-          asc(workspaceAgentProfiles.scope),
-          asc(workspaceAgentProfiles.name),
-        );
+      const profiles = await loadEnabledAgentProfiles(
+        db,
+        ctx.workspaceId,
+        ctx.user.id,
+      );
 
       const results = await Promise.all(
         profiles.map(async (profile) => {
@@ -3560,23 +3548,11 @@ export function registerPlatformExtensionRoutes(
           ? body.model.trim().slice(0, 160)
           : null;
 
-      // Resolve an enabled workspace bot or personal agent profile
-      const profiles = await db
-        .select()
-        .from(workspaceAgentProfiles)
-        .where(
-          and(
-            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-            eq(workspaceAgentProfiles.enabled, true),
-            or(
-              eq(workspaceAgentProfiles.scope, "workspace_bot"),
-              and(
-                eq(workspaceAgentProfiles.scope, "user_agent"),
-                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
-              ),
-            ),
-          ),
-        );
+      const profiles = await loadEnabledAgentProfiles(
+        db,
+        ctx.workspaceId,
+        ctx.user.id,
+      );
       const profile = requestedProfileId
         ? profiles.find((p) => p.id === requestedProfileId)
         : profiles[0];
@@ -4492,22 +4468,11 @@ export function registerPlatformExtensionRoutes(
         "Select a saved feature proposal",
       );
 
-    const profiles = await db
-      .select()
-      .from(workspaceAgentProfiles)
-      .where(
-        and(
-          eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-          eq(workspaceAgentProfiles.enabled, true),
-          or(
-            eq(workspaceAgentProfiles.scope, "workspace_bot"),
-            and(
-              eq(workspaceAgentProfiles.scope, "user_agent"),
-              eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
-            ),
-          ),
-        ),
-      );
+    const profiles = await loadEnabledAgentProfiles(
+      db,
+      ctx.workspaceId,
+      ctx.user.id,
+    );
     const profile = input.agentProfileId
       ? profiles.find((p) => p.id === input.agentProfileId)
       : profiles.find((p) => p.allowedCapabilities.includes("product"));
@@ -8109,6 +8074,7 @@ export function registerPlatformExtensionRoutes(
               actorId && idSchema.safeParse(actorId).success
                 ? actorId
                 : thread.createdByUserId;
+            await guest?.checkGuest();
             const { base, worktree, reviewDiff } = await captureWorktreeArchive(
               thread.worktreePath,
               thread.baseBranch,
@@ -8429,6 +8395,7 @@ export function registerPlatformExtensionRoutes(
       },
     };
 
+    const guest = await openEditingGuest(thread);
     if (requestCommand) {
       const cancelCommand = async (commandId: string, actorUserId?: string) => {
         if (!idSchema.safeParse(commandId).success) return;
@@ -8507,16 +8474,21 @@ export function registerPlatformExtensionRoutes(
 
       return {
         ...baseConfig,
-        env: createWorktreeExecutionEnv(thread.worktreePath),
+        ...(guest ?? { env: createWorktreeExecutionEnv(thread.worktreePath) }),
         requestCommand,
         cancelCommand,
         lookupCommandResult,
       };
     }
-    return {
-      ...baseConfig,
-      worktreeDir: thread.worktreePath,
-    };
+    if (guest)
+      return {
+        ...baseConfig,
+        ...guest,
+        requestCommand: async () => {
+          throw new Error("Workbench command review unavailable");
+        },
+      };
+    return { ...baseConfig, worktreeDir: thread.worktreePath };
   }
 
   const threadUpdateListeners = new Map<string, Set<() => void>>();
@@ -9010,26 +8982,6 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
-  async function loadEnabledAgentProfiles(workspaceId: string, userId: string) {
-    return db
-      .select()
-      .from(workspaceAgentProfiles)
-      .where(
-        and(
-          eq(workspaceAgentProfiles.workspaceId, workspaceId),
-          eq(workspaceAgentProfiles.enabled, true),
-          or(
-            eq(workspaceAgentProfiles.scope, "workspace_bot"),
-            and(
-              eq(workspaceAgentProfiles.scope, "user_agent"),
-              eq(workspaceAgentProfiles.ownerUserId, userId),
-            ),
-          ),
-        ),
-      )
-      .orderBy(asc(workspaceAgentProfiles.name));
-  }
-
   async function loadWorkspaceWorkbenchThread(
     workspaceId: string,
     threadId: string,
@@ -9196,6 +9148,7 @@ export function registerPlatformExtensionRoutes(
       );
 
     const profiles = await loadEnabledAgentProfiles(
+      db,
       ctx.workspaceId,
       ctx.user.id,
     );
@@ -9934,6 +9887,8 @@ export function registerPlatformExtensionRoutes(
         .select({
           id: interactiveThreads.id,
           worktreePath: interactiveThreads.worktreePath,
+          storagePath: interactiveThreads.storagePath,
+          baseRevision: interactiveThreads.baseRevision,
           storyRevision: interactiveThreads.storyRevision,
         })
         .from(interactiveThreads)
@@ -9954,15 +9909,17 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         thread.storyRevision,
       );
-      const skills = await listWorktreeSkills(
-        thread.worktreePath,
-        workspaceSkills,
-        repositoryGuidance(
-          await readGuidanceFiles(ctx.workspaceId, thread.storyRevision),
-          "context",
-        ),
-      );
-      return skills.map((s) => workbenchSkillSummarySchema.parse(s));
+      return withEditingGuest(thread, async (guest) => {
+        const skills = await listWorktreeSkills(
+          guest?.env ?? thread.worktreePath,
+          workspaceSkills,
+          repositoryGuidance(
+            await readGuidanceFiles(ctx.workspaceId, thread.storyRevision),
+            "context",
+          ),
+        );
+        return skills.map((s) => workbenchSkillSummarySchema.parse(s));
+      });
     },
   );
 
@@ -11624,22 +11581,7 @@ export function registerPlatformExtensionRoutes(
             eq(analysisSessionSources.analysisSessionId, session.id),
           ),
         ),
-      db
-        .select()
-        .from(workspaceAgentProfiles)
-        .where(
-          and(
-            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-            eq(workspaceAgentProfiles.enabled, true),
-            or(
-              eq(workspaceAgentProfiles.scope, "workspace_bot"),
-              and(
-                eq(workspaceAgentProfiles.scope, "user_agent"),
-                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
-              ),
-            ),
-          ),
-        ),
+      loadEnabledAgentProfiles(db, ctx.workspaceId, ctx.user.id),
     ]);
 
     const source = sources.find((pin) => pin.kind === "code");
@@ -12318,15 +12260,18 @@ export function registerPlatformExtensionRoutes(
           "The destination changed. Preview the push again.",
         );
       const push = () =>
-        commitAndPushWorktree({
-          ...(pin ? { expectedTree: pin.tree, expectedHead: pin.head } : {}),
-          worktreePath: thread.worktreePath,
-          repositoryUrl,
-          branch: pushBranch,
-          expectedBranchHead,
-          ...(thread.reviewHandoff
-            ? {
-                beforePush: async () => {
+        withEditingGuest(thread, async (guest) => {
+          try {
+            return await commitAndPushWorktree({
+              ...(pin
+                ? { expectedTree: pin.tree, expectedHead: pin.head }
+                : {}),
+              worktreePath: thread.worktreePath,
+              repositoryUrl,
+              branch: pushBranch,
+              expectedBranchHead,
+              beforePush: async (headSha) => {
+                if (thread.reviewHandoff) {
                   const latest = await provider.getPullRequest(
                     codeRepo.fullName!,
                     thread.pullRequestNumber!,
@@ -12343,21 +12288,23 @@ export function registerPlatformExtensionRoutes(
                       "review_head_changed",
                       "The review changed. Open the current review before pushing.",
                     );
-                },
-              }
-            : { beforePush: generateDraftBeforePush }),
-          commitMessage,
-          author: { name: ctx.user.name, email: ctx.user.email },
-          username,
-          token: forgejoToken,
-        }).catch((error: unknown) => {
-          if (error instanceof WorkbenchReviewHeadChangedError)
-            throw new ExtensionHttpError(
-              409,
-              "review_head_changed",
-              error.message,
-            );
-          throw error;
+                } else await generateDraftBeforePush(headSha);
+                await guest?.checkGuest();
+              },
+              commitMessage,
+              author: { name: ctx.user.name, email: ctx.user.email },
+              username,
+              token: forgejoToken,
+            });
+          } catch (error) {
+            if (error instanceof WorkbenchReviewHeadChangedError)
+              throw new ExtensionHttpError(
+                409,
+                "review_head_changed",
+                error.message,
+              );
+            throw error;
+          }
         });
       const pushed = thread.reviewHandoff
         ? await db.transaction(async (tx) => {
@@ -14684,28 +14631,30 @@ export function registerPlatformExtensionRoutes(
         if (!storyArtifactId)
           return fail(-32602, "storyArtifactId is required");
         const mockup = storyMockupRequestSchema.parse(args);
-        if (source.kind === "workbench") {
-          const thread = await loadWorkspaceWorkbenchThread(
-            ctx.workspaceId,
-            source.threadId,
-          );
-          if (
-            thread?.storyRevision &&
-            (storyArtifactId === thread.storyArtifactId ||
-              storyArtifactId === thread.storyPath) &&
-            thread.storyRevision !== mockup.artifactRevision
-          )
-            return fail(
-              -32602,
-              "Use the story revision pinned to this thread.",
-            );
-        }
+        const thread =
+          source.kind === "workbench"
+            ? await loadWorkspaceWorkbenchThread(
+                ctx.workspaceId,
+                source.threadId,
+              )
+            : null;
+        if (
+          thread?.storyRevision &&
+          (storyArtifactId === thread.storyArtifactId ||
+            storyArtifactId === thread.storyPath) &&
+          thread.storyRevision !== mockup.artifactRevision
+        )
+          return fail(-32602, "Use the story revision pinned to this thread.");
         const result = await createOrIterateStoryPenpotMockup(db, {
           workspaceId: ctx.workspaceId,
           user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
           requestId,
           storyArtifactId,
           ...omitUndefined(mockup),
+          ...(thread?.scheduleRunId && {
+            agentProfileId: thread.agentProfileId,
+            workspaceBotsOnly: true,
+          }),
           loadDesignGuidance,
           capabilities: ctx.access.capabilities,
           encryptionKey: options.encryptionKey,
@@ -14715,6 +14664,7 @@ export function registerPlatformExtensionRoutes(
 
       if (toolName === "list_agent_profiles") {
         const rows = await loadEnabledAgentProfiles(
+          db,
           ctx.workspaceId,
           ctx.user.id,
         );
