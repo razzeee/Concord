@@ -74,15 +74,97 @@ unavailable source retains the last snapshot. Record the script's elapsed
 time, service readiness time, checksums and pinned revisions compared,
 unresolved work, operator actions, and time to restore traffic.
 
-For a reproducible drill with disposable services, run `pnpm build`, then
-`bash scripts/reference-recovery-test.sh`. It creates separate source and
-restore volumes, ephemeral signing and encryption keys, PostgreSQL 17 and 15,
-Forgejo 11 and Penpot 2.19.5. It reads a mapped snapshot and both frozen
-command archives using their restored database references. It checks the
-restored connector credential, and stale evidence through the Concord API
-after the real Git ref changes and then becomes unavailable. A local model asks a
-structured question before backup. After restore, a second workspace member
-answers through the scoped Workbench API. The drill reopens the thread and
-checks the answer, its audit attribution and the single resumed reply. It removes its
-own containers, networks, keys and volumes on exit. This drill does not grant
-permission to run restored jobs or switch live traffic.
+## Upgrade and rollback
+
+Before upgrading, record each open Workbench thread ID, parked task ID,
+Schedule ID and next occurrence in UTC. Record the pinned Git revisions and
+artifact checksums. For each uncertain write, retain the original operation,
+arguments, repository and source generation with the request ID. The digest
+alone cannot reconstruct a request.
+
+Block ingress and drain the deployment. Stop the worker first. Use the same
+project, environment and profiles as the running installation.
+
+```sh
+docker compose stop worker
+docker compose exec -T postgres psql -U concord -d concord -c \
+  'SELECT id, thread_id, actor_id, created_at FROM workbench_forge_requests WHERE receipt IS NULL'
+docker compose --profile penpot stop
+```
+
+Take the [cold backup](#backup). Keep the old images and configuration.
+With traffic still blocked, select the candidate images and start only the
+stores. Check the migration exit status before starting the API. The API also
+checks for pending migrations on startup.
+
+```sh
+docker compose up -d --wait postgres forgejo
+docker compose run --rm --no-deps api node packages/database/dist/migrate.js
+```
+
+If the migration fails or a journal, revision or artifact differs, stop the
+candidate. Save its logs and volumes. Follow the [restore drill](#restore-drill)
+with a fresh project and the pre-upgrade bundle. Start the previous release
+against the restored stores. Never point the old API at the migrated database.
+If anyone wrote data after backup, keep both projects offline until you have
+accounted for those changes and any external effects.
+
+On either path, restore optional services and check runner receipts first.
+Start `docker compose up -d --wait runner api` behind the traffic block.
+Open the original threads and check the pending tasks and Schedule history.
+Run the pending request query again. For each Forge issue or comment, look for
+exactly one `concord-request:<requestId>` marker in the original repository.
+If the reservation is absent, the marker is missing or ambiguous, or the host
+cannot attribute a CI retry, keep dispatch paused and ask the forge
+administrator to resolve it. A new request ID can repeat the write.
+Only for a matching reservation and marker, repeat the Workbench operation
+with the same actor, thread, arguments and request ID. Check that the receipt
+now identifies the original remote item and the remote count stayed the same.
+
+Only after reconciliation, run `docker compose up -d --wait worker`.
+Compare each due occurrence with its Run history and check each answered task
+for one attributed response. Stop the worker again if counts disagree.
+Reopen traffic only after the deployment owner accepts the results.
+
+## Disposable rehearsal
+
+Use a full Git checkout with the workspace dependencies installed. The drill
+builds the prior revision at `e21bc3c9` with the same dependencies as the
+candidate. It needs GNU tar, ACL tools, GnuPG and enough temporary space for
+both builds and the backup.
+
+```sh
+pnpm build
+CONTAINER_ENGINE=podman RECOVERY_IMAGE=docker.io/library/postgres:17 \
+  bash scripts/reference-recovery-test.sh
+```
+
+The script uses disposable PostgreSQL 17 and 15, Forgejo 11 and Penpot 2.19.5.
+It prints the identities and counts before migration, discards a successful
+Forgejo response before Concord saves the receipt, then stops the upgraded
+project before dispatch. It restores the signed bundle to a new project,
+opens the parked Structured question on the previous release and upgrades
+again. A second member answers through the scoped Workbench API. The script
+calls the Schedule worker handler twice at the same occurrence and dispatches
+through the internal API. It verifies the restored connector, design document,
+command archives and Git revision, then checks stale evidence after a ref
+change and source outage. It removes its projects and keys on exit.
+
+This local exercise does not qualify the release staging deployment. Repeat
+the procedure there with the intended images, worker service, queue delivery
+and traffic controls. Record the revision, timings, evidence and operator
+decision before approving a cutover.
+
+### Local rehearsal on 2026-12-12
+
+On rootless Podman 6.2.1, the drill upgraded `e21bc3c9` at migration `0026`
+to `065aa33d` at `0028`. Backup took 10 seconds. Restoring nine volumes
+and the environment took 11 seconds, excluding service startup. The old API
+reopened the parked task at `0026` before the second upgrade.
+
+| Before upgrade                                                                                          | Observed after recovery                                                                                   |
+| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Workbench thread `0b8c26b6-d6cc-4f0e-853a-d5a68e55fff3`, task `12` pending                              | One attributed answer, one resumed reply and no pending question.                                         |
+| Schedule `4cf3a31a-4f6b-4e2d-b1bd-15da802b4430`, occurrence `2026-12-12T17:22:02.189Z`, zero Runs       | Run `fee84203-53d3-4b9e-82be-93fec8723683` completed once. A second sweep dispatched nothing.             |
+| Request `faf2a617-bc45-4a8d-8790-5fc1064bb1d4`, no receipt, one remote Forge issue                      | Both releases recovered the receipt for issue number 1. The repository still had one issue after restart. |
+| Git revision `c88a067fd0c0771c39518ed1c6235a66261fd85e`, command `f84d3d55-0af2-4079-8549-2f15dcb780e3` | Git passed `fsck`. Both releases read the original base and worktree archives and mapped design document. |

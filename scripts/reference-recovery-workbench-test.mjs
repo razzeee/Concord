@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createApp } from "../apps/api/dist/app.js";
+import {
+  callForge,
+  executeForgeTool,
+  forgeInput,
+} from "../apps/api/dist/workbench-forge.js";
+import { createRunnerApp } from "../apps/runner/dist/app.js";
+import { sweepDueSchedules } from "../apps/worker/dist/schedules.js";
 import { closeInteractiveSession } from "../apps/api/dist/interactive-workbench.js";
 import {
   createSession,
@@ -16,11 +24,17 @@ import {
   workspaceAgentProfiles,
   users,
   workspaceMemberships,
+  workspaceSchedules,
 } from "../packages/database/dist/index.js";
-import { encryptRepositoryCredential } from "../packages/git/dist/index.js";
+import {
+  createGitForgeOperations,
+  createRunnerRepositorySnapshotReader,
+  decryptRepositoryCredential,
+  encryptRepositoryCredential,
+} from "../packages/git/dist/index.js";
 
 const [phase, directory] = process.argv.slice(2);
-assert.ok(["park", "answer", "reopen"].includes(phase));
+assert.ok(["park", "upgrade", "rollback", "answer", "reopen"].includes(phase));
 const receipt = join(directory, "workbench-question.json");
 const saved = phase === "park" ? {} : JSON.parse(await readFile(receipt));
 const questions = [
@@ -36,6 +50,7 @@ const answer = {
   answers: [{ id: "color", values: ["Blue"] }],
 };
 const completion = "The sample will use blue.";
+const scheduledPrompt = "Summarize the recovery rehearsal.";
 const callId = "call_recovery_question";
 let requests = 0;
 const model = createServer(async (req, res) => {
@@ -46,6 +61,10 @@ const model = createServer(async (req, res) => {
     (m) => m.role === "tool" && m.tool_call_id === callId,
   );
   requests++;
+  const scheduled = messages.some(
+    (m) =>
+      m.role === "user" && JSON.stringify(m.content).includes(scheduledPrompt),
+  );
   if (result) {
     try {
       assert.deepEqual(JSON.parse(result.content), answer);
@@ -65,7 +84,9 @@ const model = createServer(async (req, res) => {
         choices: [{ index: 0, delta, finish_reason }],
       })}\n\n`,
     );
-  if (result) {
+  if (scheduled) {
+    send({ role: "assistant", content: "Rehearsal complete." }, "stop");
+  } else if (result) {
     send({ role: "assistant", content: completion }, "stop");
   } else {
     send(
@@ -94,7 +115,20 @@ await once(model, "listening");
 const port = model.address().port;
 const { db, pool } = createDatabase();
 const key = process.env.REPOSITORY_ENCRYPTION_KEY;
+const internalToken = randomUUID();
+const runner = await createRunnerApp({
+  token: internalToken,
+  checkoutRoot: join(directory, `runner-${phase}`),
+  allowLocalRepositories: true,
+  logger: false,
+});
+const runnerUrl = await runner.listen({ host: "127.0.0.1", port: 0 });
 const api = await createApp({
+  runnerVerificationToken: internalToken,
+  repositorySnapshotReader: createRunnerRepositorySnapshotReader(
+    runnerUrl,
+    internalToken,
+  ),
   databaseUrl: process.env.DATABASE_URL,
   repositoryEncryptionKey: key,
   webOrigin: "http://localhost",
@@ -102,11 +136,81 @@ const api = await createApp({
   logger: false,
 });
 let threadId = saved.threadId;
+let scheduledThread;
 try {
   const {
     rows: [workspace],
   } = await pool.query("select id from workspaces where slug='recovery'");
   const base = `/api/workspaces/${workspace.id}`;
+  async function checkWrite(context, input) {
+    const [forge] = await db.select().from(gitForgeConnections);
+    const token = decryptRepositoryCredential(
+      forge.apiTokenEncrypted,
+      key,
+    ).token;
+    const provider = createGitForgeOperations(
+      "forgejo",
+      forge.baseUrl,
+      "recovery/context",
+      token,
+    );
+    async function issues() {
+      const all = [];
+      for await (const batch of provider.issues()) all.push(...batch);
+      return all;
+    }
+    const submit = () =>
+      executeForgeTool(
+        db,
+        context,
+        "create_forge_issue",
+        input,
+        async (name, args, reconcile) => {
+          const result = await callForge(
+            name,
+            args,
+            provider,
+            token,
+            reconcile,
+          );
+          if (phase === "park") throw Error("Lost Forgejo response");
+          return result;
+        },
+      );
+    if (phase === "park") {
+      assert.deepEqual(await issues(), []);
+      await assert.rejects(submit(), /Lost Forgejo response/);
+    }
+    const receipts = async () =>
+      (
+        await pool.query(
+          "select receipt from workbench_forge_requests where id=$1",
+          [input.requestId],
+        )
+      ).rows;
+    if (phase !== "reopen" && phase !== "answer")
+      assert.deepEqual(await receipts(), [{ receipt: null }]);
+    const remote = await issues();
+    assert.equal(remote.length, 1);
+    assert.ok(remote[0].body.includes(`concord-request:${input.requestId}`));
+    if (phase !== "park") {
+      const result = await submit();
+      assert.equal(result.number, saved.issue);
+      assert.equal(result.number, remote[0].number);
+      assert.equal((await receipts())[0].receipt.number, result.number);
+      assert.deepEqual(await issues(), remote);
+    }
+    console.log(
+      phase,
+      "request",
+      input.requestId,
+      "issue",
+      remote[0].number,
+      "remote count",
+      remote.length,
+    );
+    return remote[0].number;
+  }
   const writeScopes = ["workbench:read", "workbench:write"];
   async function workbenchRequest(session, scopes) {
     const pat = await api.inject({
@@ -173,13 +277,15 @@ try {
         baseUrl: process.env.FIXTURE_FORGE_URL,
         accountId: 1,
         accountUsername: "recovery",
-        apiTokenEncrypted: encrypt(process.env.FIXTURE_FORGE_PASSWORD),
+        apiTokenEncrypted: encrypt(process.env.FIXTURE_FORGE_TOKEN),
         webhookSecretEncrypted: encrypt("unused"),
       })
       .returning();
-    await pool.query(
+    const {
+      rows: [repo],
+    } = await pool.query(
       `update repository_connections set git_forge_connection_id=$1, external_repository_id=1, full_name='recovery/context', default_branch='main'
-      where workspace_id=$2 and kind='primary_application'`,
+      where workspace_id=$2 and kind='primary_application' returning id, source_generation`,
       [forge.id, workspace.id],
     );
     const [profile] = await db
@@ -210,74 +316,184 @@ try {
     assert.equal(current.pendingQuestions.length, 1);
     const [pending] = current.pendingQuestions;
     assert.deepEqual(pending.questions, questions);
+    const context = { threadId, actorId: owner.id };
+    const { input } = forgeInput("create_forge_issue", {
+      connectionId: repo.id,
+      sourceGeneration: repo.source_generation,
+      requestId: randomUUID(),
+      title: "Recovery fixture",
+      body: "Verify only one issue exists.",
+    });
+    const issue = await checkWrite(context, input);
+    const runAt = new Date(Date.now() + 3600000);
+    const [schedule] = await db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId: workspace.id,
+        createdByUserId: owner.id,
+        updatedByUserId: owner.id,
+        agentProfileId: profile.id,
+        name: "Recovery",
+        prompt: scheduledPrompt,
+        triggerKind: "once",
+        timezone: "UTC",
+        runAt,
+        nextRunAt: runAt,
+      })
+      .returning();
+    assert.deepEqual(
+      (await pool.query("select id from workspace_schedule_runs")).rows,
+      [],
+    );
+    console.log(
+      "Thread",
+      threadId,
+      "task",
+      pending.taskId,
+      "Schedule",
+      schedule.id,
+      runAt.toISOString(),
+      "Runs 0",
+    );
     await writeFile(
       receipt,
       JSON.stringify({
         threadId,
+        context,
+        input,
+        issue,
+        scheduleId: schedule.id,
+        runAt,
         pending,
         participantId: participant.id,
         port,
       }),
     );
-  } else if (phase === "answer") {
-    const request = await workbenchRequest(
-      await createSession(db, saved.participantId),
-      writeScopes,
-    );
-    assert.deepEqual((await view(request)).pendingQuestions, [saved.pending]);
-    await request(
-      `/${threadId}/questions/${saved.pending.taskId}/respond`,
-      200,
-      answer,
-    );
-    await waitForView(
-      request,
-      (v) => !v.busy && v.items.some((i) => i.text === completion),
-    );
   } else {
+    await pool.query(
+      "update git_forge_connections set base_url=$1 where workspace_id=$2",
+      [process.env.FIXTURE_FORGE_URL, workspace.id],
+    );
+    await checkWrite(saved.context, saved.input);
     const session = await createSession(db, saved.participantId);
-    const request = await workbenchRequest(session, ["workbench:read"]);
-    const current = await view(request);
-    assert.equal(current.busy, false);
-    assert.deepEqual(current.pendingQuestions, []);
-    const exchange = current.items.filter((i) =>
-      ["tool_call", "tool_result", "assistant"].includes(i.kind),
-    );
-    assert.deepEqual(
-      exchange.map((i) => i.kind),
-      ["tool_call", "tool_result", "assistant"],
-    );
-    const [call, result, reply] = exchange;
-    assert.equal(call.toolName, "question");
-    assert.equal(call.toolCallId, callId);
-    assert.deepEqual(JSON.parse(call.text), { questions });
-    assert.equal(result.toolCallId, callId);
-    assert.deepEqual(JSON.parse(result.text), answer);
-    assert.equal(reply.text, completion);
-    const activity = await api.inject({
-      url: `${base}/activity`,
-      cookies: { [sessionCookieName]: session.token },
-    });
-    assert.equal(activity.statusCode, 200, activity.body);
-    const responses = activity
-      .json()
-      .filter(
-        (event) =>
-          event.targetId === threadId &&
-          event.action === "workbench.question_responded",
+    async function runs() {
+      const detail = await api.inject({
+        url: `${base}/schedules/${saved.scheduleId}`,
+        cookies: { [sessionCookieName]: session.token },
+      });
+      assert.equal(detail.statusCode, 200, detail.body);
+      return detail.json().runs;
+    }
+    if (phase !== "reopen") assert.deepEqual(await runs(), []);
+    if (phase === "upgrade" || phase === "rollback") {
+      const request = await workbenchRequest(session, ["workbench:read"]);
+      assert.deepEqual((await view(request)).pendingQuestions, [saved.pending]);
+    } else if (phase === "answer") {
+      const request = await workbenchRequest(session, writeScopes);
+      assert.deepEqual((await view(request)).pendingQuestions, [saved.pending]);
+      await request(
+        `/${threadId}/questions/${saved.pending.taskId}/respond`,
+        200,
+        answer,
       );
-    assert.equal(responses.length, 1);
-    assert.equal(responses[0].actor.id, saved.participantId);
-    assert.equal(responses[0].outcome, "succeeded");
-    assert.deepEqual(responses[0].metadata, {
-      kind: "answered",
-      taskId: saved.pending.taskId,
-    });
+      await waitForView(
+        request,
+        (v) => !v.busy && v.items.some((i) => i.text === completion),
+      );
+      const first = await sweepDueSchedules(db, {
+        now: new Date(saved.runAt),
+        async dispatchRun(runId) {
+          const response = await api.inject({
+            method: "POST",
+            url: `/api/internal/schedules/runs/${runId}/execute`,
+            headers: { authorization: `Bearer ${internalToken}` },
+            payload: {},
+          });
+          assert.equal(response.statusCode, 200, response.body);
+          scheduledThread = response.json().threadId;
+        },
+      });
+      assert.equal(first.dispatched.length, 1, JSON.stringify(first));
+      const deadline = Date.now() + 30000;
+      for (;;) {
+        const history = await runs();
+        assert.equal(history.length, 1);
+        const [run] = history;
+        assert.equal(run.id, first.dispatched[0]);
+        assert.equal(run.threadId, scheduledThread);
+        if (run.status === "completed" && run.worktreeCleaned) break;
+        assert.ok(Date.now() < deadline, JSON.stringify(run));
+        await delay(200);
+      }
+    } else {
+      const replay = await sweepDueSchedules(db, {
+        now: new Date(saved.runAt),
+        async dispatchRun() {
+          assert.fail("Repeated Schedule dispatch");
+        },
+      });
+      assert.equal(replay.claimed, 0);
+      assert.equal(replay.failed, 0);
+      assert.deepEqual(replay.dispatched, []);
+      const history = await runs();
+      assert.equal(history.length, 1);
+      assert.equal(history[0].scheduledFor, saved.runAt);
+      assert.equal(history[0].status, "completed");
+      console.log(
+        "Run",
+        history[0].id,
+        "thread",
+        history[0].threadId,
+        "completed once",
+      );
+      const request = await workbenchRequest(session, ["workbench:read"]);
+      const current = await view(request);
+      assert.equal(current.busy, false);
+      assert.deepEqual(current.pendingQuestions, []);
+      const exchange = current.items.filter((i) =>
+        ["tool_call", "question", "tool_result", "assistant"].includes(i.kind),
+      );
+      assert.deepEqual(
+        exchange.map((i) => i.kind),
+        ["tool_call", "question", "assistant"],
+      );
+      const [call, result, reply] = exchange;
+      assert.equal(call.toolName, "question");
+      assert.equal(call.toolCallId, callId);
+      assert.deepEqual(JSON.parse(call.text), { questions });
+      assert.equal(result.toolCallId, callId);
+      assert.deepEqual(result.questionAnswers, [
+        { prompt: questions[0].question, answer: "Blue" },
+      ]);
+      assert.equal(result.author.id, saved.participantId);
+      assert.equal(reply.text, completion);
+      const activity = await api.inject({
+        url: `${base}/activity`,
+        cookies: { [sessionCookieName]: session.token },
+      });
+      assert.equal(activity.statusCode, 200, activity.body);
+      const responses = activity
+        .json()
+        .filter(
+          (event) =>
+            event.targetId === threadId &&
+            event.action === "workbench.question_responded",
+        );
+      assert.equal(responses.length, 1);
+      assert.equal(responses[0].actor.id, saved.participantId);
+      assert.equal(responses[0].outcome, "succeeded");
+      assert.deepEqual(responses[0].metadata, {
+        kind: "answered",
+        taskId: saved.pending.taskId,
+      });
+    }
   }
-  assert.equal(requests, phase === "reopen" ? 0 : 1);
+  assert.equal(requests, phase === "park" ? 1 : phase === "answer" ? 2 : 0);
 } finally {
+  if (scheduledThread) await closeInteractiveSession(scheduledThread);
   if (threadId) await closeInteractiveSession(threadId);
   await api.close();
+  await runner.close();
   await pool.end();
   model.close();
 }

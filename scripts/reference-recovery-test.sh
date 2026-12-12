@@ -25,6 +25,17 @@ cleanup() {
   rm -rf -- "$dir"
 }
 trap cleanup EXIT
+base="$dir/previous"
+previous=e21bc3c9d884d62094ea5ecdc76de91d0e1dca9e
+echo "Recovery drill: $previous to $(git rev-parse HEAD)"
+mkdir -p "$base/scripts"
+git archive "$previous" -- apps/api apps/worker apps/runner packages tsconfig.json package.json pnpm-workspace.yaml | tar -x -C "$base"
+ln -s "$PWD/node_modules" "$base/node_modules"
+for package in apps/api apps/worker apps/runner packages/*; do
+  if [[ -d $package/node_modules ]]; then cp -a "$package/node_modules" "$base/$package/"; fi
+done
+pnpm --dir "$base" --filter @concord/api... --filter @concord/worker... --filter @concord/runner... build
+cp scripts/reference-recovery-{artifacts,workbench}-test.mjs "$base/scripts/"
 gpg --batch --passphrase '' --quick-gen-key 'Concord restore fixture' default default 1d
 fingerprint=$(gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr" && !found {print $10; found=1}')
 gpg --export "$fingerprint" > "$dir/signers.gpg"
@@ -94,12 +105,25 @@ git -C "$dir/upstream" commit -qm 'Initial story'
 pin=$(git -C "$dir/upstream" rev-parse HEAD)
 auth=$(printf 'recovery:%s' "$password" | base64 -w0)
 git -C "$dir/upstream" -c "http.extraHeader=Authorization: Basic $auth" push -q "$forgejo_url/recovery/context.git" main
+token=$(curl -fsS -u "recovery:$password" -H 'Content-Type: application/json' \
+  -d '{"name":"drill","scopes":["all"]}' "$forgejo_url/api/v1/users/recovery/tokens" |
+  node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).sha1')
+git clone -q --bare "$dir/upstream" "$dir/recovered/context.git"
+echo "Pinned revision $pin"
 port=$("$engine" port "$src" 5432/tcp | head -1)
-DATABASE_URL="postgres://postgres:fixture@${port}/postgres" pnpm db:migrate
+migrate() {
+  DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$1" 5432/tcp)/postgres" node "$2/packages/database/dist/migrate.js"
+}
+schema() {
+  "$engine" exec "$1" psql -XAt -U postgres -c 'select max(created_at) from drizzle.__drizzle_migrations'
+}
+migrate "$src" "$base"
+baseline=$(schema "$src")
+[[ $baseline == 1797047175408 ]]
 "$engine" exec -i "$src" psql -X -v ON_ERROR_STOP=1 -v checksum="$checksum" -v size="$(wc -c < "$dir/design.json")" -v file_id="$file_id" -v encrypted="$encrypted" -v pin="$pin" -v url="$dir/recovered/context.git" -U postgres <<'SQL'
 BEGIN;
 INSERT INTO users (name,email,password_hash) VALUES ('Reviewer','reviewer@example.test','fixture') RETURNING id AS uid \gset
-INSERT INTO workspaces (name,slug,capabilities) VALUES ('Recovery','recovery','{core,product}') RETURNING id AS wid \gset
+INSERT INTO workspaces (name,slug,capabilities) VALUES ('Recovery','recovery','{core,product,delivery}') RETURNING id AS wid \gset
 INSERT INTO workspace_memberships (workspace_id,user_id,roles) VALUES (:'wid',:'uid','{admin}');
 INSERT INTO repository_connections (workspace_id,kind,url,ref,current_revision,status) VALUES (:'wid','context',:'url','main',:'pin','current') RETURNING id AS repo \gset
 INSERT INTO context_index_runs (workspace_id,connection_id,revision,job_id,status,current) VALUES (:'wid',:'repo',:'pin','fixture','completed',true) RETURNING id AS run \gset
@@ -126,14 +150,14 @@ INSERT INTO story_design_links (workspace_id,story_artifact_id,penpot_source_id,
 COMMIT;
 SQL
 DATABASE_URL="postgres://postgres:fixture@${port}/postgres" CONCORD_ARTIFACT_DIR="$dir/source-artifacts" \
-  node scripts/reference-recovery-artifacts-test.mjs seed "$dir"
+  node "$base/scripts/reference-recovery-artifacts-test.mjs" seed "$dir"
 "$engine" cp "$dir/source-artifacts/." "$src:/artifacts/"
 export CONCORD_WORKTREE_ROOT="$dir/worktrees"
 workbench() {
-  DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$1" 5432/tcp)/postgres" \
-    node --env-file="$dir/$2.env" scripts/reference-recovery-workbench-test.mjs "$3" "$dir"
+  FIXTURE_FORGE_URL="$forgejo_url" DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$1" 5432/tcp)/postgres" \
+    node --env-file="$dir/$2.env" "$4/scripts/reference-recovery-workbench-test.mjs" "$3" "$dir"
 }
-FIXTURE_FORGE_URL="$forgejo_url" FIXTURE_FORGE_PASSWORD="$password" workbench "$src" source park
+FIXTURE_FORGE_TOKEN="$token" workbench "$src" source park "$base"
 "$engine" cp "$CONCORD_WORKTREE_ROOT/." "$src:/worktrees/"
 mv "$CONCORD_WORKTREE_ROOT" "$dir/offline-source-worktrees"
 query="select s.id, a.markdown, u.email, j.id, e.action from analysis_sessions s join analysis_session_sources p on p.analysis_session_id=s.id join indexed_context_artifacts a on a.run_id=p.context_index_run_id join users u on u.id=s.requested_by_user_id join job_outbox j on j.payload->>'analysisSessionId'=s.id::text and j.queue='analysis-session' join audit_events e on e.target_id=s.id::text"
@@ -153,6 +177,18 @@ setfacl -m 'u:1234:rwx,d:u:1000:rwx,d:u:1234:rwx,d:g::---,d:o::---' "$dir/acl-fi
 tar --acls --numeric-owner --owner=1000 --group=1000 -C "$dir/acl-fixture" -cpf - . |
   "$engine" run -i --rm -v "${src}_artifact-data:/data" --entrypoint tar "$image" --acls --numeric-owner -C /data -xpf -
 "${backup[@]}"
+"$engine" rm "$src" "${src}_git" >/dev/null
+start_db "$src"
+start_forgejo "$src"
+migrate "$src" .
+upgraded=$(schema "$src")
+[[ $upgraded -gt $baseline ]]
+"$engine" cp "$src:/worktrees" "$CONCORD_WORKTREE_ROOT"
+workbench "$src" source upgrade .
+"$engine" stop "$src" "${src}_git" >/dev/null
+mv "$CONCORD_WORKTREE_ROOT" "$dir/upgraded-worktrees"
+mv "$dir/recovered" "$dir/upgraded-repo"
+echo "PASS: upgraded $baseline to $upgraded. Stopped before worker dispatch."
 if grep -aFq -- "$(cat "$dir/source.env")" "$dir/bundle/"*; then echo "Deployment key exposed in backup" >&2; exit 1; fi
 cp "$dir/bundle/artifact-data.tar.gpg" "$dir/original"
 echo 'damaged' >> "$dir/bundle/artifact-data.tar.gpg"
@@ -175,12 +211,13 @@ cmp "$dir/source.env" "$dir/restored.env"
 start_db "$dst"
 [[ $(evidence "$dst") == "$before" ]]
 "$engine" cp "$dst:/worktrees" "$CONCORD_WORKTREE_ROOT"
-workbench "$dst" restored answer
-workbench "$dst" restored reopen
-echo 'PASS: reopened the restored Workbench thread with one attributed answer and one resumed reply.'
+[[ $(schema "$dst") == "$baseline" ]]
 "$engine" cp "$dst:/artifacts" "$dir/restored-artifacts"
-DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" CONCORD_ARTIFACT_DIR="$dir/restored-artifacts" \
-  node scripts/reference-recovery-artifacts-test.mjs verify "$dir"
+verify_artifacts() {
+  DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" CONCORD_ARTIFACT_DIR="$dir/restored-artifacts" \
+    node "$1/scripts/reference-recovery-artifacts-test.mjs" verify "$dir"
+}
+verify_artifacts "$base"
 start_penpot "$dst"
 DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" \
   node --env-file="$dir/restored.env" scripts/reference-recovery-design-test.mjs verify "$dir"
@@ -191,6 +228,14 @@ node -e "require('node:assert/strict').equal(require(process.argv[1]).commit.id,
 git -c "http.extraHeader=Authorization: Basic $auth" clone -q --bare "$forgejo_url/recovery/context.git" "$dir/recovered/context.git"
 git -C "$dir/recovered/context.git" fsck --full
 [[ $(git -C "$dir/recovered/context.git" rev-parse main) == "$pin" ]]
+workbench "$dst" restored rollback "$base"
+echo "PASS: restored schema $baseline and reopened the parked call on $previous."
+migrate "$dst" .
+[[ $(schema "$dst") == "$upgraded" ]]
+verify_artifacts .
+workbench "$dst" restored answer .
+workbench "$dst" restored reopen .
+echo 'PASS: reopened the restored Workbench thread with one attributed answer and one resumed reply.'
 echo 'Updated after recovery' >> "$dir/upstream/context/product/stories/refunds.md"
 git -C "$dir/upstream" commit -qam 'Update story'
 git -C "$dir/upstream" push -q "$dir/recovered/context.git" main
