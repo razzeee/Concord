@@ -154,7 +154,8 @@ DATABASE_URL="postgres://postgres:fixture@${port}/postgres" CONCORD_ARTIFACT_DIR
 "$engine" cp "$dir/source-artifacts/." "$src:/artifacts/"
 export CONCORD_WORKTREE_ROOT="$dir/worktrees"
 workbench() {
-  FIXTURE_FORGE_URL="$forgejo_url" DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$1" 5432/tcp)/postgres" \
+  CONCORD_ARTIFACT_DIR="$dir/$2-artifacts" FIXTURE_FORGE_URL="$forgejo_url" \
+    DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$1" 5432/tcp)/postgres" \
     node --env-file="$dir/$2.env" "$4/scripts/reference-recovery-workbench-test.mjs" "$3" "$dir"
 }
 FIXTURE_FORGE_TOKEN="$token" workbench "$src" source park "$base"

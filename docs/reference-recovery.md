@@ -110,7 +110,17 @@ If anyone wrote data after backup, keep both projects offline until you have
 accounted for those changes and any external effects.
 
 On either path, restore optional services and check runner receipts first.
-Start `docker compose up -d --wait runner api` behind the traffic block.
+Start the application behind the traffic block. Use the published `WEB_PORT`
+from the deployment environment. The web health check probes API liveness,
+so also check the web page and API readiness through Nginx.
+
+```sh
+docker compose up -d --wait runner api web
+curl -fsS "http://127.0.0.1:${WEB_PORT:-4180}/" -o /dev/null
+curl -fsS "http://127.0.0.1:${WEB_PORT:-4180}/health/ready"
+```
+
+Keep traffic blocked and the worker stopped if any check fails.
 Open the original threads and check the pending tasks and Schedule history.
 Run the pending request query again. For each Forge issue or comment, look for
 exactly one `concord-request:<requestId>` marker in the original repository.
@@ -121,7 +131,15 @@ Only for a matching reservation and marker, repeat the Workbench operation
 with the same actor, thread, arguments and request ID. Check that the receipt
 now identifies the original remote item and the remote count stayed the same.
 
-Only after reconciliation, run `docker compose up -d --wait worker`.
+For deployments with Schedules, verify authenticated Schedule dispatch in
+staging before cutover. The reference Compose worker lacks the
+`RUNNER_VERIFICATION_TOKEN` its dispatcher requires. The [runner credential
+policy](runner-host.md#command-service-configuration) limits that token to the
+runner and API. Keep the worker stopped until the deployment supports
+authenticated dispatch under that policy.
+
+Only after reconciliation and the readiness checks, run
+`docker compose up -d --wait worker`.
 Compare each due occurrence with its Run history and check each answered task
 for one attributed response. Stop the worker again if counts disagree.
 Reopen traffic only after the deployment owner accepts the results.
@@ -140,31 +158,41 @@ CONTAINER_ENGINE=podman RECOVERY_IMAGE=docker.io/library/postgres:17 \
 ```
 
 The script uses disposable PostgreSQL 17 and 15, Forgejo 11 and Penpot 2.19.5.
-It prints the identities and counts before migration, discards a successful
-Forgejo response before Concord saves the receipt, then stops the upgraded
-project before dispatch. It restores the signed bundle to a new project,
-opens the parked Structured question on the previous release and upgrades
-again. A second member answers through the scoped Workbench API. The script
-calls the Schedule worker handler twice at the same occurrence and dispatches
-through the internal API. It verifies the restored connector, design document,
+It stops the previous release's worker, discards a successful Forgejo response
+before Concord saves the receipt and queues a `schedule-sweep` job for a due
+one-off Schedule. The drill must resume within the 15-minute grace period.
+It checks that the same job remains unclaimed with zero Runs before Forgejo
+reconciliation on the upgraded project and on the restored previous release.
+It reopens the parked Structured question and upgrades again.
+
+A second member answers through the scoped Workbench API. The drill checks
+the stored receipt before repeating the request after migration and restart.
+It starts the worker with a disposable internal token and waits for pg-boss
+delivery and Run completion. After restart it queues another sweep and checks
+for duplicate dispatch. It verifies the restored connector, design document,
 command archives and Git revision, then checks stale evidence after a ref
 change and source outage. It removes its projects and keys on exit.
 
 This local exercise does not qualify the release staging deployment. Repeat
-the procedure there with the intended images, worker service, queue delivery
-and traffic controls. Record the revision, timings, evidence and operator
+the procedure there with the intended images, Compose service controls,
+automatic sweep scheduling and blocked ingress. Verify web readiness and
+authenticated worker dispatch. Record the revision, timings, evidence and operator
 decision before approving a cutover.
 
 ### Local rehearsal on 2026-12-12
 
 On rootless Podman 6.2.1, the drill upgraded `e21bc3c9` at migration `0026`
-to `065aa33d` at `0028`. Backup took 10 seconds. Restoring nine volumes
-and the environment took 11 seconds, excluding service startup. The old API
+to `19e04104` at `0028`. Backup took 9 seconds. Restoring nine volumes
+and the environment took 7 seconds, excluding service startup. The old API
 reopened the parked task at `0026` before the second upgrade.
+Sweep `270072f0-e640-402b-ade7-4920e99030f1` stayed unclaimed through both
+upgrades and the restore. The worker completed it without a retry.
+Replay `81d68298-0c2c-44a4-ab45-a100a76188c3` completed without another
+HTTP dispatch.
 
 | Before upgrade                                                                                          | Observed after recovery                                                                                   |
 | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Workbench thread `0b8c26b6-d6cc-4f0e-853a-d5a68e55fff3`, task `12` pending                              | One attributed answer, one resumed reply and no pending question.                                         |
-| Schedule `4cf3a31a-4f6b-4e2d-b1bd-15da802b4430`, occurrence `2026-12-12T17:22:02.189Z`, zero Runs       | Run `fee84203-53d3-4b9e-82be-93fec8723683` completed once. A second sweep dispatched nothing.             |
-| Request `faf2a617-bc45-4a8d-8790-5fc1064bb1d4`, no receipt, one remote Forge issue                      | Both releases recovered the receipt for issue number 1. The repository still had one issue after restart. |
-| Git revision `c88a067fd0c0771c39518ed1c6235a66261fd85e`, command `f84d3d55-0af2-4079-8549-2f15dcb780e3` | Git passed `fsck`. Both releases read the original base and worktree archives and mapped design document. |
+| Workbench thread `db610b74-15ec-4524-a5f6-3af84849ff53`, task `12` pending                              | One attributed answer, one resumed reply and no pending question.                                         |
+| Schedule `3900fb8e-b906-4d83-bda0-363f0988fb11`, occurrence `2026-12-12T16:31:11.782Z`, zero Runs       | Run `9fad31ca-535a-49ce-836f-034eb8e3188d` completed once. Replay retained the same Run and thread.       |
+| Request `aac747cd-0683-44c1-93e0-6e91c9450cdf`, no receipt, one remote Forge issue                      | The receipt for issue number 1 survived migration and restart. The repository still had one issue.        |
+| Git revision `dce08b6d4a6bcb447fc18cb6b274362da113dfdb`, command `f9752f0b-ea6c-4a82-a846-e4e0b198c52c` | Git passed `fsck`. Both releases read the original base and worktree archives and mapped design document. |
