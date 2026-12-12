@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { withThreadMutation } from "./workbench-thread-lock.js";
+import { workbenchTextPage } from "./workbench-text.js";
 import { idSchema, workbenchAttachmentIdSchema } from "@concord/contracts";
 import { Readable } from "node:stream";
 import {
@@ -48,18 +49,7 @@ async function saveReport(
   const digest = createHash("sha256").update(text).digest("hex");
   const fallback = reportFallback(input.report);
   const offset = input.textOffset;
-  let end = Math.min(offset + 8000, fallback.length);
-  while (
-    end > offset &&
-    Buffer.byteLength(JSON.stringify(fallback.slice(offset, end))) > 9000
-  )
-    end = offset + Math.floor((end - offset) / 2);
-  if (end < fallback.length && /[\uD800-\uDBFF]/.test(fallback.charAt(end - 1)))
-    end--;
-  const page = {
-    text: fallback.slice(offset, end),
-    ...(end < fallback.length ? { nextTextOffset: end } : {}),
-  };
+  const page = workbenchTextPage(fallback, offset);
   if (offset) return page;
   const preview = input.previewId
     ? await pendingAttachment(target.storagePath, input.previewId)
@@ -104,6 +94,7 @@ async function saveReport(
   await finalizeWorkbenchAttachments(target.storagePath, [stored.id], key);
   return {
     attachmentId: stored.id,
+    sharingVersion: 0,
     summary: input.report.summary,
     ...page,
     url: url.href,
@@ -124,12 +115,13 @@ const copyAttachment = z.strictObject({
 const sharing = z.strictObject({
   attachmentId: workbenchAttachmentIdSchema,
   shared: z.boolean(),
+  sharingVersion: z.int().nonnegative(),
 });
 export const fileTools = [
   {
     name: "set_report_sharing",
     description:
-      "Disable or restore the shared link to a report you created in this thread. Set shared to false to disable it.",
+      "Disable or restore your report link. Pass the last sharingVersion and set shared to false to disable it. On conflict, review the current state before retrying.",
     inputSchema: z.toJSONSchema(sharing),
   },
   {
@@ -166,7 +158,7 @@ export async function prepareWorkbenchFile(
   ) => Promise<{ id: string; storagePath: string }>,
 ) {
   if (name === "set_report_sharing") {
-    const { attachmentId, shared } = sharing.parse(args);
+    const { attachmentId, shared, sharingVersion } = sharing.parse(args);
     const target = await load(context.threadId, true);
     return withThreadMutation(target.id, () =>
       setReportSharing(
@@ -174,6 +166,7 @@ export async function prepareWorkbenchFile(
         attachmentId,
         context.actorId,
         shared,
+        sharingVersion,
       ),
     );
   }

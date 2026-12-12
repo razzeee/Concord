@@ -1,5 +1,20 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { callForge, inspectPullRequest } from "./workbench-forge.js";
+import { redactWorkbenchCredentials } from "./workbench-text.js";
+
+test.each([
+  '<server password="\nfixture\n"/>',
+  "<session>\nfixture\n</session>",
+  "password:\n  fixture",
+  '<password name="password">\nfixture\n</password>',
+  '<add value="a>fixture"\n key="ClearTextPassword" />',
+  "<key>password</key>\n<string>fixture</string>",
+  '<add value="a>fixture"',
+])("CI logs exclude sensitive or incomplete markup: %s", (markup) => {
+  expect(redactWorkbenchCredentials(`build failed\n${markup}`, "log")).toBe(
+    "build failed\n[REDACTED]",
+  );
+});
 
 afterEach(() => vi.unstubAllGlobals());
 const sha = "a".repeat(40);
@@ -26,6 +41,33 @@ const run = (input = args) =>
     "org/repo",
     "private",
   );
+test("pull request details put failed checks and their links before long successful checks", async () => {
+  const failed = {
+    context: "lint",
+    status: "failure",
+    target_url: "https://forge.test/jobs/4",
+  };
+  const statuses = [
+    { context: "build", status: "success", description: "x".repeat(22000) },
+    failed,
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(pull))
+      .mockResolvedValueOnce(Response.json({ sha, total_count: 2, statuses }))
+      .mockResolvedValueOnce(Response.json(pull)),
+  );
+  const result = await callForge(
+    "get_pull_request",
+    args,
+    "https://forge.test",
+    "org/repo",
+    "private",
+  );
+  expect(result).toMatchObject({ checks: [failed, statuses[0]] });
+});
 test("a push during review retrieval invalidates the review change", async () => {
   vi.stubGlobal(
     "fetch",
@@ -62,7 +104,7 @@ test("reconciliation finds an edited comment by its marker on the second page", 
   expect(
     await callForge(
       "comment_on_issue",
-      { ...args, body: "Original", requestId },
+      { ...args, body: "Original", requestId: requestId.toUpperCase() },
       "https://forge.test",
       "org/repo",
       "private",
@@ -346,7 +388,7 @@ test("job output omits secrets and never follows a redirect with credentials", a
     )
     .mockResolvedValue(
       new Response(
-        "token=hidden\nAPI_KEY=hidden\n-----BEGIN RSA PRIVATE KEY-----\nhidden\n-----END RSA PRIVATE KEY-----\nconcord_pat_hidden concord_mcp_hidden\nsession=fixture\nfailed: private",
+        'token=hidden\nAPI_KEY=hidden\n-----BEGIN RSA PRIVATE KEY-----\nhidden\n-----END RSA PRIVATE KEY-----\nconcord_pat_hidden concord_mcp_hidden\nsession=fixture\nfailed: private\n<add value="fixture"\n key="ClearTextPassword" />',
       ),
     );
   vi.stubGlobal("fetch", fetch);
@@ -365,7 +407,7 @@ test("job output omits secrets and never follows a redirect with credentials", a
   expect(result).toMatchObject({
     jobUrl: "https://forge.test/job/42",
     excerpt:
-      "[REDACTED]\n[REDACTED]\n[REDACTED]\n[REDACTED] [REDACTED]\n[REDACTED]\nfailed: [REDACTED]",
+      "[REDACTED]\n[REDACTED]\n[REDACTED]\n[REDACTED] [REDACTED]\n[REDACTED]\nfailed: [REDACTED]\n[REDACTED]",
   });
   expect(fetch.mock.calls[0]![1].redirect).toBe("error");
 });

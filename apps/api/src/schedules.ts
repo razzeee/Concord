@@ -14,6 +14,7 @@ import {
   workspaceMemberships,
   workspaceScheduleRuns,
   workspaceSchedules,
+  auditEvents,
   workspaces,
 } from "@concord/database";
 import { loadWorkspaceAccess } from "@concord/auth";
@@ -1352,7 +1353,11 @@ export function registerScheduleRoutes(
       if (!ctx) return;
 
       const body = createScheduleInputSchema.parse(request.body);
-      const requestedId = workbenchRequestId(request);
+      const cronExpression =
+        body.triggerKind === "recurring" ? (body.cronExpression ?? null) : null;
+      const runAt =
+        body.triggerKind === "once" && body.runAt ? new Date(body.runAt) : null;
+      const requestedId = workbenchRequestId(request)?.toLowerCase();
       const replay = async (requestedId: string) => {
         const [existing] = await db
           .select()
@@ -1370,12 +1375,11 @@ export function registerScheduleRoutes(
             existing.prompt !== body.prompt ||
             existing.triggerKind !== body.triggerKind ||
             existing.timezone !== body.timezone ||
-            existing.agentProfileId !== body.agentProfileId ||
+            existing.agentProfileId !== body.agentProfileId.toLowerCase() ||
             existing.modelOverride !== (body.modelOverride ?? null) ||
             existing.baseBranch !== (body.baseBranch ?? null) ||
-            existing.cronExpression !== (body.cronExpression ?? null) ||
-            existing.runAt?.getTime() !==
-              (body.runAt ? Date.parse(body.runAt) : undefined)
+            existing.cronExpression !== cronExpression ||
+            existing.runAt?.getTime() !== runAt?.getTime()
           ) {
             throw new ScheduleHttpError(
               409,
@@ -1421,14 +1425,8 @@ export function registerScheduleRoutes(
             name: body.name,
             prompt: body.prompt,
             triggerKind: body.triggerKind,
-            cronExpression:
-              body.triggerKind === "recurring"
-                ? (body.cronExpression ?? null)
-                : null,
-            runAt:
-              body.triggerKind === "once" && body.runAt
-                ? new Date(body.runAt)
-                : null,
+            cronExpression,
+            runAt,
             timezone: body.timezone,
             agentProfileId: body.agentProfileId,
             modelOverride: body.modelOverride ?? null,
@@ -1445,6 +1443,25 @@ export function registerScheduleRoutes(
           .onConflictDoNothing({ target: workspaceSchedules.id })
           .returning({ id: workspaceSchedules.id });
         if (!created) return false;
+        if (requestedId) {
+          const [previous] = await tx
+            .select({ id: auditEvents.id })
+            .from(auditEvents)
+            .where(
+              and(
+                eq(auditEvents.targetType, "schedule"),
+                sql`lower(${auditEvents.targetId}) = ${scheduleId}`,
+                eq(auditEvents.action, "schedule.created"),
+              ),
+            )
+            .limit(1);
+          if (previous)
+            throw new ScheduleHttpError(
+              409,
+              "schedule_deleted",
+              "This Schedule was deleted. Use a new request ID to create another.",
+            );
+        }
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,

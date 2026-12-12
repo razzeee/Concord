@@ -877,7 +877,9 @@ test("a parked child wakes on the first completion signal and releases the subsc
     .mockResolvedValueOnce({
       content: [{ type: "text", text: '{"waiting":true}' }],
     })
-    .mockResolvedValue({ content: [{ type: "text", text: '{"busy":false}' }] });
+    .mockResolvedValue({
+      content: [{ type: "text", text: '{"waiting":false,"busy":false}' }],
+    });
   let session;
   try {
     session = await openInteractivePiSession({
@@ -922,7 +924,9 @@ test("a parked thread wait rechecks the child as the original participant", asyn
     .mockResolvedValueOnce({
       content: [{ type: "text", text: '{"waiting":true}' }],
     })
-    .mockResolvedValue({ content: [{ type: "text", text: '{"busy":false}' }] });
+    .mockResolvedValue({
+      content: [{ type: "text", text: '{"waiting":false,"busy":false}' }],
+    });
   const registry = createRegistry();
   registry.install(createToolSearchExtension());
   registry.install(

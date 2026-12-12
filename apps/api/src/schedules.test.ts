@@ -379,10 +379,11 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       requestId: randomUUID(),
       name: "Check CI",
       prompt: "Summarize failures",
+      runAt: new Date(Date.now() + 3600000).toISOString(),
       triggerKind: "recurring",
       cronExpression: "0 9 * * 1",
       timezone: "Europe/Berlin",
-      agentProfileId: botProfileId,
+      agentProfileId: botProfileId.toUpperCase(),
     };
     const run = (args: Record<string, unknown>) =>
       workbenchActions
@@ -421,6 +422,18 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       });
       expect(await run({ ...input, prompt: "Different" })).toMatchObject({
         ok: false,
+      });
+      const deleted = await app.inject({
+        method: "DELETE",
+        url: `/api/workspaces/${workspaceId}/schedules/${input.requestId}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(deleted.statusCode, deleted.body).toBe(200);
+      expect(
+        await run({ ...input, requestId: input.requestId.toUpperCase() }),
+      ).toMatchObject({
+        ok: false,
+        message: expect.stringContaining("deleted"),
       });
     } finally {
       await database.db

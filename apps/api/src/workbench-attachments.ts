@@ -60,6 +60,7 @@ export class WorkbenchAttachmentError extends Error {
 const storedAttachmentMetaSchema = workbenchUploadedAttachmentSchema.extend({
   reportOwner: z.uuid().optional(),
   privateReport: z.boolean().optional(),
+  sharingVersion: z.int().nonnegative().optional(),
   createdAt: z.string(),
   source: z
     .object({
@@ -520,18 +521,28 @@ export async function setReportSharing(
   id: string,
   actorId: string,
   shared: boolean,
+  expectedVersion: number,
 ) {
   const path = attachmentMetaPath(claimedDir(storagePath), id);
   const meta = await readAttachmentMeta(path);
   if (!meta || meta.reportOwner !== actorId) return null;
+  const version = meta.sharingVersion ?? 0;
+  if (expectedVersion !== version)
+    return {
+      attachmentId: id,
+      conflict: true,
+      shared: !meta.privateReport,
+      sharingVersion: version,
+    };
+  const sharingVersion = version + 1;
   const temporary = `${path}.${crypto.randomUUID()}`;
   await writeFile(
     temporary,
-    JSON.stringify({ ...meta, privateReport: !shared }),
+    JSON.stringify({ ...meta, privateReport: !shared, sharingVersion }),
     { mode: 0o600 },
   );
   await rename(temporary, path);
-  return { attachmentId: id, shared };
+  return { attachmentId: id, shared, sharingVersion };
 }
 
 export async function resolveClaimedWorkbenchAttachment(

@@ -238,7 +238,11 @@ import {
   latestSourceIndex,
 } from "./browsable-application.js";
 import { registerScheduleRoutes } from "./schedules.js";
-import { artifactValidationQuery } from "./http-contracts.js";
+import {
+  artifactValidationQuery,
+  analysisHistoryQuery,
+  historyQuery,
+} from "./http-contracts.js";
 import {
   authenticateWorkspaceAccessToken,
   isWorkspaceAccessTokenBearer,
@@ -5665,11 +5669,22 @@ export async function createApp(options: AppOptions) {
           )})`,
         );
       }
-      const rows = await db
+      const { beforeNumber, limit } = historyQuery.parse(query);
+      if (beforeNumber)
+        conditions.push(sql`${contextDrafts.number}<${beforeNumber}`);
+      const drafts = db
         .select()
         .from(contextDrafts)
         .where(and(...conditions))
-        .orderBy(desc(contextDrafts.updatedAt));
+        .orderBy(
+          desc(
+            limit || beforeNumber
+              ? contextDrafts.number
+              : contextDrafts.updatedAt,
+          ),
+        );
+      const rows =
+        limit && !statuses.length ? await drafts.limit(limit) : await drafts;
       const connections = await db
         .select()
         .from(repositoryConnections)
@@ -5682,7 +5697,9 @@ export async function createApp(options: AppOptions) {
           ? effective.filter((draft) => statuses.includes(draft.status))
           : effective;
       return contextDraftCollectionSchema.parse({
-        drafts: await Promise.all(filtered.map((draft) => publicDraft(draft))),
+        drafts: await Promise.all(
+          filtered.slice(0, limit).map((draft) => publicDraft(draft)),
+        ),
       });
     });
 
@@ -8173,18 +8190,35 @@ export async function createApp(options: AppOptions) {
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
-        const { artifactId } = artifactValidationQuery.parse(request.query);
+        const { artifactId, beforeNumber, limit } = analysisHistoryQuery.parse(
+          request.query,
+        );
         const scope = await authorizeAnalysisRead(
           user.id,
           workspaceId,
           db,
           artifactId,
         );
-        const rows = await db
+        const query = db
           .select()
           .from(analysisSessions)
-          .where(scope.filter)
-          .orderBy(desc(analysisSessions.createdAt), desc(analysisSessions.id));
+          .where(
+            and(
+              scope.filter,
+              beforeNumber
+                ? sql`${analysisSessions.number} < ${beforeNumber}`
+                : undefined,
+            ),
+          );
+        const rows =
+          limit || beforeNumber
+            ? await query
+                .orderBy(desc(analysisSessions.number))
+                .limit(limit ?? 10)
+            : await query.orderBy(
+                desc(analysisSessions.createdAt),
+                desc(analysisSessions.id),
+              );
         return { sessions: await Promise.all(rows.map(publicAnalysisSession)) };
       },
     );

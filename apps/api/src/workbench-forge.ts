@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
+import { redactWorkbenchCredentials, readPage } from "./workbench-text.js";
 import {
   workbenchForgeRequests as requests,
   type createDatabase,
 } from "@concord/database";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { redactToolSecrets } from "@concord/agents/interactive";
 import {
   codeReviewSourceQuerySchema,
   forgeReceiptSchema,
@@ -15,8 +15,10 @@ import {
   repositoryFullNameSchema,
 } from "@concord/contracts";
 
+const forgeId = z.uuid().toLowerCase();
 const pin = codeReviewSourceQuerySchema
   .strict()
+  .extend({ connectionId: forgeId })
   .required({ connectionId: true, sourceGeneration: true });
 const numbered = pin.extend({ number: z.int().positive() });
 const body = z.string().trim().min(1).max(16000);
@@ -52,7 +54,7 @@ const listIssues = pin.extend({
   state: z.enum(["open", "closed", "all"]).optional(),
   page: z.int().positive().optional(),
 });
-const createIssue = pin.extend({ title, body, requestId: z.uuid().optional() });
+const createIssue = pin.extend({ title, body, requestId: forgeId.optional() });
 const editIssue = numbered.extend({
   state: z.enum(["open", "closed"]),
   updatedAt: z.string(),
@@ -72,7 +74,10 @@ const reviewSchema = z.object({
   stale: z.boolean().optional(),
   user: z.object({ login: z.string() }).nullish(),
 });
-const runs = pin.extend({ headRevision: commitShaSchema });
+const pageNumber = z.int().positive().optional();
+const runs = pin.extend({ headRevision: commitShaSchema, page: pageNumber });
+const jobs = workflowRunInput.extend({ page: pageNumber });
+const issueDetails = numbered.extend({ page: pageNumber });
 const actionSummary = z.object({
   id: z.int().positive(),
   status: z.string(),
@@ -83,19 +88,19 @@ const workflowSummary = actionSummary.extend({
 });
 const rerunInput = workflowRunInput.extend({
   expectedAttempt: z.int().positive().optional(),
-  requestId: z.uuid().optional(),
+  requestId: forgeId.optional(),
 });
 const tools = [
   [
     "list_ci_runs",
-    "List Forgejo Actions runs at an exact commit. Use list_ci_jobs for job IDs.",
+    "List Forgejo Actions runs at an exact commit. Pages start at 1. Use list_ci_jobs for job IDs.",
     runs,
     true,
   ],
   [
     "list_ci_jobs",
-    "Read Forgejo Actions job IDs, status and links for a workflow run.",
-    workflowRunInput,
+    "Read Forgejo Actions job IDs, status and links for a workflow run. Pages start at 1.",
+    jobs,
     true,
   ],
   [
@@ -106,7 +111,7 @@ const tools = [
   ],
   [
     "get_pull_request",
-    "Read a Forgejo pull request and checks for its current head.",
+    "Read a Forgejo pull request and its current checks, failures first.",
     numbered,
     true,
   ],
@@ -140,7 +145,12 @@ const tools = [
     listIssues,
     true,
   ],
-  ["get_issue", "Read a Forgejo issue and up to 30 comments.", numbered, true],
+  [
+    "get_issue",
+    "Read a Forgejo issue with 30 comments per page, starting at page 1.",
+    issueDetails,
+    true,
+  ],
   [
     "create_issue",
     "Create a Forgejo issue when requested. Reuse requestId on retries.",
@@ -150,7 +160,7 @@ const tools = [
   [
     "comment_on_issue",
     "Reply to a Forgejo issue or pull request when requested. Reuse requestId on retries.",
-    numbered.extend({ body, requestId: z.uuid().optional() }),
+    numbered.extend({ body, requestId: forgeId.optional() }),
     false,
   ],
   [
@@ -167,18 +177,40 @@ const tools = [
   ],
 ] as const;
 
-export const forgeTools = tools.map(([name, description, schema, read]) => ({
-  name,
-  requestIdentity: "requestId" in schema.shape,
-  description,
-  inputSchema: z.toJSONSchema(schema, { io: "input" }),
-  replay: read ? ("safe" as const) : ("unsafe" as const),
-}));
+const pagedTools = tools.map(([name, description, schema, read]) => {
+  if (read && name !== "wait_for_pull_request")
+    return [
+      name,
+      `${description} Continue with resultDigest and nextTextOffset as textOffset.`,
+      schema.extend(readPage),
+      read,
+    ] as const;
+  return [name, description, schema, read] as const;
+});
+export const forgeTools = pagedTools.map(
+  ([name, description, schema, read]) => ({
+    name,
+    requestIdentity: "requestId" in schema.shape,
+    description,
+    inputSchema: z.toJSONSchema(schema, { io: "input" }),
+    replay: read ? ("safe" as const) : ("unsafe" as const),
+  }),
+);
 
 export function forgeInput(name: string, args: Record<string, unknown>) {
-  const tool = tools.find((t) => t[0] === name);
+  const tool = pagedTools.find((t) => t[0] === name);
   if (!tool) return null;
-  return tool[2].parse(args);
+  const parsed = tool[2].parse(args);
+  const { textOffset, resultDigest, ...input } = {
+    textOffset: undefined,
+    resultDigest: undefined,
+    ...parsed,
+  };
+  return {
+    input,
+    resultDigest,
+    textOffset: "textOffset" in tool[2].shape ? (textOffset ?? 0) : null,
+  };
 }
 export async function executeForgeTool(
   db: ReturnType<typeof createDatabase>["db"],
@@ -223,9 +255,9 @@ export async function submitForgeRequest(
   submit: () => Promise<unknown>,
   reconcile: () => Promise<unknown>,
 ) {
-  const { requestId: id } = z.object({ requestId: z.uuid() }).parse(input);
+  const { requestId: id } = z.object({ requestId: forgeId }).parse(input);
   const digest = createHash("sha256")
-    .update(JSON.stringify([name, input]))
+    .update(JSON.stringify([name, { ...input, requestId: id }]))
     .digest("hex");
   const [reservation] = await db
     .insert(requests)
@@ -274,7 +306,7 @@ export async function submitForgeRequest(
 }
 
 function forgeBody(text: string, requestId: unknown) {
-  return `${text}\n\n<!-- concord-request:${z.uuid().parse(requestId)} -->`;
+  return `${text}\n\n<!-- concord-request:${forgeId.parse(requestId)} -->`;
 }
 
 export async function callForge(
@@ -370,22 +402,26 @@ export async function callForge(
     return schema.parse(await updated.json());
   }
   if (name === "list_ci_runs") {
-    const { headRevision } = runs.parse(args);
+    const { headRevision, page = 1 } = runs.parse(args);
     const { workflow_runs } = z
       .object({
         workflow_runs: workflowSummary
           .extend({ commit_sha: commitShaSchema, title: z.string() })
           .array(),
       })
-      .parse(await read(`actions/runs?head_sha=${headRevision}&limit=30`));
+      .parse(
+        await read(
+          `actions/runs?head_sha=${headRevision}&limit=30&page=${page}`,
+        ),
+      );
     return workflow_runs.filter((run) => run.commit_sha === headRevision);
   }
   if (name === "list_ci_jobs") {
-    const { runId } = workflowRunInput.parse(args);
+    const { runId, page = 1 } = jobs.parse(args);
     return actionSummary
       .extend({ run_id: z.literal(runId), name: z.string() })
       .array()
-      .parse(await read(`actions/runs/${runId}/jobs`));
+      .parse(await read(`actions/runs/${runId}/jobs?limit=30&page=${page}`));
   }
   if (name === "list_pull_request_reviews") {
     const { number } = numbered.parse(args);
@@ -522,17 +558,9 @@ export async function callForge(
       await reader.cancel().catch(() => {});
     }
     if (!text) return unavailable;
-    const sanitized = redactToolSecrets(
-      text
-        .replaceAll(token, "[REDACTED]")
-        .replace(
-          /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/gi,
-          "[REDACTED]",
-        )
-        .replace(
-          /^.*(?:password|passwd|token|secret|authorization|private.key|api[_ -]?key|access[_ -]?key|cookie|session|credential|\t(?:TRUE|FALSE)\t).*$/gim,
-          "[REDACTED]",
-        ),
+    const sanitized = redactWorkbenchCredentials(text, "log").replaceAll(
+      token,
+      "[REDACTED]",
     );
     let excerpt = sanitized.slice(-12000);
     while (Buffer.byteLength(JSON.stringify(excerpt)) > 12000)
@@ -579,7 +607,11 @@ export async function callForge(
           .array(
             z.object({ id: z.int(), body: z.string(), created_at: z.string() }),
           )
-          .parse(await read(`${path}/comments?limit=30`)),
+          .parse(
+            await read(
+              `${path}/comments?limit=30&page=${issueDetails.parse(args).page ?? 1}`,
+            ),
+          ),
       };
     const { updatedAt, state } = editIssue.parse(args);
     if (current.updated_at !== updatedAt)
@@ -624,6 +656,8 @@ export async function callForge(
   }
   const partial = status.total_count > statuses.length;
   const failed = statuses.some(checkFailed);
+  if (name === "get_pull_request" && failed)
+    statuses.sort((a, b) => Number(checkFailed(b)) - Number(checkFailed(a)));
   if (name === "wait_for_pull_request" || name === "get_pull_request") {
     const latest = pull.parse(await read(path));
     if (latest.head.sha !== sha)

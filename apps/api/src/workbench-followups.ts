@@ -299,9 +299,11 @@ export async function visibleIssueLinks(
   workspaceId: string,
   selection: ForgeIssueSelection,
   actorId: string,
+  canRead: (threadId: string) => Promise<boolean>,
 ) {
   const rows = await db
     .selectDistinct({
+      threadId: links.threadId,
       repository: repositoryConnections.fullName,
       number: links.number,
       base: gitForgeConnections.baseUrl,
@@ -340,7 +342,12 @@ export async function visibleIssueLinks(
       ),
     )
     .orderBy(links.number);
-  return rows.flatMap(({ repository, number, base }) => {
+  const readable = new Set<string>();
+  for (const id of new Set(rows.map((row) => row.threadId)))
+    if (await canRead(id)) readable.add(id);
+  const seen = new Set<string>();
+  return rows.flatMap(({ threadId, repository, number, base }) => {
+    if (!readable.has(threadId)) return [];
     if (!repository) return [];
     const url = new URL(base);
     if (
@@ -349,13 +356,10 @@ export async function visibleIssueLinks(
       !["http:", "https:"].includes(url.protocol)
     )
       return [];
-    return [
-      {
-        repository,
-        number,
-        url: `${url.origin}${url.pathname.replace(/\/+$/, "")}/${repository.split("/").map(encodeURIComponent).join("/")}/issues/${number}`,
-      },
-    ];
+    const href = `${url.origin}${url.pathname.replace(/\/+$/, "")}/${repository.split("/").map(encodeURIComponent).join("/")}/issues/${number}`;
+    if (seen.has(href)) return [];
+    seen.add(href);
+    return [{ repository, number, url: href }];
   });
 }
 

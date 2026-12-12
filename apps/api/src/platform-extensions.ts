@@ -18,6 +18,9 @@ import {
   handoffInput,
   previewPush,
   handoffSources,
+  pullRequestDescription,
+  HandoffRecoveryRequired,
+  containsCredentials,
 } from "./workbench-handoff.js";
 import {
   forgeTools,
@@ -28,6 +31,9 @@ import {
 } from "./workbench-forge.js";
 import {
   workbenchActions,
+  linkedSearchResults,
+  workbenchDetailPage,
+  pinnedDetailPage,
   requestUser,
   workbenchPushPin,
   pushInput,
@@ -112,6 +118,8 @@ import {
   browserCheckProposalSchema,
   forgeIssueSelectionSchema,
   workbenchWaitLimits,
+  workbenchWaitResultSchema,
+  contextDraftPreviewSchema,
   browserCheckConfirmationSchema,
   legacyBrowserCheckIdSchema,
   ambiguousBrowserCheckMessage,
@@ -6374,7 +6382,7 @@ export function registerPlatformExtensionRoutes(
         );
       const selection = forgeIssueSelectionSchema.parse(request.query);
       if (selection.kind === "thread")
-        await requireReadableThreadProfile(
+        await requireReadableJournalThread(
           ctx,
           await findWorkspaceThread(
             ctx.workspaceId,
@@ -6387,6 +6395,9 @@ export function registerPlatformExtensionRoutes(
           ctx.workspaceId,
           selection,
           ctx.user.id,
+          async (id) =>
+            selection.kind === "thread" ||
+            canReadJournal(ctx, await findWorkspaceThread(ctx.workspaceId, id)),
         ),
       };
     },
@@ -7998,6 +8009,23 @@ export function registerPlatformExtensionRoutes(
       checkJournalProfiles(ctx, thread),
     );
   }
+  async function canReadJournal(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    try {
+      await requireReadableJournalThread(ctx, thread);
+      return true;
+    } catch (error) {
+      if (
+        error instanceof ExtensionHttpError &&
+        ([403, 404].includes(error.statusCode) ||
+          error.errorCode === "agent_profile_required")
+      )
+        return false;
+      throw error;
+    }
+  }
 
   async function resolveInteractiveContext(
     workspaceId: string,
@@ -8385,11 +8413,30 @@ export function registerPlatformExtensionRoutes(
           if (!result.ok) {
             return mcpError(result.message);
           }
+          const status =
+            toolName === "wait_for_workbench_thread" ||
+            toolName === "wait_for_pull_request"
+              ? workbenchWaitResultSchema.parse(result.data)
+              : null;
+          let text = JSON.stringify(status ?? result.data, null, 2);
+          if (
+            status &&
+            Buffer.byteLength(redactToolSecrets(text)) >
+              MAX_MCP_TOOL_OUTPUT_BYTES
+          ) {
+            text = JSON.stringify({
+              waiting: status.waiting,
+              partial: true,
+              threadId: args.threadId,
+              number: args.number,
+              message: "Read the thread or pull request for the full result.",
+            });
+          }
           return {
             content: [
               {
                 type: "text" as const,
-                text: JSON.stringify(result.data, null, 2),
+                text,
               },
             ],
           };
@@ -8965,6 +9012,9 @@ export function registerPlatformExtensionRoutes(
     return workspaceRow.slug;
   }
 
+  function sameThread(left: string, right: string) {
+    return left.toLowerCase() === right.toLowerCase();
+  }
   function formatWorkbenchThreadUrl(
     workspaceSlug: string,
     threadNumber: number,
@@ -12254,7 +12304,11 @@ export function registerPlatformExtensionRoutes(
         (pin.branch !== pushBranch ||
           pin.connectionId !== codeRepo.id ||
           pin.generation !== codeRepo.sourceGeneration ||
-          pin.remoteHead !== (existingPr?.headSha ?? null))
+          pin.remoteHead !== (existingPr?.headSha ?? null) ||
+          pin.prBody !==
+            (thread.pullRequestNumber
+              ? null
+              : pullRequestDescription(thread, prBody ?? "")))
       )
         throw new ExtensionHttpError(
           409,
@@ -12329,18 +12383,7 @@ export function registerPlatformExtensionRoutes(
         const description = prBody || draft?.body;
         if (!title || !description)
           throw new Error("Missing pull request title or body");
-        const bodyWithSource = [
-          description,
-          "",
-          "---",
-          thread.storyPath ? `Story: \`${thread.storyPath}\`` : null,
-          thread.storyRevision
-            ? `Story revision: \`${thread.storyRevision}\``
-            : null,
-          `Branch: \`${thread.branch}\``,
-        ]
-          .filter((l): l is string => l !== null)
-          .join("\n");
+        const bodyWithSource = pullRequestDescription(thread, description);
 
         const created = await runForgeOp(
           "git_forge_pr_failed",
@@ -13007,12 +13050,16 @@ export function registerPlatformExtensionRoutes(
   const getBrowserCheckScreenshotArgs = storyChecksArgs.extend({
     attemptId: idSchema,
   });
+  const handoffPage = z.strictObject({
+    offset: z.int().nonnegative().optional(),
+    ...readPage,
+  });
   const localTools: InteractiveMcpTool[] = [
     {
       name: "list_handoff_sources",
       description:
-        "List recent accessible threads with changed files on this repository and base revision. Preview selected files with handoff_worktree_changes.",
-      inputSchema: z.toJSONSchema(z.strictObject({})),
+        "List threads with changes on this repository and base revision. Pass resultDigest and nextTextOffset as textOffset to finish a large page. Pass nextOffset as offset for older threads, even after an empty page.",
+      inputSchema: z.toJSONSchema(handoffPage),
       replay: "safe",
     },
     {
@@ -13800,7 +13847,7 @@ export function registerPlatformExtensionRoutes(
         requestId: watchId,
       } = followupSchemas.watch_workbench_task.parse(args);
       if (target.kind === "thread") {
-        if (target.threadId === threadId)
+        if (sameThread(target.threadId, threadId))
           return fail(-32602, "Choose a different thread.");
         await requireReadableJournalThread(
           ctx,
@@ -13865,15 +13912,19 @@ export function registerPlatformExtensionRoutes(
         await findWorkspaceThread(ctx.workspaceId, source.threadId),
       );
       assertThreadActive(target);
-      return respond(
-        await handoffSources(db, target, ctx.user.id, (thread) =>
-          requireReadableJournalThread(ctx, thread),
-        ),
+      const { offset, textOffset, resultDigest } = handoffPage.parse(args);
+      const page = await handoffSources(
+        db,
+        target,
+        ctx.user.id,
+        (thread) => canReadJournal(ctx, thread),
+        offset ?? 0,
       );
+      return pinnedDetailPage(page, textOffset ?? 0, resultDigest);
     }
     {
       const input = handoffInput.parse(args);
-      if (input.sourceThreadId === source.threadId)
+      if (sameThread(input.sourceThreadId, source.threadId))
         return fail(-32602, "Choose a different source thread.");
       const origin = await requireReadableJournalThread(
         ctx,
@@ -13932,7 +13983,11 @@ export function registerPlatformExtensionRoutes(
           sourceUrl: formatWorkbenchThreadUrl(slug, origin.number),
           targetUrl: formatWorkbenchThreadUrl(slug, target.number),
         });
-      } catch {
+      } catch (error) {
+        if (error instanceof HandoffRecoveryRequired) {
+          notifyThreadUpdated(target.id);
+          return fail(-32000, error.message);
+        }
         return fail(
           -32000,
           "Cannot apply this handoff. Check the base, selected files and target changes, then preview again.",
@@ -13963,7 +14018,12 @@ export function registerPlatformExtensionRoutes(
         await findWorkspaceThread(ctx.workspaceId, source.threadId),
       );
       assertThreadActive(thread);
-      const { applyDigest, ...description } = pushInput.parse(args);
+      const {
+        applyDigest,
+        previewDigest,
+        textOffset = 0,
+        ...description
+      } = pushInput.parse(args);
       const { codeRepo, existingPr } = await threadPullRequestSource(thread);
       const branch = thread.reviewHandoff
         ? reviewPushBranch(codeRepo, existingPr)
@@ -13980,25 +14040,32 @@ export function registerPlatformExtensionRoutes(
         existingPr?.headSha ?? null,
         description,
       );
+      if (pin.head !== thread.baseRevision && pin.head !== pin.remoteHead)
+        return fail(
+          -32602,
+          "The thread has unpublished commits. Review and push that history separately before using this tool.",
+        );
+      if (containsCredentials(patch))
+        return fail(
+          -32602,
+          "Remove possible credentials from the changes before pushing.",
+        );
       if (!applyDigest) {
-        const preview = { ...proposal, digest, names, patch, partial: false };
-        while (
-          Buffer.byteLength(
-            redactToolSecrets(JSON.stringify(preview, null, 2)),
-          ) > MAX_MCP_TOOL_OUTPUT_BYTES
-        ) {
-          if (!preview.patch.length)
-            return fail(
-              -32602,
-              "Reduce the number of files or shorten the pull request description.",
-            );
-          preview.patch = preview.patch.slice(
-            0,
-            Math.floor(preview.patch.length * 0.75),
-          );
-          preview.partial = true;
-        }
-        return respond(preview);
+        const cursor = (offset: number) =>
+          createHash("sha256").update(`${digest}:${offset}`).digest("hex");
+        if (textOffset && previewDigest !== cursor(textOffset))
+          return fail(-32602, "The push changed. Preview it again.");
+        const page = workbenchDetailPage(
+          { ...proposal, names, patch },
+          textOffset,
+        );
+        if ("nextTextOffset" in page && page.nextTextOffset)
+          return respond({
+            ...page,
+            partial: true,
+            previewDigest: cursor(page.nextTextOffset),
+          });
+        return respond({ ...page, partial: false, digest });
       }
       if (applyDigest !== digest)
         return fail(-32602, "The push changed. Preview it again.");
@@ -14018,18 +14085,64 @@ export function registerPlatformExtensionRoutes(
       source.actor,
       args,
     );
-    if (result.ok && toolName.endsWith("_context_draft")) {
-      const draft = z
-        .object({ number: z.int().positive() })
-        .safeParse(result.data);
-      if (draft.success)
-        return respond({
-          draft: result.data,
-          reviewUrl: new URL(
-            `/${await loadWorkspaceSlug(ctx.workspaceId)}/drafts/${draft.data.number}`,
-            options.webOrigin,
-          ).href,
-        });
+    if (!result.ok) return result;
+    if (toolName === "search_workbench_threads") {
+      const workspaceUrl = new URL(
+        `/${await loadWorkspaceSlug(ctx.workspaceId)}/`,
+        options.webOrigin,
+      );
+      return respond(
+        linkedSearchResults(
+          result.data,
+          workspaceUrl,
+          Number(args.offset ?? 0),
+        ),
+      );
+    }
+    if (toolName.endsWith("_context_draft")) {
+      const preview = toolName === "preview_context_draft";
+      const draft = preview
+        ? (
+            await db
+              .select({ number: contextDrafts.number, id: contextDrafts.id })
+              .from(contextDrafts)
+              .where(
+                and(
+                  eq(contextDrafts.id, idSchema.parse(args.draftId)),
+                  eq(contextDrafts.workspaceId, ctx.workspaceId),
+                ),
+              )
+          )[0]
+        : z
+            .object({ number: z.int().positive(), id: idSchema })
+            .parse(result.data);
+      if (!draft) return fail(-32004, "Draft not found.");
+      const link = {
+        reviewUrl: new URL(
+          `/${await loadWorkspaceSlug(ctx.workspaceId)}/drafts/${draft.number}`,
+          options.webOrigin,
+        ).href,
+        draftId: draft.id,
+      };
+      const offset = Number(args.textOffset ?? 0);
+      if (!preview) {
+        const page = pinnedDetailPage(result.data, offset, args.resultDigest);
+        return page.ok ? respond({ ...link, draft: page.data }) : page;
+      }
+      const { diff, contentHash, errors } = contextDraftPreviewSchema.parse(
+        result.data,
+      );
+      const page = pinnedDetailPage(
+        { diff, errors, contentHash },
+        offset,
+        args.resultDigest,
+      );
+      if (!page.ok) return page;
+      return respond({
+        ...link,
+        contentHash,
+        preview: page.data,
+      });
     }
     return result;
   }
@@ -14050,19 +14163,21 @@ export function registerPlatformExtensionRoutes(
       ).outcome !== "allow"
     )
       return fail(-32001, "Delivery permission required");
-    const repository = await forgejoRepository(ctx.workspaceId, selection);
+    const { input, textOffset } = selection;
+    const repository = await forgejoRepository(ctx.workspaceId, input);
     if (!repository)
       return fail(-32004, "Select a connected Forgejo repository.");
     try {
-      return respond(
-        await executeForgeTool(
-          db,
-          { threadId: source.threadId, actorId: ctx.user.id },
-          toolName,
-          selection,
-          forgeClient(repository),
-        ),
+      const result = await executeForgeTool(
+        db,
+        { threadId: source.threadId, actorId: ctx.user.id },
+        toolName,
+        input,
+        forgeClient(repository),
       );
+      return textOffset === null
+        ? respond(result)
+        : pinnedDetailPage(result, textOffset, selection.resultDigest);
     } catch {
       return fail(
         -32000,
@@ -14867,7 +14982,10 @@ export function registerPlatformExtensionRoutes(
 
       if (toolName === "wait_for_workbench_thread") {
         const input = waitForWorkbenchThreadArgsSchema.parse(args);
-        if (source.kind === "workbench" && source.threadId === input.threadId) {
+        if (
+          source.kind === "workbench" &&
+          sameThread(source.threadId, input.threadId)
+        ) {
           return fail(-32602, "A Workbench thread cannot wait for itself");
         }
         const timeoutMs = Math.min(
@@ -14969,6 +15087,7 @@ export function registerPlatformExtensionRoutes(
           .reverse()
           .find((item) => item.kind === "assistant");
         return respond({
+          ...(source.kind === "workbench" ? { waiting: false } : {}),
           thread: {
             id: currentThread.id,
             number: currentThread.number,
@@ -15004,7 +15123,10 @@ export function registerPlatformExtensionRoutes(
           return fail(-32001, "engineering.use permission required");
         }
         const input = abortWorkbenchThreadArgsSchema.parse(args);
-        if (source.kind === "workbench" && source.threadId === input.threadId) {
+        if (
+          source.kind === "workbench" &&
+          sameThread(source.threadId, input.threadId)
+        ) {
           return fail(-32602, "A Workbench thread cannot abort itself");
         }
         return await withThreadMutation(input.threadId, async () => {
@@ -15414,6 +15536,15 @@ export function registerPlatformExtensionRoutes(
               : target.kind === "thread"
                 ? `Workbench thread ${target.threadId}`
                 : `Pull request ${target.number} in repository ${target.connectionId} at generation ${target.sourceGeneration}`;
+          const [currentLease] = await db
+            .select({ nextCheckAt: workbenchWatches.nextCheckAt })
+            .from(workbenchWatches)
+            .where(eq(workbenchWatches.id, watch.id));
+          if (
+            !watch.nextCheckAt ||
+            currentLease?.nextCheckAt?.getTime() !== watch.nextCheckAt.getTime()
+          )
+            throw new Error("Another worker claimed the notification.");
           checkDeadline();
           await submitWorkbenchMessage(
             ctx,
@@ -15429,30 +15560,31 @@ export function registerPlatformExtensionRoutes(
         });
       },
       notifyThreadUpdated,
-      async (watch) => {
-        const requestId = notificationRequestId(watch);
-        const [plan] = await db
-          .select({ submissionId: workbenchMessageRequests.submissionId })
-          .from(workbenchMessageRequests)
-          .where(
-            messageRequestKey({
-              threadId: watch.threadId,
-              actorId: watch.actorId,
+      (watch) =>
+        withThreadMutation(watch.threadId, async () => {
+          const requestId = notificationRequestId(watch);
+          const [plan] = await db
+            .select({ submissionId: workbenchMessageRequests.submissionId })
+            .from(workbenchMessageRequests)
+            .where(
+              messageRequestKey({
+                threadId: watch.threadId,
+                actorId: watch.actorId,
+                requestId,
+              }),
+            );
+          if (!plan) return false;
+          if (plan.submissionId) return true;
+          const ctx = await watchContext(watch);
+          return (
+            !!ctx &&
+            !!(await readInteractiveSubmissionId(
+              ctx.thread.storagePath,
+              watch.actorId,
               requestId,
-            }),
+            ))
           );
-        if (!plan) return false;
-        if (plan.submissionId) return true;
-        const ctx = await watchContext(watch);
-        return (
-          !!ctx &&
-          !!(await readInteractiveSubmissionId(
-            ctx.thread.storagePath,
-            watch.actorId,
-            requestId,
-          ))
-        );
-      },
+        }),
     );
   }
   function internalWorkbenchRequest(request: FastifyRequest) {
@@ -15547,3 +15679,4 @@ export function registerPlatformExtensionRoutes(
     notifyThreadUpdated,
   };
 }
+import { readPage } from "./workbench-text.js";

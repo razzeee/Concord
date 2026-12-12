@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   bootstrapAdministrator,
   createSession,
@@ -24,6 +24,7 @@ import {
   analysisSessionAttempts,
   analysisSessionSources,
   analysisSessions,
+  contextDrafts,
   applicationIndexRuns,
   auditEvents,
   createDatabase,
@@ -164,7 +165,7 @@ describe.skipIf(!url)(
         .values({
           name: "Grants WS",
           slug: `grants-${randomUUID().slice(0, 8)}`,
-          capabilities: ["core"],
+          capabilities: ["core", "product"],
         })
         .returning();
       workspaceId = ws!.id;
@@ -252,6 +253,13 @@ describe.skipIf(!url)(
         publicApiUrl: "https://api.test",
         cookieSecure: false,
         repositoryEncryptionKey: encryptionKey,
+        repositorySnapshotReader: async ({ revision }) => ({
+          revision,
+          files: [],
+        }),
+        repositoryDraftPreviewer: async () => ({
+          diff: "+Billing\n".repeat(4000),
+        }),
         workbenchNotificationToken: "w".repeat(48),
         logger: false,
         commandArtifacts,
@@ -417,7 +425,7 @@ describe.skipIf(!url)(
     });
 
     test("concurrent Forgejo comment retries submit once and cannot cross actors", async () => {
-      const input = { requestId: randomUUID(), body: "Checked" };
+      const input = { requestId: String(randomUUID()), body: "Checked" };
       const submit = vi.fn(async () => ({ id: 32 }));
       const run = (actor: string) =>
         submitForgeRequest(
@@ -430,6 +438,7 @@ describe.skipIf(!url)(
           async () => null,
         );
       await Promise.all([run(engineerId), run(engineerId)]);
+      input.requestId = input.requestId.toUpperCase();
       expect(await run(engineerId)).toMatchObject({ id: 32 });
       await expect(run(viewerId)).rejects.toThrow("conflict");
       expect(submit).toHaveBeenCalledTimes(1);
@@ -741,7 +750,7 @@ describe.skipIf(!url)(
         expect(denied.isError).toBe(true);
         const watch = await mcp!.callTool(
           "watch_workbench_task",
-          { target: { kind: "thread", threadId } },
+          { target: { kind: "thread", threadId: threadId.toUpperCase() } },
           actor,
         );
         expect(watch.isError).toBe(true);
@@ -771,6 +780,138 @@ describe.skipIf(!url)(
           actor,
         );
         expect(search.isError, search.content[0]?.text).not.toBe(true);
+        const [context] = await database.db
+          .insert(repositoryConnections)
+          .values({
+            workspaceId,
+            kind: "context",
+            url: "https://example.test/context",
+            ref: "main",
+            currentRevision: baseRevision,
+            status: "current",
+          })
+          .returning();
+        try {
+          const drafts = await database.db
+            .insert(contextDrafts)
+            .values(
+              Array.from({ length: 11 }, (_, i) => ({
+                workspaceId,
+                connectionId: context!.id,
+                createdByUserId: ownerId,
+                baseRevision,
+                path: `context/product/features/billing-${i}.md`,
+                artifact: {
+                  id: `billing-${i}`,
+                  title: `Billing ${i}`,
+                  type: "feature" as const,
+                  status: "proposed" as const,
+                  capabilities: ["product" as const],
+                  owners: ["Billing"],
+                  relationships: [],
+                  markdown: "Billing",
+                },
+                renderedMarkdown: "Billing".repeat(4000),
+              })),
+            )
+            .returning({ id: contextDrafts.id, number: contextDrafts.number });
+          const call = async (name: string, args: Record<string, unknown>) => {
+            const result = await mcp!.callTool(name, args, {
+              kind: "user",
+              userId: ownerId,
+            });
+            expect(result.isError, result.content[0]?.text).not.toBe(true);
+            return JSON.parse(result.content[0]!.text);
+          };
+          const first = await call("list_context_drafts", {});
+          expect(first.drafts).toHaveLength(10);
+          const next = await call("list_context_drafts", {
+            beforeNumber: first.nextBeforeNumber,
+          });
+          const oldest = drafts.sort((a, b) => a.number - b.number)[0]!;
+          expect(next.drafts).toMatchObject([oldest]);
+          const input = { draftId: oldest.id };
+          const preview = await call("preview_context_draft", input);
+          expect(preview.reviewUrl).toMatch(
+            new RegExp(
+              `^http://web\\.test/grants-[a-f0-9]+/drafts/${oldest.number}$`,
+            ),
+          );
+          expect(preview.preview.text).toContain("+Billing");
+          expect(preview.preview.nextTextOffset).toBeGreaterThan(0);
+          const more = await call("preview_context_draft", {
+            ...input,
+            textOffset: preview.preview.nextTextOffset,
+            resultDigest: preview.preview.resultDigest,
+          });
+          expect(more.preview.nextTextOffset).toBeGreaterThan(
+            preview.preview.nextTextOffset,
+          );
+        } finally {
+          await database.db
+            .delete(repositoryConnections)
+            .where(eq(repositoryConnections.id, context!.id));
+        }
+        const history = await database.db
+          .insert(analysisSessions)
+          .values(
+            Array.from({ length: 11 }, () => ({
+              workspaceId,
+              requestedByUserId: engineerId,
+              operationId: randomUUID(),
+              origin: { kind: "task" as const, taskId: "history" },
+              instruction: "Inspect the current revision. ".repeat(600),
+              capabilities: ["core" as const],
+              status: "running" as const,
+              executionProvenance: {
+                agent: "pi-durable" as const,
+                adapter: "test",
+                provider: "fixture",
+                model: "fixture",
+              },
+            })),
+          )
+          .returning({
+            id: analysisSessions.id,
+            number: analysisSessions.number,
+          });
+        try {
+          await database.db.insert(analysisSessionSources).values(
+            history.flatMap(({ id }) =>
+              (["context", "code"] as const).map((kind) => ({
+                workspaceId,
+                analysisSessionId: id,
+                kind,
+                availability: "unavailable" as const,
+                unavailableReason: "not_connected" as const,
+              })),
+            ),
+          );
+          const first = await mcp!.callTool(
+            "list_analysis_sessions",
+            {},
+            actor,
+          );
+          expect(first.isError, first.content[0]?.text).not.toBe(true);
+          const page = JSON.parse(first.content[0]!.text);
+          expect(page.sessions).toHaveLength(10);
+          expect(page.nextBeforeNumber).toBe(page.sessions[9].number);
+          const older = await mcp!.callTool(
+            "list_analysis_sessions",
+            { beforeNumber: page.nextBeforeNumber },
+            actor,
+          );
+          expect(JSON.parse(older.content[0]!.text).sessions[0]).toMatchObject(
+            history.sort((a, b) => a.number - b.number)[0]!,
+          );
+        } finally {
+          await database.db.delete(analysisSessions).where(
+            inArray(
+              analysisSessions.id,
+              history.map((row) => row.id),
+            ),
+          );
+        }
         const report = {
           title: "<script>alert(1)</script>",
           summary: "Summary",
@@ -838,19 +979,33 @@ describe.skipIf(!url)(
         expect(read.statusCode, read.body).toBe(200);
         expect(read.headers["content-security-policy"]).toContain("sandbox");
         expect(read.body).toContain("&lt;script&gt;");
-        const attachmentId = JSON.parse(saved.content[0]!.text).attachmentId;
+        const { attachmentId, sharingVersion } = JSON.parse(
+          saved.content[0]!.text,
+        );
+        let version = sharingVersion;
         for (const shared of [false, true]) {
           const change = await mcp!.callTool(
             "set_report_sharing",
-            { attachmentId, shared },
+            { attachmentId, shared, sharingVersion: version },
             actor,
           );
           expect(change.isError).not.toBe(true);
+          version = JSON.parse(change.content[0]!.text).sharingVersion;
           expect(
             (await app.inject({ url, headers: { cookie: engineerCookie } }))
               .statusCode,
           ).toBe(shared ? 200 : 404);
         }
+        const stale = await mcp!.callTool(
+          "set_report_sharing",
+          { attachmentId, shared: false, sharingVersion },
+          actor,
+        );
+        expect(JSON.parse(stale.content[0]!.text)).toMatchObject({
+          conflict: true,
+          shared: true,
+          sharingVersion: version,
+        });
         expect((await app.inject({ url })).statusCode).toBe(401);
         const outside = await app.inject({
           method: "POST",

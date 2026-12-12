@@ -1,13 +1,26 @@
+import {
+  analysisHistoryQuery,
+  analysisHistoryResponse,
+  historyQuery,
+} from "./http-contracts.js";
+import { workbenchTextPage, readPage } from "./workbench-text.js";
 import { IncomingMessage } from "node:http";
+import { createHash } from "node:crypto";
 import type { previewPush } from "./workbench-handoff.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import {
+  MAX_MCP_TOOL_OUTPUT_BYTES,
+  redactToolSecrets,
+} from "@concord/agents/interactive";
 import {
   type SessionUser,
   getSessionUser,
   sessionCookieName,
 } from "@concord/auth";
 import {
+  contextDraftCollectionSchema,
+  scheduleDetailQuerySchema,
   codeReviewSourceQuerySchema,
   cancelAnalysisSessionRequestSchema,
   commitShaSchema,
@@ -20,6 +33,7 @@ import {
   updateContextDraftSchema,
   updateScheduleInputSchema,
   workbenchSearchQuerySchema,
+  workbenchSearchPageSchema,
 } from "@concord/contracts";
 
 abstract class WorkbenchRequest extends IncomingMessage {
@@ -34,6 +48,11 @@ export function workbenchPushPin(request: FastifyRequest) {
     : undefined;
 }
 export const pushInput = z.strictObject({
+  textOffset: z.int().nonnegative().optional(),
+  previewDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   commitMessage: z.string().trim().min(1),
   prTitle: z.string().trim().min(1).max(255),
   prBody: z.string().trim().min(1).max(60000),
@@ -68,6 +87,70 @@ const empty = z.strictObject({});
 const schedule = z.strictObject({ scheduleId: idSchema });
 const draft = z.strictObject({ draftId: idSchema });
 const session = z.strictObject({ sessionId: idSchema });
+export function pinnedDetailPage(
+  data: unknown,
+  offset: number,
+  expectedDigest: unknown,
+) {
+  const resultDigest = createHash("sha256")
+    .update(JSON.stringify(data))
+    .digest("hex");
+  if (offset && expectedDigest !== resultDigest)
+    return {
+      ok: false as const,
+      code: -32602,
+      message: "The result changed. Read it again from the first page.",
+    };
+  const page = workbenchDetailPage(data, offset);
+  return {
+    ok: true as const,
+    data:
+      page !== data && page && typeof page === "object"
+        ? { ...page, resultDigest }
+        : data,
+  };
+}
+const historyPageSize = 10;
+export function workbenchDetailPage<T>(data: T, offset = 0) {
+  const text = JSON.stringify(data, null, 2);
+  if (
+    !offset &&
+    Buffer.byteLength(redactToolSecrets(text)) <
+      MAX_MCP_TOOL_OUTPUT_BYTES - 1024
+  )
+    return data;
+  return workbenchTextPage(text, offset);
+}
+
+export function linkedSearchResults(
+  data: unknown,
+  workspaceUrl: URL,
+  offset: number,
+) {
+  const page = workbenchSearchPageSchema.parse(data);
+  const items = [];
+  for (const item of page.items) {
+    const url = new URL(`workbench/${item.thread.number}`, workspaceUrl);
+    url.searchParams.set("message", item.linkId);
+    const linked = { ...item, url: url.href };
+    if (
+      Buffer.byteLength(
+        redactToolSecrets(
+          JSON.stringify({ ...page, items: [...items, linked] }, null, 2),
+        ),
+      ) >
+      MAX_MCP_TOOL_OUTPUT_BYTES - 128
+    )
+      break;
+    items.push(linked);
+  }
+  const next = offset + items.length;
+  return {
+    ...page,
+    items,
+    ...(items.length && next < page.total ? { nextOffset: next } : {}),
+  };
+}
 const source = codeReviewSourceQuerySchema.strict();
 const pr = source.extend({ number: z.int().positive() });
 
@@ -81,11 +164,14 @@ function routeAction(
 ) {
   const requestIdentity =
     name === "create_schedule" || name === "run_schedule_now";
+  const paged = "resultDigest" in schema.shape;
   return {
     definition: {
       name,
       requestIdentity,
-      description,
+      description: paged
+        ? `${description} Continue with resultDigest and nextTextOffset as textOffset.`
+        : description,
       inputSchema: z.toJSONSchema(schema, { io: "input" }),
       replay:
         replaySafe || requestIdentity ? ("safe" as const) : ("unsafe" as const),
@@ -99,9 +185,19 @@ function routeAction(
       pushPin?: PushPin,
     ) {
       const input: Record<string, unknown> = schema.parse(args);
+      delete input.textOffset;
+      if (paged) delete input.resultDigest;
+      const history =
+        name === "list_analysis_sessions"
+          ? "sessions"
+          : name === "list_context_drafts"
+            ? "drafts"
+            : null;
+      if (history) input.limit = historyPageSize + 1;
       if (name === "push_workbench_pull_request") {
         if (!pushPin) throw new Error("Preview the push first.");
         delete input.applyDigest;
+        delete input.previewDigest;
       }
       const requestId = requestIdentity
         ? idSchema.parse(input.requestId)
@@ -162,6 +258,46 @@ function routeAction(
             error.data?.error.message ?? "Workspace action was rejected.",
         };
       }
+      if (history) {
+        const rows =
+          history === "drafts"
+            ? contextDraftCollectionSchema
+                .parse(data)
+                .drafts.map(({ id, number, status, artifact }) => ({
+                  id,
+                  number,
+                  status,
+                  title: artifact.title.slice(0, 120),
+                  type: artifact.type,
+                }))
+            : analysisHistoryResponse
+                .parse(data)
+                .sessions.map(
+                  ({ id, number, status, createdAt, instruction }) => ({
+                    id,
+                    number,
+                    status,
+                    createdAt,
+                    instruction: instruction.slice(0, 120),
+                  }),
+                );
+        const page = rows.slice(0, historyPageSize);
+        return {
+          ok: true as const,
+          data: {
+            [history]: page,
+            ...(rows.length > historyPageSize
+              ? { nextBeforeNumber: page.at(-1)!.number }
+              : {}),
+          },
+        };
+      }
+      if (paged && !name.endsWith("_context_draft"))
+        return pinnedDetailPage(
+          data,
+          Number(args.textOffset ?? 0),
+          args.resultDigest,
+        );
       return { ok: true as const, data };
     },
   };
@@ -173,6 +309,7 @@ const actions = [
     "Read indexed revision history for the context repository.",
     "GET",
     "repositories/context/revisions",
+    z.strictObject(readPage),
   ),
   routeAction(
     "request_secret",
@@ -189,25 +326,28 @@ const actions = [
     "List recent pull requests with head revisions, CI and delivery status. Use include for an older request number.",
     "GET",
     "pull-requests",
-    source.extend({ include: z.int().positive().optional() }),
+    source.extend({ include: z.int().positive().optional(), ...readPage }),
   ),
   routeAction(
     "get_pull_request_diff",
     "Read a repository pull request diff and changed files at the expected revision.",
     "GET",
     "pull-requests/:number/diff",
-    pr.extend({ expectedHeadRevision: commitShaSchema.optional() }),
+    pr.extend({
+      expectedHeadRevision: commitShaSchema,
+      ...readPage,
+    }),
   ),
   routeAction(
     "push_workbench_pull_request",
-    "Preview the changes and destination before pushing. When the user requests a push, repeat with the returned digest as applyDigest. The title and description apply only to new pull requests.",
+    "Preview the changes and destination. Continue with previewDigest and nextTextOffset as textOffset until you receive digest. When the user requests a push, repeat with digest as applyDigest. The title and description apply only to new pull requests.",
     "POST",
     "workbench/threads/:threadId/push-pr",
     pushInput,
   ),
   routeAction(
     "search_workbench_threads",
-    "Find earlier messages and questions by text, including entry links and speaker.",
+    "Find earlier messages and questions by text, including entry links and speaker. Pass nextOffset as offset for more matches.",
     "GET",
     "workbench/search",
     workbenchSearchQuerySchema.strict(),
@@ -217,17 +357,14 @@ const actions = [
     "List workspace Schedules and show which ones need attention.",
     "GET",
     "schedules",
+    z.strictObject(readPage),
   ),
   routeAction(
     "get_schedule",
     "Read a Schedule and its Runs, optionally selecting a Run.",
     "GET",
     "schedules/:scheduleId",
-    schedule.extend({
-      runId: idSchema.optional(),
-      limit: z.int().min(1).max(50).optional(),
-      offset: z.int().nonnegative().optional(),
-    }),
+    schedule.extend({ ...scheduleDetailQuerySchema.shape, ...readPage }),
   ),
   routeAction(
     "preview_schedule",
@@ -290,16 +427,17 @@ const actions = [
   ),
   routeAction(
     "list_context_drafts",
-    "List saved Context drafts.",
+    "List saved Context drafts. For older drafts, pass nextBeforeNumber as beforeNumber.",
     "GET",
     "drafts",
+    historyQuery.omit({ limit: true }).strict(),
   ),
   routeAction(
     "get_context_draft",
     "Read a Context draft and its base revision.",
     "GET",
     "drafts/:draftId",
-    draft,
+    draft.extend(readPage),
   ),
   routeAction(
     "create_context_draft",
@@ -317,25 +455,25 @@ const actions = [
   ),
   routeAction(
     "preview_context_draft",
-    "Preview the Git changes for a saved Context draft without publishing.",
+    "Preview the Git diff for a saved Context draft.",
     "POST",
     "drafts/:draftId/preview",
-    draft,
+    draft.extend(readPage),
     true,
   ),
   routeAction(
     "list_analysis_sessions",
-    "Find past analysis or Story validation sessions. Filter by artifactId.",
+    "Find past analysis or Story validation sessions. Filter by artifactId. For older sessions, pass nextBeforeNumber as beforeNumber.",
     "GET",
     "analysis-sessions",
-    z.strictObject({ artifactId: z.string().min(1).max(255).optional() }),
+    analysisHistoryQuery.omit({ limit: true }).strict(),
   ),
   routeAction(
     "get_analysis_session",
     "Inspect analysis findings, source revisions, events and command receipts.",
     "GET",
     "analysis-sessions/:sessionId",
-    session.extend({ artifactId: z.string().optional() }),
+    session.extend({ artifactId: z.string().optional(), ...readPage }),
   ),
   routeAction(
     "start_analysis_session",

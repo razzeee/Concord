@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { redactWorkbenchCredentials } from "./workbench-text.js";
 import { commitShaSchema, idSchema } from "@concord/contracts";
 import {
   MAX_MCP_TOOL_OUTPUT_BYTES,
-  redactToolSecrets,
   withWorkbenchFiles,
 } from "@concord/agents/interactive";
 import {
@@ -37,6 +37,7 @@ export async function previewTree(
     )
   ).stdout.trim();
   const dir = await mkdtemp(join(tmpdir(), "concord-preview-"));
+  const maxBuffer = 1024 * 1024;
   const run = async (...args: string[]) =>
     (
       await git("git", ["--literal-pathspecs", ...args], {
@@ -48,7 +49,7 @@ export async function previewTree(
           GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
         },
         timeout: 15000,
-        maxBuffer: 1024 * 1024,
+        maxBuffer,
       })
     ).stdout;
   try {
@@ -58,6 +59,29 @@ export async function previewTree(
     await run("add", "-A", "--", ...paths);
     const tree = (await run("write-tree")).trim();
     const diff = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv"];
+    const changes = await run(
+      ...diff,
+      "--raw",
+      "--no-abbrev",
+      "-z",
+      base,
+      tree,
+      "--",
+      ...paths,
+    );
+    const records = changes.split("\0");
+    for (let i = 0; i < records.length - 1; i += 2) {
+      const blobs = records[i]!.split(" ").slice(2, 4);
+      for (const blob of blobs) {
+        if (/^0+$/.test(blob)) continue;
+        if (
+          containsCredentials(
+            await run("cat-file", "blob", commitShaSchema.parse(blob)),
+          )
+        )
+          throw new Error("Choose changed text files without credentials.");
+      }
+    }
     const patch = await run(
       ...diff,
       "--full-index",
@@ -76,13 +100,26 @@ export async function previewTree(
     await rm(dir, { recursive: true, force: true });
   }
 }
+export class HandoffRecoveryRequired extends Error {}
+export function containsCredentials(patch: string) {
+  return (
+    /^Binary files /m.test(patch) ||
+    redactWorkbenchCredentials(patch, "patch") !== patch ||
+    /LS0tLS1CRUdJTi|(?:[a-z][\w+.-]*:\/\/)[^/\s@]+:[^/\s@]+@/i.test(patch) ||
+    /^(?:[+ -])?(?:#HttpOnly_)?[^\t\r\n]+\t(?:TRUE|FALSE)\t[^\t\r\n]*\t(?:TRUE|FALSE)\t\d+\t/im.test(
+      patch,
+    )
+  );
+}
 const filePath = z
   .string()
   .regex(/^[a-zA-Z0-9_][a-zA-Z0-9_ ./-]*$/)
   .refine(
     (path) =>
       !path.split("/").some((part) => !part || part.startsWith(".")) &&
-      !/\.(pem|key|p12|pfx|env|jks|keystore|kdbx|sqlite|db)$/i.test(path) &&
+      !/\.(pem|key|ppk|p12|pfx|env|jks|keystore|kdbx|sqlite|db|gpg|p8|pkcs8|ovpn)$/i.test(
+        path,
+      ) &&
       !/(?:^|\/)(?:id_(?:rsa|dsa|ecdsa|ed25519)|(?:[a-z0-9_-]+[._-])?(?:sessions?|cookies?|credentials?|secrets?|tokens?|auth|passwords?|netrc|pgpass|htpasswd|kubeconfig|storage[-_]?state))(?:[._/-]|$)/i.test(
         path,
       ),
@@ -104,14 +141,15 @@ export async function handoffSources(
   db: ReturnType<typeof createDatabase>["db"],
   target: typeof threads.$inferSelect,
   actorId: string,
-  authorize: (thread: typeof threads.$inferSelect) => Promise<unknown>,
+  authorize: (thread: typeof threads.$inferSelect) => Promise<boolean>,
+  offset: number,
 ) {
   if (
     !target.applicationConnectionId ||
     !target.applicationSourceGeneration ||
     !target.baseRevision
   )
-    return [];
+    return { sources: [] };
   const candidates = await db
     .select({ thread: threads, repository: repositories.fullName })
     .from(threads)
@@ -144,12 +182,14 @@ export async function handoffSources(
         eq(threads.baseRevision, target.baseRevision),
       ),
     )
-    .orderBy(desc(threads.updatedAt))
-    .limit(20);
+    .orderBy(desc(threads.number))
+    .offset(offset)
+    .limit(21);
   const sources = [];
-  for (const { thread, repository } of candidates) {
+  const unavailable: number[] = [];
+  for (const { thread, repository } of candidates.slice(0, 20)) {
+    if (!(await authorize(thread))) continue;
     try {
-      await authorize(thread);
       const read = async (...args: string[]) =>
         (
           await git("git", args, {
@@ -184,14 +224,17 @@ export async function handoffSources(
           connectionId: thread.applicationConnectionId,
           base: target.baseRevision,
           head,
-          paths: paths.slice(0, 50),
-          partial: paths.length > 50,
+          paths,
         });
     } catch {
-      continue;
+      unavailable.push(thread.number);
     }
   }
-  return sources;
+  return {
+    sources,
+    unavailable,
+    ...(candidates.length > 20 ? { nextOffset: offset + 20 } : {}),
+  };
 }
 
 type HandoffAudit = (receipt: {
@@ -235,20 +278,10 @@ export async function handoff(
         !input.paths.includes(path) || !filePath.safeParse(path).success,
     ) ||
     !patch ||
-    redactToolSecrets(patch) !== patch ||
-    /^[+ -][^:\r\n]*:(?:\*|\d*):[^:\r\n]*:[^:\r\n]*:.+/m.test(patch) ||
-    /\b(?:password|passwd|authorization|token|secret|api[_-]?key)\s+\S+/i.test(
-      patch,
-    ) ||
-    /-----BEGIN [\w ]*PRIVATE KEY-----|\b[a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|cookies?|authorization|session(?:[_-]?id)?|credentials?)\b["']?\s*[:=]\s*["']?\S+/i.test(
-      patch,
-    ) ||
+    containsCredentials(patch) ||
     patch.includes("\uFFFD") ||
     Buffer.byteLength(JSON.stringify(patch)) >
       MAX_MCP_TOOL_OUTPUT_BYTES - 2048 ||
-    /^(?:[+ -])?(?:#HttpOnly_)?[^\t\r\n]+\t(?:TRUE|FALSE)\t[^\t\r\n]*\t(?:TRUE|FALSE)\t\d+\t/im.test(
-      patch,
-    ) ||
     /^(?:Binary files |(?:new file |deleted file |old |new )?mode (?:120|160)|index .* (?:120|160))/m.test(
       patch,
     )
@@ -323,13 +356,20 @@ export async function handoff(
       try {
         await audit?.({ digest, reverse });
       } catch (error) {
-        await run(
-          target,
-          "apply",
-          "--whitespace=nowarn",
-          ...(reverse ? [] : ["--reverse"]),
-          file,
-        );
+        try {
+          await run(
+            target,
+            "apply",
+            "--whitespace=nowarn",
+            ...(reverse ? [] : ["--reverse"]),
+            file,
+          );
+        } catch (cause) {
+          throw new HandoffRecoveryRequired(
+            "The audit failed and Git could not restore the target. Inspect the selected files before retrying.",
+            { cause },
+          );
+        }
         throw error;
       }
     }
@@ -374,12 +414,31 @@ export function lockedHandoff(
   );
 }
 
+export function pullRequestDescription(
+  thread: typeof threads.$inferSelect,
+  description: string,
+) {
+  return [
+    description,
+    "",
+    "---",
+    thread.storyPath ? `Story: \`${thread.storyPath}\`` : null,
+    thread.storyRevision ? `Story revision: \`${thread.storyRevision}\`` : null,
+    `Branch: \`${thread.branch}\``,
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+}
+
 export async function previewPush(
   thread: typeof threads.$inferSelect & { baseRevision: string },
   codeRepo: typeof repositories.$inferSelect,
   branch: string,
   remoteHead: string | null,
-  description: Omit<z.infer<typeof pushInput>, "applyDigest">,
+  description: Pick<
+    z.infer<typeof pushInput>,
+    "prTitle" | "prBody" | "commitMessage"
+  >,
 ) {
   const { tree, head, patch, names } = await withWorkbenchFiles(
     thread.worktreePath,
@@ -392,9 +451,13 @@ export async function previewPush(
     connectionId: codeRepo.id,
     generation: codeRepo.sourceGeneration,
     remoteHead,
+    prBody: thread.pullRequestNumber
+      ? null
+      : pullRequestDescription(thread, description.prBody),
   };
   const proposal = {
-    ...description,
+    commitMessage: description.commitMessage,
+    prTitle: thread.pullRequestNumber ? null : description.prTitle,
     ...pin,
     repository: codeRepo.fullName,
     base: thread.baseBranch,

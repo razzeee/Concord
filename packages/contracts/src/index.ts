@@ -227,6 +227,12 @@ export const workbenchIssueSchema = z.strictObject({
   sourceGeneration: z.int().positive(),
   number: z.int().positive(),
 });
+export const workbenchWaitResultSchema = z.union([
+  z.looseObject({ waiting: z.boolean() }),
+  z
+    .looseObject({ headChanged: z.literal(true), sha: commitShaSchema })
+    .transform((result) => ({ ...result, waiting: false })),
+]);
 export const workbenchWaitLimits = {
   thread: 300_000,
   pullRequest: 86_400_000,

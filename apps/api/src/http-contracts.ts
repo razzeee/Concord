@@ -202,6 +202,16 @@ const session = c.analysisSessionResponseSchema;
 export const artifactValidationQuery = object({
   artifactId: z.string().min(1).max(255).optional(),
 });
+export const analysisHistoryResponse = object({
+  sessions: c.analysisSessionSchema.array(),
+});
+export const historyQuery = object({
+  beforeNumber: z.coerce.number().int().positive().optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+export const analysisHistoryQuery = historyQuery.extend(
+  artifactValidationQuery.shape,
+);
 const stream = { ...response(200, sse), headers: eventCursor };
 const accountQuery = object({ workspaceId: optionalString });
 const commandReview = response(
@@ -534,7 +544,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /drafts": read(
     c.contextDraftCollectionSchema,
-    object({ type: repeatedText, status: repeatedText }),
+    historyQuery.extend({ type: repeatedText, status: repeatedText }),
   ),
   "POST /drafts": response(
     201,
@@ -617,10 +627,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.draftAiReviewRequestSchema.omit({ preflightDigest: true }).optional(),
   ),
   "GET /drafts/:draftId/ai-review": response(200, c.retainedDraftReviewSchema),
-  "GET /analysis-sessions": read(
-    object({ sessions: z.array(c.analysisSessionSchema) }),
-    artifactValidationQuery,
-  ),
+  "GET /analysis-sessions": read(analysisHistoryResponse, analysisHistoryQuery),
   "POST /analysis-sessions": response(
     202,
     session,

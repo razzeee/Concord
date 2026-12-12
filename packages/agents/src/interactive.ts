@@ -142,6 +142,7 @@ import {
   type WorkbenchUploadedAttachment,
   replaceWorkbenchPromptBlocks,
   workbenchWaitLimits,
+  workbenchWaitResultSchema,
 } from "@concord/contracts";
 import {
   createConfiguredModelsWithStore,
@@ -2748,7 +2749,9 @@ export function createConcordMcpExtension(
             if (child) await subscribe?.(api.taskId);
             const result = await mcp.callTool(tool.name, input, actor);
             if (waiting && !result.isError) {
-              const status = JSON.parse(result.content[0]?.text ?? "{}");
+              const status = workbenchWaitResultSchema.parse(
+                JSON.parse(result.content[0]?.text ?? "{}"),
+              );
               if (status.waiting === true) {
                 const deadline =
                   (await api.memo<number>("wait_deadline", context)) ??
