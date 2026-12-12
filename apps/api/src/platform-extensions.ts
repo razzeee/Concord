@@ -7,6 +7,8 @@ import {
   issueStore,
   childStatus,
   childWaitStore,
+  hasWaitJournal,
+  missingJournal,
   requireWaitJournal,
   activeWaits,
   authorizedWatches,
@@ -8031,6 +8033,24 @@ export function registerPlatformExtensionRoutes(
     thread: typeof interactiveThreads.$inferSelect,
     purpose?: "abort" | { replacementId: string; model: string | null },
   ) {
+    if (!hasWaitJournal(thread.storagePath)) {
+      const [wait] = await db
+        .select({ id: workbenchWatches.id })
+        .from(workbenchWatches)
+        .where(
+          or(
+            eq(workbenchWatches.threadId, thread.id),
+            sql`${workbenchWatches.target}->>'threadId' = ${thread.id}`,
+          ),
+        )
+        .limit(1);
+      if (wait)
+        throw new ExtensionHttpError(
+          409,
+          "missing_wait_journal",
+          missingJournal,
+        );
+    }
     thread = await reconcileAcceptedMessageModels(thread, "opening");
     if (purpose && purpose !== "abort") {
       if (await readInteractiveRunBusy(thread.storagePath))
@@ -14996,14 +15016,12 @@ export function registerPlatformExtensionRoutes(
         if (!thread) return fail(-32004, "Workbench thread not found");
         if (source.kind === "workbench") {
           await requireReadableJournalThread(ctx, thread);
-          try {
-            requireWaitJournal(thread.storagePath);
-          } catch {
-            return fail(
-              -32000,
-              "Restore the missing Workbench journal before resuming the wait.",
-            );
-          }
+          if (!hasWaitJournal(thread.storagePath))
+            return respond({
+              waiting: true,
+              threadId: thread.id,
+              message: missingJournal,
+            });
         }
         const handle = await readThreadSession(ctx, thread, (handle) => handle);
         const snapshot =
@@ -15488,21 +15506,42 @@ export function registerPlatformExtensionRoutes(
         return inspectPullRequest(forgeClient(repository), target);
       },
       async (watch, outcome) => {
-        const checkDeadline = () => {
+        const checkDelivery = async () => {
+          const [currentLease] = await db
+            .select({ nextCheckAt: workbenchWatches.nextCheckAt })
+            .from(workbenchWatches)
+            .where(
+              and(
+                eq(workbenchWatches.id, watch.id),
+                isNull(workbenchWatches.deliveredAt),
+              ),
+            );
+          if (
+            !watch.nextCheckAt ||
+            currentLease?.nextCheckAt?.getTime() !== watch.nextCheckAt.getTime()
+          )
+            throw new Error("Another worker claimed the notification.");
           if (watch.retryDeadline && watch.retryDeadline <= new Date())
             throw new Error("The notification retry expired.");
         };
         const taskId = watch.parkedTaskId;
         if (taskId) {
           const ctx = await watchContext(watch);
-          if (!ctx) return { delivered: false } as const;
+          if (!ctx || !(await canReadWatchTarget(ctx, watch.target)))
+            return { delivered: false } as const;
           requireWaitJournal(ctx.thread.storagePath);
-          const result = await readThreadSession(ctx, ctx.thread, (handle) => {
-            checkDeadline();
-            return handle.signalChild?.(taskId, watch.id);
-          });
+          const result = await readThreadSession(
+            ctx,
+            ctx.thread,
+            async (handle) => {
+              await checkDelivery();
+              return handle.signalChild?.(taskId, watch.id);
+            },
+          );
           if (result === "delivered" || result === "duplicate")
             return { delivered: true, outcome } as const;
+          if (result === "closed")
+            return { delivered: true, outcome: "Wait ended" } as const;
           throw new Error("Could not resume the parked Workbench wait.");
         }
         return withThreadMutation(watch.threadId, async () => {
@@ -15521,9 +15560,8 @@ export function registerPlatformExtensionRoutes(
               target,
             );
             if (
-              current &&
-              "headChanged" in current &&
-              outcome !== "Head changed"
+              !current ||
+              "headChanged" in current !== (outcome === "Head changed")
             )
               throw new Error(
                 "The pull request head changed before notification. Recheck the watch.",
@@ -15536,16 +15574,7 @@ export function registerPlatformExtensionRoutes(
               : target.kind === "thread"
                 ? `Workbench thread ${target.threadId}`
                 : `Pull request ${target.number} in repository ${target.connectionId} at generation ${target.sourceGeneration}`;
-          const [currentLease] = await db
-            .select({ nextCheckAt: workbenchWatches.nextCheckAt })
-            .from(workbenchWatches)
-            .where(eq(workbenchWatches.id, watch.id));
-          if (
-            !watch.nextCheckAt ||
-            currentLease?.nextCheckAt?.getTime() !== watch.nextCheckAt.getTime()
-          )
-            throw new Error("Another worker claimed the notification.");
-          checkDeadline();
+          await checkDelivery();
           await submitWorkbenchMessage(
             ctx,
             ctx.thread,

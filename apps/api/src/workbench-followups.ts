@@ -32,16 +32,18 @@ const cancelledOutcome = "Cancelled";
 const endedOutcome = "Wait ended";
 const deliveryFailure = "Notification could not be delivered.";
 export const accessChanged = "Access changed";
-const missingJournal =
+export const missingJournal =
   "Restore the missing Workbench journal before resuming the wait.";
 export class MissingWaitJournal extends Error {
   constructor() {
     super(missingJournal);
   }
 }
+export function hasWaitJournal(storagePath: string) {
+  return existsSync(join(storagePath, INTERACTIVE_SQLITE_FILENAME));
+}
 export function requireWaitJournal(storagePath: string) {
-  if (!existsSync(join(storagePath, INTERACTIVE_SQLITE_FILENAME)))
-    throw new MissingWaitJournal();
+  if (!hasWaitJournal(storagePath)) throw new MissingWaitJournal();
 }
 export function childStatus(view: InteractiveThreadView) {
   if (view.pendingQuestions.length) return "Needs input";
@@ -169,13 +171,14 @@ export async function activeWaits(
       id,
       ...(outcome
         ? {
-            deliveryStatus: nextCheckAt
-              ? retrying
-                ? ("retrying" as const)
-                : ("delivering" as const)
-              : outcome === missingJournal
+            deliveryStatus:
+              outcome === missingJournal
                 ? ("missing_journal" as const)
-                : ("failed" as const),
+                : nextCheckAt
+                  ? retrying
+                    ? ("retrying" as const)
+                    : ("delivering" as const)
+                  : ("failed" as const),
           }
         : {}),
       actorId,
@@ -523,7 +526,10 @@ export async function checkWatches(
       continue;
     }
     const outcome =
-      (claimed.target.kind === "pull_request" ? null : claimed.outcome) ??
+      (claimed.target.kind === "pull_request" ||
+      claimed.outcome === missingJournal
+        ? null
+        : claimed.outcome) ??
       (claimed.expiresAt <= new Date()
         ? "Timed out"
         : await inspect(claimed).catch((error) =>
@@ -565,6 +571,7 @@ export async function checkWatches(
     if (!ready) continue;
     notify?.(ready.threadId);
     try {
+      if (outcome === missingJournal) throw new MissingWaitJournal();
       const delivery = await deliver({ ...ready, retryDeadline }, outcome);
       await db
         .update(watches)
@@ -575,10 +582,7 @@ export async function checkWatches(
         )
         .where(ownsLease);
     } catch (error) {
-      if (
-        error instanceof MissingWaitJournal ||
-        ready.expiresAt <= new Date()
-      ) {
+      if (ready.expiresAt <= new Date()) {
         await db
           .update(watches)
           .set({
@@ -593,6 +597,9 @@ export async function checkWatches(
         await db
           .update(watches)
           .set({
+            ...(error instanceof MissingWaitJournal
+              ? { outcome: missingJournal }
+              : {}),
             retrying: true,
             nextCheckAt: new Date(
               Math.min(Date.now() + 10000, ready.expiresAt.getTime()),
