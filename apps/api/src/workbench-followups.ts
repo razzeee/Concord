@@ -566,14 +566,34 @@ export async function checkWatches(
     notify?.(ready.threadId);
     try {
       const delivery = await deliver({ ...ready, retryDeadline }, outcome);
-      await db
-        .update(watches)
-        .set(
-          delivery.delivered
-            ? { deliveredAt: new Date(), outcome: delivery.outcome }
-            : { outcome: accessChanged, nextCheckAt: null },
-        )
-        .where(ownsLease);
+      if (delivery.delivered) {
+        await db
+          .update(watches)
+          .set({ deliveredAt: new Date(), outcome: delivery.outcome })
+          .where(ownsLease);
+      } else {
+        await db.transaction(async (tx) => {
+          const [denied] = await tx
+            .update(watches)
+            .set({ outcome: accessChanged, nextCheckAt: null })
+            .where(ownsLease)
+            .returning();
+          if (!denied) return;
+          const [thread] = await tx
+            .select({ workspaceId: interactiveThreads.workspaceId })
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, denied.threadId));
+          await recordAudit(tx, {
+            workspaceId: thread!.workspaceId,
+            actorId: denied.actorId,
+            action: "workbench.notification",
+            targetType: "workbench_watch",
+            targetId: denied.id,
+            requestId: `watch:${denied.id}`,
+            outcome: "denied",
+          });
+        });
+      }
     } catch (error) {
       if (
         error instanceof MissingWaitJournal ||

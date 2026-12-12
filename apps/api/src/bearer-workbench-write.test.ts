@@ -2420,6 +2420,28 @@ describe.skipIf(!url)(
       });
       expect(download.statusCode).toBe(200);
       expect(download.body).toBe("notes");
+      expect(download.headers["cache-control"]).toContain("no-store");
+      const savedLink = () =>
+        app.inject({
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}/attachments/${attachment.json().id}`,
+          headers: { cookie: teammateCookie },
+        });
+      expect((await savedLink()).body).toBe("notes");
+      await database.db
+        .update(workspaceAgentProfiles)
+        .set({ scope: "user_agent", ownerUserId: engineerId })
+        .where(eq(workspaceAgentProfiles.id, secondBotProfileId));
+      try {
+        const denied = await savedLink();
+        expect(denied.json().error.code).toBe("agent_profile_required");
+        expect(denied.headers["content-disposition"]).toBeUndefined();
+        expect(denied.body).not.toContain("notes");
+      } finally {
+        await database.db
+          .update(workspaceAgentProfiles)
+          .set({ scope: "workspace_bot", ownerUserId: null })
+          .where(eq(workspaceAgentProfiles.id, secondBotProfileId));
+      }
       expect(firstMsgRes.json().model).toBe("gpt-4.1-mini");
       const receipt = await app.inject({
         method: "GET",
@@ -3675,6 +3697,12 @@ describe.skipIf(!url)(
 
       try {
         const checks = [
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+            headers: { cookie: teammateCookie, origin: "http://web.test" },
+            payload: { content: "archived" },
+          }),
           app.inject({
             method: "POST",
             url: `/api/workspaces/${workspaceId}/workbench/threads`,

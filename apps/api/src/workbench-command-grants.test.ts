@@ -507,6 +507,78 @@ describe.skipIf(!url)(
       ).toBe("Cancelled");
     });
 
+    test("a pending notification loses its result and records the actor when engineering access is revoked", async () => {
+      const upload = (cookie: string) =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/attachments?name=plan.txt`,
+          headers: {
+            cookie,
+            origin: "http://web.test",
+            "content-type": "application/octet-stream",
+          },
+          payload: Buffer.from("Plan"),
+        });
+      expect((await upload(engineerCookie)).statusCode).toBe(201);
+      const [watch] = await database.db
+        .insert(workbenchWatches)
+        .values({
+          threadId,
+          actorId: engineerId,
+          target: { kind: "analysis", sessionId: randomUUID() },
+          outcome: "Private analysis result",
+          expiresAt: new Date(Date.now() + 60000),
+        })
+        .returning();
+      const membership = and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, engineerId),
+      );
+      await database.db
+        .update(workspaceMemberships)
+        .set({ roles: ["viewer"] })
+        .where(membership);
+      try {
+        expect((await upload(engineerCookie)).statusCode).toBe(403);
+        expect((await upload(ownerCookie)).statusCode).toBe(201);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const response = await app.inject({
+            method: "POST",
+            url: "/api/internal/workbench/watches/check",
+            headers: { authorization: `Bearer ${"w".repeat(48)}` },
+          });
+          expect(response.json()).toEqual({ checked: true });
+        }
+        const [result] = await database.db
+          .select()
+          .from(workbenchWatches)
+          .where(eq(workbenchWatches.id, watch!.id));
+        expect(result).toMatchObject({
+          outcome: "Access changed",
+          deliveredAt: null,
+          nextCheckAt: null,
+        });
+        const events = await database.db
+          .select()
+          .from(auditEvents)
+          .where(eq(auditEvents.targetId, watch!.id));
+        expect(events).toMatchObject([
+          {
+            workspaceId,
+            actorId: engineerId,
+            action: "workbench.notification",
+            outcome: "denied",
+          },
+        ]);
+        expect(JSON.stringify(events)).not.toContain("Private analysis result");
+      } finally {
+        await database.db
+          .update(workspaceMemberships)
+          .set({ roles: ["engineer"] })
+          .where(membership);
+      }
+    });
+
     test("a revoked watch stops without recording a delivery", async () => {
       const [watch] = await database.db
         .insert(workbenchWatches)
@@ -853,6 +925,24 @@ describe.skipIf(!url)(
           };
           const first = await call("list_context_drafts", {});
           expect(first.drafts).toHaveLength(10);
+          await database.db
+            .update(workspaces)
+            .set({ capabilities: ["core"] })
+            .where(eq(workspaces.id, workspaceId));
+          try {
+            const denied = await mcp!.callTool(
+              "list_context_drafts",
+              {},
+              { kind: "user", userId: ownerId },
+            );
+            expect(denied.isError).toBe(true);
+            expect(JSON.stringify(denied)).not.toContain("Billing");
+          } finally {
+            await database.db
+              .update(workspaces)
+              .set({ capabilities: ["core", "product"] })
+              .where(eq(workspaces.id, workspaceId));
+          }
           const next = await call("list_context_drafts", {
             beforeNumber: first.nextBeforeNumber,
           });
@@ -975,6 +1065,12 @@ describe.skipIf(!url)(
         expect(reviewed.preview).toBe(true);
         expect(reviewed.url).toBeUndefined();
         const previewUrl = new URL(reviewed.previewUrl);
+        const otherPreview = await app.inject({
+          url: previewUrl.pathname + previewUrl.search,
+          headers: { cookie: ownerCookie },
+        });
+        expect(otherPreview.statusCode).toBe(404);
+        expect(otherPreview.body).not.toContain("Passed");
         const rendered = await app.inject({
           url: previewUrl.pathname + previewUrl.search,
           headers: { cookie: engineerCookie },
@@ -1010,6 +1106,22 @@ describe.skipIf(!url)(
         const { attachmentId, sharingVersion } = JSON.parse(
           saved.content[0]!.text,
         );
+        const teammate = { kind: "user" as const, userId: ownerId };
+        const openLink = () =>
+          app.inject({ url, headers: { cookie: ownerCookie } });
+        expect((await openLink()).body).toContain("Passed");
+        const copy = () =>
+          mcp!.callTool(
+            "copy_workbench_attachment",
+            {
+              threadId,
+              sourceThreadId: threadId,
+              attachmentId,
+            },
+            teammate,
+          );
+        const staged = await copy();
+        expect(staged.isError).not.toBe(true);
         let version = sharingVersion;
         for (const shared of [false, true]) {
           const change = await mcp!.callTool(
@@ -1019,6 +1131,31 @@ describe.skipIf(!url)(
           );
           expect(change.isError).not.toBe(true);
           version = JSON.parse(change.content[0]!.text).sharingVersion;
+          if (!shared) {
+            const link = await openLink();
+            expect(link.statusCode).toBe(404);
+            const denied = await copy();
+            expect(denied.isError).toBe(true);
+            const forward = await app.inject({
+              method: "POST",
+              url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+              headers: { cookie: ownerCookie, origin: "http://web.test" },
+              payload: {
+                content: "Forward",
+                attachmentIds: [JSON.parse(staged.content[0]!.text).id],
+              },
+            });
+            expect(forward.json().error.code).toBe("attachment_not_found");
+            for (const result of [
+              link.body,
+              JSON.stringify(denied),
+              forward.body,
+            ]) {
+              expect(result).not.toMatch(
+                /Passed|Summary|report\.json|alert\(1\)/,
+              );
+            }
+          }
           expect(
             (await app.inject({ url, headers: { cookie: engineerCookie } }))
               .statusCode,
@@ -1035,18 +1172,37 @@ describe.skipIf(!url)(
           sharingVersion: version,
         });
         expect((await app.inject({ url })).statusCode).toBe(401);
-        const outside = await app.inject({
-          method: "POST",
-          url: `/api/workspaces/${workspaceId}/mcp`,
-          headers: { cookie: engineerCookie },
-          payload: {
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: "list_schedules" },
-          },
-        });
-        expect(outside.json().error.message).toContain("Unknown tool");
+        const outside = (name?: string) =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/mcp`,
+            headers: { cookie: engineerCookie },
+            payload: {
+              jsonrpc: "2.0",
+              id: 1,
+              method: name ? "tools/call" : "tools/list",
+              params: name
+                ? { name, arguments: { threadId, attachmentId } }
+                : {},
+            },
+          });
+        const tools = (await outside()).json().result.tools;
+        expect(tools).toContainEqual(
+          expect.objectContaining({ name: "list_workbench_threads" }),
+        );
+        for (const name of [
+          "list_schedules",
+          "copy_workbench_attachment",
+          "set_report_sharing",
+          "watch_workbench_task",
+          "request_secret",
+          "request_private_input",
+        ]) {
+          expect(tools).not.toContainEqual(expect.objectContaining({ name }));
+          expect((await outside(name)).json().error.message).toContain(
+            "Unknown tool",
+          );
+        }
       } finally {
         open.mockRestore();
         await session.close();
