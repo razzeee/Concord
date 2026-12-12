@@ -1159,6 +1159,10 @@ export function InteractiveWorkbenchPanel({
     concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandGrantsGrantId(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
+  const decidePrivateRequest =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId(
+      { mutation: { onSettled: () => void refreshThreadDetail() } },
+    );
 
   const currentUserId = account.data?.user.id ?? "";
   const canManageReviews = Boolean(
@@ -4205,6 +4209,18 @@ export function InteractiveWorkbenchPanel({
                         permissionMode={thread.permissionMode}
                         attached={showComposer}
                         onReview={reviewCommandReceipt}
+                        onPrivateDecision={(cmd, action) =>
+                          decidePrivateRequest.mutateAsync({
+                            workspaceId,
+                            threadId: cmd.privateRequest!.threadId,
+                            commandId: cmd.id,
+                            data: {
+                              sessionId: cmd.request.analysisSessionId,
+                              expectedDigest: cmd.digest,
+                              action,
+                            },
+                          })
+                        }
                         onRevokeGrant={(grantId) =>
                           revokeCommandGrant.mutateAsync({
                             workspaceId,

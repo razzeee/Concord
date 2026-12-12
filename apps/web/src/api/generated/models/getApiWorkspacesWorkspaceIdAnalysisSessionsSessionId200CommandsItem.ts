@@ -8,6 +8,7 @@ import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsIte
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemCapture } from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemCapture';
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemDecision } from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemDecision';
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemExecution } from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemExecution';
+import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemPrivateRequest } from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemPrivateRequest';
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemRequest } from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemRequest';
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemReview } from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemReview';
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemStatus } from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemStatus';
@@ -17,6 +18,7 @@ export type GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem 
   requestedDestination?: string;
   /** @pattern ^[A-Z][A-Z0-9_]{0,63}(?![\s\S]) */
   requestedSecretName?: string;
+  privateRequest?: GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemPrivateRequest;
   capture?: GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemCapture;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;

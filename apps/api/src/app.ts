@@ -1,4 +1,8 @@
-import { workbenchActor, requestUser } from "./workbench-actions.js";
+import {
+  workbenchActor,
+  requestUser,
+  workbenchRequestThread,
+} from "./workbench-actions.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { loadEnabledAgentProfiles } from "./agent-profiles.js";
 import { piDurableAdapterName } from "@concord/agents";
@@ -27,6 +31,7 @@ import {
   commandAccessPolicySchema,
   requestCommandDestinationSchema,
   requestCommandSecretSchema,
+  requestPrivateValueSchema,
 } from "@concord/contracts";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
@@ -8288,7 +8293,7 @@ export async function createApp(options: AppOptions) {
       },
     );
 
-    for (const kind of ["destination", "secret"] as const)
+    for (const kind of ["destination", "secret", "private-request"] as const)
       app.post(
         `/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/${kind}`,
         async (request, reply) => {
@@ -8302,8 +8307,21 @@ export async function createApp(options: AppOptions) {
           const input = (
             kind === "destination"
               ? requestCommandDestinationSchema
-              : requestCommandSecretSchema
+              : kind === "private-request"
+                ? requestPrivateValueSchema
+                : requestCommandSecretSchema
           ).parse(request.body);
+          const threadId = workbenchRequestThread(request);
+          if ("purpose" in input && !threadId)
+            throw new HttpError(
+              403,
+              "workbench_required",
+              "Request a private value from a Workbench thread.",
+            );
+          const privateRequest =
+            "purpose" in input && threadId
+              ? { ...input, threadId, requester: user.name }
+              : null;
           const { expectedDigest, ...scope } = input;
           const requestedDestination =
             "destination" in input ? input.destination : null;
@@ -8363,6 +8381,8 @@ export async function createApp(options: AppOptions) {
               session.status !== "waiting_for_approval" ||
               session.staleAt ||
               session.cancellationRequestedAt ||
+              command.privateRequest ||
+              decision?.commandDigest !== expectedDigest ||
               command.status !== "waiting_for_approval" ||
               command.digest !== expectedDigest ||
               decision?.outcome !== "approval_required" ||
@@ -8376,6 +8396,25 @@ export async function createApp(options: AppOptions) {
                 "command_state_changed",
                 "This command no longer accepts access requests",
               );
+            if (privateRequest) {
+              const [thread] = await tx
+                .select({ id: interactiveThreads.id })
+                .from(interactiveThreads)
+                .where(
+                  and(
+                    eq(interactiveThreads.id, privateRequest.threadId),
+                    eq(interactiveThreads.workspaceId, workspaceId),
+                    eq(interactiveThreads.status, "active"),
+                  ),
+                )
+                .for("share");
+              if (!thread)
+                throw new HttpError(
+                  409,
+                  "thread_closed",
+                  "Thread is no longer active",
+                );
+            }
             const [policy] = await tx
               .select()
               .from(commandAccessPolicies)
@@ -8403,23 +8442,31 @@ export async function createApp(options: AppOptions) {
               return;
             await tx
               .update(commandRequests)
-              .set({ requestedDestination, requestedSecretName })
+              .set({
+                requestedDestination,
+                requestedSecretName,
+                privateRequest,
+              })
               .where(eq(commandRequests.id, commandId));
             await recordAudit(tx, {
               workspaceId,
               actorId: user.id,
-              action: `command.${kind}_requested`,
+              action: privateRequest
+                ? "command.private_value_requested"
+                : `command.${kind}_requested`,
               targetType: "command",
               targetId: commandId,
               outcome: "succeeded",
               requestId: request.id,
               metadata: {
                 commandDigest: expectedDigest,
-                ...scope,
+                ...(privateRequest ? { threadId } : scope),
                 policyDecisionId: decision.id,
               },
             });
           });
+          if (privateRequest)
+            platformExtensions.notifyThreadUpdated(privateRequest.threadId);
           return scope;
         },
       );

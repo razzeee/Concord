@@ -313,6 +313,8 @@ import {
 import { withThreadStorage } from "./thread-storage.js";
 import {
   approvePendingWorkbenchCommands,
+  CommandConflict,
+  reviewCommand,
   cancelPendingCommands,
   listThreadCommandGrants,
   recordCommandRequest,
@@ -326,6 +328,7 @@ import {
 import { readCommandReceipts } from "@concord/commands/receipts";
 import {
   commandLimits,
+  privateCommandDecisionSchema,
   commandRequestSchema,
   isTerminalWorkbenchCommandStatus,
   type CommandReceipt,
@@ -8584,9 +8587,10 @@ export function registerPlatformExtensionRoutes(
     workspaceId: string,
     threadId?: string,
   ): Promise<Map<string, number>> {
+    const taskId = sql<string>`coalesce('workbench:' || (${commandRequests.privateRequest}->>'threadId'), ${analysisSessions.origin}->>'taskId')`;
     const rows = await db
       .select({
-        taskId: sql<string>`${analysisSessions.origin}->>'taskId'`,
+        taskId,
       })
       .from(commandRequests)
       .innerJoin(
@@ -8616,10 +8620,13 @@ export function registerPlatformExtensionRoutes(
             isNull(commandPolicyDecisions.expiresAt),
             gt(commandPolicyDecisions.expiresAt, new Date()),
           ),
-          sql`${analysisSessions.origin}->>'kind' = 'task'`,
+          or(
+            isNotNull(commandRequests.privateRequest),
+            sql`${analysisSessions.origin}->>'kind' = 'task'`,
+          ),
           threadId
-            ? sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${threadId}`}`
-            : sql`${analysisSessions.origin}->>'taskId' like 'workbench:%'`,
+            ? sql`${taskId} = ${`workbench:${threadId}`}`
+            : sql`${taskId} like 'workbench:%'`,
         ),
       );
     const counts = new Map<string, number>();
@@ -9497,25 +9504,31 @@ export function registerPlatformExtensionRoutes(
           .where(eq(users.id, openingThread.createdByUserId))
           .limit(1),
         db
-          .select({ id: analysisSessions.id })
+          .select({
+            id: analysisSessions.id,
+            status: analysisSessions.status,
+            stale: analysisSessions.staleAt,
+            cancelled: analysisSessions.cancellationRequestedAt,
+          })
           .from(analysisSessions)
           .where(
             and(
-              eq(analysisSessions.workspaceId, ctx.workspaceId),
-              sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${openingThread.id}`}`,
+              visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id),
+              or(
+                sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${openingThread.id}`}`,
+                sql`exists (select 1 from ${commandRequests} where ${commandRequests.analysisSessionId} = ${analysisSessions.id} and ${commandRequests.privateRequest}->>'threadId' = ${openingThread.id})`,
+              ),
             ),
           )
-          .orderBy(desc(analysisSessions.createdAt))
+          .orderBy(
+            desc(sql`${analysisSessions.status} = 'waiting_for_approval'`),
+            desc(analysisSessions.createdAt),
+          )
           .limit(10),
         countPendingWorkbenchApprovals(ctx.workspaceId, openingThread.id),
         listThreadCommandGrants(db, ctx.workspaceId, openingThread.id),
         loadWorkspaceSlug(ctx.workspaceId),
       ]);
-      const commands: CommandReceipt[] = [];
-      for (const s of linkedCommandSessions) {
-        const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
-        commands.push(...receipts);
-      }
       const userCanApproveCommands =
         decideWorkspaceAction(
           ctx.access.roles,
@@ -9528,6 +9541,29 @@ export function registerPlatformExtensionRoutes(
         (!("patScopes" in ctx) ||
           !ctx.patScopes ||
           ctx.patScopes.includes("workbench:approve"));
+      const commands: CommandReceipt[] = [];
+      for (const s of linkedCommandSessions) {
+        const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
+        for (const receipt of receipts) {
+          if (receipt.privateRequest) {
+            if (receipt.privateRequest.threadId !== thread.id) continue;
+            receipt.privateRequest.canRespond =
+              userCanApproveCommands &&
+              !request.headers.authorization &&
+              thread.status === "active" &&
+              ctx.user.id !== receipt.requestedByUserId &&
+              s.status === "waiting_for_approval" &&
+              !s.stale &&
+              !s.cancelled &&
+              receipt.status === "waiting_for_approval" &&
+              !receipt.capture &&
+              receipt.digest === receipt.privateRequest.expectedDigest &&
+              !!receipt.decision.expiresAt &&
+              Date.parse(receipt.decision.expiresAt) > Date.now();
+          }
+          commands.push(receipt);
+        }
+      }
       return {
         thread: {
           id: thread.id,
@@ -9682,6 +9718,56 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/private-requests/:commandId",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Engineering access is required.",
+      );
+      if (!access) return;
+      if (request.headers.origin !== options.webOrigin)
+        throw new ExtensionHttpError(
+          403,
+          "invalid_origin",
+          "Request origin is required",
+        );
+      const { ctx, thread } = access;
+      assertThreadActive(await requireReadableJournalThread(ctx, thread));
+      const { sessionId, expectedDigest, action } =
+        privateCommandDecisionSchema.parse(request.body);
+      const commandId = idSchema.parse(
+        (request.params as { commandId: string }).commandId,
+      );
+      try {
+        await reviewCommand(db, {
+          workspaceId: ctx.workspaceId,
+          analysisSessionId: sessionId,
+          commandId,
+          expectedDigest,
+          reviewerUserId: ctx.user.id,
+          requestId: request.id,
+          outcome: "denied",
+          privateDecision: { threadId: thread.id, action },
+        });
+      } catch (error) {
+        if (error instanceof CommandConflict)
+          throw new ExtensionHttpError(
+            error.code === "command_forbidden"
+              ? 403
+              : error.code === "command_not_found"
+                ? 404
+                : 409,
+            error.code,
+            "This private request cannot be answered.",
+          );
+        throw error;
+      }
+      notifyThreadUpdated(thread.id);
+      return reply.code(204).send();
+    },
+  );
   app.patch(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId",
     serializeThreadMutation(async (request, reply) => {

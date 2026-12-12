@@ -74,6 +74,7 @@ export function CommandReceiptCard({
     now >= Date.parse(receipt.decision.expiresAt);
   const isSelfRequest = userId !== "" && userId === receipt.requestedByUserId;
   const reviewable =
+    !receipt.privateRequest &&
     canReview &&
     receipt.status === "waiting_for_approval" &&
     !receipt.review &&
@@ -104,9 +105,11 @@ export function CommandReceiptCard({
       <CardHeader>
         <CardTitle>Isolated command</CardTitle>
         <CardDescription>
-          {requestedAccess
-            ? "This review includes the access shown below. Execution with scoped access is not available."
-            : "Approving a command doesn't give it network access or secrets."}
+          {receipt.privateRequest
+            ? `Private request by ${receipt.privateRequest.requester}: ${receipt.privateRequest.purpose}`
+            : requestedAccess
+              ? "This review includes the access shown below. Execution with scoped access is not available."
+              : "Approving a command doesn't give it network access or secrets."}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-5">
@@ -144,6 +147,7 @@ export function CommandReceiptCard({
             </p>
           </section>
         ) : onAccessRequest &&
+          !receipt.privateRequest &&
           isSelfRequest &&
           receipt.status === "waiting_for_approval" &&
           !expired &&
@@ -280,6 +284,7 @@ export function CommandReceiptCard({
           </Alert>
         ) : null}
         {!reviewable &&
+        !receipt.privateRequest &&
         receipt.status === "waiting_for_approval" &&
         !receipt.review &&
         !expired &&

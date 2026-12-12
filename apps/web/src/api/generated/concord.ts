@@ -208,6 +208,8 @@ import type {
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDenyBody,
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination200,
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestinationBody,
+  PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest200,
+  PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestBody,
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret200,
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecretBody,
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue201,
@@ -321,6 +323,7 @@ import type {
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages202,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody,
+  PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond200,
@@ -6979,6 +6982,79 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandGrantsGrantIdMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdUrl = (workspaceId: string,
+    threadId: string,
+    commandId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/private-requests/${commandId}`
+}
+
+export const postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId = async (workspaceId: string,
+    threadId: string,
+    commandId: string,
+    postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdUrl(workspaceId,threadId,commandId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationKey = () => ['postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId>>, PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationVariables> = (props) => {
+          const {workspaceId,threadId,commandId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId(workspaceId,threadId,commandId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId>>>
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationBody = PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationVariables = {workspaceId: string;threadId: string;commandId: string;data: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody}
+
+    export const usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdMutationOptions(options), queryClient);
     }
 
 export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkillsUrl = (workspaceId: string,
@@ -17166,6 +17242,79 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecretMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestUrl = (workspaceId: string,
+    sessionId: string,
+    commandId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/private-request`
+}
+
+export const postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest = async (workspaceId: string,
+    sessionId: string,
+    commandId: string,
+    postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestBody: PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest200>(getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestUrl(workspaceId,sessionId,commandId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationKey = () => ['postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest>>, TError,PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest>>, TError,PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest>>, PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationVariables> = (props) => {
+          const {workspaceId,sessionId,commandId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest(workspaceId,sessionId,commandId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest>>>
+    export type PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationBody = PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestBody
+    export type PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationVariables = {workspaceId: string;sessionId: string;commandId: string;data: PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestBody}
+
+    export const usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest>>, TError,PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApproveUrl = (workspaceId: string,

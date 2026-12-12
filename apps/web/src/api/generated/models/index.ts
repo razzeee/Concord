@@ -141,6 +141,7 @@ export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200Commands
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemExecutionResultStdoutArtifactMediaType';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemExecutionResultVersion';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemExecutionState';
+export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemPrivateRequest';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemRequest';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemRequestCommand';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemRequestLimits';
@@ -622,6 +623,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsI
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemExecutionResultStdoutArtifactMediaType';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemExecutionResultVersion';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemExecutionState';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemPrivateRequest';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemRequest';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemRequestCommand';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemRequestLimits';
@@ -924,6 +926,8 @@ export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCo
 export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDenyBody';
 export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination200';
 export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestinationBody';
+export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequest200';
+export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdPrivateRequestBody';
 export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret200';
 export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecretBody';
 export * from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue201';
@@ -1557,6 +1561,8 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBod
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItem';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItemMimeType';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBodyAction';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond200';

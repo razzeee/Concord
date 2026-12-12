@@ -50,6 +50,7 @@ import {
   workspaces,
 } from "@concord/database";
 import { createApp } from "./app.js";
+import { workbenchActions } from "./workbench-actions.js";
 import * as workbench from "./interactive-workbench.js";
 import {
   startWorkbenchAttachmentSweeper,
@@ -3443,12 +3444,15 @@ describe.skipIf(!url)(
       expect(questionAudit?.actorId).toBe(engineerId);
     });
 
-    test("command approve/deny and grant revocation accept workbench:approve PAT without Origin while keeping Origin CSRF check for cookies", async () => {
+    async function approvalThread() {
       const createRes = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/workbench/threads`,
         headers: { authorization: `Bearer ${writeToken}` },
-        payload: { title: "Command Approval Thread" },
+        payload: {
+          title: "Command Approval Thread",
+          agentProfileId: _botProfileId,
+        },
       });
       expect(createRes.statusCode).toBe(201);
       const threadId = createRes.json().id as string;
@@ -3459,6 +3463,7 @@ describe.skipIf(!url)(
       const createPendingCommand = async (
         args: string[],
         taskSuffix: string,
+        captured = true,
       ) => {
         const sessionId = randomUUID();
         const attemptId = randomUUID();
@@ -3467,7 +3472,10 @@ describe.skipIf(!url)(
           workspaceId,
           requestedByUserId: engineerId,
           operationId: randomUUID(),
-          origin: { kind: "task", taskId: `workbench:${threadId}` },
+          origin: {
+            kind: "task",
+            taskId: captured ? `workbench:${threadId}` : taskSuffix,
+          },
           instruction: `Command ${taskSuffix}`,
           capabilities: ["core"],
           status: "running",
@@ -3556,11 +3564,128 @@ describe.skipIf(!url)(
           database.db,
           req,
           `workbench:${threadId}:${taskSuffix}`,
-          capture,
+          captured ? capture : undefined,
         );
         expect(rec.status).toBe("waiting_for_approval");
         return { sessionId, command: rec };
       };
+      return { threadId, createPendingCommand };
+    }
+
+    test.each(["decline", "cancel"] as const)(
+      "only another reviewer can %s a private request in the originating thread",
+      async (action) => {
+        const { threadId, createPendingCommand } = await approvalThread();
+        const { sessionId, command } = await createPendingCommand(
+          ["test"],
+          "private",
+          false,
+        );
+        const tool = workbenchActions.get("request_private_value");
+        expect(tool).toBeDefined();
+        const request = (
+          sessionId: string,
+          commandId: string,
+          expectedDigest: string,
+        ) =>
+          tool!.run(
+            app,
+            workspaceId,
+            threadId,
+            {
+              id: engineerId,
+              name: "PAT Engineer",
+              email: engineerEmail,
+              isAdministrator: false,
+              themePreference: "system",
+              avatarUrl: null,
+            },
+            { sessionId, commandId, expectedDigest, purpose: "Read a package" },
+          );
+        const result = await request(sessionId, command.id, command.digest);
+        expect(result).toMatchObject({ ok: true });
+        const read = async (cookie: string) => {
+          const response = await app.inject({
+            method: "GET",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+            headers: { cookie },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          return response.json().commands;
+        };
+        expect(await read(teammateCookie)).toMatchObject([
+          {
+            id: command.id,
+            privateRequest: {
+              purpose: "Read a package",
+              requester: "PAT Engineer",
+              canRespond: true,
+            },
+          },
+        ]);
+        expect(await read(engineerCookie)).toMatchObject([
+          { privateRequest: { canRespond: false } },
+        ]);
+        const respond = (cookie: string, choice: string) =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/private-requests/${command.id}`,
+            headers: { cookie, origin: "http://web.test" },
+            payload: {
+              sessionId,
+              expectedDigest: command.digest,
+              action: choice,
+            },
+          });
+        const approve = () =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${command.id}/approve`,
+            headers: { cookie: teammateCookie, origin: "http://web.test" },
+            payload: { expectedDigest: command.digest },
+          });
+        expect((await approve()).statusCode).toBe(409);
+        expect((await respond(engineerCookie, action)).statusCode).toBe(403);
+        expect((await respond(teammateCookie, action)).statusCode).toBe(204);
+        expect(
+          (
+            await respond(
+              _ownerCookie,
+              action === "decline" ? "cancel" : "decline",
+            )
+          ).statusCode,
+        ).toBe(409);
+        expect((await approve()).statusCode).toBe(409);
+        for (const cookie of [engineerCookie, teammateCookie]) {
+          expect(await read(cookie)).toMatchObject([
+            {
+              status: action === "decline" ? "review_denied" : "cancelled",
+              privateRequest: { canRespond: false },
+              audit: expect.arrayContaining([
+                expect.objectContaining({
+                  actorId: teammateId,
+                  action:
+                    action === "decline"
+                      ? "command.private_request_declined"
+                      : "command.cancelled",
+                }),
+              ]),
+            },
+          ]);
+        }
+        const captured = await createPendingCommand(["lint"], "captured");
+        expect(
+          await request(
+            captured.sessionId,
+            captured.command.id,
+            captured.command.digest,
+          ),
+        ).toMatchObject({ ok: false });
+      },
+    );
+
+    test("command approve/deny and grant revocation accept workbench:approve PAT without Origin while keeping Origin CSRF check for cookies", async () => {
+      const { threadId, createPendingCommand } = await approvalThread();
 
       const { sessionId: session1Id, command: cmd1 } =
         await createPendingCommand(["test"], "cmd-approve");

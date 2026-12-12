@@ -666,6 +666,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.requestCommandSecretSchema,
   ),
   "POST /analysis-sessions/:sessionId/commands/:commandId/deny": commandReview,
+  "POST /analysis-sessions/:sessionId/commands/:commandId/private-request":
+    response(
+      200,
+      object({ purpose: c.requestPrivateValueSchema.shape.purpose }),
+      c.requestPrivateValueSchema,
+    ),
   "GET /analysis-sessions/:sessionId/commands/:commandId/artifacts/:name":
     response(200, binary),
   "GET /penpot": read(c.penpotConnectionResponseSchema),
@@ -1044,6 +1050,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
   ),
   "DELETE /workbench/threads/:threadId/command-grants/:grantId": noContent,
+  "POST /workbench/threads/:threadId/private-requests/:commandId": response(
+    204,
+    z.null(),
+    c.privateCommandDecisionSchema,
+  ),
   "PATCH /workbench/threads/:threadId": response(
     200,
     c.workbenchThreadSchema,
