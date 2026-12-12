@@ -4,10 +4,67 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBodyAction } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBodyAction';
 
 export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBody = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
-  action: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBodyAction;
+  action: 'reload';
+} | {
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  id: string;
+  action: 'appearance';
+  viewport: {
+  /**
+     * @minimum 240
+     * @maximum 1920
+     */
+  width: number;
+  /**
+     * @minimum 240
+     * @maximum 1080
+     */
+  height: number;
+};
+  theme: 'light' | 'dark';
+} | {
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  id: string;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  snapshotId: string;
+  /** @pattern ^(?:f\d{1,10})?e\d{1,10}$ */
+  ref: string;
+  action: 'click';
+} | {
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  id: string;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  snapshotId: string;
+  /** @pattern ^(?:f\d{1,10})?e\d{1,10}$ */
+  ref: string;
+  action: 'type';
+  /** @maxLength 2000 */
+  value: string;
+} | {
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  id: string;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  snapshotId: string;
+  /** @pattern ^(?:f\d{1,10})?e\d{1,10}$ */
+  ref: string;
+  action: 'select';
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  value: string;
+} | {
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  id: string;
+  action: 'wait';
+  role: 'button' | 'link' | 'textbox' | 'searchbox' | 'checkbox' | 'radio' | 'combobox' | 'listbox' | 'option' | 'switch' | 'tab' | 'menuitem' | 'slider' | 'spinbutton';
+  /**
+     * @minLength 1
+     * @maxLength 256
+     */
+  name: string;
 };

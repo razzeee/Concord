@@ -4,12 +4,18 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Error } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Error';
 import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Theme } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Theme';
 import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport';
 
 export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200 = {
   viewport: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport;
   theme: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Theme;
+  /** @maxLength 65536 */
+  snapshot: string;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  snapshotId: string;
+  error?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Error;
   /** @maxLength 256 */
   title: string;
   /** @maxLength 10485760 */

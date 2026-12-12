@@ -7,13 +7,13 @@
 
 export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport = {
   /**
-     * @maximum 9007199254740991
-     * @exclusiveMinimum 0
+     * @minimum 240
+     * @maximum 1920
      */
   width: number;
   /**
-     * @maximum 9007199254740991
-     * @exclusiveMinimum 0
+     * @minimum 240
+     * @maximum 1080
      */
   height: number;
 };

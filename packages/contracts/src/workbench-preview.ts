@@ -7,16 +7,55 @@ export const previewCaptureSchema = z.strictObject({
   worktree: archive,
   reviewDiffChecksum: z.string().regex(/^[a-f0-9]{64}$/),
 });
-export const previewStepSchema = z.strictObject({
-  id: z.uuid(),
-  action: z.literal("reload"),
+const appearance = {
+  viewport: z.strictObject({
+    width: z.int().min(240).max(1920),
+    height: z.int().min(240).max(1080),
+  }),
+  theme: z.enum(["light", "dark"]),
+};
+const session = z.strictObject({ id: z.uuid() });
+const target = session.extend({
+  snapshotId: z.uuid(),
+  ref: z.string().regex(/^(?:f\d{1,10})?e\d{1,10}$/),
 });
+export const previewRoles = z.enum([
+  "button",
+  "link",
+  "textbox",
+  "searchbox",
+  "checkbox",
+  "radio",
+  "combobox",
+  "listbox",
+  "option",
+  "switch",
+  "tab",
+  "menuitem",
+  "slider",
+  "spinbutton",
+]);
+export const previewStepSchema = z.discriminatedUnion("action", [
+  session.extend({ action: z.literal("reload") }),
+  session.extend({ action: z.literal("appearance"), ...appearance }),
+  target.extend({ action: z.literal("click") }),
+  target.extend({ action: z.literal("type"), value: z.string().max(2000) }),
+  target.extend({
+    action: z.literal("select"),
+    value: z.string().min(1).max(256),
+  }),
+  session.extend({
+    action: z.literal("wait"),
+    role: previewRoles,
+    name: z.string().trim().min(1).max(256),
+  }),
+]);
 export type PreviewStep = z.infer<typeof previewStepSchema>;
 export const previewFrameSchema = z.strictObject({
-  viewport: z
-    .object({ width: z.int().positive(), height: z.int().positive() })
-    .default({ width: 1280, height: 720 }),
-  theme: z.enum(["light", "dark"]).default("light"),
+  ...appearance,
+  snapshot: z.string().max(65536),
+  snapshotId: z.uuid(),
+  error: z.enum(["stale", "timeout", "unavailable"]).optional(),
   title: z.string().max(256),
   screenshot: z
     .base64()
