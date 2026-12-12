@@ -532,6 +532,114 @@ describe.skipIf(!url)(
       });
     });
 
+    test("participants see the same delegated tasks and who cancelled a wait after reopening", async ({
+      onTestFinished,
+    }) => {
+      onTestFinished(async () => {
+        await database.db
+          .delete(workbenchWatches)
+          .where(eq(workbenchWatches.threadId, threadId));
+        await database.db
+          .delete(interactiveThreads)
+          .where(eq(interactiveThreads.parentThreadId, threadId));
+      });
+      const [parent] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, threadId));
+      const store = childWaitStore(database.db, threadId);
+      const waits = [];
+      const titles = ["Review tax", "Check totals", "Check rounding"];
+      for (const [index, title] of titles.entries()) {
+        const childId = randomUUID();
+        await database.db.insert(interactiveThreads).values({
+          ...parent!,
+          id: childId,
+          number: index + 2,
+          parentThreadId: threadId,
+          title,
+          branch: childId,
+          storagePath: join(tempRoot, childId),
+          worktreePath: join(tempRoot, childId, "worktree"),
+        });
+        const wait = {
+          id: randomUUID(),
+          childId,
+          actorId: ownerId,
+          taskId: String(index + 30),
+          deadline: Date.now() + 60000 + index,
+        };
+        await store.parkChild(wait);
+        waits.push(wait);
+      }
+      const url = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
+      const read = async (cookie: string) => {
+        const response = await app.inject({
+          method: "GET",
+          url,
+          headers: { cookie },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json().activeWaits;
+      };
+      for (const cookie of [ownerCookie, engineerCookie]) {
+        expect(await read(cookie)).toMatchObject(
+          waits.map((wait, index) => ({
+            id: wait.id,
+            childNumber: index + 2,
+            actorId: ownerId,
+            actorName: "Administrator",
+            childTitle: titles[index],
+            deadline: new Date(wait.deadline).toISOString(),
+          })),
+        );
+      }
+      const cancelled = waits[1]!;
+      const result = await app.inject({
+        method: "POST",
+        url: `${url}/waits/${cancelled.id}/cancel`,
+        headers: { cookie: engineerCookie, origin: "http://web.test" },
+      });
+      expect(result.json()).toEqual({ cancelled: true });
+      await store.finishChildWait(waits[2]!.id, "Needs input");
+      await store.finishChildWait(waits[0]!.id, "Finished");
+      expect(await store.finishChildWait(cancelled.id, "Finished")).toBe(true);
+      for (const cookie of [ownerCookie, engineerCookie]) {
+        expect(await read(cookie)).toMatchObject([
+          { childNumber: 2, outcome: "Finished" },
+          {
+            id: cancelled.id,
+            childNumber: 3,
+            outcome: "Cancelled",
+            cancelledBy: "Grant Engineer",
+          },
+          { childNumber: 4, outcome: "Needs input" },
+        ]);
+      }
+      const [privateProfile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId,
+          createdByUserId: ownerId,
+          ownerUserId: ownerId,
+          scope: "user_agent",
+          name: "Private",
+          provider: "openai-compatible",
+          model: "gpt-4o-mini",
+          baseUrl: "http://127.0.0.1:1/v1",
+        })
+        .returning();
+      await database.db
+        .update(interactiveThreads)
+        .set({ agentProfileId: privateProfile!.id })
+        .where(eq(interactiveThreads.id, cancelled.childId));
+      expect(await read(engineerCookie)).toMatchObject([
+        { childNumber: 2 },
+        { childNumber: 4 },
+      ]);
+      expect(await read(ownerCookie)).toHaveLength(3);
+    });
+
     test("a recovered child wait keeps its task identity and respects cancellation", async () => {
       const wait = {
         id: randomUUID(),
@@ -546,8 +654,8 @@ describe.skipIf(!url)(
       await expect(
         recovered.parkChild({ ...wait, taskId: "20" }),
       ).rejects.toThrow("identity");
-      await recovered.finishChildWait(wait.id, true);
-      expect(await recovered.finishChildWait(wait.id, false)).toBe(true);
+      await recovered.finishChildWait(wait.id, "Cancelled");
+      expect(await recovered.finishChildWait(wait.id, "Finished")).toBe(true);
       expect(await recovered.parkChild(wait)).toBe(false);
       const deliver = vi.fn();
       await checkWatches(database.db, async () => "Finished", deliver);
@@ -691,6 +799,10 @@ describe.skipIf(!url)(
         10,
       );
       const deliver = vi.fn().mockRejectedValue(new Error("offline"));
+      await database.db
+        .update(workbenchWatches)
+        .set({ nextCheckAt: new Date(0) })
+        .where(eq(workbenchWatches.id, watch.id));
       await expect(
         checkWatches(database.db, async () => "Finished", deliver),
       ).rejects.toThrow("offline");
@@ -706,6 +818,7 @@ describe.skipIf(!url)(
         .values({
           threadId,
           actorId: engineerId,
+          nextCheckAt: new Date(0),
           target: { kind: "thread", threadId: randomUUID() },
           expiresAt: new Date(Date.now() + 60000),
         })

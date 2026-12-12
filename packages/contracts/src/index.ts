@@ -250,12 +250,25 @@ export const workbenchWatchTargetSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type WorkbenchWatchTarget = z.infer<typeof workbenchWatchTargetSchema>;
+export const childWaitOutcomeSchema = z.enum([
+  "Cancelled",
+  "Needs input",
+  "Finished",
+  "Failed",
+  "Timed out",
+  "Wait ended",
+]);
+export type ChildWaitOutcome = z.infer<typeof childWaitOutcomeSchema>;
 export const workbenchWaitSchema = z.strictObject({
   deliveryStatus: z
     .enum(["delivering", "retrying", "failed", "missing_journal"])
     .optional(),
   id: idSchema,
   childNumber: z.int().positive().optional(),
+  childTitle: z.string().optional(),
+  actorName: z.string(),
+  outcome: childWaitOutcomeSchema.optional(),
+  cancelledBy: z.string().optional(),
   label: z.string().optional(),
   actorId: idSchema,
   deadline: z.iso.datetime(),
@@ -1145,8 +1158,15 @@ const reviewUpdateSchema = z.object({
   draftId: idSchema,
   head: runnerCheckoutSchema.shape.revision,
 });
+const findingSelectionSchema = z
+  .object({
+    sessionId: idSchema,
+    findingIds: z.array(idSchema).min(1).max(100),
+  })
+  .strict();
 export const createContextDraftSchema = z
   .object({
+    findingSelection: findingSelectionSchema.optional(),
     requestId: idSchema.optional(),
     path: contextDraftPathSchema,
     baseRevision: runnerCheckoutSchema.shape.revision.optional(),
@@ -1162,6 +1182,7 @@ export const impactReportDraftSchema = draftArtifactInputSchema
   .pick({ title: true, owners: true, capabilities: true, markdown: true })
   .extend({ target: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) });
 export const updateContextDraftSchema = draftArtifactInputSchema.extend({
+  findingSelection: findingSelectionSchema.optional(),
   expectedUpdatedAt: z.string().datetime(),
 });
 export const contextChangeSchema = z
@@ -1297,6 +1318,13 @@ export const publicationFailureCodeSchema = z.enum([
 ]);
 export const contextDraftSchema = z
   .object({
+    findingSources: z
+      .array(
+        findingSelectionSchema.extend({
+          revision: runnerCheckoutSchema.shape.revision,
+        }),
+      )
+      .optional(),
     mergeReceipt: draftMergeReceiptSchema.optional(),
     savedBy: z.string().nullable().optional(),
     existing: z.boolean().optional(),
