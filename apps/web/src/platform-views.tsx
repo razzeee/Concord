@@ -147,7 +147,7 @@ function impactEvidenceLinks(workspaceSlug: string, report: RequirementImpact) {
       `${root}/context-evidence?${new URLSearchParams({ connectionId: report.contextConnectionId, revision, path })}`,
     code: (ref: RequirementImpact["features"][number]["references"][number]) =>
       report.codeSource
-        ? `${root}/code/${encodeRepoPath(ref.path)}?${new URLSearchParams({ connectionId: report.codeSource.connectionId, sourceGeneration: String(report.codeSource.sourceGeneration), rev: ref.revision })}#L${ref.line}`
+        ? `${root}/code/blob/${encodeRepoPath(ref.path)}?${new URLSearchParams({ connectionId: report.codeSource.connectionId, sourceGeneration: String(report.codeSource.sourceGeneration), rev: ref.revision })}#L${ref.line}`
         : undefined,
   };
 }
@@ -1071,7 +1071,7 @@ export function DraftAiReviewCard({
                 >
                   <a
                     className="break-all font-mono text-primary underline underline-offset-4"
-                    href={`/${workspaceSlug}/code/${encodeRepoPath(symbol.path)}?${new URLSearchParams(
+                    href={`/${workspaceSlug}/code/blob/${encodeRepoPath(symbol.path)}?${new URLSearchParams(
                       {
                         connectionId: result.storyCodeImpact!.connectionId,
                         sourceGeneration: String(

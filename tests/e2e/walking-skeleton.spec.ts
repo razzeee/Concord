@@ -298,7 +298,9 @@ test("administrator creates a workspace and replays its durable activity", async
   const fileLink = page.getByRole("link", { name: /src\/receipt\.ts/ });
   await fileLink.click();
   const fileUrl = new URL(page.url());
-  expect(fileUrl.pathname).toBe(`/acceptance-${suffix}/code/src/receipt.ts`);
+  expect(fileUrl.pathname).toBe(
+    `/acceptance-${suffix}/code/blob/src/receipt.ts`,
+  );
   expect(fileUrl.searchParams.get("rev")).toBe(fixtureApplicationRevision);
   await expect(
     page.getByRole("heading", { name: "src/receipt.ts" }),
