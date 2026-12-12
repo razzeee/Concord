@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { accessSync, constants, mkdtempSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -193,8 +200,38 @@ try {
   } finally {
     await guest.stop();
   }
-  if (!shutdown.signal.aborted)
+  if (!shutdown.signal.aborted) {
     console.log("Timeout, guest exit and refusal to reconnect passed");
+    rmSync(join(directory, "workspace.raw"));
+    copyFileSync(kernel, join(directory, "kernel"));
+    const env = {
+      ...process.env,
+      TMPDIR: directory,
+      TEST_WORKBENCH_GUEST: "1",
+      CONCORD_WORKBENCH_GUEST_DIR: directory,
+      CONCORD_WORKBENCH_GUEST_SHA256: ["kernel", "boot.cpio"]
+        .map((name) =>
+          createHash("sha256")
+            .update(readFileSync(join(directory, name)))
+            .digest("hex"),
+        )
+        .join(""),
+    };
+    const test = (pkg, ...args) =>
+      execFileSync(
+        "pnpm",
+        ["--filter", `@concord/${pkg}`, "exec", "vitest", "run", ...args],
+        { env, stdio: "inherit" },
+      );
+    test("agents", "src/workbench-guest.test.ts");
+    if (process.env.TEST_DATABASE_URL)
+      test(
+        "api",
+        "src/bearer-workbench-write.test.ts",
+        "-t",
+        "publishes the shared guest",
+      );
+  }
 } catch (error) {
   if (!shutdown.signal.aborted) throw error;
 } finally {

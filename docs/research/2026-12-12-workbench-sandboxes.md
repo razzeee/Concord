@@ -4,7 +4,7 @@ Use QEMU/KVM for the next [Issue #14](../../.scratch/product-context-platform/is
 
 ## Run the probe
 
-After `pnpm install --frozen-lockfile`, run `pnpm test:guest` as a non-root user on x86-64 Linux. The [probe](../../tests/guest/probe.mjs) needs access to `/dev/kvm`, a readable `/boot/vmlinuz-$(uname -r)` and about 2 GiB free in a disk-backed home directory. The kernel must have virtio PCI, block and console drivers, ext4, devtmpfs and cgroup v2 controllers built in. The initramfs contains no kernel modules.
+After `pnpm install --frozen-lockfile` and `pnpm build`, run `pnpm test:guest` as a non-root user on x86-64 Linux. The [probe](../../tests/guest/probe.mjs) needs access to `/dev/kvm`, a readable `/boot/vmlinuz-$(uname -r)` and about 5 GiB free in a disk-backed home directory for the two simultaneous [editing guests](../runner-host.md#workbench-editing-guests). The kernel must have virtio PCI, block and console drivers, ext4, devtmpfs and cgroup v2 controllers built in. The initramfs contains no kernel modules.
 
 Install QEMU for x86-64, a C compiler and libc headers, Bash, GNU coreutils, findutils, cpio, util-linux, e2fsprogs and diffutils. The [image builder](../../tests/guest/build.sh) copies host tools and their shared libraries into a private directory. It formats only new image files. The test removes the directory after QEMU exits. It uses the host kernel and tools, so the resulting image is a local test fixture. It does not enable command execution in Concord.
 

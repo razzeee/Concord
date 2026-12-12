@@ -6,7 +6,9 @@ mount -t sysfs sys /sys
 mount -t proc proc /proc
 mount -t ext4 -o nosuid,nodev /dev/vda /workspace
 mount -t ext4 -o ro,nosuid,nodev /dev/vdb /base
-chown 1000:1000 /workspace
+chown -Rh 1000:1000 /workspace
+mkdir /tmp/attachments
+chown 1000:1000 /tmp/attachments
 cd /workspace
 
 mount -t cgroup2 none /sys/fs/cgroup

@@ -8,6 +8,16 @@ The runner uses the Podman Unix API. Pool finalization binds the signed operatio
 
 Dedicated-host acceptance is still pending. The development host has no verified rootless Podman service or XFS pool for the isolation and signed-command acceptance suites.
 
+## Workbench editing guests
+
+Set `CONCORD_WORKBENCH_GUEST_DIR` and `CONCORD_WORKBENCH_GUEST_SHA256` on the API process to enroll Workbench threads when a session or skill list opens. Restart all API instances together. The directory must contain a trusted Linux `kernel` and a `boot.cpio` that starts Pi over virtio serial. Pin the two lowercase SHA-256 digests in that order, concatenated without whitespace. Supply the pin separately from the image. Concord checks private copies before boot.
+
+The API must run as a non-root user on x86-64 Linux with KVM, QEMU, Git, util-linux and e2fsprogs. Allow two GiB per active guest plus staging space on the filesystem that holds `CONCORD_WORKTREE_ROOT`. Keep the journal and Git worktree on the same filesystem. The API locks the journal's `editing-guest` marker while it owns the guest. Keep this marker with the journal across restarts. An enrolled thread refuses local editing if the image settings disappear.
+
+Pi writes files in the guest. Before acknowledging a write, Concord replaces the corresponding file in the thread's Git worktree. Diff, command review and publication use that copy. Reopening a thread restores those files alongside the original read-only revision. Commands still require the existing runner.
+
+Run `pnpm test:guest` on a [compatible development host](research/2026-12-12-workbench-sandboxes.md#run-the-probe) to check guest isolation and Pi tools. With `TEST_DATABASE_URL` set to a disposable PostgreSQL database, the same command also checks collaborator reload and publication. To build a development initramfs without test disks or the resource probe, run [build.sh](../tests/guest/build.sh) in an empty directory with the path to the pinned `pi-env` daemon followed by `--image-only`. The test image uses the local kernel and tools. It has not passed production isolation acceptance.
+
 | Operator task                           | Start here                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | Set up a host for the first time        | Run [guided setup](#guided-setup), then [configure the runtime and pool](#concrete-runtime-setup).                             |
