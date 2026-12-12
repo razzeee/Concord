@@ -4,11 +4,17 @@
 
 **Blocked by:** 06: Open an isolated exploratory preview
 
-**Status:** ready-for-agent
+**Status:** completed
 
 **External prerequisites:** Confirm that the dedicated runner can open a preview and store test artifacts for a synthetic account.
 
-- [ ] Identify the capture, revision, viewport, theme and author for each item. Label it as exploratory evidence wherever it appears.
-- [ ] Bound recording duration and size. Stop recording when the session closes and clean up incomplete output.
-- [ ] Capture a defect and its fix on separate revisions. Verify that authorized teammates can reopen both items and revoked viewers cannot.
-- [ ] Confirm that exploratory evidence cannot satisfy a Story criterion. A separately confirmed Browser check retains its own evidence.
+- [x] Identify the capture, revision, viewport, theme and author for each item. Label it as exploratory evidence wherever it appears.
+- [x] Bound recording duration and size. Stop recording when the session closes and clean up incomplete output.
+- [x] Capture a defect and its fix on separate revisions. Verify that authorized teammates can reopen both items and revoked viewers cannot.
+- [x] Confirm that exploratory evidence cannot satisfy a Story criterion. A separately confirmed Browser check retains its own evidence.
+
+## Comments
+
+The KVM preview test shared a screenshot and a timed sequence of steps on different revisions. A teammate reopened both items and lost access to both after a role change. Discarding a recording or closing the session left no extra items. Neither preview created a Browser check. The separate Browser check API test reopened its own screenshot with a simulated runner. The live signed check still needs a runner retest.
+
+Desktop and narrow browser tests covered sharing, discarding and playback in both themes with simulated frames. Recordings include preview steps up to 15 seconds or 12 MiB.

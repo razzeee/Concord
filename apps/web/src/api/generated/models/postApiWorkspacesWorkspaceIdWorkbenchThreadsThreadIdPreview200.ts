@@ -4,8 +4,12 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Theme } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Theme';
+import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport';
 
 export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200 = {
+  viewport: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport;
+  theme: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Theme;
   /** @maxLength 256 */
   title: string;
   /** @maxLength 10485760 */

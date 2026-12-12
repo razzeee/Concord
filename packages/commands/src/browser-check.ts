@@ -125,7 +125,7 @@ export async function collectBrowserCheck(
     "state" | "exitCode" | "cleanup" | "reason" | "stdout"
   >,
   requireScreenshot: boolean,
-  store: CommandArtifactStore | undefined,
+  store: Pick<CommandArtifactStore, "get" | "put"> | undefined,
 ): Promise<Evidence> {
   const blocked = (observation: string): Evidence => ({
     outcome: "Blocked",

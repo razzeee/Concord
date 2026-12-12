@@ -333,6 +333,9 @@ import {
   commandLimits,
   privateCommandDecisionSchema,
   previewStepSchema,
+  previewEvidenceRequestSchema,
+  exploratoryEvidenceSchema,
+  evidenceFramesSchema,
   commandRequestSchema,
   isTerminalWorkbenchCommandStatus,
   type CommandReceipt,
@@ -9761,99 +9764,193 @@ export function registerPlatformExtensionRoutes(
   const previews = workbenchPreviews();
   const previewPath =
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/preview";
-  for (const step of [false, true]) {
-    app.post(
-      step ? `${previewPath}/step` : previewPath,
-      async (request, reply) => {
-        const access = await requireEngineeringThread(
-          request,
-          reply,
-          "Engineering access is required.",
-        );
-        if (!access) return;
-        if (request.headers.origin !== options.webOrigin)
+  const evidencePath = `${previewPath}/evidence`;
+  const evidenceKey = (workspaceId: string, threadId: string, id: string) =>
+    `workspaces/${workspaceId}/threads/${threadId}/exploratory/${id}`;
+  const evidenceReceipt = exploratoryEvidenceSchema.extend({
+    checksum: z.string(),
+    bytes: z.int(),
+  });
+  for (const path of [evidencePath, `${evidencePath}/:evidenceId`]) {
+    app.get(path, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Engineering access is required.",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
+      assertThreadActive(await requireReadableJournalThread(ctx, thread));
+      const { evidenceId } = request.params as { evidenceId?: string };
+      const rows = await db
+        .select({ metadata: auditEvents.metadata })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, ctx.workspaceId),
+            eq(auditEvents.targetId, thread.id),
+            eq(auditEvents.action, "workbench.exploratory_evidence"),
+            eq(auditEvents.outcome, "succeeded"),
+            evidenceId
+              ? sql`${auditEvents.metadata}->>'id' = ${idSchema.parse(evidenceId)}`
+              : undefined,
+          ),
+        )
+        .orderBy(desc(auditEvents.id));
+      const store = options.commandArtifacts;
+      let frames;
+      if (evidenceId) {
+        if (!rows[0] || !store)
           throw new ExtensionHttpError(
-            403,
-            "invalid_origin",
-            "Request origin is required",
+            404,
+            "evidence_missing",
+            "Exploratory evidence is unavailable.",
           );
-        const { ctx, thread } = access;
-        assertThreadActive(await requireReadableJournalThread(ctx, thread));
-        const owner = { actorId: ctx.user.id, threadId: thread.id };
-        const authorize = () =>
-          db.transaction(async (tx) => {
-            await requireCurrentThreadAccess(
-              tx,
-              ctx,
-              thread,
-              thread.agentProfileId,
-              request.cookies[sessionCookieName],
-            );
-            const current = await requireCurrentJournalAccess(
-              tx,
-              ctx,
-              thread.id,
-            );
-            if (current.baseRevision !== thread.baseRevision)
-              throw Error("preview_revision_changed");
-            await pinWorkbenchCommandApplication(
-              tx,
-              ctx.workspaceId,
-              thread.id,
-            );
-          });
-        const audit = (
-          action: string,
-          outcome: "succeeded" | "failed",
-          metadata: Record<string, unknown>,
-        ) =>
-          db.transaction(async (tx) => {
-            await recordAudit(tx, {
-              workspaceId: ctx.workspaceId,
-              actorId: ctx.user.id,
-              action,
-              targetType: "interactive_thread",
-              targetId: thread.id,
-              requestId: request.id,
-              outcome,
-              metadata,
-            });
-          });
-        if (step) {
-          await authorize();
-          const input = previewStepSchema.parse(request.body);
-          const accepted = await previews.step(owner, input);
-          await audit(
-            "workbench.preview_step",
-            accepted ? "succeeded" : "failed",
-            { id: input.id, action: input.action },
+        const { checksum, bytes } = evidenceReceipt.parse(rows[0].metadata);
+        const data = await store.get({
+          bucket: store.bucket,
+          key: evidenceKey(ctx.workspaceId, thread.id, evidenceId),
+          checksum,
+          bytes,
+          mediaType: "application/octet-stream",
+        });
+        frames = evidenceFramesSchema.parse(JSON.parse(data.toString()));
+      }
+      await db.transaction(async (tx) => {
+        await requireCurrentThreadAccess(
+          tx,
+          ctx,
+          thread,
+          thread.agentProfileId,
+          request.cookies[sessionCookieName],
+        );
+        await requireCurrentJournalAccess(tx, ctx, thread.id);
+        await pinWorkbenchCommandApplication(tx, ctx.workspaceId, thread.id);
+      });
+      return (
+        frames ??
+        rows.map(({ metadata }) =>
+          exploratoryEvidenceSchema.strip().parse(metadata),
+        )
+      );
+    });
+  }
+  for (const path of [previewPath, `${previewPath}/step`, evidencePath]) {
+    app.post(path, async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Engineering access is required.",
+      );
+      if (!access) return;
+      if (request.headers.origin !== options.webOrigin)
+        throw new ExtensionHttpError(
+          403,
+          "invalid_origin",
+          "Request origin is required",
+        );
+      const { ctx, thread } = access;
+      assertThreadActive(await requireReadableJournalThread(ctx, thread));
+      const owner = { actorId: ctx.user.id, threadId: thread.id };
+      const authorize = () =>
+        db.transaction(async (tx) => {
+          await requireCurrentThreadAccess(
+            tx,
+            ctx,
+            thread,
+            thread.agentProfileId,
+            request.cookies[sessionCookieName],
           );
-          if (!accepted)
-            throw new ExtensionHttpError(
-              410,
-              "preview_closed",
-              "Open a new preview.",
-            );
+          const current = await requireCurrentJournalAccess(tx, ctx, thread.id);
+          if (current.baseRevision !== thread.baseRevision)
+            throw Error("preview_revision_changed");
+          await pinWorkbenchCommandApplication(tx, ctx.workspaceId, thread.id);
+        });
+      const audit = (
+        action: string,
+        outcome: "succeeded" | "failed",
+        metadata: Record<string, unknown>,
+      ) =>
+        db.transaction(async (tx) => {
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action,
+            targetType: "interactive_thread",
+            targetId: thread.id,
+            requestId: request.id,
+            outcome,
+            metadata,
+          });
+        });
+      if (path === evidencePath) {
+        const input = previewEvidenceRequestSchema.parse(request.body);
+        await authorize();
+        const store = options.commandArtifacts;
+        const item = store && (await previews.evidence(owner, input));
+        if (!item || !store) {
+          await audit("workbench.exploratory_evidence", "failed", input);
+          throw new ExtensionHttpError(
+            410,
+            "evidence_unavailable",
+            "Could not share exploratory evidence.",
+          );
+        }
+        if (item === true) {
+          await audit("workbench.preview_recording", "succeeded", input);
           return reply.code(204).send();
         }
-        const opened = await previews.open(
-          reply,
-          owner,
-          thread.worktreePath,
-          authorize,
-          (pin) => audit("workbench.preview_opened", "succeeded", pin),
-        );
-        if (!opened) {
-          await audit("workbench.preview_opened", "failed", {});
-          throw new ExtensionHttpError(
-            503,
-            "preview_unavailable",
-            "The isolated preview could not start.",
-          );
+        const key = evidenceKey(ctx.workspaceId, thread.id, item.metadata.id);
+        try {
+          await store.put(key, item.bytes, item.metadata.checksum);
+          await authorize();
+          await audit("workbench.exploratory_evidence", "succeeded", {
+            ...item.metadata,
+            author: ctx.user.name,
+          });
+        } catch (error) {
+          await store.remove(key);
+          await audit("workbench.exploratory_evidence", "failed", input);
+          throw error;
         }
-        await audit("workbench.preview_closed", "succeeded", { id: opened });
-      },
-    );
+        notifyThreadUpdated(thread.id);
+        return reply.code(204).send();
+      }
+      if (path !== previewPath) {
+        await authorize();
+        const input = previewStepSchema.parse(request.body);
+        const accepted = await previews.step(owner, input);
+        await audit(
+          "workbench.preview_step",
+          accepted ? "succeeded" : "failed",
+          { id: input.id, action: input.action },
+        );
+        if (!accepted)
+          throw new ExtensionHttpError(
+            410,
+            "preview_closed",
+            "Open a new preview.",
+          );
+        return reply.code(204).send();
+      }
+      const opened = await previews.open(
+        reply,
+        owner,
+        thread.worktreePath,
+        authorize,
+        (pin) => audit("workbench.preview_opened", "succeeded", pin),
+      );
+      if (!opened) {
+        await audit("workbench.preview_opened", "failed", {});
+        throw new ExtensionHttpError(
+          503,
+          "preview_unavailable",
+          "The isolated preview could not start.",
+        );
+      }
+      await audit("workbench.preview_closed", "succeeded", { id: opened });
+    });
   }
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/private-requests/:commandId",

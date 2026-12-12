@@ -691,6 +691,13 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntry
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemQuestionAnswersItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesParams';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesRequestId200';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence200Item';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence200ItemKind';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence200ItemTheme';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence200ItemViewport';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceEvidenceId200Item';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceEvidenceId200ItemTheme';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceEvidenceId200ItemViewport';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReportsAttachmentIdText200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReportsAttachmentIdTextParams';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item';
@@ -1584,6 +1591,10 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBod
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItemMimeType';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Theme';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceBodyAction';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBodyAction';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody';

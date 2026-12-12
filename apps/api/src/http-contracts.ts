@@ -1073,6 +1073,17 @@ export const workspaceContracts: Record<string, HttpContract> = {
     z.null(),
     c.previewStepSchema,
   ),
+  "POST /workbench/threads/:threadId/preview/evidence": response(
+    204,
+    z.null(),
+    c.previewEvidenceRequestSchema,
+  ),
+  "GET /workbench/threads/:threadId/preview/evidence": read(
+    z.array(c.exploratoryEvidenceSchema),
+  ),
+  "GET /workbench/threads/:threadId/preview/evidence/:evidenceId": read(
+    c.evidenceFramesSchema,
+  ),
   "POST /workbench/threads/:threadId/private-requests/:commandId": response(
     204,
     z.null(),

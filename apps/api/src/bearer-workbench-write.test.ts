@@ -457,7 +457,8 @@ describe.skipIf(!url)(
       app = await createApp({
         browserRunnerReady: async () => runnerReady,
         runnerVerificationToken: verificationToken,
-        ...(process.env.TEST_WORKBENCH_GUEST
+        ...(process.env.TEST_WORKBENCH_GUEST ||
+        process.env.TEST_GUEST_INTEGRATIONS === "1"
           ? {
               commandArtifacts: createCommandArtifactStore({
                 CONCORD_ARTIFACT_DIR: join(tempRoot, "artifacts"),
@@ -687,7 +688,7 @@ describe.skipIf(!url)(
             html.replaceAll("Contributor drafts", title).replace(
               "form.hidden = !contributor;",
               `if (contributor !== "Disposable contributor") document.title = "Wrong account";
-               form.hidden = !contributor;`,
+               form.hidden = ${title === "Before"} || !contributor;`,
             ),
           );
         const address = app.server.listening
@@ -696,6 +697,7 @@ describe.skipIf(!url)(
         const preview = `${address}${root}/${id}/preview`;
         vi.stubEnv("RUNNER_URL", await runner.listen({ port: 0 }));
         vi.stubEnv("RUNNER_TOKEN", token);
+        const shutdown = new AbortController();
         try {
           expect(
             (
@@ -706,12 +708,19 @@ describe.skipIf(!url)(
             ).status,
           ).toBe(403);
           const captures = new Set<string>();
+          const evidence = `${preview}/evidence`;
+          const read = (suffix = "") =>
+            fetch(evidence + suffix, { headers: { cookie: teammateCookie } });
+          const items = [];
           await edit("Before");
           for (const title of ["Before", "After"]) {
             const response = await fetch(preview, {
               method: "POST",
               headers,
-              signal: AbortSignal.timeout(45000),
+              signal: AbortSignal.any([
+                shutdown.signal,
+                AbortSignal.timeout(45000),
+              ]),
             });
             expect(response.status, title).toBe(200);
             const frames = previewFrames(response);
@@ -719,8 +728,26 @@ describe.skipIf(!url)(
               (await frames.next()).value,
             );
             expect(frame.title).toBe(title);
-            expect(frame.revision).toBe(baseRevision);
+            if (title === "Before") expect(frame.revision).toBe(baseRevision);
+            else expect(frame.revision).not.toBe(baseRevision);
             captures.add(frame.capture);
+            const share = (action: string, cookie = engineerCookie) =>
+              fetch(evidence, {
+                method: "POST",
+                headers: {
+                  ...headers,
+                  cookie,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ id: frame.id, action }),
+              });
+            expect((await share("screenshot", teammateCookie)).status).toBe(
+              410,
+            );
+            expect(
+              (await share(title === "Before" ? "screenshot" : "start")).status,
+            ).toBe(204);
+            items.push(frame);
             const step = (cookie: string) =>
               fetch(preview + "/step", {
                 method: "POST",
@@ -738,20 +765,75 @@ describe.skipIf(!url)(
                 .remaining,
             ).toBe(frame.remaining - 1);
             if (title === "After") {
+              expect((await share("finish")).status).toBe(204);
+              expect((await share("start")).status).toBe(204);
               await execFileAsync(
                 "git",
                 ["commit", "--allow-empty", "-m", "Change revision"],
                 { cwd: path },
               );
             } else {
+              expect((await share("start")).status).toBe(204);
+              expect((await share("discard")).status).toBe(204);
+              expect((await share("finish")).status).toBe(410);
               await edit("After");
+              await execFileAsync("git", ["add", "draft-preview.html"], {
+                cwd: path,
+              });
+              await execFileAsync("git", ["commit", "-m", "Fix drafts"], {
+                cwd: path,
+              });
             }
             expect((await frames.next()).done).toBe(true);
+            expect((await share("finish")).status).toBe(410);
             await expect
               .poll(async () => (await step(engineerCookie)).status)
               .toBe(410);
           }
           expect(captures.size).toBe(2);
+          expect(items[0]!.screenshot).not.toBe(items[1]!.screenshot);
+          const list = await (await read()).json();
+          expect(list).toHaveLength(2);
+          for (const [index, frame] of items.reverse().entries()) {
+            expect(list[index]).toMatchObject({
+              kind: index === 0 ? "recording" : "screenshot",
+              author: "PAT Engineer",
+              capture: frame.capture,
+              revision: frame.revision,
+              viewport: { width: 1280, height: 720 },
+              theme: "light",
+            });
+            const result = await read("/" + list[index].id);
+            expect(result.headers.get("cache-control")).toBe("no-store");
+            const playback = await result.json();
+            expect(playback[0]).toMatchObject({
+              screenshot: frame.screenshot,
+              offsetMs: 0,
+            });
+            expect(playback).toHaveLength(index === 0 ? 2 : 1);
+            if (!index) {
+              expect(playback[1].offsetMs).toBeGreaterThan(0);
+              expect(playback[1].offsetMs).toBeLessThanOrEqual(15000);
+            }
+          }
+          const role = (role: "viewer" | "engineer") =>
+            database.db
+              .update(workspaceMemberships)
+              .set({ roles: [role] })
+              .where(
+                and(
+                  eq(workspaceMemberships.userId, teammateId),
+                  eq(workspaceMemberships.workspaceId, workspaceId),
+                ),
+              );
+          await role("viewer");
+          try {
+            expect((await read()).status).toBe(403);
+            for (const item of list)
+              expect((await read("/" + item.id)).status).toBe(403);
+          } finally {
+            await role("engineer");
+          }
           await writeFile(
             join(path, "draft-preview.html"),
             `<script>location.replace("http://127.0.0.1:8081/")</script>`,
@@ -772,6 +854,7 @@ describe.skipIf(!url)(
               .where(eq(storyBrowserChecks.workspaceId, workspaceId)),
           ).toEqual([]);
         } finally {
+          shutdown.abort();
           vi.unstubAllEnvs();
           runner.server.closeIdleConnections();
           await runner.close();

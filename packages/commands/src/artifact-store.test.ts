@@ -54,6 +54,8 @@ test("local filesystem artifact store stores complete binary output and rejects 
     await expect(store.put("../escape", bytes, checksum)).rejects.toThrow(
       "command_artifact_invalid",
     );
+    await store.remove(key);
+    await expect(store.get(artifact)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     store.close();
     await rm(rootDir, { recursive: true, force: true });

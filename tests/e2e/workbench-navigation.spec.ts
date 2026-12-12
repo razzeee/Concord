@@ -90,6 +90,7 @@ for (const theme of ["light", "dark"] as const)
       { id: thread.id, screenshot },
     );
     const send = await issueStream(page, "/stream");
+    const shared: string[] = [];
     let hasLink = true;
     await page.route("/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname.replace(
@@ -104,6 +105,35 @@ for (const theme of ["light", "dark"] as const)
         waiting = false;
         return route.fulfill({ json: { cancelled: theme === "dark" } });
       }
+      if (path.endsWith("/preview/evidence")) {
+        if (route.request().method() === "POST") {
+          const { action } = route.request().postDataJSON();
+          if (action === "finish") shared.push("recording");
+          if (action === "screenshot") shared.push(action);
+          return route.fulfill({ status: 204 });
+        }
+        return route.fulfill({
+          json: shared.map((kind, index) => ({
+            kind,
+            id: index ? workspaceId : thread.id,
+            author: "Sam",
+            createdAt: thread.updatedAt,
+            capture: (index ? "b" : "a").repeat(64),
+            revision: (index ? "d" : "c").repeat(40),
+            viewport: { width: 1280, height: 720 },
+            theme,
+          })),
+        });
+      }
+      if (path.includes("/preview/evidence/"))
+        return route.fulfill({
+          json: [0, 300].map((offsetMs) => ({
+            screenshot,
+            offsetMs,
+            viewport: { width: 1280, height: 720 },
+            theme,
+          })),
+        });
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
         "/api/session": {
@@ -248,6 +278,8 @@ for (const theme of ["light", "dark"] as const)
     await expect(dialog).toContainText("aaaaaaaaaaaa");
     await expect(dialog).toContainText("cccccccccccc");
     await expect(dialog).toContainText("Expires");
+    await dialog.getByRole("button", { name: "Share screenshot" }).click();
+    await expect(dialog).toContainText("Screenshot shared");
     await dialog.getByRole("button", { name: "Reload" }).click();
     await expect(dialog).toContainText("59 steps left");
     await page.evaluate(() =>
@@ -257,8 +289,24 @@ for (const theme of ["light", "dark"] as const)
     await expect(dialog.getByRole("img")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Open new preview" }).click();
     await expect(dialog).toContainText("bbbbbbbbbbbb");
+    await dialog.getByRole("button", { name: "Record steps" }).click();
+    await dialog.getByRole("button", { name: "Discard" }).click();
+    await dialog.getByRole("button", { name: "Record steps" }).click();
+    await dialog.getByRole("button", { name: "Reload" }).click();
+    await dialog.getByRole("button", { name: "Share recording" }).click();
+    await expect(dialog).toContainText("Recording shared");
     await dialog.getByRole("button", { name: "Close preview" }).click();
     await expect(dialog).toHaveCount(0);
+    await page.getByRole("button", { name: "Exploratory evidence" }).click();
+    const history = page.getByRole("dialog", { name: "Exploratory evidence" });
+    await expect(history).toContainText("Screenshot by Sam");
+    await expect(history).toContainText("cccccccccccc");
+    await expect(history).toContainText("dddddddddddd");
+    await history.getByRole("button", { name: /Recording by Sam/ }).click();
+    await expect(history.getByRole("img")).toBeVisible();
+    await history.getByRole("button", { name: "Play", exact: true }).click();
+    await expect(history).toContainText("Step 2 of 2");
+    await history.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("cell", { name: "Cart" })).toBeVisible();
     await expect(
       page.locator('[data-slot="code-block-content"]'),

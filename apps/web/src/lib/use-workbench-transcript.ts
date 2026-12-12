@@ -120,6 +120,13 @@ export function useWorkbenchTranscript({
     const handleThreadUpdated = () => {
       if (!isCurrent()) return;
       refreshIssues();
+      void client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceQueryKey(
+            workspaceId,
+            threadId,
+          ),
+      });
       void client.invalidateQueries({ queryKey: detailKey });
       void invalidateThreadList();
     };

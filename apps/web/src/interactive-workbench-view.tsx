@@ -229,6 +229,7 @@ import {
 } from "@/components/workbench-permission-mode-picker";
 import { WorkbenchSkillComposer } from "@/components/workbench-skill-composer";
 import { PreviewDialog } from "@/components/workbench-preview";
+import { EvidenceDialog } from "@/components/workbench-evidence";
 import {
   WorkbenchImageLightbox,
   type LightboxImageItem,
@@ -3017,11 +3018,18 @@ export function InteractiveWorkbenchPanel({
                 {canEditRun &&
                   thread.status === "active" &&
                   repositoryKind !== "context" && (
-                    <PreviewDialog
-                      key={thread.id}
-                      workspaceId={workspaceId}
-                      threadId={thread.id}
-                    />
+                    <>
+                      <PreviewDialog
+                        key={thread.id}
+                        workspaceId={workspaceId}
+                        threadId={thread.id}
+                      />
+                      <EvidenceDialog
+                        key={`evidence-${thread.id}`}
+                        workspaceId={workspaceId}
+                        threadId={thread.id}
+                      />
+                    </>
                   )}
                 {canPush &&
                 (thread.reviewHandoff
