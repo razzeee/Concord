@@ -566,8 +566,14 @@ export async function consumePrivateResponse(
     )
       return null;
     const body = await authority(tx, row, true, true);
+    if (!body) {
+      await tx
+        .delete(privateCommandResponses)
+        .where(eq(privateCommandResponses.commandId, row.command.id));
+      return null;
+    }
     if (
-      body?.version !== "command-execution-v1" ||
+      body.version !== "command-execution-v1" ||
       body.secretGrant?.name !== null ||
       commandBodyDigest(JSON.stringify(body)) !== signedBodyDigest
     )

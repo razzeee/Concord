@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function openDock(page: Page, privateValue = false) {
+async function openDock(
+  page: Page,
+  privateValue = false,
+  answeredElsewhere = false,
+) {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const threadId = "04fbd4a1-9fd9-46e1-a763-9199692081d7";
   const sessionId = "11111111-1111-4111-8111-111111111111";
@@ -69,6 +73,11 @@ async function openDock(page: Page, privateValue = false) {
       if (decision.action === "answer") {
         commandStatus = "execution_queued";
         commandReview = { outcome: "approved", reviewerUserId: userId };
+        if (answeredElsewhere)
+          return route.fulfill({
+            status: 409,
+            json: { error: { code: "command_already_reviewed" } },
+          });
       } else {
         commandStatus =
           decision.action === "cancel" ? "cancelled" : "review_denied";
@@ -215,28 +224,45 @@ async function openDock(page: Page, privateValue = false) {
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`answer privately in the Workbench dock in ${colorScheme} mode`, async ({
-    page,
-  }) => {
-    await page.emulateMedia({ colorScheme });
-    const { banner, decisions, digest, sessionId } = await openDock(page, true);
-    const field = banner.getByLabel("Private value");
-    await expect(field).toHaveAttribute("type", "password");
-    const value = crypto.randomUUID();
-    await field.fill(value);
-    await banner.getByRole("button", { name: "Send once" }).click();
-    await expect(banner).toHaveCount(0);
-    expect(decisions).toEqual([
-      { sessionId, expectedDigest: digest, action: "answer", value },
-    ]);
-    await page.reload();
-    await expect(
-      page.getByText("Private request answered", { exact: true }),
-    ).toBeVisible();
-    await expect(page.getByLabel("Private value")).toHaveCount(0);
-    expect(await page.content()).not.toContain(value);
-    expect(page.url()).not.toContain(value);
-  });
+  for (const outcome of ["accepted", "already answered"]) {
+    test(`answer privately in the Workbench dock in ${colorScheme} mode: ${outcome}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme });
+      const retained: string[] = [];
+      page.on("console", (message) => retained.push(message.text()));
+      page.on("request", (request) => retained.push(request.url()));
+      const { banner, decisions, digest, sessionId } = await openDock(
+        page,
+        true,
+        outcome === "already answered",
+      );
+      const field = banner.getByLabel("Private value");
+      await expect(field).toHaveAttribute("type", "password");
+      const value = crypto.randomUUID();
+      await field.fill(value);
+      await banner.getByRole("button", { name: "Send once" }).click();
+      await expect(banner).toHaveCount(0);
+      expect(decisions).toEqual([
+        { sessionId, expectedDigest: digest, action: "answer", value },
+      ]);
+      retained.push(await page.content());
+      await page.reload();
+      await expect(
+        page.getByText("Private request answered", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByLabel("Private value")).toHaveCount(0);
+      retained.push(
+        await page.content(),
+        JSON.stringify(await page.context().storageState({ indexedDB: true })),
+        await page.evaluate(() =>
+          JSON.stringify([sessionStorage, history.state]),
+        ),
+      );
+      expect(retained.some((entry) => entry.includes(value))).toBe(false);
+      expect(page.url()).not.toContain(value);
+    });
+  }
 }
 
 for (const action of ["decline", "cancel"]) {
