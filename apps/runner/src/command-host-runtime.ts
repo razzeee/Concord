@@ -2,7 +2,6 @@ import { access, constants, lstat, mkdir, rm, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { imageDigest, openCommandGuest } from "@concord/agents/command-guest";
-import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { commandResultSchema } from "@concord/contracts";
 import {
   createCommandAdmission,
@@ -14,7 +13,10 @@ import { createDestinationReader } from "./command-destination.js";
 import { createSecretDelivery } from "./command-secret.js";
 import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 import type { CommandRuntime } from "./commands.js";
-import { collectGuestCommand } from "./workbench-runtime.js";
+import {
+  collectGuestCommand,
+  commandGuestConfiguration,
+} from "./workbench-runtime.js";
 
 export const unavailableCommandRuntime: CommandRuntime = {
   available: async () => false,
@@ -34,13 +36,16 @@ export async function createHostCommandRuntime({
   root: string;
   secretRoot?: string;
 }) {
-  const directory = process.env.CONCORD_WORKBENCH_GUEST_DIR;
-  const digest = process.env.CONCORD_WORKBENCH_GUEST_SHA256;
-  const store = createCommandArtifactStore();
-  if (!directory && !digest) return;
-  if (!directory || !digest || !/^[a-f0-9]{128}$/.test(digest) || !store)
-    throw Error("command_runtime_configuration_invalid");
-  const image = { directory, digest };
+  const config = commandGuestConfiguration();
+  if (!config) {
+    if (
+      process.env.CONCORD_WORKBENCH_GUEST_DIR ||
+      process.env.CONCORD_WORKBENCH_GUEST_SHA256
+    )
+      throw Error("command_runtime_configuration_invalid");
+    return;
+  }
+  const { image, store, artifactRoot } = config;
   const id = await readJournalIdentity(root);
   await verifyCommandStore(root, id);
   const admission = createCommandAdmission(root);
@@ -94,6 +99,10 @@ export async function createHostCommandRuntime({
         )
           return false;
         await verifyCommandStore(root, id);
+        await access(
+          artifactRoot,
+          constants.R_OK | constants.W_OK | constants.X_OK,
+        );
         await access("/dev/kvm", constants.R_OK | constants.W_OK);
         for (const tool of [
           "qemu-system-x86_64",
@@ -174,7 +183,6 @@ export async function createHostCommandRuntime({
                 code: code.path,
                 ...(context ? { context: context.path } : {}),
               },
-              null,
               controller.signal,
               lock.fd,
             );

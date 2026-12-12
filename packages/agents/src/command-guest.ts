@@ -104,8 +104,8 @@ export async function openCommandGuest(
   root: string,
   image: GuestImage,
   capture:
-    { base: Buffer; worktree: Buffer } | { code: string; context?: string },
-  reviewDiffChecksum: string | null,
+    | { base: Buffer; worktree: Buffer; reviewDiffChecksum: string }
+    | { code: string; context?: string },
   signal: AbortSignal,
   leaseFd?: number,
 ) {
@@ -239,7 +239,7 @@ export async function openCommandGuest(
       if (
         createHash("sha256")
           .update(reviewed.length ? reviewed : "(no diff)")
-          .digest("hex") !== reviewDiffChecksum
+          .digest("hex") !== capture.reviewDiffChecksum
       )
         throw Error("command_review_diff_mismatch");
       await git("/workspace/.git", "/workspace", "read-tree", "HEAD");

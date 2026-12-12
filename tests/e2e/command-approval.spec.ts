@@ -76,20 +76,20 @@ for (const action of ["approve", "deny"] as const)
     };
     expect(
       (
-        await page.request.post(endpoint, {
-          headers: { origin },
-          data: { ...data, expectedDigest: "0".repeat(64) },
-        })
-      ).ok(),
-    ).toBe(false);
-    expect(
-      (
         await page.request.post("/api/auth/login", {
           headers: { origin },
           data: { email: reviewer, password },
         })
       ).ok(),
     ).toBe(true);
+    expect(
+      (
+        await page.request.post(endpoint, {
+          headers: { origin },
+          data: { ...data, expectedDigest: "0".repeat(64) },
+        })
+      ).status(),
+    ).toBe(409);
     expect(
       (await page.request.post(endpoint, { headers: { origin }, data })).ok(),
     ).toBe(true);

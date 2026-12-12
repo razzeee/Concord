@@ -223,26 +223,11 @@ integration("durable command approval", () => {
           outcome: "approved",
           expectedDigest: command.digest,
         });
-        const job = {
-          workspaceId,
-          analysisSessionId: sessionId,
-          attemptId,
-          commandId: command.id,
-          policyDecisionId: review.policyDecisionId,
-          operationId: review.consumingOperationId!,
-        };
-        const body = await prepareCommandExecution(database.db, job);
-        if (body?.version !== "command-execution-v1")
-          throw Error("command was not dispatched");
-        const env = { ...process.env, CONCORD_ARTIFACT_DIR: root };
-        const child = promisify(execFile)(
-          process.execPath,
-          ["../../tests/guest/signed.mjs"],
-          { env, timeout: 380000 },
-        );
-        child.child.stdin!.end(JSON.stringify(body) + "\n");
-        const result = commandResultSchema.parse(
-          JSON.parse((await child).stdout),
+        const result = await dispatchSignedGuest(
+          root,
+          command.id,
+          review,
+          380000,
         );
         expect(result).toMatchObject({
           state: "timed_out",
@@ -253,14 +238,6 @@ integration("durable command approval", () => {
         expect(
           Date.parse(result.completedAt) - Date.parse(result.startedAt),
         ).toBeGreaterThanOrEqual(commandLimits.wallTimeMs - 100);
-        expect(
-          await finishCommandExecution(
-            database.db,
-            job,
-            result,
-            createCommandArtifactStore(env),
-          ),
-        ).toBe(true);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -315,11 +292,21 @@ integration("durable command approval", () => {
       reviewCommand(database.db, { ...review, reviewerUserId: requesterId }),
     ).rejects.toMatchObject({ code: "command_self_review" });
     const approved = await reviewCommand(database.db, review);
+    return dispatchSignedGuest(root, command.id, approved, 75000, cancel);
+  }
+
+  async function dispatchSignedGuest(
+    root: string,
+    commandId: string,
+    approved: Awaited<ReturnType<typeof reviewCommand>>,
+    timeout: number,
+    cancel?: Promise<void>,
+  ) {
     const job = {
       workspaceId,
       analysisSessionId: sessionId,
       attemptId,
-      commandId: command.id,
+      commandId,
       policyDecisionId: approved.policyDecisionId,
       operationId: approved.consumingOperationId!,
     };
@@ -340,12 +327,14 @@ integration("durable command approval", () => {
     const env = {
       ...process.env,
       CONCORD_ARTIFACT_DIR: root,
-      ...(secret ? {} : { NODE_EXTRA_CA_CERTS: join(root, "cert") }),
+      ...(body.destinationGrant
+        ? { NODE_EXTRA_CA_CERTS: join(root, "cert") }
+        : {}),
     };
     const pending = promisify(execFile)(
       process.execPath,
       ["../../tests/guest/signed.mjs", ...(cancel ? ["cancel"] : [])],
-      { env, timeout: 75000 },
+      { env, timeout },
     );
     const stdin = pending.child.stdin!;
     stdin.write(JSON.stringify(body) + "\n");

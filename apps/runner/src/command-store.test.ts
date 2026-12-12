@@ -1,14 +1,58 @@
 import { test, expect } from "vitest";
-import { cp, mkdtemp, rm, readdir } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { cp, mkdtemp, rm, readdir, rename } from "node:fs/promises";
 import { legacyCommandJournal } from "./command-runtime-fixtures.js";
 import {
   initializeGuestJournal,
   verifyRestoredJournal,
 } from "./command-bootstrap.js";
-import { createCommandAdmission } from "./command-admission.js";
+import {
+  createCommandAdmission,
+  readJournalIdentity,
+} from "./command-admission.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openCommandStore } from "./command-store.js";
+
+test("fresh resumes publication after the binding commits without replacing the journal", async () => {
+  const root = await mkdtemp(join(tmpdir(), "command-fresh-"));
+  try {
+    await initializeGuestJournal(root, "fresh");
+    const id = await readJournalIdentity(root);
+    const runtime = join(root, "command-runtime");
+    await rename(runtime, `${runtime}-${id}`);
+    await initializeGuestJournal(root, "fresh");
+    expect(await readJournalIdentity(root)).toBe(id);
+    await verifyRestoredJournal(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("restore rejects an older runtime snapshot with the same identity", async () => {
+  const root = await mkdtemp(join(tmpdir(), "command-restore-"));
+  try {
+    await initializeGuestJournal(root, "fresh");
+    const state = await openCommandStore(root);
+    state.exec(
+      `INSERT INTO operations VALUES('run','run','execute','digest','{}',NULL,'{"version":"command-result-v1"}')`,
+    );
+    state.close();
+    await expect(verifyRestoredJournal(root)).rejects.toThrow(
+      "command_receipt_missing",
+    );
+    const journal = new DatabaseSync(
+      join(root, "command-runtime", "runtime.sqlite"),
+    );
+    journal.exec(
+      `INSERT INTO guest_runs VALUES('run',1,'{"version":"command-result-v1"}')`,
+    );
+    journal.close();
+    await verifyRestoredJournal(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("guest cutover refuses unresolved pool work and retains receipts and nonce fences on restore", async () => {
   const root = await mkdtemp(join(tmpdir(), "command-upgrade-"));

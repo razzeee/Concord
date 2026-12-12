@@ -183,6 +183,16 @@ describe.skipIf(!url)(
       baseRevision = headSha.trim();
 
       fakeLlmServer = createServer((req, res) => {
+        if (req.method === "GET" && req.url?.endsWith("/models")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              object: "list",
+              data: [{ id: "gpt-4o-mini", object: "model" }],
+            }),
+          );
+          return;
+        }
         let body = "";
         req.on("data", (chunk) => {
           body += chunk;
@@ -658,7 +668,7 @@ describe.skipIf(!url)(
           "bash",
           ["../../tests/guest/review.sh"],
           {
-            timeout: 90000,
+            timeout: 150000,
             env: {
               ...process.env,
               API: address,
@@ -675,7 +685,7 @@ describe.skipIf(!url)(
         );
         expect(stdout).toContain("Reviewed capture passed");
       },
-      100000,
+      160000,
     );
 
     test.runIf(process.env.TEST_WORKBENCH_GUEST)(

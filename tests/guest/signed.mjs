@@ -18,7 +18,10 @@ import {
 import { createDatabase } from "../../packages/database/dist/index.js";
 import { createRunnerApp } from "../../apps/runner/dist/app.js";
 import { createCommandSources } from "../../apps/runner/dist/command-sources.js";
-import { initializeGuestJournal } from "../../apps/runner/dist/command-bootstrap.js";
+import {
+  initializeGuestJournal,
+  verifyRestoredJournal,
+} from "../../apps/runner/dist/command-bootstrap.js";
 import { createHostCommandRuntime } from "../../apps/runner/dist/command-host-runtime.js";
 import { createCommandRunnerClient } from "../../apps/worker/dist/commands.js";
 
@@ -36,6 +39,20 @@ const key = randomBytes(32).toString("base64");
 const { db, pool } = createDatabase(process.env.TEST_DATABASE_URL);
 const journalPath = join(checkoutRoot, "command-runtime", "runtime.sqlite");
 const journal = new DatabaseSync(journalPath);
+if (
+  process.env.TEST_GUEST_ACCEPTANCE &&
+  !body.secretGrant &&
+  !body.destinationGrant
+) {
+  process.env.CONCORD_ARTIFACT_DIR = join(root, "missing-artifacts");
+  const unavailable = await createHostCommandRuntime({ root: checkoutRoot });
+  try {
+    assert.equal(await unavailable.available(), false);
+  } finally {
+    await unavailable.close();
+    process.env.CONCORD_ARTIFACT_DIR = root;
+  }
+}
 const runtime = await createHostCommandRuntime({
   root: checkoutRoot,
   secretRoot: root,
@@ -126,6 +143,7 @@ try {
     assert.equal(cancelled.started, true);
   }
   const result = await pending;
+  await verifyRestoredJournal(checkoutRoot);
   assert.deepEqual(await client.execute(body), result);
   assert(
     !readdirSync(join(checkoutRoot, "command-state")).includes(

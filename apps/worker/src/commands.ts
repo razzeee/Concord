@@ -1,4 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
+import { Agent, fetch as runnerFetch } from "undici";
 import {
   analysisSessions,
   commandExecutions,
@@ -74,6 +75,9 @@ export interface CommandRunnerClient {
   ): Promise<CommandSourceFailureResult>;
 }
 
+const executionTimeout = 360_000;
+const runnerDispatcher = new Agent({ headersTimeout: executionTimeout });
+
 export function createCommandRunnerClient(
   url: string,
   token: string,
@@ -93,7 +97,8 @@ export function createCommandRunnerClient(
     const preparation =
       input.version === "command-source-preparation-v1" ||
       input.version === "command-source-failure-v1";
-    const response = await fetch(new URL(route, url), {
+    const response = await runnerFetch(new URL(route, url), {
+      dispatcher: runnerDispatcher,
       method: "POST",
       headers: {
         authorization: `Bearer ${token}`,
@@ -106,7 +111,7 @@ export function createCommandRunnerClient(
           ? input.version === "command-source-failure-v1"
             ? 30_000
             : 250_000
-          : 360_000,
+          : executionTimeout,
       ),
     });
     if (!response.ok || !response.body)

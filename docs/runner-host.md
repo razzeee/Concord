@@ -26,7 +26,7 @@ Supply the digests independently of the files. The runner checks private copies 
 
 ## Fresh installation
 
-After migrating PostgreSQL, run `node scripts/command-journal.mjs fresh` once as the runner user with `DATABASE_URL` and `RUNNER_CHECKOUT_ROOT` set. Only the offline journal command needs database access. A restart uses the existing journals.
+After migrating PostgreSQL, run `node scripts/command-journal.mjs fresh` once as the runner user with `DATABASE_URL` and `RUNNER_CHECKOUT_ROOT` set. Only the offline journal command needs database access. A restart uses the existing journals. If initialization stops before the runner starts, run `verify`. If the runtime directory has not appeared yet, rerun `fresh` to finish publishing the journal. Keep any staged directories until verification succeeds.
 
 For Compose, configure the [environment](../.env.example) and set `KVM_GID` to the group number from `stat -c %g /dev/kvm`. The following commands use the reference database credentials on the internal network:
 
@@ -62,13 +62,13 @@ Pi writes in the guest. Concord checks for concurrent edits and updates the thre
 
 ## Qualify command guests
 
-After `pnpm build`, run `pnpm test:isolation` with both image variables. Then set `TEST_DATABASE_URL` to a **disposable PostgreSQL database** and run `pnpm test:acceptance`. The tests reset that database. They exercise isolation, approval, frozen files, interruption, replay, grants and browser evidence. Signed preparation uses a local Git fixture with the production materializer. Run `pnpm test:acceptance:compose` for Forgejo and the full stack. It removes the acceptance project's volumes.
+After `pnpm build`, run `pnpm test:isolation` with both image variables. Install Chromium with `pnpm exec playwright install chromium`, set `TEST_DATABASE_URL` to a **disposable PostgreSQL database** and run `pnpm test:acceptance`. The tests reset that database. They exercise isolation, browser approval and denial, frozen files, interruption, replay, grants and browser evidence. Allow five minutes for the timeout case alone. Signed preparation uses a local Git fixture with the production materializer. Run `pnpm test:acceptance:compose` for Forgejo and the full stack. It removes the acceptance project's volumes.
 
 The [development probe](research/2026-12-12-workbench-sandboxes.md#run-the-probe) also needs a readable host kernel, a compiler, `curl`, `jq`, `uuidgen` and OpenSSL. Set `TMPDIR` to disk-backed storage with room for source preparation. To build a disposable browser image, run [build.sh](../tests/guest/build.sh) in an empty directory with the path to the pinned `pi-env` daemon followed by `--image-only --browser`. Copy the matching kernel to `kernel`. The builder needs npm, `ip`, `fc-match`, a sans font and Chromium headless shell libraries. Record the two digests before testing.
 
 ## One-use HTTPS reads for approved commands
 
-The guest has no external network interface. A separate review permits one HTTPS GET to an approved origin. Connect to `CONCORD_DESTINATION_SOCKET`, send an absolute URL under `CONCORD_DESTINATION_ORIGIN` followed by a newline, then read the JSON response to EOF. The request fits in 4096 bytes. The response includes `status` and up to 32 KiB of `bytes`. The relay rejects redirects and other origins. The runner spends the review before opening TLS, even if the request fails.
+The guest has no external network interface. A separate review permits one HTTPS GET to an approved origin. Connect to `CONCORD_DESTINATION_SOCKET`, send an absolute URL under `CONCORD_DESTINATION_ORIGIN` followed by a newline, then read the JSON response to EOF. The [relay](../tests/guest/destination.mjs) and [runner](../apps/runner/src/command-destination.ts) limit the request and response sizes. The runner rejects redirects and other origins. It spends the review before opening TLS, even if the request fails.
 
 ## One-use secret files for approved commands
 
