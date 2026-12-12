@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemDeliveryStatus } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemDeliveryStatus';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemOutcome } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemOutcome';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItem = {
   deliveryStatus?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemDeliveryStatus;
@@ -15,6 +16,10 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsIte
      * @exclusiveMinimum 0
      */
   childNumber?: number;
+  childTitle?: string;
+  actorName: string;
+  outcome?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemOutcome;
+  cancelledBy?: string;
   label?: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   actorId: string;
