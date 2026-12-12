@@ -563,6 +563,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemDeliveryStatus';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemOutcome';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandGrantsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandGrantsItemGrantedBy';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItem';

@@ -24157,6 +24157,26 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991
                           },
+                          "childTitle": {
+                            "type": "string"
+                          },
+                          "actorName": {
+                            "type": "string"
+                          },
+                          "outcome": {
+                            "type": "string",
+                            "enum": [
+                              "Cancelled",
+                              "Needs input",
+                              "Finished",
+                              "Failed",
+                              "Timed out",
+                              "Wait ended"
+                            ]
+                          },
+                          "cancelledBy": {
+                            "type": "string"
+                          },
                           "label": {
                             "type": "string"
                           },
@@ -24173,6 +24193,7 @@
                         },
                         "required": [
                           "id",
+                          "actorName",
                           "actorId",
                           "deadline"
                         ],
