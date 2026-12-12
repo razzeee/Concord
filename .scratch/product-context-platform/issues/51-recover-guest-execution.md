@@ -12,4 +12,4 @@
 
 ## Verification
 
-The [signed runner tests](../../../apps/runner/src/commands.test.ts) interrupt the claim, cancellation and cleanup at the runtime boundary and reopen the same SQLite journal. The [isolation probe](../../../tests/guest/isolation.mjs) and collaborator review passed on KVM with a locally built image and disposable PostgreSQL. Run [the guest checks](../../../docs/runner-host.md#workbench-editing-guests) with the deployed image and its trusted digests to finish qualification.
+The [signed runner tests](../../../apps/runner/src/commands.test.ts) interrupt the claim, cancellation and cleanup at the runtime boundary and reopen the same SQLite journal. The [isolation probe](../../../tests/guest/isolation.mjs) and [collaborator review](../../../tests/guest/review.sh) passed on KVM with a locally built image and disposable PostgreSQL. The runner exited after saving the result and before closing QEMU. A new process reclaimed the slot and returned the signed result with a second launch disabled. Run [the guest checks](../../../docs/runner-host.md#workbench-editing-guests) with the deployed image and its trusted digests to finish qualification.

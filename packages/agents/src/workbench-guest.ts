@@ -198,18 +198,39 @@ async function prepare(directory: string, thread: Thread, image: GuestImage) {
   await makeGuestDisks(directory);
 }
 
-export async function makeGuestDisks(directory: string) {
-  const options = { cwd: directory, env: cleanEnv, timeout: 60000 };
+export async function prepareGuestFile(
+  directory: string,
+  leaseFd: number | undefined,
+  tool: string,
+  args: string[],
+) {
+  const child = spawn(tool, args, {
+    cwd: directory,
+    env: cleanEnv,
+    timeout: 60000,
+    killSignal: "SIGKILL",
+    stdio: ["ignore", "ignore", "ignore", leaseFd ?? "ignore"],
+  });
+  const [code] = await once(child, "close");
+  if (code !== 0) throw Error(`Guest preparation failed: ${tool}`);
+}
+
+export async function makeGuestDisks(directory: string, leaseFd?: number) {
   for (const [file, source] of [
     ["base.raw", "base"],
     ["workspace.raw", "files"],
   ] as const) {
-    await run("fallocate", ["-l", "1G", file], options);
-    await run(
-      "mkfs.ext4",
-      ["-q", "-m", "0", "-E", "nodiscard", "-d", source, file],
-      options,
-    );
+    await prepareGuestFile(directory, leaseFd, "fallocate", ["-l", "1G", file]);
+    await prepareGuestFile(directory, leaseFd, "mkfs.ext4", [
+      "-q",
+      "-m",
+      "0",
+      "-E",
+      "nodiscard",
+      "-d",
+      source,
+      file,
+    ]);
     const disk = await lstat(join(directory, file));
     if (disk.blocks * 512 < 1024 ** 3)
       throw Error("Guest disk reservation failed");

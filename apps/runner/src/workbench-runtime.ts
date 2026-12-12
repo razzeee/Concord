@@ -26,10 +26,9 @@ export function createWorkbenchRuntime(
   const imageDigest = `sha256:${createHash("sha256").update(Buffer.from(digest, "hex")).digest("hex")}`;
   const running = new Map<string, AbortController>();
   const slot = join(root, "command-state", "workbench-slot");
+  const cleanup = () => rm(slot, { recursive: true, force: true });
   return {
-    async reconcile() {
-      await rm(slot, { recursive: true, force: true });
-    },
+    reconcile: cleanup,
     async available() {
       return (
         process.getuid?.() !== 0 &&
@@ -67,6 +66,7 @@ export function createWorkbenchRuntime(
       try {
         if (!(await hostReady())) throw Error("command_runtime_unavailable");
         const verificationDigest = await claim();
+        if (!verificationDigest) return;
         result = {
           version: "command-result-v1",
           executionOperationId,
@@ -146,7 +146,7 @@ export function createWorkbenchRuntime(
         clearTimeout(timeout);
         running.delete(executionOperationId);
         await guest.close();
-        await rm(slot, { recursive: true, force: true });
+        await cleanup();
       }
     },
   };
