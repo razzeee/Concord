@@ -8,7 +8,6 @@ chmod 1777 root/tmp
 install -m 755 "$source_dir/init" root/init
 install -m 755 "$1" root/bin/pi-env
 if [[ ${2:-} != --image-only ]]; then
-  cc -Wall -Wextra -Werror -O2 "$source_dir/limits.c" -o root/bin/limits
   mkdir -p fixture
   echo original > fixture/story
   truncate -s 32M base.raw
@@ -27,5 +26,6 @@ done | sort -u | while read -r library; do
   install -D -m 755 "$library" "root$library"
 done
 
+install -m 755 "$source_dir/command" root/bin/concord-command
 cd root
 find . -print0 | cpio --null --owner=0:0 --quiet -o -H newc > ../boot.cpio

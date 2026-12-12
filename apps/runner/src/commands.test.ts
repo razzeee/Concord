@@ -279,6 +279,158 @@ async function signedExecutionFixture() {
   };
 }
 
+test.each(["claim", "cancellation", "cleanup"])(
+  "interrupted Workbench %s fences redispatch across restart",
+  async (phase) => {
+    const { input, token, key } = await signedExecutionFixture();
+    const root = await mkdtemp(join(tmpdir(), "workbench-restart-"));
+    const id = input.executionOperationId;
+    const body = {
+      ...input,
+      version: "workbench-execution-v1",
+      requestedByUserId: id,
+      capture: {
+        threadId: id,
+        baseChecksum: "a".repeat(64),
+        worktreeChecksum: "b".repeat(64),
+        reviewDiffChecksum: "c".repeat(64),
+        baseBytes: 1,
+        worktreeBytes: 1,
+      },
+    };
+    const claimWorkbench = vi.fn(async () => {
+      if (phase === "claim") throw Error("response lost");
+      return { verified: true, verificationDigest: "b".repeat(64) };
+    });
+    const empty = { head: "", tail: "", artifact: null, omittedBytes: 0 };
+    const now = new Date().toISOString();
+    let launch!: () => void, interrupt!: () => void;
+    const launched = new Promise<void>((resolve) => {
+      launch = resolve;
+    });
+    const interrupted = new Promise<void>((resolve) => {
+      interrupt = resolve;
+    });
+    const cancellationId = crypto.randomUUID();
+    let blocked = false;
+    const options = {
+      checkoutRoot: root,
+      token,
+      logger: false,
+      commands: {
+        signingKeys: { v1: key },
+        claimWorkbench,
+        workbench: {
+          available: async () => true,
+          reconcile: async () => {
+            if (blocked) throw Error("cleanup blocked");
+          },
+          execute: async (
+            _body: unknown,
+            claim: () => Promise<string>,
+            checkpoint: (receipt: CommandResult) => void,
+          ) => {
+            const verificationDigest = await claim();
+            if (phase === "cancellation") {
+              launch();
+              await interrupted;
+              throw Error("guest lost");
+            }
+            checkpoint({
+              version: "command-result-v1",
+              executionOperationId: id,
+              commandDigest: input.commandDigest,
+              verificationDigest,
+              state: "cancelled",
+              reason: "cancelled",
+              exitCode: null,
+              signal: null,
+              limits: commandLimits,
+              runtime: {
+                kind: "qemu-kvm",
+                imageDigest: `sha256:${"a".repeat(64)}`,
+              },
+              stdout: empty,
+              stderr: empty,
+              diff: null,
+              changedFiles: { complete: false, files: [] },
+              cleanup: "completed",
+              startedAt: now,
+              completedAt: now,
+            });
+            blocked = true;
+            throw Error("cleanup interrupted");
+          },
+          cancel: async () => {
+            interrupt();
+            return { state: "unknown" as const };
+          },
+        },
+      },
+    };
+    let app = await createRunnerAppWithRuntimeStub(options);
+    const post = (cancel = false) => {
+      const route = cancel
+        ? `/commands/executions/${id}/cancel`
+        : "/commands/workbench-executions";
+      const binding = cancel
+        ? {
+            version: "command-cancellation-v1",
+            requestOperationId: cancellationId,
+            executionOperationId: id,
+            policyDecisionId: id,
+            commandDigest: input.commandDigest,
+          }
+        : body;
+      const payload = JSON.stringify(binding);
+      return app.inject({
+        method: "POST",
+        url: route,
+        payload,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          ...signCommandRequest(
+            { ...binding, body: payload, method: "POST", route },
+            { keyId: "v1", key },
+          ),
+        },
+      });
+    };
+    try {
+      const first = post().then((response) => response.statusCode);
+      if (phase === "cancellation") {
+        await launched;
+        expect((await post(true)).statusCode).toBe(503);
+      }
+      expect(await first).toBe(500);
+      await app.close();
+      app = await createRunnerAppWithRuntimeStub(options);
+      if (phase === "cleanup") {
+        expect((await post()).statusCode).toBe(503);
+        blocked = false;
+        const restored = await post();
+        expect(restored.json()).toMatchObject({
+          state: "cancelled",
+          cleanup: "completed",
+        });
+        expect((await post()).body).toBe(restored.body);
+        expect((await post(true)).json()).toEqual({
+          accepted: true,
+          started: true,
+        });
+      } else {
+        expect((await post(true)).statusCode).toBe(503);
+        expect((await post()).statusCode).toBe(409);
+      }
+      expect(claimWorkbench).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+      await rm(root, { recursive: true });
+    }
+  },
+);
+
 test("signed HTTP admission retains receipts and rolls back conflicting operations on restart", async () => {
   const fixture = await signedExecutionFixture();
   const root = await mkdtemp(join(tmpdir(), "command-finalized-route-"));

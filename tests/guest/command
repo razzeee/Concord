@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+group=/sys/fs/cgroup/concord/command
+echo $$ > "$group/cgroup.procs"
+[[ $(</proc/self/cgroup) == 0::/concord/command ]]
+[[ $(<"$group/cpu.max") == '100000 100000' ]]
+[[ $(<"$group/memory.max") == 536870912 ]]
+[[ $(<"$group/memory.swap.max") == 0 ]]
+[[ $(<"$group/pids.max") == 128 ]]
+[[ $(</sys/block/vda/size) == 2097152 ]]
+[[ $(</sys/block/vdb/ro) == 1 ]]
+exec -- "$@"

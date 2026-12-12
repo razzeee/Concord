@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -7,6 +7,29 @@ import { createCommandArtifactStore } from "./artifact-store.js";
 
 test("missing artifact directory configuration is unavailable, not an in-memory fallback", () => {
   expect(createCommandArtifactStore({})).toBeUndefined();
+});
+
+test("capture admission counts retained data across workspaces without blocking receipts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "capture-budget-"));
+  const store = createCommandArtifactStore({ CONCORD_ARTIFACT_DIR: root })!;
+  const bytes = Buffer.from("capture");
+  const checksum = createHash("sha256").update(bytes).digest("hex");
+  try {
+    const previous = join(root, "workspaces/first/threads/a/commands/b/c");
+    await mkdir(previous, { recursive: true });
+    await writeFile(join(previous, "base"), "");
+    await truncate(join(previous, "base"), 8 * 1024 ** 3);
+    await expect(
+      store.put(
+        "workspaces/second/threads/a/commands/b/c/worktree",
+        bytes,
+        checksum,
+      ),
+    ).rejects.toThrow("command_capture_capacity");
+    await store.put("workspaces/second/executions/a/stdout", bytes, checksum);
+  } finally {
+    await rm(root, { recursive: true });
+  }
 });
 
 test("local filesystem artifact store stores complete binary output and rejects mismatched checksum or traversal", async () => {

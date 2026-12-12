@@ -1,6 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, resolve, sep } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdir,
+  open,
+  opendir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import {
   commandArtifactSchema,
   commandLimits,
@@ -115,6 +126,35 @@ function resolveArtifactPath(rootDir: string, key: string): string {
   return target;
 }
 
+async function admitCapture(root: string, bytes: number) {
+  await mkdir(join(root, "workspaces"), { recursive: true });
+  const lock = await open(root, "r");
+  try {
+    const child = spawn("flock", ["-x", "-w", "10", "3"], {
+      stdio: ["ignore", "ignore", "ignore", lock.fd],
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    const [code] = await once(child, "close");
+    if (code !== 0) throw Error("command_capture_lock");
+    let remaining = 8 * 1024 ** 3 - bytes;
+    async function count(path: string, depth: number) {
+      for await (const entry of await opendir(path)) {
+        if (depth === 1 && entry.name !== "threads") continue;
+        const file = join(path, entry.name);
+        if (entry.isDirectory()) await count(file, depth + 1);
+        else if (depth >= 2)
+          remaining -= Math.max(4096, (await stat(file)).size);
+        if (remaining < 0) throw Error("command_capture_capacity");
+      }
+    }
+    await count(join(root, "workspaces"), 0);
+    return lock;
+  } catch (error) {
+    await lock.close();
+    throw error;
+  }
+}
+
 export function createCommandArtifactStore(
   environment: NodeJS.ProcessEnv = process.env,
 ): CommandArtifactStore | undefined {
@@ -131,14 +171,19 @@ export function createCommandArtifactStore(
         throw new Error("command_artifact_invalid");
       }
       const targetPath = resolveArtifactPath(rootDir, key);
-      await mkdir(dirname(targetPath), { recursive: true });
       const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
+      const lock = key.includes("/threads/")
+        ? await admitCapture(rootDir, Math.max(4096, bytes.length))
+        : undefined;
       try {
+        await mkdir(dirname(targetPath), { recursive: true });
         await writeFile(tmpPath, bytes);
         await rename(tmpPath, targetPath);
       } catch (error) {
         await rm(tmpPath, { force: true }).catch(() => {});
         throw error;
+      } finally {
+        await lock?.close();
       }
     },
     get: async (input) => {

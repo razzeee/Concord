@@ -8,6 +8,7 @@ export function guestConnection(
     started: (guest: ChildProcess) => void;
     timeout: number;
     diagnostics?: boolean;
+    leaseFd?: number | undefined;
   },
 ) {
   let started = false;
@@ -20,7 +21,12 @@ export function guestConnection(
         [
           "--pdeathsig",
           "KILL",
+          "prlimit",
+          "--as=3221225472",
+          "--core=0",
+          "--",
           "qemu-system-x86_64",
+          ...(options?.leaseFd !== undefined ? ["-add-fd", "fd=3,set=1"] : []),
           "-accel",
           "kvm",
           "-cpu",
@@ -41,7 +47,6 @@ export function guestConnection(
           "boot.cpio",
           "-append",
           `console=ttyS0 panic=1 quiet -- ${token}`,
-          ...(options?.diagnostics ? ["-serial", "file:console.log"] : []),
           "-device",
           "virtio-serial-pci",
           "-chardev",
@@ -56,7 +61,12 @@ export function guestConnection(
         {
           cwd: directory,
           env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-          stdio: ["pipe", "pipe", options?.diagnostics ? "inherit" : "ignore"],
+          stdio: [
+            "pipe",
+            "pipe",
+            options?.diagnostics ? "inherit" : "ignore",
+            options?.leaseFd ?? "ignore",
+          ],
           ...(options
             ? {
                 signal: options.signal,
@@ -67,12 +77,12 @@ export function guestConnection(
         },
       );
       child.once("error", () => events.end("Guest launch failed"));
-      child.stdin.on("error", () => events.end("Guest disconnected"));
-      child.stdout.on("data", events.data);
-      child.stdout.once("end", () => events.end("Guest stopped"));
+      child.stdin!.on("error", () => events.end("Guest disconnected"));
+      child.stdout!.on("data", events.data);
+      child.stdout!.once("end", () => events.end("Guest stopped"));
       options?.started(child);
       return {
-        write: (data) => child.stdin.write(data),
+        write: (data) => child.stdin!.write(data),
         close: () => child.kill("SIGKILL"),
       };
     },

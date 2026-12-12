@@ -89,7 +89,7 @@ static int cpu(void) {
 
 int main(int argc, char **argv) {
     if (argc != 2 || getuid() != 1000 ||
-        access("/sys/fs/cgroup/trial/pids.max", R_OK) ||
+        access("/sys/fs/cgroup/concord/command/pids.max", R_OK) ||
         access("/dev/vport0p1", F_OK))
         return 1;
     if (!strcmp(argv[1], "disk"))

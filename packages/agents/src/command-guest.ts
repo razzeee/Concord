@@ -1,8 +1,11 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdir, mkdtemp, rm, statfs } from "node:fs/promises";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
+import { createGunzip } from "node:zlib";
 import { openProcess, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -55,18 +58,32 @@ export async function stageWorkbenchDiff(
 }
 
 async function restore(directory: string, name: string, bytes: Buffer) {
-  const archive = join(directory, `${name}.tar.gz`);
+  const archive = join(directory, `${name}.tar`);
   const target = join(directory, name);
   await mkdir(target);
-  await writeFile(archive, bytes);
+  await pipeline(
+    [bytes],
+    createGunzip(),
+    async function* (chunks) {
+      let size = 0;
+      for await (const chunk of chunks) {
+        size += chunk.length;
+        if (size > 128 * 1024 ** 2)
+          throw Error("command_capture_expanded_limit");
+        yield chunk;
+      }
+    },
+    createWriteStream(archive),
+  );
   await promisify(execFile)(
     "tar",
-    ["--no-same-owner", "--same-permissions", "-xzf", archive, "-C", target],
+    ["--no-same-owner", "--same-permissions", "-xf", archive, "-C", target],
     {
       env: { PATH: "/usr/bin:/bin" },
       timeout: 60000,
     },
   );
+  await rm(archive);
   if (name === "base")
     await promisify(execFile)("chmod", ["-R", "a+rX", "--", target], {
       timeout: 60000,
@@ -79,6 +96,7 @@ export async function openCommandGuest(
   capture: { base: Buffer; worktree: Buffer },
   reviewDiffChecksum: string,
   signal: AbortSignal,
+  leaseFd?: number,
 ) {
   if (process.getuid?.() === 0)
     throw Error("Workbench guests require an unprivileged user");
@@ -86,6 +104,7 @@ export async function openCommandGuest(
   let stopped: Promise<void> | undefined;
   const connection = guestConnection(directory, {
     signal,
+    leaseFd,
     timeout: commandLimits.wallTimeMs + 60000,
     started(child) {
       stopped = new Promise((resolve) => child.once("close", () => resolve()));
@@ -165,11 +184,19 @@ export async function openCommandGuest(
     );
   }
   try {
+    const storage = await statfs(directory);
+    if (storage.bavail * storage.bsize < 4 * 1024 ** 3)
+      throw Error("command_guest_capacity");
     await copyGuestImage(directory, image);
     await restore(directory, "base", capture.base);
     await restore(directory, "files", capture.worktree);
     await makeGuestDisks(directory);
     await connection.info();
+    if (
+      (await run(["/bin/concord-command", "/bin/bash", "-c", "exit 0"]))
+        .exitCode !== 0
+    )
+      throw Error("command_guest_limits_unavailable");
     const review = await stage("/workspace/.git");
     const reviewed = await review("--binary");
     if (
@@ -183,7 +210,7 @@ export async function openCommandGuest(
       close,
       execute(command: Command) {
         return run(
-          [command.executable, ...command.arguments],
+          ["/bin/concord-command", command.executable, ...command.arguments],
           `/workspace/${command.workingDirectory}`,
         );
       },
