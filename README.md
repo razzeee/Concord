@@ -88,6 +88,8 @@ To resume a pending Workbench question after a restore, recover its journal and 
 
 ## Checks and tests
 
+On Linux with Podman, `pnpm verify:local` runs the checks below and the API and worker integration tests against disposable PostgreSQL. It creates a temporary directory beside the checkout and needs at least 1 GiB free there. It reports the Git revision and whether the checkout had local changes. Run any browser, guest or live integration checks for your change separately.
+
 Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, `pnpm lint`, and `pnpm lint:ui` before submitting changes. Use `pnpm format` to fix formatting. `pnpm lint` checks tracked files changed since the branch diverged from `origin/main`. Stage new files to include them. `pnpm lint:ui` checks web source against the Tailwind theme, including when a theme change affects unmodified components. To lint staged files before each commit, run `git config core.hooksPath .githooks`.
 
 | When                                      | Command                                                                                                                                                                                    |

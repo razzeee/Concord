@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**External prerequisites:** Confirm that the dedicated runner can open a preview and store test artifacts for a synthetic account.
+
 - [ ] Identify the capture, revision, viewport, theme and author for each item. Label it as exploratory evidence wherever it appears.
 - [ ] Bound recording duration and size. Stop recording when the session closes and clean up incomplete output.
 - [ ] Capture a defect and its fix on separate revisions. Verify that authorized teammates can reopen both items and revoked viewers cannot.

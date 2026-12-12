@@ -3,9 +3,23 @@ import { createGitForgeOperations, gitForgeIssueUrl } from "@concord/git";
 import {
   callForge as runForgeTool,
   forgeInput,
+  forgeTools,
   inspectPullRequest,
 } from "./workbench-forge.js";
+import { followupTools } from "./workbench-followups.js";
 import { redactWorkbenchCredentials } from "./workbench-text.js";
+
+test("Workbench distinguishes external forge issues from Story tracking in tool discovery", () => {
+  const names = [...forgeTools, ...followupTools].map((tool) => tool.name);
+  expect(names).toEqual(
+    expect.arrayContaining(["create_forge_issue", "link_forge_issue"]),
+  );
+  for (const name of names.filter((name) =>
+    /(?:^|_)issues?(?:_|$)/.test(name),
+  )) {
+    expect(name).toMatch(/(?:^|_)forge_issues?(?:_|$)/);
+  }
+});
 
 test.each([
   '<server password="\nfixture\n"/>',

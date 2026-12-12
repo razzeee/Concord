@@ -64,6 +64,12 @@ A list of testing decisions that were made. Include:
 - Which modules will be tested
 - Prior art for the tests (i.e. similar types of tests in the codebase)
 
+Separate the behavior that local tests can prove from claims that require a live environment.
+
+## Qualification and approval
+
+Include this section only when the work needs live checks or human approval. For each live check, name the environment, required access, how to verify availability and the evidence to collect on the candidate revision. For each human decision, name the approver role, the evidence they need and what waits for their decision. Record missing prerequisites as blockers. A passing simulation cannot satisfy a live check.
+
 ## Out of Scope
 
 A description of the things that are out of scope for this spec.

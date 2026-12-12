@@ -9,7 +9,7 @@ A larger product capability that can contain multiple stories.
 _Avoid_: Story as a synonym for feature
 
 **Story**:
-A deliverable user outcome, optionally associated with a feature. An unlinked story is still a story.
+A deliverable user outcome tracked in Concord, optionally associated with a feature. An unlinked story is still a story. A linked [Forge issue](../../docs/delivery/GLOSSARY.md) tracks external collaboration.
 _Avoid_: Feature, requirement, sprint task
 
 **Requirement**:

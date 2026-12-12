@@ -20,7 +20,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 ## Steps
 
-1. Read the spec and tickets to understand the task graph.
+1. Read the spec and tickets to understand the task graph. For local tickets, run `pnpm tickets:check <feature-slug>` before dispatch and after each merge. Check the listed prerequisites before assigning work. If access, infrastructure or a human decision is missing, report the blocker and continue with independent tickets. Leave blocked tickets open.
 
 2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
 
