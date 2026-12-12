@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+workspace="$API/api/workspaces/$WORKSPACE"
+threads="$workspace/workbench/threads"
+api() {
+  curl -fsS --max-time 15 -b "$1" -H 'Origin: http://web.test' "${@:2}"
+}
+submit() {
+  id=$(api "$AUTHOR" "$threads" --json "{\"title\":\"Review\", \"branch\":\"guest-$(uuidgen)\",\"agentProfileId\":\"$PROFILE\"}" | jq -er .id)
+  thread="$threads/$id"
+  api "$AUTHOR" "$thread/messages" --json "{\"content\":\"Request command\",\"requestId\":\"$(uuidgen)\"}" >/dev/null
+  for _ in {1..40}; do
+    api "$REVIEWER" "$thread" > "$ROOT/view"
+    if jq -e '.commands[0]' "$ROOT/view" > "$ROOT/request"; then break; fi
+    sleep .1
+  done
+  jq -e --arg state "$1" --arg actor "$ACTOR" --arg thread "$id" \
+    '.status==$state and .requestedByUserId==$actor and .capture.threadId==$thread' "$ROOT/request" || { cat "$ROOT/view" >&2; exit 1; }
+  command="$workspace/analysis-sessions/$(jq -r .request.analysisSessionId "$ROOT/request")/commands/$(jq -r .id "$ROOT/request")"
+  digest=$(jq -er .digest "$ROOT/request")
+}
+dispatch() {
+  node dispatch.mjs "$(jq -er .id "$ROOT/request")"
+  api "$REVIEWER" "$thread" | jq -e '.commands[0]' > "$ROOT/receipt"
+  jq -e --arg digest "$digest" '.status=="completed" and .execution.result.commandDigest==$digest and .execution.result.runtime.kind=="qemu-kvm" and .execution.result.exitCode==0' "$ROOT/receipt" || { cat "$ROOT/receipt" >&2; exit 1; }
+}
+submit waiting_for_approval
+jq -e '.capture.reviewDiff | contains("+approved")' "$ROOT/request"
+echo later > "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
+api "$REVIEWER" "$command/approve" --json "{\"expectedDigest\":\"$digest\"}" >/dev/null
+dispatch
+jq -e --arg reviewer "$REVIEWER_ID" '.review.reviewerUserId==$reviewer and (.execution.result.changedFiles.files | map(.path))==["output","story"]' "$ROOT/receipt"
+for artifact in stdout diff; do
+  api "$REVIEWER" "$command/artifacts/$artifact" > "$ROOT/$artifact"
+  echo "$(jq -r ".execution.result.$artifact | (.artifact // .).checksum" "$ROOT/receipt")  $ROOT/$artifact" | sha256sum -c -
+done
+grep -Fx 'approved ["two words","$(id); *"]' "$ROOT/stdout"
+grep -Fx '+result' "$ROOT/diff"
+grep -Fx '+approved' "$ROOT/diff"
+grep -Fx later "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
+test ! -e "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/output"
+submit waiting_for_approval
+api "$REVIEWER" "$command/deny" --json "{\"expectedDigest\":\"$digest\"}" >/dev/null
+api "$AUTHOR" "$thread" | jq -e '.commands[0] | .status=="review_denied" and .execution==null'
+submit policy_denied
+jq -e '.execution==null' "$ROOT/request"
+submit execution_queued
+dispatch
+jq -e '.execution.result.stdout.head | contains("README.md")' "$ROOT/receipt"
+echo "Reviewed capture passed"

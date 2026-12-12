@@ -28,12 +28,11 @@ function capturePrefix(
   return `workspaces/${request.workspaceId}/threads/${threadId}/commands/${request.commandRequestId}/${digest}`;
 }
 
-// The base archive contains the trusted Git metadata for the pinned revision.
-// The editable worktree archive excludes .git and restores into an empty tree.
 export async function retainWorkbenchCapture(
   store: CommandArtifactStore,
   request: NormalizedCommandRequest,
   threadId: string,
+  requestedByUserId: string,
   base: Buffer,
   worktree: Buffer,
   reviewDiff: string,
@@ -55,6 +54,7 @@ export async function retainWorkbenchCapture(
   const digest = await digestWorkbenchCommandRequest({
     version: "workbench-command-request-v1",
     request,
+    requestedByUserId,
     ...binding,
   });
   const prefix = capturePrefix(request, threadId, digest);
@@ -80,6 +80,7 @@ export async function readWorkbenchCapture(
   const digest = await digestWorkbenchCommandRequest({
     version: "workbench-command-request-v1",
     request: body.command,
+    requestedByUserId: body.requestedByUserId,
     threadId,
     baseChecksum,
     worktreeChecksum,

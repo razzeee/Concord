@@ -10,4 +10,5 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemEx
 
 export const GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemExecutionResultRuntimeKind = {
   'rootless-podman': 'rootless-podman',
+  'qemu-kvm': 'qemu-kvm',
 } as const;

@@ -4,6 +4,7 @@ umask 022
 
 source_dir=$(dirname "$0")
 mkdir -p root/{bin,dev,etc,proc,sys,workspace,base,tmp}
+chmod 1777 root/tmp
 install -m 755 "$source_dir/init" root/init
 install -m 755 "$1" root/bin/pi-env
 if [[ ${2:-} != --image-only ]]; then
@@ -15,7 +16,7 @@ if [[ ${2:-} != --image-only ]]; then
   fallocate -l 1G workspace.raw
   mkfs.ext4 -q -m 0 -E nodiscard workspace.raw
 fi
-for tool in bash setpriv mount mkdir id ls diff chown sleep; do
+for tool in bash setpriv mount mkdir id ls diff chown sleep node git; do
   install -m 755 "$(command -v "$tool")" "root/bin/$tool"
 done
 for file in root/bin/*; do

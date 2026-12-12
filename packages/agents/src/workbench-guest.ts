@@ -64,7 +64,7 @@ export function withEditRead<T>(edit: () => Promise<T>) {
   return editRead.run(new Map(), edit);
 }
 
-type GuestImage = { directory: string; digest: string };
+export type GuestImage = { directory: string; digest: string };
 type Thread = {
   worktreePath: string;
   storagePath: string;
@@ -111,14 +111,18 @@ function markForDiff(tree: string, pathspecArgs: string[]) {
   ]);
 }
 
-async function prepare(directory: string, thread: Thread, image: GuestImage) {
-  const pin = thread.baseRevision;
-  if (!pin || !/^[0-9a-f]{40}$/.test(pin))
-    throw Error("Missing guest base revision");
+export async function copyGuestImage(directory: string, image: GuestImage) {
   for (const name of imageFiles)
     await copyFile(join(image.directory, name), join(directory, name));
   if ((await imageDigest(directory)) !== image.digest)
     throw Error("Workbench guest image digest mismatch");
+}
+
+async function prepare(directory: string, thread: Thread, image: GuestImage) {
+  const pin = thread.baseRevision;
+  if (!pin || !/^[0-9a-f]{40}$/.test(pin))
+    throw Error("Missing guest base revision");
+  await copyGuestImage(directory, image);
   const { stdout: ignored } = await worktreeGit(thread.worktreePath, [
     "ls-files",
     "--others",
@@ -187,6 +191,10 @@ async function prepare(directory: string, thread: Thread, image: GuestImage) {
       return basename(path) !== ".git";
     },
   });
+  await makeGuestDisks(directory);
+}
+
+export async function makeGuestDisks(directory: string) {
   const options = { cwd: directory, env: cleanEnv, timeout: 60000 };
   for (const [file, source] of [
     ["base.raw", "base"],

@@ -131,6 +131,7 @@ export const commandExecutionRequestSchema = executionFields
 export const workbenchExecutionRequestSchema = executionFields
   .extend({
     version: z.literal("workbench-execution-v1"),
+    requestedByUserId: z.string().uuid(),
     capture: workbenchCaptureSchema.omit({ reviewDiff: true }),
   })
   .refine(hasExecutionAuthority);
@@ -233,7 +234,7 @@ export const commandResultSchema = z
     limits: commandLimitsSchema,
     runtime: z
       .object({
-        kind: z.literal("rootless-podman"),
+        kind: z.enum(["rootless-podman", "qemu-kvm"]),
         imageDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
       })
       .strict(),

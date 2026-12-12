@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
+    "./command-guest": {
+      "types": "./dist/command-guest.d.ts",
+      "default": "./dist/command-guest.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

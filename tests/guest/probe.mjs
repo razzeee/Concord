@@ -22,6 +22,8 @@ function openGuest(cwd, signal) {
   let stopped;
   const connection = guestConnection(cwd, {
     signal,
+    diagnostics: true,
+    timeout: 60000,
     started(child) {
       guest = child;
       stopped = new Promise((resolve) => guest.once("close", resolve));
@@ -169,7 +171,7 @@ try {
         "api",
         "src/bearer-workbench-write.test.ts",
         "-t",
-        "publishes the shared guest",
+        "publishes the shared guest|runs the reviewed guest",
       );
   }
 } catch (error) {

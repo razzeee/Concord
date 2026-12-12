@@ -3,7 +3,12 @@ import { Connection } from "@earendil-works/pi-env";
 
 export function guestConnection(
   directory: string,
-  probe?: { signal: AbortSignal; started: (guest: ChildProcess) => void },
+  options?: {
+    signal: AbortSignal;
+    started: (guest: ChildProcess) => void;
+    timeout: number;
+    diagnostics?: boolean;
+  },
 ) {
   let started = false;
   return new Connection({
@@ -36,7 +41,7 @@ export function guestConnection(
           "boot.cpio",
           "-append",
           `console=ttyS0 panic=1 quiet -- ${token}`,
-          ...(probe ? ["-serial", "file:console.log"] : []),
+          ...(options?.diagnostics ? ["-serial", "file:console.log"] : []),
           "-device",
           "virtio-serial-pci",
           "-chardev",
@@ -51,11 +56,11 @@ export function guestConnection(
         {
           cwd: directory,
           env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
-          stdio: ["pipe", "pipe", probe ? "inherit" : "ignore"],
-          ...(probe
+          stdio: ["pipe", "pipe", options?.diagnostics ? "inherit" : "ignore"],
+          ...(options
             ? {
-                signal: probe.signal,
-                timeout: 60000,
+                signal: options.signal,
+                timeout: options.timeout,
                 killSignal: "SIGKILL" as const,
               }
             : {}),
@@ -65,7 +70,7 @@ export function guestConnection(
       child.stdin.on("error", () => events.end("Guest disconnected"));
       child.stdout.on("data", events.data);
       child.stdout.once("end", () => events.end("Guest stopped"));
-      probe?.started(child);
+      options?.started(child);
       return {
         write: (data) => child.stdin.write(data),
         close: () => child.kill("SIGKILL"),

@@ -148,8 +148,6 @@ export async function recordCommandRequest(
   const capture = frozenInput
     ? workbenchCaptureSchema.parse(frozenInput)
     : null;
-  const digest = await recordedRequestDigest(request, capture);
-  if (!digest) throw new CommandConflict("command_digest_mismatch");
   const policy = decideCommand(request);
   return db.transaction(async (tx) => {
     const { session, attempt } = await lockSession(
@@ -158,6 +156,12 @@ export async function recordCommandRequest(
       request.analysisSessionId,
       request.attemptId,
     );
+    const digest = await recordedRequestDigest(
+      request,
+      capture,
+      session.requestedByUserId,
+    );
+    if (!digest) throw new CommandConflict("command_digest_mismatch");
     const [existing] = await tx
       .select()
       .from(commandRequests)
@@ -643,8 +647,12 @@ export async function reviewCommand(
       const policy = parsed.success ? decideCommand(parsed.data) : null;
       if (
         !parsed.success ||
-        (await recordedRequestDigest(parsed.data, command.workbenchCapture)) !==
-          command.digest ||
+        command.requestedByUserId !== session.requestedByUserId ||
+        (await recordedRequestDigest(
+          parsed.data,
+          command.workbenchCapture,
+          command.requestedByUserId,
+        )) !== command.digest ||
         decision.commandDigest !== command.digest ||
         parsed.data.generation !== command.generation ||
         parsed.data.commandRequestId !== command.id ||

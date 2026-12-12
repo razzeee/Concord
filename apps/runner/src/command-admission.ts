@@ -201,3 +201,19 @@ export function createCommandAdmission(root: string) {
   };
 }
 export type CommandAdmission = ReturnType<typeof createCommandAdmission>;
+
+export function createWorkbenchAdmission(
+  state: DatabaseSync,
+): CommandAdmission {
+  return {
+    async admit(db, identity, action) {
+      transaction(db, () => {
+        bind(db, identity);
+        action();
+      });
+    },
+    async assert(identity) {
+      assertAdmitted(state, identity);
+    },
+  };
+}

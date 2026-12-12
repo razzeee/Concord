@@ -78,6 +78,12 @@ export async function readCommandReceipts(
             (await recordedRequestDigest(
               command.request,
               command.workbenchCapture,
+              command.requestedByUserId,
+            )) &&
+          command.digest !==
+            (await recordedRequestDigest(
+              command.request,
+              command.workbenchCapture,
             ))
         ) {
           throw new Error("command_digest_mismatch");

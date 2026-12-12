@@ -180,5 +180,33 @@ export function verifyCommandSignature(
     .update(signatureDocument(input, version, keyId, timestamp, nonce, hash))
     .digest();
   if (!timingSafeEqual(expected, Buffer.from(signature, "hex"))) return deny();
-  return { nonce, bodyDigest: hash };
+  return { nonce, bodyDigest: hash, keyId };
+}
+
+export function signWorkbenchReceipt(
+  key: string,
+  dispatchDigest: string,
+  receipt: string,
+) {
+  return createHmac("sha256", Buffer.from(key, "base64"))
+    .update(`workbench-receipt-v1\n${dispatchDigest}\n`)
+    .update(receipt)
+    .digest("hex");
+}
+
+export function verifyWorkbenchReceipt(
+  key: string,
+  dispatchDigest: string,
+  receipt: string,
+  signature: string | null,
+) {
+  if (
+    !signature ||
+    !/^[a-f0-9]{64}$/.test(signature) ||
+    !timingSafeEqual(
+      Buffer.from(signature, "hex"),
+      Buffer.from(signWorkbenchReceipt(key, dispatchDigest, receipt), "hex"),
+    )
+  )
+    throw Error("invalid_workbench_receipt");
 }

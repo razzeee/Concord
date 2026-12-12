@@ -150,6 +150,7 @@ export type WorkbenchCapture = z.infer<typeof workbenchCaptureSchema>;
 export const workbenchCommandRequestSchema = z
   .object({
     version: z.literal("workbench-command-request-v1"),
+    requestedByUserId: z.string().uuid().optional(),
     threadId: z.string().uuid(),
     request: commandRequestSchema,
     baseChecksum: snapshotChecksum,
