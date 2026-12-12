@@ -1273,6 +1273,10 @@ export const contextDrafts = pgTable(
       () => auditEvents.id,
     ),
     artifact: jsonb("artifact").$type<DraftArtifactInput>().notNull(),
+    findingSources: jsonb("finding_sources")
+      .$type<NonNullable<ContextDraft["findingSources"]>>()
+      .notNull()
+      .default([]),
     renderedMarkdown: text("rendered_markdown").notNull(),
     conflictRevision: text("conflict_revision"),
     conflictContent: text("conflict_content"),
