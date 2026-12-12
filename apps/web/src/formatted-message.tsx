@@ -1,4 +1,37 @@
 import { Badge } from "@/components/ui/badge";
+import type { ReactNode } from "react";
+
+const webUrlPattern = /\bhttps?:\/\/[^\s<>"`]+/gi;
+
+function linkWebUrls(text: string): ReactNode {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(webUrlPattern)) {
+    let href = match[0].replace(/[.,!?;:]+$/, "");
+    const unmatchedClosings =
+      (href.match(/\)/g)?.length ?? 0) - (href.match(/\(/g)?.length ?? 0);
+    const trailingClosings = href.match(/\)+$/)?.[0].length ?? 0;
+    const trimCount = Math.min(unmatchedClosings, trailingClosings);
+    if (trimCount > 0) href = href.slice(0, -trimCount);
+    if (!URL.canParse(href)) continue;
+
+    parts.push(
+      text.slice(cursor, match.index),
+      <a
+        key={match.index}
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className="text-primary underline underline-offset-2"
+      >
+        {href}
+      </a>,
+    );
+    cursor = match.index + href.length;
+  }
+  parts.push(text.slice(cursor));
+  return parts;
+}
 
 export function splitInstruction(text: string): {
   headline: string;
@@ -48,10 +81,13 @@ function severityVariant(
 export function FormattedMessage({
   text,
   className = "",
+  linkUrls = false,
 }: {
   text: string;
   className?: string;
+  linkUrls?: boolean;
 }) {
+  const renderText = linkUrls ? linkWebUrls : (value: string) => value;
   const lines = text.split(/\r?\n/);
   const blocks: Array<
     { kind: "paragraph"; lines: string[] } | { kind: "list"; items: string[] }
@@ -104,11 +140,11 @@ export function FormattedMessage({
                       </code>
                     </div>
                     <p className="mt-1.5 font-medium text-foreground">
-                      {structured.title}
+                      {renderText(structured.title)}
                     </p>
                     {structured.body ? (
                       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        {structured.body}
+                        {renderText(structured.body)}
                       </p>
                     ) : null}
                   </li>
@@ -119,7 +155,7 @@ export function FormattedMessage({
                   key={itemIdx}
                   className="ml-5 list-disc whitespace-pre-wrap"
                 >
-                  {item}
+                  {renderText(item)}
                 </li>
               );
             })}
@@ -136,7 +172,7 @@ export function FormattedMessage({
                     Open source message
                   </a>
                 ) : (
-                  line
+                  renderText(line)
                 )}
               </span>
             ))}
