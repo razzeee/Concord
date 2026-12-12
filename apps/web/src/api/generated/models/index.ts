@@ -1583,6 +1583,9 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBod
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItem';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItemMimeType';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBodyAction';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody';

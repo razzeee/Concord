@@ -108,6 +108,7 @@ import {
   gte,
 } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
+import { workbenchPreviews } from "./workbench-preview.js";
 import {
   getSessionContext,
   loadWorkspaceAccess,
@@ -331,6 +332,7 @@ import { readCommandReceipts } from "@concord/commands/receipts";
 import {
   commandLimits,
   privateCommandDecisionSchema,
+  previewStepSchema,
   commandRequestSchema,
   isTerminalWorkbenchCommandStatus,
   type CommandReceipt,
@@ -9756,6 +9758,103 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  const previews = workbenchPreviews();
+  const previewPath =
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/preview";
+  for (const step of [false, true]) {
+    app.post(
+      step ? `${previewPath}/step` : previewPath,
+      async (request, reply) => {
+        const access = await requireEngineeringThread(
+          request,
+          reply,
+          "Engineering access is required.",
+        );
+        if (!access) return;
+        if (request.headers.origin !== options.webOrigin)
+          throw new ExtensionHttpError(
+            403,
+            "invalid_origin",
+            "Request origin is required",
+          );
+        const { ctx, thread } = access;
+        assertThreadActive(await requireReadableJournalThread(ctx, thread));
+        const owner = { actorId: ctx.user.id, threadId: thread.id };
+        const authorize = () =>
+          db.transaction(async (tx) => {
+            await requireCurrentThreadAccess(
+              tx,
+              ctx,
+              thread,
+              thread.agentProfileId,
+              request.cookies[sessionCookieName],
+            );
+            const current = await requireCurrentJournalAccess(
+              tx,
+              ctx,
+              thread.id,
+            );
+            if (current.baseRevision !== thread.baseRevision)
+              throw Error("preview_revision_changed");
+            await pinWorkbenchCommandApplication(
+              tx,
+              ctx.workspaceId,
+              thread.id,
+            );
+          });
+        const audit = (
+          action: string,
+          outcome: "succeeded" | "failed",
+          metadata: Record<string, unknown>,
+        ) =>
+          db.transaction(async (tx) => {
+            await recordAudit(tx, {
+              workspaceId: ctx.workspaceId,
+              actorId: ctx.user.id,
+              action,
+              targetType: "interactive_thread",
+              targetId: thread.id,
+              requestId: request.id,
+              outcome,
+              metadata,
+            });
+          });
+        if (step) {
+          await authorize();
+          const input = previewStepSchema.parse(request.body);
+          const accepted = await previews.step(owner, input);
+          await audit(
+            "workbench.preview_step",
+            accepted ? "succeeded" : "failed",
+            { id: input.id, action: input.action },
+          );
+          if (!accepted)
+            throw new ExtensionHttpError(
+              410,
+              "preview_closed",
+              "Open a new preview.",
+            );
+          return reply.code(204).send();
+        }
+        const opened = await previews.open(
+          reply,
+          owner,
+          thread.worktreePath,
+          authorize,
+          (pin) => audit("workbench.preview_opened", "succeeded", pin),
+        );
+        if (!opened) {
+          await audit("workbench.preview_opened", "failed", {});
+          throw new ExtensionHttpError(
+            503,
+            "preview_unavailable",
+            "The isolated preview could not start.",
+          );
+        }
+        await audit("workbench.preview_closed", "succeeded", { id: opened });
+      },
+    );
+  }
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/private-requests/:commandId",
     async (request, reply) => {

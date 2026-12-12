@@ -1,4 +1,5 @@
 import { reportException } from "@concord/reporting/node";
+import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
@@ -935,6 +936,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
   });
   app.get("/health", async () => ({ status: "ok", service: "runner" }));
   await registerCommandRoutes(app, options.checkoutRoot, options.commands);
+  registerPreview(app, options.checkoutRoot);
   registerImportRoutes(
     app,
     options.checkoutRoot,

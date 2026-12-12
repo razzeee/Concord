@@ -265,6 +265,27 @@ export async function openCommandGuest(
     }
     return {
       close,
+      async openPreview(script: string, onStdout: (bytes: Uint8Array) => void) {
+        clearTimeout(setupTimeout);
+        return openProcess(connection, {
+          cwd: "/tmp",
+          argv: [
+            "/bin/concord-command",
+            "/bin/node",
+            "--input-type=module",
+            "-e",
+            script,
+          ],
+          inheritEnv: false,
+          env: {
+            PATH: "/bin",
+            HOME: "/tmp",
+            TMPDIR: "/tmp",
+            PLAYWRIGHT_BROWSERS_PATH: "/opt/concord/browser-qa/browsers",
+          },
+          onStdout,
+        });
+      },
       async executeWithDestination(
         command: Command,
         origin: string,

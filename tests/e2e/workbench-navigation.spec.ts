@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { join } from "node:path";
 import { issueStream } from "./issue-stream";
 
 for (const theme of ["light", "dark"] as const)
@@ -20,6 +21,74 @@ for (const theme of ["light", "dark"] as const)
       "diff --git a/round.cpp b/round.cpp\n--- a/round.cpp\n+++ b/round.cpp\n@@ -1 +1 @@\n-const int amount = 1;\n+const int amount = 2;\n" +
       "diff --git a/tax.el b/tax.el\n--- a/tax.el\n+++ b/tax.el\n@@ -1 +1 @@\n-(defvar tax 1)\n+(defvar tax 2)\n";
     let waiting = true;
+    const fixture = await page.context().newPage();
+    await fixture.setViewportSize({ width: 1280, height: 720 });
+    await fixture.route("http://preview.test/", (route) =>
+      route.fulfill({
+        path: join(process.cwd(), "tests/isolation/draft-preview.html"),
+      }),
+    );
+    await fixture.route("http://preview.test/drafts", (route) =>
+      route.fulfill({
+        json: { contributor: "Disposable contributor", drafts: [] },
+      }),
+    );
+    await fixture.goto("http://preview.test/");
+    await expect(fixture.getByText("Disposable contributor")).toBeVisible();
+    const screenshot = (await fixture.screenshot()).toString("base64");
+    await fixture.close();
+    await page.addInitScript(
+      ({ id, screenshot }) => {
+        const request = window.fetch;
+        let capture = "a";
+        let reload: () => void;
+        window.fetch = async (input, init) => {
+          if (String(input).endsWith(`/threads/${id}/preview/step`)) {
+            reload();
+            return new Response(null, { status: 204 });
+          }
+          if (!String(input).endsWith(`/threads/${id}/preview`))
+            return request(input, init);
+          const frame = {
+            id,
+            title: "Contributor drafts",
+            revision: "c".repeat(40),
+            capture: capture.repeat(64),
+            expiresAt: new Date(Date.now() + 300000).toISOString(),
+            remaining: 60,
+            screenshot,
+          };
+          capture = "b";
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                const send = () =>
+                  controller.enqueue(
+                    new TextEncoder().encode(JSON.stringify(frame) + "\n"),
+                  );
+                send();
+                reload = () => {
+                  frame.remaining--;
+                  send();
+                };
+                const close = () => controller.close();
+                init?.signal?.addEventListener("abort", close, { once: true });
+                window.addEventListener(
+                  "revision-changed",
+                  () => {
+                    init?.signal?.removeEventListener("abort", close);
+                    close();
+                  },
+                  { once: true },
+                );
+              },
+            }),
+            { headers: { "content-type": "application/x-ndjson" } },
+          );
+        };
+      },
+      { id: thread.id, screenshot },
+    );
     const send = await issueStream(page, "/stream");
     let hasLink = true;
     await page.route("/api/**", async (route) => {
@@ -170,6 +239,26 @@ for (const theme of ["light", "dark"] as const)
     }
     await expect(page).toHaveURL(/\/billing\/workbench\/1$/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    const preview = page.getByRole("button", { name: "Open preview" });
+    await preview.click();
+    const dialog = page.getByRole("dialog", { name: "Exploratory preview" });
+    await expect(
+      dialog.getByRole("img", { name: "Contributor drafts" }),
+    ).toBeVisible();
+    await expect(dialog).toContainText("aaaaaaaaaaaa");
+    await expect(dialog).toContainText("cccccccccccc");
+    await expect(dialog).toContainText("Expires");
+    await dialog.getByRole("button", { name: "Reload" }).click();
+    await expect(dialog).toContainText("59 steps left");
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("revision-changed")),
+    );
+    await expect(dialog).toContainText("Preview closed");
+    await expect(dialog.getByRole("img")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Open new preview" }).click();
+    await expect(dialog).toContainText("bbbbbbbbbbbb");
+    await dialog.getByRole("button", { name: "Close preview" }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("cell", { name: "Cart" })).toBeVisible();
     await expect(
       page.locator('[data-slot="code-block-content"]'),
