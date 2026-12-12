@@ -10,6 +10,7 @@ import {
   repositoryLocation,
   review,
   workflow as workflowSummary,
+  type CommentTarget,
   type GitForgeOperations,
 } from "./operations.js";
 export function forgejoOperations(
@@ -25,6 +26,17 @@ export function forgejoOperations(
     "limit",
     fetchImplementation,
   );
+  async function commentPath(number: number, target: CommentTarget) {
+    const item = issue.parse(await read(`issues/${number}`));
+    if (
+      item.number !== number ||
+      !!item.pull_request !== (target === "pull_request")
+    )
+      throw new Error(
+        "The comment target does not match the issue or pull request.",
+      );
+    return `issues/${number}/comments`;
+  }
   return {
     actionsUrl: `${web}/actions`,
     retryScope: "run",
@@ -171,29 +183,14 @@ export function forgejoOperations(
         .array()
         .parse(await read(`issues/${number}/comments?limit=30&page=${page}`));
     },
-    allComments: (number) => pages(`issues/${number}/comments`, comment),
-    async comment(number, _target, body) {
+    async *allComments(number, target) {
+      yield* pages(await commentPath(number, target), comment);
+    },
+    async comment(number, target, body) {
+      const path = await commentPath(number, target);
       return comment
         .pick({ id: true, html_url: true })
-        .parse(
-          await (
-            await request(`issues/${number}/comments`, "POST", { body })
-          ).json(),
-        );
-    },
-    async editIssue(number, state, etag) {
-      return issue.parse(
-        await (
-          await request(`issues/${number}`, "PATCH", { state }, etag)
-        ).json(),
-      );
-    },
-    async editPull(number, title, body, etag) {
-      return pull.parse(
-        await (
-          await request(`pulls/${number}`, "PATCH", { title, body }, etag)
-        ).json(),
-      );
+        .parse(await (await request(path, "POST", { body })).json());
     },
   };
 }

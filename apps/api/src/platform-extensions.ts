@@ -32,6 +32,10 @@ import {
   inspectPullRequest,
 } from "./workbench-forge.js";
 import {
+  pendingPullRequest,
+  workbenchPullRequest,
+} from "./workbench-pull-request.js";
+import {
   workbenchActions,
   linkedSearchResults,
   workbenchDetailPage,
@@ -12604,6 +12608,56 @@ export function registerPlatformExtensionRoutes(
           "This thread cannot push to the connected application repository. Start a thread from the current source.",
         );
       }
+      const pin = workbenchPushPin(request);
+      const repositoryPin = {
+        kind: codeRepo.kind,
+        connectionId: codeRepo.id,
+        forgeId: forgejo.id,
+        externalRepositoryId: codeRepo.externalRepositoryId,
+        sourceGeneration: codeRepo.sourceGeneration,
+      };
+      const review = workbenchPullRequest(
+        db,
+        provider,
+        thread.id,
+        ctx.user.id,
+        repositoryPin,
+        {
+          fullName: codeRepo.fullName!,
+          head: thread.branch,
+          base: thread.baseBranch,
+        },
+      );
+      const pending =
+        !thread.pullRequestNumber && (await pendingPullRequest(db, thread.id));
+      if (pending) {
+        const recovered = await runForgeOp(
+          "git_forge_pr_failed",
+          () => "Could not check the earlier pull request on the Git host.",
+          () => review.recover(pending),
+        );
+        if (!recovered)
+          throw new ExtensionHttpError(
+            409,
+            "pull_request_unconfirmed",
+            "The earlier pull request is unconfirmed. Ask the original author to check the Git host and retry.",
+          );
+        await review.link(recovered);
+        notifyThreadUpdated(thread.id);
+        return {
+          committed: false,
+          headSha: recovered.head.revision,
+          branch: thread.branch,
+          pullRequestNumber: recovered.number,
+          pullRequestUrl: recovered.url,
+        };
+      }
+      if (pin && "recover" in pin)
+        throw new ExtensionHttpError(
+          409,
+          "push_changed",
+          "The destination changed. Preview the push again.",
+        );
       const prTitle = body.prTitle?.trim();
       const prBody = body.prBody?.trim();
       const needsDraft = !thread.pullRequestNumber && (!prTitle || !prBody);
@@ -12628,13 +12682,6 @@ export function registerPlatformExtensionRoutes(
         parseGitForgeType(forgejo.provider),
         forgejo.accountUsername || "concord-provider",
       );
-      const repositoryPin = {
-        kind: codeRepo.kind,
-        connectionId: codeRepo.id,
-        forgeId: forgejo.id,
-        externalRepositoryId: codeRepo.externalRepositoryId,
-        sourceGeneration: codeRepo.sourceGeneration,
-      };
       let draft:
         Awaited<ReturnType<typeof draftWorkbenchPullRequest>> | undefined;
       const generateDraftBeforePush = async (headSha: string) => {
@@ -12666,7 +12713,6 @@ export function registerPlatformExtensionRoutes(
           await lockReviewSource(tx, ctx.workspaceId, repositoryPin);
         });
       };
-      const pin = workbenchPushPin(request);
       if (
         pin &&
         (pin.branch !== pushBranch ||
@@ -12757,25 +12803,11 @@ export function registerPlatformExtensionRoutes(
           "git_forge_pr_failed",
           (status) =>
             `Could not open review request in the Git forge (HTTP ${status})`,
-          () =>
-            provider.createPullRequest(codeRepo.fullName!, {
-              title,
-              body: bodyWithSource,
-              head: thread.branch,
-              base: thread.baseBranch,
-            }),
-          true,
+          () => review.create(title, bodyWithSource),
         );
         prNumber = created.number;
         prUrl = created.url;
-        await db
-          .update(interactiveThreads)
-          .set({
-            pullRequestNumber: prNumber,
-            pullRequestUrl: prUrl,
-            updatedAt: new Date(),
-          })
-          .where(eq(interactiveThreads.id, thread.id));
+        await review.link(created);
       } else {
         await db
           .update(interactiveThreads)
@@ -14401,6 +14433,14 @@ export function registerPlatformExtensionRoutes(
         textOffset = 0,
         ...description
       } = pushInput.parse(args);
+      if (
+        applyDigest &&
+        !thread.pullRequestNumber &&
+        (await pendingPullRequest(db, thread.id))
+      )
+        return action.run(app, ctx.workspaceId, thread.id, source.actor, args, {
+          recover: true,
+        });
       const { codeRepo, existingPr } = await threadPullRequestSource(thread);
       const branch = thread.reviewHandoff
         ? reviewPushBranch(codeRepo, existingPr)

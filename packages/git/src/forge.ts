@@ -145,6 +145,7 @@ export interface GitForgeDeleteFileInput {
 }
 
 export interface GitForgeCreatePullRequestInput {
+  operationId?: string;
   title: string;
   body: string;
   head: string;

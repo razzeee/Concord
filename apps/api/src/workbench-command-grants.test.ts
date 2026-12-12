@@ -437,7 +437,10 @@ describe.skipIf(!url)(
           submit,
           async () => ({ id: 9, status: "running", run_attempt: 2 }),
         );
-      await expect(run()).rejects.toThrow("offline");
+      expect(await run()).toMatchObject({
+        requestId: input.requestId,
+        unconfirmed: true,
+      });
       expect(await run()).toMatchObject({
         unconfirmed: true,
         attemptAdvanced: true,
