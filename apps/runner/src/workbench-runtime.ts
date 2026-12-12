@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { access, constants } from "node:fs/promises";
+import { access, constants, mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { openCommandGuest } from "@concord/agents/command-guest";
 import {
   createCommandArtifactStore,
@@ -24,7 +25,11 @@ export function createWorkbenchRuntime(
     return;
   const imageDigest = `sha256:${createHash("sha256").update(Buffer.from(digest, "hex")).digest("hex")}`;
   const running = new Map<string, AbortController>();
+  const slot = join(root, "command-state", "workbench-slot");
   return {
+    async reconcile() {
+      await rm(slot, { recursive: true, force: true });
+    },
     async available() {
       return (
         process.getuid?.() !== 0 &&
@@ -41,23 +46,23 @@ export function createWorkbenchRuntime(
       current.abort();
       return { state: "started" };
     },
-    async execute(body, claim) {
+    async execute(body, claim, checkpoint, leaseFd) {
       const { executionOperationId, commandDigest, objectPrefix } = body;
       if (!(await hostReady())) throw Error("command_runtime_unavailable");
       const capture = await readWorkbenchCapture(store, body);
       const controller = new AbortController();
+      await mkdir(slot, { mode: 0o700 });
       const guest = await openCommandGuest(
-        root,
+        slot,
         { directory, digest },
         capture,
         body.capture.reviewDiffChecksum,
         controller.signal,
+        leaseFd,
       );
       running.set(executionOperationId, controller);
       const empty = { head: "", tail: "", omittedBytes: 0, artifact: null };
       let timeout: NodeJS.Timeout | undefined;
-      let timedOut = false;
-      let cleanup: CommandResult["cleanup"] = "completed";
       let result: CommandResult;
       try {
         if (!(await hostReady())) throw Error("command_runtime_unavailable");
@@ -77,13 +82,12 @@ export function createWorkbenchRuntime(
           stderr: empty,
           diff: null,
           changedFiles: { complete: false, files: [] },
-          cleanup,
+          cleanup: "completed",
           startedAt: new Date().toISOString(),
           completedAt: "",
         };
         timeout = setTimeout(() => {
-          timedOut = true;
-          controller.abort();
+          controller.abort("wall_time_limit");
         }, commandLimits.wallTimeMs);
         try {
           controller.signal.throwIfAborted();
@@ -129,26 +133,21 @@ export function createWorkbenchRuntime(
             result.state = "completed";
           }
         } catch {
-          if (controller.signal.aborted) {
-            result.state = timedOut ? "timed_out" : "cancelled";
-            result.reason = timedOut ? "wall_time_limit" : "cancelled";
-          }
+          result.state = "failed";
         }
+        if (controller.signal.aborted) {
+          const timedOut = controller.signal.reason === "wall_time_limit";
+          result.state = timedOut ? "timed_out" : "cancelled";
+          result.reason = timedOut ? "wall_time_limit" : "cancelled";
+        }
+        result.completedAt = new Date().toISOString();
+        checkpoint(commandResultSchema.parse(result));
       } finally {
         clearTimeout(timeout);
         running.delete(executionOperationId);
-        await guest.close().catch(() => {
-          cleanup = "failed";
-        });
+        await guest.close();
+        await rm(slot, { recursive: true, force: true });
       }
-      return commandResultSchema.parse({
-        ...result,
-        completedAt: new Date().toISOString(),
-        cleanup,
-        ...(cleanup === "completed"
-          ? {}
-          : { state: "failed", reason: "cleanup_failed" }),
-      });
     },
   };
 }

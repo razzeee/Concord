@@ -14,6 +14,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { guestConnection } from "../../packages/agents/dist/guest-transport.js";
 import { imageDigest } from "../../packages/agents/dist/workbench-guest.js";
+import { checkIsolation } from "./isolation.mjs";
 
 const kernel = `/boot/vmlinuz-${release()}`;
 
@@ -92,34 +93,9 @@ async function exercise(env) {
   assert(diff.endsWith(`-original\n+edited\n+${literal}`));
   console.log("Pi read, edit, literal arguments and diff passed");
 
-  const group = "/sys/fs/cgroup/trial";
-  for (const [file, value] of Object.entries({
-    "cpu.max": "100000 100000",
-    "memory.max": "536870912",
-    "memory.swap.max": "0",
-    "pids.max": "128",
-  }))
-    assert.equal((await read(`${group}/${file}`)).trim(), value);
-  for (const [test, file, field] of [
-    ["cpu", "cpu.stat", "nr_throttled"],
-    ["tasks", "pids.events", "max"],
-    ["memory", "memory.events", "oom_kill"],
-  ]) {
-    const counter = async () => {
-      const stats = await read(`${group}/${file}`);
-      return Number(stats.match(new RegExp(`^${field} (\\d+)$`, "m"))?.[1]);
-    };
-    const before = await counter();
-    await run(["/bin/limits", test]);
-    const after = await counter();
-    assert(after > before, `${field} did not increase`);
-    console.log(`${file} ${field}: ${before} to ${after}`);
-  }
-  console.log(await run(["/bin/limits", "disk"]));
-  assert((await env.writeFile("after", "ok", context)).ok);
   const result = await env.exec(["/bin/sleep", "10"], { timeout: 1 }, context);
   assert(!result.ok && result.error.code === "timeout");
-  assert.equal(await read("after"), "ok");
+  assert.equal(await read("story"), `edited\n${literal}\n`);
 }
 
 assert.equal(process.platform, "linux");
@@ -142,6 +118,21 @@ try {
     timeout: 60000,
   });
   copyFileSync(kernel, join(directory, "kernel"));
+  const image =
+    process.env.CONCORD_WORKBENCH_GUEST_DIR ||
+    process.env.CONCORD_WORKBENCH_GUEST_SHA256
+      ? {
+          directory: process.env.CONCORD_WORKBENCH_GUEST_DIR,
+          digest: process.env.CONCORD_WORKBENCH_GUEST_SHA256,
+        }
+      : { directory, digest: await imageDigest(directory) };
+  console.log(
+    image.directory === directory
+      ? "Testing local fixture"
+      : "Testing configured guest",
+    image.digest,
+  );
+  await checkIsolation(directory, image);
   const guest = openGuest(directory, shutdown.signal);
   try {
     await exercise(guest.env);
@@ -156,8 +147,8 @@ try {
       ...process.env,
       TMPDIR: directory,
       TEST_WORKBENCH_GUEST: "1",
-      CONCORD_WORKBENCH_GUEST_DIR: directory,
-      CONCORD_WORKBENCH_GUEST_SHA256: await imageDigest(directory),
+      CONCORD_WORKBENCH_GUEST_DIR: image.directory,
+      CONCORD_WORKBENCH_GUEST_SHA256: image.digest,
     };
     const test = (pkg, ...args) =>
       execFileSync(

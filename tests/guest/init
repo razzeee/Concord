@@ -13,13 +13,20 @@ cd /workspace
 
 mount -t cgroup2 none /sys/fs/cgroup
 echo '+cpu +pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
-group=/sys/fs/cgroup/trial
-mkdir "$group"
+parent=/sys/fs/cgroup/concord
+mkdir "$parent"
+echo '+cpu +pids +memory' > "$parent/cgroup.subtree_control"
+group=$parent/command
+mkdir "$group" "$parent/pi"
 echo '100000 100000' > "$group/cpu.max"
 echo 536870912 > "$group/memory.max"
 echo 0 > "$group/memory.swap.max"
 echo 128 > "$group/pids.max"
-echo $$ > "$group/cgroup.procs"
+echo 268435456 > "$parent/pi/memory.max"
+echo 64 > "$parent/pi/pids.max"
+echo '100000 100000' > "$parent/pi/cpu.max"
+chown 1000 "$group/cgroup.procs" "$parent/cgroup.procs"
+echo $$ > "$parent/pi/cgroup.procs"
 
 exec 3<>/dev/vport0p1
 exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \

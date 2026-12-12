@@ -15,6 +15,9 @@ export async function openCommandStore(root: string) {
     state.exec(
       "CREATE TABLE IF NOT EXISTS preparation_actions (id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, action TEXT NOT NULL, digest TEXT NOT NULL, binding TEXT NOT NULL, result TEXT); CREATE TABLE IF NOT EXISTS preparation_fences (execution_id TEXT PRIMARY KEY, body TEXT NOT NULL)",
     );
+    state.exec(
+      "CREATE TABLE IF NOT EXISTS workbench_dispatch (id TEXT PRIMARY KEY, pending_result TEXT)",
+    );
     return state;
   } catch (error) {
     state.close();

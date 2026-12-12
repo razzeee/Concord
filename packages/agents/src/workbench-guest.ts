@@ -112,8 +112,12 @@ function markForDiff(tree: string, pathspecArgs: string[]) {
 }
 
 export async function copyGuestImage(directory: string, image: GuestImage) {
-  for (const name of imageFiles)
+  for (const name of imageFiles) {
+    const source = await lstat(join(image.directory, name));
+    if (!source.isFile() || source.size > 256 * 1024 ** 2)
+      throw Error("Invalid guest image");
     await copyFile(join(image.directory, name), join(directory, name));
+  }
   if ((await imageDigest(directory)) !== image.digest)
     throw Error("Workbench guest image digest mismatch");
 }
@@ -206,6 +210,9 @@ export async function makeGuestDisks(directory: string) {
       ["-q", "-m", "0", "-E", "nodiscard", "-d", source, file],
       options,
     );
+    const disk = await lstat(join(directory, file));
+    if (disk.blocks * 512 < 1024 ** 3)
+      throw Error("Guest disk reservation failed");
     await rm(join(directory, source), { recursive: true });
   }
 }

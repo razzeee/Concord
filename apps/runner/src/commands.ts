@@ -86,14 +86,13 @@ export interface CommandRuntime {
 }
 export interface WorkbenchRuntime {
   available(): Promise<boolean>;
+  reconcile(): Promise<void>;
   execute(
     body: WorkbenchExecutionRequest,
     claim: () => Promise<string>,
-  ): Promise<CommandResult>;
-  recover?(
-    body: WorkbenchExecutionRequest,
-    verificationDigest: string,
-  ): Promise<CommandResult>;
+    checkpoint: (receipt: CommandResult) => void,
+    leaseFd: number,
+  ): Promise<void>;
   cancel(
     body: CommandCancellationRequest,
   ): ReturnType<CommandRuntime["cancel"]>;
@@ -149,6 +148,28 @@ export async function registerCommandRoutes(
   options?: CommandRunnerOptions,
 ) {
   const state = await openCommandStore(root);
+  function publishWorkbenchResults() {
+    state.exec(`UPDATE operations SET result = (
+      SELECT pending_result FROM workbench_dispatch WHERE id=operations.id
+    ) WHERE action='workbench' AND result IS NULL AND id IN (
+      SELECT id FROM workbench_dispatch WHERE pending_result IS NOT NULL
+    );
+    DELETE FROM workbench_dispatch WHERE pending_result IS NOT NULL AND id IN (
+      SELECT id FROM operations WHERE action='workbench' AND result IS NOT NULL
+    )`);
+  }
+  async function reconcileWorkbench(runtime: WorkbenchRuntime) {
+    await runtime.reconcile();
+    publishWorkbenchResults();
+  }
+  const workbench = options?.workbench;
+  if (workbench)
+    await withCommandLock(
+      root,
+      "workbench-slot",
+      () => reconcileWorkbench(workbench),
+      100,
+    ).catch(() => {});
   const ownedSources = options?.sources
     ? undefined
     : await createCommandSources(join(root, "command-sources"), {
@@ -335,35 +356,35 @@ export async function registerCommandRoutes(
       } catch {
         return reply.code(409).send();
       }
-      return withCommandLock(
-        root,
-        `workbench:${body.executionOperationId}`,
-        async () => {
-          const row = state
+      return withCommandLock(root, "workbench-slot", async (lease) => {
+        try {
+          await reconcileWorkbench(runtime);
+        } catch {
+          return reply.code(503).send();
+        }
+        const row = state
+          .prepare(
+            "SELECT verification_digest,result,workbench_dispatch.id AS dispatched FROM operations LEFT JOIN workbench_dispatch USING(id) WHERE id=?",
+          )
+          .get(body.requestOperationId)!;
+        if (typeof row.result === "string")
+          return signed(commandResultSchema.parse(JSON.parse(row.result)));
+        if (row.dispatched || row.verification_digest)
+          return reply
+            .code(409)
+            .send({ error: { code: "workbench_dispatch_unconfirmed" } });
+        let verified: string | undefined;
+        if (
+          state
             .prepare(
-              "SELECT verification_digest,result FROM operations WHERE id=?",
+              "SELECT id FROM operations WHERE execution_id=? AND action IN ('cancel','revoke')",
             )
-            .get(body.requestOperationId)!;
-          if (typeof row.result === "string")
-            return signed(commandResultSchema.parse(JSON.parse(row.result)));
-          // A lost receipt after launch is not evidence that the process never ran.
-          if (typeof row.verification_digest === "string") {
-            if (!runtime.recover)
-              return reply
-                .code(409)
-                .send({ error: { code: "workbench_dispatch_unconfirmed" } });
-            const receipt = runtimeReceipt(
-              body,
-              row.verification_digest,
-              await runtime.recover(body, row.verification_digest),
-            );
-            state
-              .prepare("UPDATE operations SET result=? WHERE id=?")
-              .run(JSON.stringify(receipt), body.requestOperationId);
-            return signed(receipt);
-          }
-          let verified: string | undefined;
-          const result = await runtime.execute(body, () =>
+            .get(body.executionOperationId)
+        )
+          return reply.code(409).send();
+        await runtime.execute(
+          body,
+          () =>
             withCommandLock(
               root,
               `workbench-launch:${body.executionOperationId}`,
@@ -377,6 +398,9 @@ export async function registerCommandRoutes(
                     .get(body.executionOperationId)
                 )
                   throw Error("command_verification_denied");
+                state
+                  .prepare("INSERT INTO workbench_dispatch(id) VALUES(?)")
+                  .run(body.requestOperationId);
                 const decision = commandVerificationOutcomeSchema.parse(
                   await claim(
                     body.policyDecisionId,
@@ -395,15 +419,28 @@ export async function registerCommandRoutes(
                 return verified;
               },
             ),
-          );
-          if (!verified) throw Error("command_verification_missing");
-          const receipt = runtimeReceipt(body, verified, result);
-          state
-            .prepare("UPDATE operations SET result=? WHERE id=?")
-            .run(JSON.stringify(receipt), body.requestOperationId);
-          return signed(receipt);
-        },
-      );
+          (receipt) => {
+            if (!verified) throw Error("command_verification_missing");
+            const saved = state
+              .prepare(
+                "UPDATE workbench_dispatch SET pending_result=? WHERE id=? AND pending_result IS NULL",
+              )
+              .run(
+                JSON.stringify(runtimeReceipt(body, verified, receipt)),
+                body.requestOperationId,
+              );
+            if (saved.changes !== 1) throw Error("command_checkpoint_conflict");
+          },
+          lease.fd,
+        );
+        publishWorkbenchResults();
+        const saved = state
+          .prepare("SELECT result FROM operations WHERE id=?")
+          .get(body.requestOperationId);
+        if (typeof saved?.result !== "string")
+          throw Error("command_checkpoint_missing");
+        return signed(commandResultSchema.parse(JSON.parse(saved.result)));
+      });
     });
     for (const action of ["prepare", "fail"] as const) {
       const route = `/commands/executions/:executionOperationId/prepare${action === "fail" ? "/fail" : ""}`;
@@ -912,9 +949,11 @@ export async function registerCommandRoutes(
                 if (workbench.result) return { state: "started" };
                 const original = state
                   .prepare(
-                    "SELECT verification_digest FROM operations WHERE id=?",
+                    "SELECT verification_digest,workbench_dispatch.id AS dispatched FROM operations LEFT JOIN workbench_dispatch USING(id) WHERE id=?",
                   )
                   .get(body.executionOperationId);
+                if (original?.dispatched && !original.verification_digest)
+                  return { state: "unknown" };
                 if (!original?.verification_digest)
                   return { state: "not_started" };
                 return options?.workbench?.cancel(body);
