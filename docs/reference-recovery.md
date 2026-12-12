@@ -131,12 +131,10 @@ Only for a matching reservation and marker, repeat the Workbench operation
 with the same actor, thread, arguments and request ID. Check that the receipt
 now identifies the original remote item and the remote count stayed the same.
 
-For deployments with Schedules, verify authenticated Schedule dispatch in
-staging before cutover. The reference Compose worker lacks the
-`RUNNER_VERIFICATION_TOKEN` its dispatcher requires. The [runner credential
-policy](runner-host.md#command-service-configuration) limits that token to the
-runner and API. Keep the worker stopped until the deployment supports
-authenticated dispatch under that policy.
+Upgrade the API and worker together. They derive a Schedule dispatch token
+from the same `REPOSITORY_ENCRYPTION_KEY`. A worker from the previous release
+cannot dispatch to the new API. Keep `RUNNER_VERIFICATION_TOKEN` limited to
+the runner and API as required by the [runner credential policy](runner-host.md#command-service-configuration).
 
 Only after reconciliation and the readiness checks, run
 `docker compose up -d --wait worker`.
@@ -167,7 +165,7 @@ It reopens the parked Structured question and upgrades again.
 
 A second member answers through the scoped Workbench API. The drill checks
 the stored receipt before repeating the request after migration and restart.
-It starts the worker with a disposable internal token and waits for pg-boss
+It starts the worker with the restored encryption key and waits for pg-boss
 delivery and Run completion. After restart it queues another sweep and checks
 for duplicate dispatch. It verifies the restored connector, design document,
 command archives and Git revision, then checks stale evidence after a ref

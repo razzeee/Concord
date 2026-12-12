@@ -136,7 +136,6 @@ const runner = await createRunnerApp({
 });
 const runnerUrl = await runner.listen({ host: "127.0.0.1", port: 0 });
 const api = await createApp({
-  runnerVerificationToken: internalToken,
   repositorySnapshotReader: createRunnerRepositorySnapshotReader(
     runnerUrl,
     internalToken,
@@ -159,7 +158,7 @@ async function runWorker() {
   return startWorker(databaseUrl, 0, {
     resolver: createRunnerRepositoryResolver(runnerUrl, internalToken),
     encryptionKey: key,
-    schedules: { apiBaseUrl, internalToken },
+    workbenchApiUrl: apiBaseUrl,
   });
 }
 async function sweepJob(id) {

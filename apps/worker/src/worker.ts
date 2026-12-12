@@ -115,14 +115,6 @@ const stopWorker = await startWorker(
           },
         }
       : {}),
-    ...(process.env.RUNNER_VERIFICATION_TOKEN
-      ? {
-          schedules: {
-            apiBaseUrl: process.env.PUBLIC_API_URL ?? "http://api:4100",
-            internalToken: process.env.RUNNER_VERIFICATION_TOKEN,
-          },
-        }
-      : {}),
   },
 );
 

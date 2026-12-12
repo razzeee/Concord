@@ -1,5 +1,8 @@
 import { reportException } from "@concord/reporting/node";
-import { workbenchNotificationToken } from "@concord/commands/protocol";
+import {
+  scheduleDispatchToken,
+  workbenchNotificationToken,
+} from "@concord/commands/protocol";
 import { work, workWithMetadata } from "./work.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
@@ -6670,10 +6673,6 @@ export async function startWorker(
     commandRunner?: CommandRunnerClient;
     penpot?: PenpotWorkerOptions;
     workbenchApiUrl?: string;
-    schedules?: {
-      apiBaseUrl: string;
-      internalToken: string;
-    };
     workbenchCommandNotifier?: WorkbenchCommandNotifier;
   },
 ) {
@@ -6905,20 +6904,20 @@ export async function startWorker(
       },
     );
     await work(boss, "schedule-sweep", async () => {
-      const cfg = repositoryOptions?.schedules;
-      const dispatchRun = cfg
-        ? createHttpScheduleRunDispatcher(cfg.apiBaseUrl, cfg.internalToken)
+      const dispatchRun = repositoryOptions?.workbenchApiUrl
+        ? createHttpScheduleRunDispatcher(
+            repositoryOptions.workbenchApiUrl,
+            scheduleDispatchToken(repositoryOptions.encryptionKey),
+          )
         : async () => {
             throw new Error(
-              "Schedule dispatch is not configured (missing PUBLIC_API_URL or RUNNER_VERIFICATION_TOKEN).",
+              "Configure INTERNAL_API_URL to dispatch Schedule Runs.",
             );
           };
       await sweepDueSchedules(db, { now: new Date(), dispatchRun });
     });
     await boss.schedule("schedule-sweep", "* * * * *");
-    const watchApi =
-      repositoryOptions?.workbenchApiUrl ??
-      repositoryOptions?.schedules?.apiBaseUrl;
+    const watchApi = repositoryOptions?.workbenchApiUrl;
     await work(boss, "workbench-watch-sweep", async () => {
       if (!watchApi || !repositoryOptions)
         throw new Error(
@@ -6987,9 +6986,9 @@ export async function startWorker(
     });
     const workbenchCommandNotifier =
       repositoryOptions?.workbenchCommandNotifier ??
-      (repositoryOptions?.schedules
+      (repositoryOptions?.workbenchApiUrl
         ? createHttpWorkbenchCommandNotifier(
-            repositoryOptions.schedules.apiBaseUrl,
+            repositoryOptions.workbenchApiUrl,
             workbenchNotificationToken(repositoryOptions.encryptionKey),
           )
         : undefined);
