@@ -9,6 +9,7 @@ import { createSecretDelivery } from "../../apps/runner/dist/command-secret.js";
 import { digestCommandRequest } from "../../packages/contracts/dist/index.js";
 import {
   verifyExecutionAuthority,
+  consumePrivateResponse,
   verifyCommandPreparationAuthority,
 } from "../../packages/commands/dist/execution.js";
 import {
@@ -53,9 +54,12 @@ if (
     process.env.CONCORD_ARTIFACT_DIR = root;
   }
 }
+const consumePrivate = (...args) =>
+  consumePrivateResponse(db, ...args, Buffer.alloc(32, 9).toString("base64"));
 const runtime = await createHostCommandRuntime({
   root: checkoutRoot,
   secretRoot: root,
+  consumePrivate,
 });
 const runner = await createRunnerApp({
   checkoutRoot,
@@ -105,7 +109,7 @@ try {
   assert.equal(prepared.state, "prepared", JSON.stringify(prepared));
   await finishCommandSourceDelivery(db, job, delivery, prepared);
   if (body.secretGrant) {
-    const deliver = createSecretDelivery(journal, root);
+    const deliver = createSecretDelivery(journal, root, consumePrivate);
     const changed = structuredClone(body);
     changed.command.command.arguments = ["-e", "process.exit(0)"];
     await assert.rejects(
@@ -121,10 +125,11 @@ try {
     other.commandDigest = await digestCommandRequest(other.command);
     await assert.rejects(client.execute(other));
     other.secretGrant.commandDigest = other.commandDigest;
-    await assert.rejects(
-      deliver(other, async () => assert.fail()),
-      /ENOENT/,
-    );
+    if (body.secretGrant.name !== null)
+      await assert.rejects(
+        deliver(other, async () => assert.fail()),
+        /ENOENT/,
+      );
   }
   const pending = client.execute(body);
   if (process.argv[2] === "cancel") {
@@ -154,7 +159,11 @@ try {
   try {
     if (body.secretGrant) {
       await assert.rejects(
-        createSecretDelivery(reopened, root)(body, async () => assert.fail()),
+        createSecretDelivery(
+          reopened,
+          root,
+          consumePrivate,
+        )(body, async () => assert.fail()),
         /command_secret_unavailable/,
       );
       assert(!readdirSync(root).includes("workspaces"));

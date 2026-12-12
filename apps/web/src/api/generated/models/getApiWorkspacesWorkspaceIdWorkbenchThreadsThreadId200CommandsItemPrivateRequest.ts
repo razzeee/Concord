@@ -18,4 +18,5 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemPr
   /** @minLength 1 */
   requester: string;
   canRespond: boolean;
+  canAnswer: boolean;
 };

@@ -469,6 +469,10 @@ export async function createApp(options: AppOptions) {
         skillResolver: options.skillResolver,
         commandArtifacts: options.commandArtifacts,
         browserRunnerReady: options.browserRunnerReady,
+        privateRunnerReady:
+          (options.runnerVerificationToken?.length ?? 0) >= 32
+            ? options.browserRunnerReady
+            : undefined,
         internalToken: options.workbenchNotificationToken,
       }),
     );
@@ -493,7 +497,12 @@ export async function createApp(options: AppOptions) {
       countPendingWorkbenchApprovals:
         platformExtensions.countPendingWorkbenchApprovals,
     });
-    registerCommandVerification(app, db, options.runnerVerificationToken);
+    registerCommandVerification(
+      app,
+      db,
+      options.repositoryEncryptionKey,
+      options.runnerVerificationToken,
+    );
 
     function isBlockedWhileImpersonating(method: string, routeUrl: string) {
       const isRead = method === "GET" || method === "HEAD";

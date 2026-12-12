@@ -103,7 +103,7 @@ export const commandExecutionRequestSchema = executionFields
   .extend({
     secretGrant: z
       .object({
-        name: commandSecretNameSchema,
+        name: commandSecretNameSchema.nullable(),
         commandDigest: commandDigestSchema,
         reviewId: z.string().uuid(),
         executionId: z.string().uuid(),
@@ -445,7 +445,7 @@ export const commandReceiptSchema = z
     requestedDestination: commandDestinationSchema.optional(),
     requestedSecretName: commandSecretNameSchema.optional(),
     privateRequest: privateCommandRequestSchema
-      .extend({ canRespond: z.boolean() })
+      .extend({ canRespond: z.boolean(), canAnswer: z.boolean() })
       .optional(),
     capture: workbenchCaptureSchema.optional(),
     id: z.string().uuid(),

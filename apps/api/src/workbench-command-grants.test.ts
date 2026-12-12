@@ -1749,6 +1749,8 @@ describe.skipIf(!url)(
           "watch_workbench_task",
           "request_secret",
           "request_private_input",
+          "request_private_value",
+          "submit_private_value",
         ]) {
           expect(tools).not.toContainEqual(expect.objectContaining({ name }));
           expect((await outside(name)).json().error.message).toContain(

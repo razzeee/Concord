@@ -204,6 +204,13 @@
       "when": 1797047175410,
       "tag": "0028_private_command_request_03",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797047175411,
+      "tag": "0029_private_command_responses",
+      "breakpoints": true
     }
   ]
 }

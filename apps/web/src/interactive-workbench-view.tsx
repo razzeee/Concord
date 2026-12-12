@@ -1159,10 +1159,6 @@ export function InteractiveWorkbenchPanel({
     concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandGrantsGrantId(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
-  const decidePrivateRequest =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId(
-      { mutation: { onSettled: () => void refreshThreadDetail() } },
-    );
 
   const currentUserId = account.data?.user.id ?? "";
   const canManageReviews = Boolean(
@@ -4238,17 +4234,20 @@ export function InteractiveWorkbenchPanel({
                         permissionMode={thread.permissionMode}
                         attached={showComposer}
                         onReview={reviewCommandReceipt}
-                        onPrivateDecision={(cmd, action) =>
-                          decidePrivateRequest.mutateAsync({
-                            workspaceId,
-                            threadId: cmd.privateRequest!.threadId,
-                            commandId: cmd.id,
-                            data: {
-                              sessionId: cmd.request.analysisSessionId,
-                              expectedDigest: cmd.digest,
-                              action,
-                            },
-                          })
+                        onPrivateDecision={(cmd, decision) =>
+                          concord
+                            .postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId(
+                              workspaceId,
+                              cmd.privateRequest!.threadId,
+                              cmd.id,
+                              {
+                                sessionId: cmd.request.analysisSessionId,
+                                expectedDigest: cmd.digest,
+                                ...decision,
+                              },
+                              { cache: "no-store", redirect: "error" },
+                            )
+                            .finally(() => void refreshThreadDetail())
                         }
                         onRevokeGrant={(grantId) =>
                           revokeCommandGrant.mutateAsync({

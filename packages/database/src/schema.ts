@@ -1985,6 +1985,13 @@ export const commandPolicyDecisions = pgTable(
   ],
 );
 
+export const privateCommandResponses = pgTable("private_command_responses", {
+  commandId: uuid("command_id")
+    .primaryKey()
+    .references(() => commandRequests.id, { onDelete: "cascade" }),
+  ciphertext: text("ciphertext").notNull(),
+});
+
 export const commandReviews = pgTable(
   "command_reviews",
   {

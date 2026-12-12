@@ -25,8 +25,19 @@ import {
 import { encryptRepositoryCredential } from "@concord/git";
 import * as piDurable from "@concord/agents/pi-durable";
 import { recordCommandRequest } from "@concord/commands";
+import { prepareCommandExecution } from "@concord/commands/execution";
+import { commandBodyDigest } from "@concord/commands/protocol";
+import {
+  recordCommandSourceDelivery,
+  finishCommandSourceDelivery,
+  commandPreparationVerificationDigest,
+} from "@concord/commands/source-preparation";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
-import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import {
+  commandLimits,
+  commandRequestSchema,
+  commandJobSchema,
+} from "@concord/contracts";
 import {
   analysisContinuations,
   analysisSessionAttempts,
@@ -35,6 +46,8 @@ import {
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
+  commandExecutions,
+  commandPolicyDecisions,
   codeReviewFindings,
   codeReviews,
   contextIndexRuns,
@@ -77,6 +90,7 @@ describe.skipIf(!url)(
     let guestWrite = false;
     const guestCalls: { name: string; arguments: object }[] = [];
     const verificationToken = randomUUID();
+    let runnerReady = false;
 
     const ownerEmail = `wb-pat-owner-${randomUUID()}@example.test`;
     const engineerEmail = `wb-pat-eng-${randomUUID()}@example.test`;
@@ -437,9 +451,10 @@ describe.skipIf(!url)(
       engineerPersonalProfileId = engPersonal!.id;
 
       app = await createApp({
+        browserRunnerReady: async () => runnerReady,
+        runnerVerificationToken: verificationToken,
         ...(process.env.TEST_WORKBENCH_GUEST
           ? {
-              runnerVerificationToken: verificationToken,
               commandArtifacts: createCommandArtifactStore({
                 CONCORD_ARTIFACT_DIR: join(tempRoot, "artifacts"),
               }),
@@ -3634,7 +3649,7 @@ describe.skipIf(!url)(
       expect(questionAudit?.actorId).toBe(engineerId);
     });
 
-    async function approvalThread() {
+    async function approvalThread(source = { repoId, indexRunId }) {
       const createRes = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/workbench/threads`,
@@ -3698,9 +3713,9 @@ describe.skipIf(!url)(
             analysisSessionId: sessionId,
             kind: "code",
             availability: "available",
-            connectionId: repoId,
+            connectionId: source.repoId,
             sourceGeneration: 1,
-            applicationIndexRunId: indexRunId,
+            applicationIndexRunId: source.indexRunId,
             revision: baseRevision,
           },
         ]);
@@ -3739,9 +3754,9 @@ describe.skipIf(!url)(
             {
               kind: "code",
               availability: "available",
-              connectionId: repoId,
+              connectionId: source.repoId,
               sourceGeneration: 1,
-              snapshotId: indexRunId,
+              snapshotId: source.indexRunId,
               revision: baseRevision,
             },
           ],
@@ -3808,75 +3823,250 @@ describe.skipIf(!url)(
       }
     });
 
-    test.each(["decline", "cancel"] as const)(
-      "only another reviewer can %s a private request in the originating thread",
-      async (action) => {
-        const { threadId, createPendingCommand } = await approvalThread();
-        const original = await approvalThread();
-        const { sessionId, command, earlierId } = await createPendingCommand(
-          ["test"],
-          `workbench:${original.threadId}`,
-          false,
-        );
-        const tool = workbenchActions.get("request_private_value");
-        expect(tool).toBeDefined();
-        const request = (
-          sessionId: string,
-          commandId: string,
-          expectedDigest: string,
-        ) =>
-          tool!.run(
-            app,
-            workspaceId,
-            threadId,
-            {
-              id: engineerId,
-              name: "PAT Engineer",
-              email: engineerEmail,
-              isAdministrator: false,
-              themePreference: "system",
-              avatarUrl: null,
-            },
-            { sessionId, commandId, expectedDigest, purpose: "Read a package" },
-          );
-        const result = await request(sessionId, command.id, command.digest);
-        expect(result).toMatchObject({ ok: true });
-        const read = async (cookie: string, id = threadId) => {
-          const response = await app.inject({
-            method: "GET",
-            url: `/api/workspaces/${workspaceId}/workbench/threads/${id}`,
-            headers: { cookie },
-          });
-          expect(response.statusCode, response.body).toBe(200);
-          return response.json().commands;
-        };
-        expect(await read(teammateCookie, original.threadId)).toMatchObject([
-          { id: earlierId },
-        ]);
-        expect(await read(teammateCookie)).toMatchObject([
+    async function privateRequestFixture(source?: {
+      repoId: string;
+      indexRunId: string;
+    }) {
+      const { threadId, createPendingCommand } = await approvalThread(source);
+      const original = await approvalThread();
+      const { sessionId, command, earlierId } = await createPendingCommand(
+        ["test"],
+        `workbench:${original.threadId}`,
+        false,
+      );
+      const tool = workbenchActions.get("request_private_value");
+      expect(tool).toBeDefined();
+      const request = (
+        sessionId: string,
+        commandId: string,
+        expectedDigest: string,
+      ) =>
+        tool!.run(
+          app,
+          workspaceId,
+          threadId,
           {
-            id: command.id,
-            privateRequest: {
-              purpose: "Read a package",
-              requester: "PAT Engineer",
-              canRespond: true,
-            },
+            id: engineerId,
+            name: "PAT Engineer",
+            email: engineerEmail,
+            isAdministrator: false,
+            themePreference: "system",
+            avatarUrl: null,
           },
-        ]);
-        expect(await read(engineerCookie)).toMatchObject([
-          { privateRequest: { canRespond: false } },
-        ]);
-        const respond = (cookie: string, choice: string) =>
+          { sessionId, commandId, expectedDigest, purpose: "Read a package" },
+        );
+      const result = await request(sessionId, command.id, command.digest);
+      expect(result).toMatchObject({ ok: true });
+      const read = async (cookie: string, id = threadId) => {
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${id}`,
+          headers: { cookie },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json().commands;
+      };
+      expect(await read(teammateCookie, original.threadId)).toMatchObject([
+        { id: earlierId },
+      ]);
+      expect(await read(teammateCookie)).toMatchObject([
+        {
+          id: command.id,
+          privateRequest: {
+            purpose: "Read a package",
+            requester: "PAT Engineer",
+            canRespond: true,
+          },
+        },
+      ]);
+      expect(await read(engineerCookie)).toMatchObject([
+        { privateRequest: { canRespond: false } },
+      ]);
+      const value = randomUUID();
+      const respond = (cookie: string, choice: string, answer = value) =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/private-requests/${command.id}`,
+          headers: { cookie, origin: "http://web.test" },
+          payload: {
+            sessionId,
+            expectedDigest: command.digest,
+            action: choice,
+            ...(choice === "answer" ? { value: answer } : {}),
+          },
+        });
+      return {
+        command,
+        sessionId,
+        read,
+        request,
+        createPendingCommand,
+        respond,
+        value,
+      };
+    }
+
+    test.each(["consume", "revoked", "expired", "cancelled"])(
+      "a prepared private command checks authority at delivery: %s",
+      async (mode) => {
+        const sourceUrl = `https://example.test/${mode}.git`;
+        const [repo] = await database.db
+          .insert(repositoryConnections)
+          .values({
+            workspaceId,
+            kind: "application",
+            url: sourceUrl,
+            ref: "main",
+            currentRevision: baseRevision,
+          })
+          .returning();
+        const [run] = await database.db
+          .insert(applicationIndexRuns)
+          .values({
+            workspaceId,
+            connectionId: repo!.id,
+            revision: baseRevision,
+            sourceUrl,
+            sourceRef: "main",
+            jobId: randomUUID(),
+            status: "completed",
+            coverage: {
+              totalFileCount: 1,
+              indexedFileCount: 1,
+              excludedFileCount: 0,
+              exclusionCounts: {
+                binary: 0,
+                generated: 0,
+                ignored: 0,
+                oversized: 0,
+                policyDenied: 0,
+                symlink: 0,
+              },
+            },
+          })
+          .returning();
+        const { command, sessionId, respond, value, read } =
+          await privateRequestFixture({
+            repoId: repo!.id,
+            indexRunId: run!.id,
+          });
+        runnerReady = true;
+        try {
+          expect((await respond(teammateCookie, "answer")).statusCode).toBe(
+            204,
+          );
+        } finally {
+          runnerReady = false;
+        }
+        const [execution] = await database.db
+          .select()
+          .from(commandExecutions)
+          .where(eq(commandExecutions.commandId, command.id));
+        const job = commandJobSchema.strip().parse(execution);
+        const body = await prepareCommandExecution(database.db, job);
+        if (body?.version !== "command-execution-v1")
+          throw Error("not dispatched");
+        const digest = commandBodyDigest(JSON.stringify(body));
+        const claim = (
+          signedBodyDigest = digest,
+          headers: Record<string, string> = {
+            authorization: `Bearer ${verificationToken}`,
+          },
+        ) =>
           app.inject({
             method: "POST",
-            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/private-requests/${command.id}`,
-            headers: { cookie, origin: "http://web.test" },
+            url: `/api/internal/command-policy-decisions/${body.policyDecisionId}/consume-private`,
+            headers,
             payload: {
-              sessionId,
-              expectedDigest: command.digest,
-              action: choice,
+              operationId: body.executionOperationId,
+              signedBodyDigest,
             },
           });
+        expect((await claim()).statusCode).toBe(403);
+        const delivery = await recordCommandSourceDelivery(
+          database.db,
+          job,
+          [],
+          [{ kind: "code", connectionId: repo!.id, credentialEncrypted: null }],
+        );
+        const proof = {
+          requestOperationId: delivery!.requestOperationId,
+          executionOperationId: body.executionOperationId,
+          policyDecisionId: body.policyDecisionId,
+          commandDigest: command.digest,
+          executionBodyDigest: digest,
+          descriptorDigest: delivery!.descriptorDigest,
+          preparationBodyDigest: commandBodyDigest(JSON.stringify(delivery)),
+        };
+        await finishCommandSourceDelivery(database.db, job, delivery!, {
+          ...proof,
+          version: "command-source-preparation-result-v1",
+          state: "prepared",
+          verificationDigest: commandPreparationVerificationDigest(proof),
+          sources: body.command.sources,
+        });
+        expect((await claim("0".repeat(64))).statusCode).toBe(403);
+        expect(
+          (await claim(digest, { cookie: teammateCookie })).statusCode,
+        ).toBe(403);
+        if (mode === "consume") {
+          const results = await Promise.all([claim(), claim()]);
+          expect(results.map((r) => r.statusCode).sort()).toEqual([200, 403]);
+          const granted = results.find((r) => r.statusCode === 200)!;
+          expect(granted.headers["cache-control"]).toBe("no-store");
+          expect(Buffer.from(granted.json().bytes, "base64").toString()).toBe(
+            value,
+          );
+          expect(JSON.stringify(await read(teammateCookie))).not.toContain(
+            value,
+          );
+        } else if (mode === "expired") {
+          const expiresAt = new Date(Date.now() - 1);
+          await database.db
+            .update(commandPolicyDecisions)
+            .set({
+              expiresAt,
+              createdAt: new Date(expiresAt.getTime() - 900000),
+            })
+            .where(eq(commandPolicyDecisions.commandId, command.id));
+        } else if (mode === "cancelled") {
+          const cancelled = await app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`,
+            headers: { cookie: engineerCookie, origin: "http://web.test" },
+            payload: {},
+          });
+          expect(cancelled.statusCode).toBeLessThan(300);
+        } else {
+          await database.db
+            .update(workspaceMemberships)
+            .set({ roles: ["viewer"] })
+            .where(eq(workspaceMemberships.userId, teammateId));
+        }
+        try {
+          expect((await claim()).statusCode).toBe(403);
+        } finally {
+          if (mode === "revoked")
+            await database.db
+              .update(workspaceMemberships)
+              .set({ roles: ["engineer"] })
+              .where(eq(workspaceMemberships.userId, teammateId));
+        }
+      },
+    );
+
+    test.each(["decline", "cancel", "answer"] as const)(
+      "only another reviewer can %s a private request in the originating thread",
+      async (action) => {
+        const {
+          command,
+          sessionId,
+          read,
+          request,
+          createPendingCommand,
+          respond,
+          value,
+        } = await privateRequestFixture();
         const approve = () =>
           app.inject({
             method: "POST",
@@ -3885,6 +4075,51 @@ describe.skipIf(!url)(
             payload: { expectedDigest: command.digest },
           });
         expect((await approve()).statusCode).toBe(409);
+        if (action === "answer") {
+          expect((await read(teammateCookie))[0].privateRequest.canAnswer).toBe(
+            false,
+          );
+          expect((await respond(teammateCookie, action)).statusCode).toBe(503);
+          runnerReady = true;
+          try {
+            expect(
+              (await read(teammateCookie))[0].privateRequest.canAnswer,
+            ).toBe(true);
+            expect((await respond(engineerCookie, action)).statusCode).toBe(
+              403,
+            );
+            const answers = await Promise.all(
+              [teammateCookie, _ownerCookie].map((cookie) =>
+                respond(cookie, action),
+              ),
+            );
+            expect(answers.map((r) => r.statusCode).sort()).toEqual([204, 409]);
+            expect((await respond(teammateCookie, action)).statusCode).toBe(
+              409,
+            );
+            for (const cookie of [
+              engineerCookie,
+              teammateCookie,
+              _ownerCookie,
+            ]) {
+              const receipts = await read(cookie);
+              expect(receipts).toMatchObject([
+                {
+                  status: "execution_queued",
+                  privateRequest: { canRespond: false, canAnswer: false },
+                  review: {
+                    reviewerUserId:
+                      answers[0]!.statusCode === 204 ? teammateId : ownerId,
+                  },
+                },
+              ]);
+              expect(JSON.stringify(receipts)).not.toContain(value);
+            }
+          } finally {
+            runnerReady = false;
+          }
+          return;
+        }
         expect((await respond(engineerCookie, action)).statusCode).toBe(403);
         expect((await respond(teammateCookie, action)).statusCode).toBe(204);
         expect(

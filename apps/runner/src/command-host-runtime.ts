@@ -32,9 +32,11 @@ export const unavailableCommandRuntime: CommandRuntime = {
 export async function createHostCommandRuntime({
   root,
   secretRoot,
+  consumePrivate,
 }: {
   root: string;
   secretRoot?: string;
+  consumePrivate?: Parameters<typeof createSecretDelivery>[2];
 }) {
   const config = commandGuestConfiguration();
   if (!config) {
@@ -68,7 +70,7 @@ export async function createHostCommandRuntime({
   try {
     journal.exec("PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000");
     const grants = {
-      deliver: createSecretDelivery(journal, secretRoot),
+      deliver: createSecretDelivery(journal, secretRoot, consumePrivate),
       read: createDestinationReader(journal),
     };
     await withCommandLock(root, "execution-slot", cleanup);

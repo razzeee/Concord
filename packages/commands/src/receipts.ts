@@ -99,7 +99,7 @@ export async function readCommandReceipts(
           requestedDestination: command.requestedDestination ?? undefined,
           requestedSecretName: command.requestedSecretName ?? undefined,
           privateRequest: command.privateRequest
-            ? { ...command.privateRequest, canRespond: false }
+            ? { ...command.privateRequest, canRespond: false, canAnswer: false }
             : undefined,
           decision: {
             id: decision.id,
