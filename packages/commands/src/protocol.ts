@@ -6,15 +6,21 @@ import {
 } from "node:crypto";
 import { commandCapabilitiesSchema } from "@concord/contracts";
 
-export function workbenchNotificationToken(encryptionKey: string) {
+function internalToken(encryptionKey: string, purpose: string) {
   const key = Buffer.from(encryptionKey, "base64");
   if (key.length !== 32)
     throw new Error(
       "REPOSITORY_ENCRYPTION_KEY must be a base64-encoded 32-byte key",
     );
-  return createHmac("sha256", key)
-    .update("concord:workbench-command-notify:v1")
-    .digest("hex");
+  return createHmac("sha256", key).update(purpose).digest("hex");
+}
+
+export function workbenchNotificationToken(encryptionKey: string) {
+  return internalToken(encryptionKey, "concord:workbench-command-notify:v1");
+}
+
+export function scheduleDispatchToken(encryptionKey: string) {
+  return internalToken(encryptionKey, "concord:schedule-dispatch:v1");
 }
 
 export async function readRunnerCapabilities(

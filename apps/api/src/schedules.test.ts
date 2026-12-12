@@ -6,6 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locks } from "node:worker_threads";
 import { workbenchActions } from "./workbench-actions.js";
+import {
+  scheduleDispatchToken,
+  workbenchNotificationToken,
+} from "@concord/commands/protocol";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { and, desc, eq } from "drizzle-orm";
 import {
@@ -184,7 +188,8 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
 
 describe.skipIf(!url)("Workspace Schedules API integration", () => {
   const encryptionKey = Buffer.alloc(32, 7).toString("base64");
-  const internalToken = "a".repeat(48);
+  const internalToken = scheduleDispatchToken(encryptionKey);
+  const runnerVerificationToken = "a".repeat(48);
   const database = createDatabase(url ?? "postgres://unused@localhost/unused");
   let app: Awaited<ReturnType<typeof createApp>>;
   let worktreeTempDir = "";
@@ -216,7 +221,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       cookieSecure: false,
       repositoryEncryptionKey: encryptionKey,
       gitForgeProviderFactory: createGitForgeProvider,
-      runnerVerificationToken: internalToken,
+      runnerVerificationToken,
       logger: false,
     });
 
@@ -1627,13 +1632,19 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         .where(eq(workspaces.id, workspaceId));
     }
 
-    const badInternal = await app.inject({
-      method: "POST",
-      url: `/api/internal/schedules/runs/${randomUUID()}/execute`,
-      headers: { authorization: "Bearer wrong" },
-      payload: {},
-    });
-    expect(badInternal.statusCode).toBe(403);
+    for (const token of [
+      "wrong",
+      runnerVerificationToken,
+      workbenchNotificationToken(encryptionKey),
+    ]) {
+      const badInternal = await app.inject({
+        method: "POST",
+        url: `/api/internal/schedules/runs/${randomUUID()}/execute`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: {},
+      });
+      expect(badInternal.statusCode).toBe(403);
+    }
 
     const cookieInternal = await app.inject({
       method: "POST",

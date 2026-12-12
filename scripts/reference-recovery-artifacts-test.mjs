@@ -88,7 +88,6 @@ try {
     ).revision;
     const { base, worktree, reviewDiff } = await captureWorktreeArchive(
       worktreePath,
-      "main",
       baseRevision,
     );
     const owner = {
@@ -121,11 +120,18 @@ try {
       store,
       request,
       thread.id,
+      session.requestedByUserId,
       base,
       worktree,
       reviewDiff,
     );
     await recordCommandRequest(db, request, "recovery", capture);
+    console.log(
+      "Capture",
+      thread.id,
+      request.commandRequestId,
+      snapshot.documentKey,
+    );
     await writeFile(join(directory, "original-base"), base);
     await writeFile(join(directory, "original-worktree"), worktree);
   } else {
@@ -140,6 +146,7 @@ try {
     const [command] = await db.select().from(commandRequests);
     const { base, worktree } = await readWorkbenchCapture(store, {
       command: command.request,
+      requestedByUserId: command.requestedByUserId,
       commandDigest: command.digest,
       capture: command.workbenchCapture,
     });

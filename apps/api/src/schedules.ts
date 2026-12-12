@@ -55,12 +55,12 @@ import type {
 import * as workbench from "./interactive-workbench.js";
 import { withThreadStorage } from "./thread-storage.js";
 import { withThreadMutation } from "./workbench-thread-lock.js";
+import { scheduleDispatchToken } from "@concord/commands/protocol";
 
 type Db = ReturnType<typeof createDatabase>["db"];
 
 export interface ScheduleRouteDependencies {
   encryptionKey: string;
-  internalToken?: string | undefined;
   resolveInteractiveContext: (
     workspaceId: string,
     userId: string,
@@ -2179,10 +2179,9 @@ export function registerScheduleRoutes(
       const supplied = Buffer.from(
         request.headers.authorization?.replace(/^Bearer /, "") ?? "",
       );
-      const expected = Buffer.from(deps.internalToken ?? "");
+      const expected = Buffer.from(scheduleDispatchToken(deps.encryptionKey));
       const deny = () => reply.code(403).send({ executed: false });
       if (
-        expected.length < 32 ||
         request.headers.origin ||
         request.headers.cookie ||
         !request.headers.authorization?.startsWith("Bearer ") ||

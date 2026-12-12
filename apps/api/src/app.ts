@@ -488,7 +488,6 @@ export async function createApp(options: AppOptions) {
     }
     const scheduleRoutes = registerScheduleRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
-      internalToken: options.runnerVerificationToken,
       resolveInteractiveContext: platformExtensions.resolveInteractiveContext,
       withRunCancellationAccess: platformExtensions.withRunCancellationAccess,
       countPendingWorkbenchApprovals:
