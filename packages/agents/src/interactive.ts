@@ -2544,14 +2544,12 @@ export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
 export { openEditingGuest, withWorkbenchFiles } from "./workbench-guest.js";
 
 export async function listWorktreeSkills(
-  worktreeDir: string | ExecutionEnv,
+  source: string | ExecutionEnv,
   workspaceSkills: readonly WorkspaceSkillInput[],
   guidance?: WorktreeSkillContext,
 ): Promise<WorkbenchSkillSummary[]> {
   const worktree = await discoverWorktreeContext(
-    typeof worktreeDir === "string"
-      ? createWorktreeExecutionEnv(worktreeDir)
-      : worktreeDir,
+    typeof source === "string" ? createWorktreeExecutionEnv(source) : source,
     BACKGROUND_CONTEXT,
   );
   return mergeAvailableSkills(
@@ -2799,6 +2797,7 @@ export async function openInteractivePiSession(
     openForAbort?: boolean;
     closeEnvironment?: () => void;
     attachmentPath?: (path: string) => string;
+    childEnvironment?: (id: number) => ExecutionEnv;
     onReport?: (report: Report) => void;
     onMcpError?: (error: unknown, toolName: string) => void;
     cacheRetention?: CacheRetention;
@@ -3092,7 +3091,10 @@ export async function openInteractivePiSession(
       {
         models,
         registry,
-        env: () => env,
+        env: ({ conversationId }) =>
+          conversationId === ROOT_CONVERSATION_ID
+            ? env
+            : (config.childEnvironment?.(conversationId) ?? env),
         ...(config.onReport !== undefined ? { onReport: config.onReport } : {}),
         settings: () => {
           const cacheRetention =

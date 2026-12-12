@@ -626,6 +626,28 @@ describe.skipIf(!url)(
           });
           expect(reload.statusCode, reload.body).toBe(200);
           expect(reload.body).toContain("+shared guest edit");
+          await workbench.closeInteractiveSession(id);
+          vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", undefined);
+          vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", undefined);
+          const blocked = await app.inject({
+            method: "POST",
+            url: `${thread}/push-pr`,
+            headers,
+            payload: { prTitle: "Guest edit", prBody: "Shared file" },
+          });
+          vi.unstubAllEnvs();
+          expect(blocked.statusCode).toBeGreaterThanOrEqual(500);
+          expect(
+            (
+              await execFileAsync("git", [
+                "-C",
+                join(tempRoot, "forge/acme/app.git"),
+                "branch",
+                "--list",
+                branch,
+              ])
+            ).stdout,
+          ).toBe("");
           const generate = vi
             .spyOn(piDurable, "generateModelText")
             .mockResolvedValue(

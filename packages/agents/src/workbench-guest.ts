@@ -7,6 +7,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   rename,
   rm,
@@ -93,21 +94,32 @@ async function prepare(
   }
 }
 
-const operations = new Map<string, Promise<void>>();
+async function acquireLock(path: string, seconds: number) {
+  const file = await open(path, "r");
+  try {
+    const child = spawn("flock", ["-x", "-w", String(seconds), "3"], {
+      env: cleanEnv,
+      stdio: ["ignore", "ignore", "ignore", file.fd],
+    });
+    const [code] = await once(child, "close");
+    if (code !== 0) throw Error("Workbench file lock unavailable");
+    return file;
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
 export async function withWorkbenchFiles<T>(
   tree: string,
   work: () => Promise<T>,
 ): Promise<T> {
-  const task = (operations.get(tree) ?? Promise.resolve()).then(work);
-  const done = task.then(
-    () => {},
-    () => {},
-  );
-  operations.set(tree, done);
+  if (process.env.CONCORD_WORKBENCH_GUEST_DIR === undefined) return work();
+  const lock = await acquireLock(tree, 60);
   try {
-    return await task;
+    return await work();
   } finally {
-    if (operations.get(tree) === done) operations.delete(tree);
+    await lock.close();
   }
 }
 
@@ -115,21 +127,24 @@ function editingEnvironment(
   remote: RemoteExecutionEnv,
   thread: Thread,
   stop: () => void,
+  versions: Map<string, number>,
 ): ExecutionEnv {
   const tree = thread.worktreePath;
-  const writing = new Set<string>();
+  const seen = new Map<string, number>();
+  const key = (path: string) => relative(cwd, resolve(cwd, path));
+  const version = (path: string) => versions.get(key(path)) ?? 0;
   const write: ExecutionEnv["writeFile"] = async (path, content, context) => {
-    const rel = relative(cwd, resolve(cwd, path));
-    if (writing.has(rel))
-      return err(
-        new FileError(
-          "invalid",
-          "Concurrent Workbench edit. Read the file again.",
-          path,
-        ),
-      );
-    writing.add(rel);
+    const rel = key(path);
+    const expected = seen.get(rel) ?? 0;
     return withWorkbenchFiles(tree, async () => {
+      if (version(path) !== expected)
+        return err(
+          new FileError(
+            "invalid",
+            "Concurrent Workbench edit. Read the file again.",
+            path,
+          ),
+        );
       const parts = rel.split("/");
       const refused = () =>
         err<void, FileError>(
@@ -163,6 +178,7 @@ function editingEnvironment(
           mode: info?.mode ?? 0o644,
         });
         await rename(temporary, target);
+        versions.set(rel, expected + 1);
         return result;
       } catch {
         stop();
@@ -171,7 +187,7 @@ function editingEnvironment(
           new FileError("unknown", "Workbench write failed", path),
         );
       }
-    }).finally(() => writing.delete(rel));
+    });
   };
   const readAttachment = async (path: string) => {
     const name = basename(path);
@@ -202,12 +218,20 @@ function editingEnvironment(
     absolutePath: remote.absolutePath.bind(remote),
     joinPath: remote.joinPath.bind(remote),
     canonicalPath: remote.canonicalPath.bind(remote),
-    readTextFile: remote.readTextFile.bind(remote),
+    async readTextFile(path, context) {
+      const current = version(path);
+      const result = await remote.readTextFile(path, context);
+      if (result.ok) seen.set(key(path), current);
+      return result;
+    },
     readBinaryFile: remote.readBinaryFile.bind(remote),
     readTextLines: remote.readTextLines.bind(remote),
     async openBinaryReader(path, options, context) {
       await readAttachment(path);
-      return remote.openBinaryReader(path, options, context);
+      const current = version(path);
+      const result = await remote.openBinaryReader(path, options, context);
+      if (result.ok) seen.set(key(path), current);
+      return result;
     },
     openTextLineReader: remote.openTextLineReader.bind(remote),
     openDirReader: remote.openDirReader.bind(remote),
@@ -240,11 +264,12 @@ async function boot(
 ) {
   if (process.getuid?.() === 0)
     throw Error("Workbench guests require an unprivileged user");
-  const directory = await mkdtemp(join(thread.storagePath, "guest-"));
-  const lock = spawn(
-    "flock",
-    ["-w", "1", "-F", marker, "sh", "-c", "echo ready; exec cat >/dev/null"],
-    { env: cleanEnv },
+  const lock = await acquireLock(marker, 1);
+  const directory = await mkdtemp(join(thread.storagePath, "guest-")).catch(
+    async (error) => {
+      await lock.close();
+      throw error;
+    },
   );
   let closed = false;
   let started = false;
@@ -305,16 +330,9 @@ async function boot(
     if (closed) return;
     closed = true;
     connection.close();
-    lock.stdin.end();
+    void lock.close();
   }
-  lock.once("close", close);
   try {
-    await Promise.race([
-      once(lock.stdout, "data"),
-      once(lock, "exit").then(() => {
-        throw Error("Editing guest already active");
-      }),
-    ]);
     await withWorkbenchFiles(thread.worktreePath, () =>
       prepare(directory, thread, image, digest),
     );
@@ -329,8 +347,9 @@ async function boot(
       cwd,
       id: randomUUID(),
     });
+    const versions = new Map<string, number>();
     return {
-      env: editingEnvironment(remote, thread, close),
+      editor: () => editingEnvironment(remote, thread, close, versions),
       close,
       async check() {
         const result = await remote.fileInfo(cwd, BACKGROUND_CONTEXT);
@@ -391,8 +410,15 @@ export async function openEditingGuest(thread: Thread) {
   try {
     const guest = await entry.ready;
     await guest.check();
+    const editors = new Map<number, ExecutionEnv>();
+    const env = guest.editor();
     return {
-      env: guest.env,
+      env,
+      childEnvironment: (id: number) => {
+        const editor = editors.get(id) ?? guest.editor();
+        editors.set(id, editor);
+        return editor;
+      },
       closeEnvironment,
       checkGuest: guest.check,
       attachmentPath: (path: string) =>
