@@ -65,8 +65,10 @@ export interface GitForgeOperations {
   listJobs(
     runId: number,
     page: number,
-  ): Promise<(Run & { run_id: number; name: string })[]>;
-  getRun(runId: number): Promise<Run>;
+  ): Promise<
+    (Run & { run_id: number; name: string; attempt?: number | undefined })[]
+  >;
+  getRun(runId: number, includeAttempt?: boolean): Promise<Run>;
   retry(runId: number): Promise<void>;
   job(jobId: number): Promise<{ url: string; sha?: string | undefined }>;
   log(jobId: number): Promise<Response>;

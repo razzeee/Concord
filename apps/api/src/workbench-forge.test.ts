@@ -442,6 +442,43 @@ test("review watches detect edits beyond the first page", async () => {
   expect(await read("APPROVED")).not.toBe(await read("REQUEST_CHANGES"));
   expect(fetch.mock.calls[1]![0]).toContain("page=2");
 });
+test("Forgejo reports the observed attempt from jobs when the run omits it", async () => {
+  const workflow = {
+    id: 9,
+    status: "failure",
+    html_url: "https://forge.test/run",
+  };
+  const job = { ...workflow, id: 21, run_id: 9, name: "check", attempt: 2 };
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([job]))
+    .mockResolvedValueOnce(Response.json(workflow))
+    .mockResolvedValueOnce(Response.json([job]));
+  const client = createGitForgeOperations(
+    "forgejo",
+    base,
+    "org/repo",
+    "private",
+    send,
+  );
+  expect(
+    await runForgeTool("list_ci_jobs", { ...pin, runId: 9 }, client, "private"),
+  ).toMatchObject([{ attempt: 2 }]);
+  expect(
+    await runForgeTool(
+      "rerun_ci",
+      { ...pin, runId: 9, expectedAttempt: 1 },
+      client,
+      "private",
+      true,
+    ),
+  ).toMatchObject({ run_attempt: 2 });
+  expect(send.mock.calls.map(([, init]) => init.method)).toEqual([
+    "GET",
+    "GET",
+    "GET",
+  ]);
+});
 test("a running workflow cannot confirm who requested a rerun", async () => {
   const fetch = vi.fn().mockResolvedValue(
     Response.json({

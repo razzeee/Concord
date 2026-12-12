@@ -103,7 +103,7 @@ const tools = [
   ],
   [
     "rerun_ci",
-    "Rerun a CI run or its failed jobs when requested. Pass run_attempt as expectedAttempt if available. Reuse requestId and expectedAttempt on retries.",
+    "Rerun a CI run or its failed jobs when requested. Pass run_attempt or the common job attempt as expectedAttempt if available. Reuse requestId and expectedAttempt on retries.",
     rerunInput,
     false,
   ],
@@ -383,7 +383,9 @@ export async function callForge(
   if (name === "rerun_ci") {
     const { runId, expectedAttempt } = rerunInput.parse(args);
     if (reconcile || expectedAttempt) {
-      const current = await provider.getRun(runId).catch(() => null);
+      const current = await provider
+        .getRun(runId, !!expectedAttempt)
+        .catch(() => null);
       if (reconcile) return current;
       if (current?.run_attempt !== expectedAttempt)
         throw new Error("Workflow attempt changed or unavailable.");
