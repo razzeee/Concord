@@ -7,8 +7,14 @@
 import type { GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Application } from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Application';
 import type { GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Criterion } from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Criterion';
 import type { GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Outcome } from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Outcome';
+import type { GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200StepsItem } from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200StepsItem';
 
 export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200 = {
+  /**
+     * @minItems 1
+     * @maxItems 10
+     */
+  steps?: GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200StepsItem[];
   /** @pattern ^(?:[0-9a-f]{40}|[0-9a-f]{64})$ */
   storyRevision: string;
   application: GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Application;

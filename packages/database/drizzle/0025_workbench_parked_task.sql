@@ -1,0 +1,1 @@
+ALTER TABLE "workbench_watches" ADD COLUMN "parked_task_id" text;

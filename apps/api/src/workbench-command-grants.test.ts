@@ -39,6 +39,14 @@ import {
 } from "@concord/database";
 import { createApp } from "./app.js";
 import * as workbench from "./interactive-workbench.js";
+import {
+  checkWatches,
+  watchStore,
+  activeWaits,
+  childWaitStore,
+} from "./workbench-followups.js";
+import { submitForgeRequest } from "./workbench-forge.js";
+import { workbenchWatches } from "@concord/database";
 import { loadWorkbenchCommandResult } from "./platform-extensions.js";
 
 const execFileAsync = promisify(execFile);
@@ -244,6 +252,7 @@ describe.skipIf(!url)(
         publicApiUrl: "https://api.test",
         cookieSecure: false,
         repositoryEncryptionKey: encryptionKey,
+        workbenchNotificationToken: "w".repeat(48),
         logger: false,
         commandArtifacts,
       });
@@ -361,6 +370,360 @@ describe.skipIf(!url)(
       );
       return { sessionId, recorded };
     }
+
+    test("only the worker can trigger the background watch sweep", async () => {
+      const sweep = (headers: Record<string, string>) =>
+        app.inject({
+          method: "POST",
+          url: "/api/internal/workbench/watches/check",
+          headers,
+        });
+      const authorization = `Bearer ${"w".repeat(48)}`;
+      expect((await sweep({ cookie: engineerCookie })).statusCode).toBe(403);
+      expect(
+        (await sweep({ authorization, origin: "http://web.test" })).statusCode,
+      ).toBe(403);
+      expect((await sweep({ authorization })).json()).toEqual({
+        checked: true,
+      });
+    });
+
+    test("concurrent Forgejo comment retries submit once and cannot cross actors", async () => {
+      const input = { requestId: randomUUID(), body: "Checked" };
+      const submit = vi.fn(async () => ({ id: 32 }));
+      const run = (actor: string) =>
+        submitForgeRequest(
+          database.db,
+          threadId,
+          actor,
+          "comment_on_issue",
+          input,
+          submit,
+          async () => null,
+        );
+      await Promise.all([run(engineerId), run(engineerId)]);
+      expect(await run(engineerId)).toMatchObject({ id: 32 });
+      await expect(run(viewerId)).rejects.toThrow("conflict");
+      expect(submit).toHaveBeenCalledTimes(1);
+    });
+
+    test("cancelling while a check runs prevents delivery and revoked access hides CI", async () => {
+      const store = watchStore(database.db, threadId, engineerId, true);
+      const watch = await store.create(
+        {
+          kind: "pull_request",
+          number: 3,
+          sourceGeneration: 1,
+          connectionId: randomUUID(),
+          expectedHeadRevision: "a".repeat(40),
+        },
+        10,
+      );
+      expect(await store.create(watch!.target, 10, watch!.id)).toMatchObject({
+        id: watch!.id,
+      });
+      expect(
+        (
+          await watchStore(database.db, threadId, engineerId, false).list()
+        ).some((row) => row.id === watch!.id),
+      ).toBe(false);
+      const deliver = vi.fn();
+      await checkWatches(
+        database.db,
+        async () => {
+          await store.cancel(watch!.id);
+          return "Finished";
+        },
+        deliver,
+      );
+      expect(deliver).not.toHaveBeenCalled();
+      expect(
+        (await store.list()).find((row) => row.id === watch!.id)?.outcome,
+      ).toBe("Cancelled");
+    });
+
+    test("a revoked watch stops without recording a delivery", async () => {
+      const [watch] = await database.db
+        .insert(workbenchWatches)
+        .values({
+          threadId,
+          actorId: engineerId,
+          target: { kind: "thread", threadId: randomUUID() },
+          expiresAt: new Date(Date.now() + 60000),
+        })
+        .returning();
+      const deliver = vi.fn(async () => false);
+      await checkWatches(database.db, async () => "Finished", deliver);
+      await checkWatches(database.db, async () => "Finished", deliver);
+      expect(deliver).toHaveBeenCalledTimes(1);
+      const [row] = await database.db
+        .select()
+        .from(workbenchWatches)
+        .where(eq(workbenchWatches.id, watch!.id));
+      expect(row).toMatchObject({
+        outcome: "Access changed",
+        deliveredAt: null,
+        nextCheckAt: null,
+      });
+    });
+
+    test("a recovered child wait keeps its task identity and respects cancellation", async () => {
+      const wait = {
+        id: randomUUID(),
+        actorId: engineerId,
+        childId: randomUUID(),
+        deadline: Date.now() + 60000,
+        taskId: "19",
+      };
+      await childWaitStore(database.db, threadId).parkChild(wait);
+      const recovered = childWaitStore(database.db, threadId);
+      expect(await recovered.parkChild(wait)).toBe(true);
+      await expect(
+        recovered.parkChild({ ...wait, taskId: "20" }),
+      ).rejects.toThrow("identity");
+      await recovered.finishChildWait(wait.id, true);
+      expect(await recovered.finishChildWait(wait.id, false)).toBe(true);
+      expect(await recovered.parkChild(wait)).toBe(false);
+      const deliver = vi.fn();
+      await checkWatches(database.db, async () => "Finished", deliver);
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
+    test("a retried CI notification rechecks the head before delivering", async () => {
+      const watch = await watchStore(
+        database.db,
+        threadId,
+        engineerId,
+        true,
+      ).create(
+        {
+          kind: "pull_request",
+          connectionId: repoId,
+          sourceGeneration: 1,
+          number: 8,
+          expectedHeadRevision: "a".repeat(40),
+        },
+        10,
+      );
+      expect(
+        await activeWaits(database.db, threadId, workspaceId, ownerId, true),
+      ).toContainEqual(
+        expect.objectContaining({
+          id: watch.id,
+          label: expect.stringContaining("PR #8"),
+        }),
+      );
+      expect(
+        await activeWaits(database.db, threadId, workspaceId, ownerId, false),
+      ).toEqual([]);
+      const deliver = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValue(true);
+      await expect(
+        checkWatches(database.db, async () => "Checks passed", deliver),
+      ).rejects.toThrow("offline");
+      await database.db
+        .update(workbenchWatches)
+        .set({ nextCheckAt: new Date(0) })
+        .where(eq(workbenchWatches.id, watch.id));
+      await checkWatches(database.db, async () => "Head changed", deliver);
+      expect(deliver).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: watch.id }),
+        "Head changed",
+      );
+    });
+
+    test("retrying an interrupted notification uses the same outcome and submission ID", async () => {
+      const [watch] = await database.db
+        .insert(workbenchWatches)
+        .values({
+          threadId,
+          actorId: engineerId,
+          target: { kind: "thread", threadId: randomUUID() },
+          expiresAt: new Date(Date.now() + 60000),
+        })
+        .returning();
+      const inspect = vi.fn(async () => "Finished");
+      const deliver = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("interrupted"))
+        .mockResolvedValue(true);
+      await expect(checkWatches(database.db, inspect, deliver)).rejects.toThrow(
+        "interrupted",
+      );
+      await database.db
+        .update(workbenchWatches)
+        .set({ nextCheckAt: new Date(0) })
+        .where(eq(workbenchWatches.id, watch!.id));
+      await checkWatches(database.db, inspect, deliver);
+      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(
+        deliver.mock.calls.map(([row, outcome]) => [row.id, outcome]),
+      ).toEqual([
+        [watch!.id, "Finished"],
+        [watch!.id, "Finished"],
+      ]);
+      await checkWatches(database.db, inspect, deliver);
+      expect(deliver).toHaveBeenCalledTimes(2);
+    });
+
+    test("Workbench actions use the submitting member and keep reports private", async () => {
+      const session = await openInteractivePiSession({
+        storageDir: join(tempRoot, "tools"),
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      const open = vi
+        .spyOn(workbench, "getOrOpenInteractiveSession")
+        .mockResolvedValue(session);
+      try {
+        vi.spyOn(session, "compact").mockResolvedValue({ taskId: "compact" });
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/compact`,
+          headers: { cookie: engineerCookie },
+          payload: {},
+        });
+        expect(response.statusCode).toBe(202);
+        const { mcp } = await open.mock.lastCall![1]();
+        const actor = { kind: "user" as const, userId: engineerId };
+        const result = await mcp!.callTool("list_schedules", {}, actor);
+        expect(result.isError, result.content[0]?.text).not.toBe(true);
+        const timing = await mcp!.callTool(
+          "preview_schedule",
+          {
+            triggerKind: "recurring",
+            cronExpression: "0 9 * * 1",
+            timezone: "Europe/Berlin",
+          },
+          actor,
+        );
+        expect(timing.isError, timing.content[0]?.text).not.toBe(true);
+        const denied = await mcp!.callTool(
+          "pause_schedule",
+          { scheduleId: randomUUID() },
+          { kind: "user", userId: viewerId },
+        );
+        expect(denied.isError).toBe(true);
+        const watch = await mcp!.callTool(
+          "watch_workbench_task",
+          { target: { kind: "thread", threadId } },
+          actor,
+        );
+        expect(watch.isError).toBe(true);
+        const [pending] = await database.db
+          .insert(workbenchWatches)
+          .values({
+            threadId,
+            actorId: engineerId,
+            target: { kind: "thread", threadId: randomUUID() },
+            expiresAt: new Date(Date.now() + 60000),
+          })
+          .returning();
+        const cancel = await mcp!.callTool(
+          "cancel_workbench_watch",
+          { watchId: pending!.id },
+          actor,
+        );
+        expect(JSON.parse(cancel.content[0]!.text)).toEqual({
+          cancelled: true,
+        });
+        const inspect = vi.fn();
+        await checkWatches(database.db, inspect, vi.fn());
+        expect(inspect).not.toHaveBeenCalled();
+        const search = await mcp!.callTool(
+          "search_workbench_threads",
+          { q: "missing" },
+          actor,
+        );
+        expect(search.isError, search.content[0]?.text).not.toBe(true);
+        const report = {
+          title: "<script>alert(1)</script>",
+          summary: "Summary",
+          sections: [{ heading: "Tests", text: "Passed" }],
+        };
+        expect(
+          (
+            await mcp!.callTool("render_html_report", report, {
+              kind: "user",
+              userId: viewerId,
+            })
+          ).isError,
+        ).toBe(true);
+        const preview = await mcp!.callTool(
+          "render_html_report",
+          report,
+          actor,
+        );
+        const reviewed = JSON.parse(preview.content[0]!.text);
+        expect(reviewed.preview).toBe(true);
+        expect(reviewed.url).toBeUndefined();
+        const previewUrl = new URL(reviewed.previewUrl);
+        const rendered = await app.inject({
+          url: previewUrl.pathname + previewUrl.search,
+          headers: { cookie: engineerCookie },
+        });
+        expect(rendered.statusCode).toBe(200);
+        expect(rendered.body).toContain("&lt;script&gt;");
+        expect(
+          (
+            await app.inject({
+              url: previewUrl.pathname,
+              headers: { cookie: engineerCookie },
+            })
+          ).statusCode,
+        ).toBe(404);
+        const saved = await mcp!.callTool(
+          "render_html_report",
+          {
+            ...report,
+            previewId: reviewed.previewId,
+            shareDigest: reviewed.digest,
+          },
+          actor,
+        );
+        expect(saved.isError, saved.content[0]?.text).not.toBe(true);
+        const url = new URL(JSON.parse(saved.content[0]!.text).url).pathname;
+        const read = await app.inject({
+          url,
+          headers: { cookie: engineerCookie },
+        });
+        expect(read.statusCode, read.body).toBe(200);
+        expect(read.headers["content-security-policy"]).toContain("sandbox");
+        expect(read.body).toContain("&lt;script&gt;");
+        const attachmentId = JSON.parse(saved.content[0]!.text).attachmentId;
+        for (const shared of [false, true]) {
+          const change = await mcp!.callTool(
+            "set_report_sharing",
+            { attachmentId, shared },
+            actor,
+          );
+          expect(change.isError).not.toBe(true);
+          expect(
+            (await app.inject({ url, headers: { cookie: engineerCookie } }))
+              .statusCode,
+          ).toBe(shared ? 200 : 404);
+        }
+        expect((await app.inject({ url })).statusCode).toBe(401);
+        const outside = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/mcp`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "list_schedules" },
+          },
+        });
+        expect(outside.json().error.message).toContain("Unknown tool");
+      } finally {
+        open.mockRestore();
+        await session.close();
+      }
+    });
 
     test("creates, exposes, auto-approves, respects deny, and revokes thread command grants over HTTP", async () => {
       const first = await submitWorkbenchCommand("pnpm-test-1", {

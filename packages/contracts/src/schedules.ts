@@ -76,6 +76,7 @@ export type UpdateScheduleInput = z.infer<typeof updateScheduleInputSchema>;
 
 export const previewScheduleTimingInputSchema = z
   .object({
+    agentProfileId: z.uuid().optional(),
     triggerKind: scheduleTriggerKindSchema,
     cronExpression: z.string().trim().max(100).nullable().optional(),
     runAt: z.string().nullable().optional(),
@@ -88,6 +89,10 @@ export type PreviewScheduleTimingInput = z.infer<
 
 export const previewScheduleTimingResponseSchema = z
   .object({
+    agentProfile: z.object({ id: z.uuid(), name: z.string() }).optional(),
+    repository: z.string().nullable().optional(),
+    timezone: z.string().optional(),
+    localRuns: z.array(z.string()).optional(),
     valid: z.boolean(),
     cadenceSummary: z.string().nullable(),
     nextRuns: z.array(z.string()),

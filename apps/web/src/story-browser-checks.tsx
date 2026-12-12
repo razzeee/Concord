@@ -234,6 +234,7 @@ export function StoryBrowserChecks({
       width: previousCheck?.width ?? 390,
       height: previousCheck?.height ?? 844,
       action: previousCheck?.action ?? action ?? "",
+      ...(previousCheck?.steps ? { steps: previousCheck.steps } : {}),
       expected:
         previousCheck?.expected ??
         matchingInstructions?.expected ??
@@ -408,6 +409,7 @@ export function StoryBrowserChecks({
                       </FieldLabel>
                       <Textarea
                         id={`browser-${key}`}
+                        readOnly={!!proposal.steps}
                         disabled={awaitingReceipt || confirm.isPending}
                         required
                         maxLength={1000}

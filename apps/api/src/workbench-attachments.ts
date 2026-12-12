@@ -56,7 +56,16 @@ export class WorkbenchAttachmentError extends Error {
 }
 
 const storedAttachmentMetaSchema = workbenchUploadedAttachmentSchema.extend({
+  reportOwner: z.uuid().optional(),
+  privateReport: z.boolean().optional(),
   createdAt: z.string(),
+  source: z
+    .object({
+      threadId: z.uuid(),
+      attachmentId: workbenchAttachmentIdSchema,
+      actorId: z.uuid(),
+    })
+    .optional(),
 });
 
 type StoredAttachmentMeta = z.infer<typeof storedAttachmentMetaSchema>;
@@ -248,6 +257,8 @@ export function startWorkbenchAttachmentSweeper(
 }
 
 export async function storePendingWorkbenchAttachment(input: {
+  reportOwner?: string;
+  source?: StoredAttachmentMeta["source"];
   storagePath: string;
   stream: Readable;
   fileName: string;
@@ -348,6 +359,8 @@ export async function storePendingWorkbenchAttachment(input: {
 
     await rename(partPath, finalDataPath);
     const meta: StoredAttachmentMeta = {
+      reportOwner: input.reportOwner,
+      source: input.source,
       id,
       name,
       mimeType,
@@ -401,6 +414,10 @@ export async function claimPendingWorkbenchAttachments(
   storagePath: string,
   attachmentIds: readonly string[],
   claimKey: string,
+  canForward?: (
+    source: NonNullable<StoredAttachmentMeta["source"]>,
+  ) => Promise<boolean>,
+  reportOwner?: string,
 ): Promise<WorkbenchSubmittedFile[]> {
   if (attachmentIds.length === 0) return [];
   const uniqueIds = Array.from(new Set(attachmentIds));
@@ -421,7 +438,12 @@ export async function claimPendingWorkbenchAttachments(
         await rename(srcMeta, requestScopedMetaPath);
       reserved.push(id);
       const meta = await readAttachmentMeta(requestScopedMetaPath);
-      if (!meta || Date.now() - Date.parse(meta.createdAt) >= PENDING_TTL_MS) {
+      if (
+        !meta ||
+        meta.reportOwner !== reportOwner ||
+        Date.now() - Date.parse(meta.createdAt) >= PENDING_TTL_MS ||
+        (meta.source && !(await canForward?.(meta.source)))
+      ) {
         throw new WorkbenchAttachmentError(
           400,
           "attachment_not_found",
@@ -490,6 +512,32 @@ export async function finalizeWorkbenchAttachments(
     ).catch(ignoreMissingFile);
 }
 
+export async function pendingAttachment(storagePath: string, id: string) {
+  const dir = pendingDir(storagePath);
+  const meta = await readAttachmentMeta(attachmentMetaPath(dir, id));
+  if (!meta || meta.id !== id) return null;
+  return { ...meta, diskPath: attachmentDataPath(dir, id) };
+}
+
+export async function setReportSharing(
+  storagePath: string,
+  id: string,
+  actorId: string,
+  shared: boolean,
+) {
+  const path = attachmentMetaPath(claimedDir(storagePath), id);
+  const meta = await readAttachmentMeta(path);
+  if (!meta || meta.reportOwner !== actorId) return null;
+  const temporary = `${path}.${crypto.randomUUID()}`;
+  await writeFile(
+    temporary,
+    JSON.stringify({ ...meta, privateReport: !shared }),
+    { mode: 0o600 },
+  );
+  await rename(temporary, path);
+  return { attachmentId: id, shared };
+}
+
 export async function resolveClaimedWorkbenchAttachment(
   storagePath: string,
   attachmentId: string,
@@ -516,7 +564,7 @@ export async function resolveClaimedWorkbenchAttachment(
     }
   }
   const meta = await readAttachmentMeta(metaPath);
-  if (!meta) return null;
+  if (!meta || meta.privateReport) return null;
   return {
     id: meta.id,
     name: meta.name,

@@ -842,6 +842,147 @@ test("submit primes @file and @symbol mentions alongside $skill references and s
   }
 });
 
+test("a parked child wakes on the first completion signal and releases the subscription", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-child-signal-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  const name = "wait_for_workbench_thread";
+  const threadId = crypto.randomUUID();
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("tool_search", { query: name }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage(fauxToolCall(name, { threadId }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("Finished"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let wake: (() => void) | undefined;
+  const stop = vi.fn(async () => {});
+  const callTool = vi
+    .fn()
+    .mockResolvedValueOnce({
+      content: [{ type: "text", text: '{"waiting":true}' }],
+    })
+    .mockResolvedValue({ content: [{ type: "text", text: '{"busy":false}' }] });
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      mcp: {
+        tools: [
+          {
+            name,
+            description: "Wait for a child",
+            inputSchema: { type: "object" },
+            replay: "safe",
+          },
+        ],
+        callTool,
+        async subscribeToThread(id, notify) {
+          expect(id).toBe(threadId);
+          wake = notify;
+          return stop;
+        },
+      },
+    });
+    await session.submit("Wait for a child");
+    await vi.waitFor(() => expect(wake).toBeDefined());
+    wake!();
+    wake!();
+    await vi.waitFor(() => expect(callTool).toHaveBeenCalledTimes(2));
+    expect(stop).toHaveBeenCalledOnce();
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("a parked thread wait rechecks the child as the original participant", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "concord-child-wait-"));
+  const name = "wait_for_workbench_thread";
+  const actor = { kind: "user" as const, userId: crypto.randomUUID() };
+  const resolveActor = vi.fn(async () => actor);
+  const callTool = vi
+    .fn()
+    .mockResolvedValueOnce({
+      content: [{ type: "text", text: '{"waiting":true}' }],
+    })
+    .mockResolvedValue({ content: [{ type: "text", text: '{"busy":false}' }] });
+  const registry = createRegistry();
+  registry.install(createToolSearchExtension());
+  registry.install(
+    createConcordMcpExtension(
+      {
+        tools: [
+          {
+            name,
+            description: "Wait for the child",
+            inputSchema: { type: "object" },
+            replay: "safe",
+          },
+        ],
+        callTool,
+      },
+      resolveActor,
+    ),
+  );
+  const model = { provider: "fixture", modelId: "fixture" };
+  const { models } = await pi.createConfiguredModelsWithStore({
+    provider: model.provider,
+    model: model.modelId,
+  });
+  const faux = fauxProvider({
+    provider: model.provider,
+    models: [{ id: model.modelId }],
+  });
+  const request = { threadId: crypto.randomUUID(), timeoutMs: 1000 };
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("tool_search", { query: name }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage(fauxToolCall(name, request), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("Finished"),
+  ]);
+  models.setProvider(faux.provider);
+  const harness = await Harness.open(
+    await openNodeSqliteStorage(join(dir, "source.sqlite")),
+    { models, registry },
+    BACKGROUND_CONTEXT,
+  );
+  try {
+    const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model } });
+    await root.submit(
+      { type: "input", content: "Wait for the child." },
+      BACKGROUND_CONTEXT,
+    );
+    await vi.waitFor(() => expect(callTool).toHaveBeenCalledTimes(2), {
+      timeout: 5000,
+    });
+    expect(resolveActor).toHaveBeenCalledTimes(1);
+    expect(callTool.mock.calls[1]).toEqual([name, request, actor]);
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("replays an interrupted MCP send with the original actor and request ID", async () => {
   const dir = await mkdtemp(join(tmpdir(), "concord-mcp-replay-"));
   const name = "send_workbench_message";

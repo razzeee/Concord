@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/native-select";
 import { RelativeTime } from "@/components/relative-time";
 import { browserForgeUrl } from "@/lib/git-forge";
+import { ForgeIssueLinks } from "./forge-issue-links";
 import {
   formatFindingFixPrompt,
   findingForDiff,
@@ -1142,6 +1143,10 @@ export function InteractiveWorkbenchPanel({
       client.invalidateQueries({ queryKey: detailKey }),
       client.invalidateQueries({ queryKey: threadsKey }),
     ]);
+  const cancelWait =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel(
+      { mutation: { onSettled: () => void refreshThreadDetail() } },
+    );
   const approveCommand =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
@@ -3083,6 +3088,12 @@ export function InteractiveWorkbenchPanel({
                     </span>
                   </Link>
                 ) : null}
+                {workspace?.actions.includes("delivery.use") && (
+                  <ForgeIssueLinks
+                    workspaceId={workspaceId}
+                    selection={{ kind: "thread", id: thread.id }}
+                  />
+                )}
                 {thread.pullRequestUrl && thread.pullRequestNumber ? (
                   <a
                     href={browserForgeUrl(thread.pullRequestUrl)}
@@ -3332,6 +3343,60 @@ export function InteractiveWorkbenchPanel({
                   <span className="rounded-full bg-card px-4 py-1.5 text-sm font-medium text-foreground shadow-sm ring-1 ring-border">
                     Drop files or images to attach
                   </span>
+                </div>
+              ) : null}
+              {accessibleDetail?.activeWaits?.length ? (
+                <div className="max-h-32 shrink-0 overflow-y-auto border-b bg-muted/40 px-4 py-1 text-xs">
+                  {accessibleDetail.activeWaits.map((wait) => (
+                    <div
+                      key={wait.id}
+                      className="flex flex-wrap items-center gap-2 py-1"
+                    >
+                      <span>
+                        Waiting for{" "}
+                        {wait.childNumber ? (
+                          <Link
+                            className="text-primary underline underline-offset-2"
+                            to="/$workspaceSlug/workbench/$threadNumber"
+                            params={{
+                              workspaceSlug,
+                              threadNumber: String(wait.childNumber),
+                            }}
+                          >
+                            thread #{wait.childNumber}
+                          </Link>
+                        ) : (
+                          wait.label
+                        )}{" "}
+                        until{" "}
+                        <time dateTime={wait.deadline}>
+                          {new Date(wait.deadline).toLocaleString()}
+                        </time>
+                      </span>
+                      {canUseEngineering && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={cancelWait.isPending}
+                          onClick={() =>
+                            cancelWait.mutate({
+                              workspaceId,
+                              threadId: accessibleDetail.thread.id,
+                              watchId: wait.id,
+                            })
+                          }
+                        >
+                          Cancel wait
+                        </Button>
+                      )}
+                      {cancelWait.isError &&
+                        cancelWait.variables?.watchId === wait.id && (
+                          <span role="alert">
+                            Could not cancel this wait. Try again.
+                          </span>
+                        )}
+                    </div>
+                  ))}
                 </div>
               ) : null}
               {streamState === "reconnecting" || streamState === "error" ? (

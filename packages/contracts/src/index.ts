@@ -211,6 +211,42 @@ export const workspaceSlugSchema = z
   .refine((slug) => !reservedWorkspaceSlugSet.has(slug), {
     message: "Workspace slug is reserved",
   });
+export const forgeReceiptSchema = z.union([
+  z.object({ runId: z.int().positive(), requested: z.literal(true) }),
+  z.object({ number: z.int(), html_url: z.string() }),
+  z.object({ id: z.int(), html_url: z.string().optional() }),
+]);
+export const forgeIssueSelectionSchema = z.strictObject({
+  kind: z.enum(["thread", "story"]),
+  id: z.string().min(1).max(255),
+});
+export type ForgeIssueSelection = z.infer<typeof forgeIssueSelectionSchema>;
+export type ForgeReceipt = z.infer<typeof forgeReceiptSchema>;
+export const workbenchIssueSchema = z.strictObject({
+  connectionId: idSchema,
+  sourceGeneration: z.int().positive(),
+  number: z.int().positive(),
+});
+export const workbenchWatchTargetSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("analysis"), sessionId: idSchema }),
+  z.strictObject({ kind: z.literal("thread"), threadId: idSchema }),
+  workbenchIssueSchema.extend({
+    kind: z.literal("pull_request"),
+    expectedHeadRevision: commitShaSchema,
+    reviewDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  }),
+]);
+export type WorkbenchWatchTarget = z.infer<typeof workbenchWatchTargetSchema>;
+export const workbenchWaitSchema = z.strictObject({
+  id: idSchema,
+  childNumber: z.int().positive().optional(),
+  label: z.string().optional(),
+  actorId: idSchema,
+  deadline: z.iso.datetime(),
+});
 export const workbenchThreadPathSchema = z
   .string()
   .regex(/^\/[a-z0-9]+(?:-[a-z0-9]+)*\/workbench\/[1-9]\d*$/);
@@ -500,6 +536,15 @@ export const repositoryFullNameSchema = z
     "Repository full name must not contain dot segments",
   );
 const gitForgeRepositoryIdSchema = z.number().int().positive().safe();
+export const forgeIssueListSchema = z.strictObject({
+  issues: z.array(
+    z.strictObject({
+      repository: repositoryFullNameSchema,
+      number: z.int().positive(),
+      url: z.url(),
+    }),
+  ),
+});
 export const gitForgeRepositorySummarySchema = z
   .object({
     externalRepositoryId: gitForgeRepositoryIdSchema,

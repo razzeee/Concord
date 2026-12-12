@@ -7,8 +7,14 @@
 import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Application } from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Application';
 import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Criterion } from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Criterion';
 import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Outcome } from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Outcome';
+import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201StepsItem } from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201StepsItem';
 
 export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201 = {
+  /**
+     * @minItems 1
+     * @maxItems 10
+     */
+  steps?: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201StepsItem[];
   /** @pattern ^(?:[0-9a-f]{40}|[0-9a-f]{64})$ */
   storyRevision: string;
   application: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Application;

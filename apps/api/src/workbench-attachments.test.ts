@@ -34,6 +34,34 @@ describe("workbench-attachments store", () => {
     }
   });
 
+  it("rechecks source access when a copied file is sent", async () => {
+    const storagePath = await makeStorageDir();
+    const source = {
+      threadId: crypto.randomUUID(),
+      actorId: crypto.randomUUID(),
+      attachmentId: `${crypto.randomUUID()}-txt`,
+    };
+    const file = await storePendingWorkbenchAttachment({
+      storagePath,
+      source,
+      fileName: "notes.txt",
+      stream: Readable.from(["notes"]),
+    });
+    const revoked = vi.fn(async () => false);
+    await expect(
+      claimPendingWorkbenchAttachments(
+        storagePath,
+        [file.id],
+        "first",
+        revoked,
+      ),
+    ).rejects.toThrow("expired");
+    expect(revoked).toHaveBeenCalledWith(source);
+    expect(
+      await resolveClaimedWorkbenchAttachment(storagePath, file.id),
+    ).toBeNull();
+  });
+
   it("streams, claims, resolves, and rolls back attachments cleanly", async () => {
     const storagePath = await makeStorageDir();
     const uploaded = await storePendingWorkbenchAttachment({

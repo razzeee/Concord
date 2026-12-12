@@ -92,10 +92,48 @@ try {
   page = await browser.newPage({ viewport });
   page.setDefaultTimeout(5000);
   const url = `http://127.0.0.1:${port}/`;
+  if (input.steps) {
+    await page
+      .context()
+      .route("**/*", (route) =>
+        route.request().url().startsWith(url)
+          ? route.continue()
+          : route.abort(),
+      );
+  }
   observation = "The disposable preview did not become ready.";
   const response = await page.goto(url);
   if (input.mode === "screenshot") {
     assert.ok(response?.ok());
+    for (const [index, step] of (input.steps ?? []).entries()) {
+      observation = `Preview step ${index + 1} could not be completed.`;
+      assert.ok(index < 10);
+      switch (step.action) {
+        case "click":
+          await page.getByText(step.text, { exact: true }).click();
+          break;
+        case "wait":
+          await page.getByText(step.text, { exact: true }).waitFor();
+          break;
+        case "fill":
+          await page.getByLabel(step.label, { exact: true }).fill(step.value);
+          break;
+        case "select":
+          await page
+            .getByLabel(step.label, { exact: true })
+            .selectOption(step.value);
+          break;
+        case "appearance":
+          await page.emulateMedia({ colorScheme: step.scheme });
+          break;
+        case "reload":
+          await page.reload();
+          break;
+        default:
+          throw new Error("Unsupported preview action");
+      }
+      assert.ok(page.url().startsWith(url));
+    }
     outcome = "Passed";
     observation = "The preview viewport was captured as a PNG.";
   } else {
@@ -182,6 +220,7 @@ try {
 console.log(
   JSON.stringify({
     mode: input.mode,
+    completedSteps: outcome === "Passed" ? input.steps?.length : undefined,
     outcome,
     observation,
     listState,

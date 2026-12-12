@@ -6,8 +6,14 @@
  */
 import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBodyApplication } from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBodyApplication';
 import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBodyCriterion } from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBodyCriterion';
+import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBodyStepsItem } from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBodyStepsItem';
 
 export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBody = {
+  /**
+     * @minItems 1
+     * @maxItems 10
+     */
+  steps?: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBodyStepsItem[];
   /** @pattern ^(?:[0-9a-f]{40}|[0-9a-f]{64})$ */
   storyRevision: string;
   application: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBodyApplication;

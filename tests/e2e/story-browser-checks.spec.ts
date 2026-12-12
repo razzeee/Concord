@@ -170,12 +170,21 @@ test("review one criterion before each attempt and keep the original evidence af
             slug: "drafts",
             name: "Drafts",
             roles: [canRun ? "engineer" : "viewer"],
-            capabilities: ["core", "product"],
+            capabilities: ["core", "product", "delivery"],
             actions: canRun
-              ? ["workspace.view", "engineering.use"]
+              ? ["workspace.view", "engineering.use", "delivery.use"]
               : ["workspace.view"],
           },
         ],
+        [`${base}/forge-issues`]: {
+          issues: [
+            {
+              repository: "drafts/web",
+              number: 42,
+              url: "https://forge.test/drafts/web/issues/42",
+            },
+          ],
+        },
         [`${base}/artifact`]: {
           artifact,
           indexStatus: "current",
@@ -213,6 +222,12 @@ test("review one criterion before each attempt and keep the original evidence af
   const legacyLink = testInfo.project.name === "narrow";
   const reviewUrl = `/drafts/artifacts/${path}#${new URLSearchParams({ browserCheck: JSON.stringify(linkedProposal), ...(legacyLink ? {} : { confirmationId: linkedConfirmationId }) })}`;
   await page.goto(reviewUrl, { waitUntil: "domcontentloaded" });
+  const linked = page.getByRole("link", { name: "drafts/web issue #42" });
+  await expect(linked).toHaveAttribute(
+    "href",
+    "https://forge.test/drafts/web/issues/42",
+  );
+  await expect(linked).toBeVisible();
   const card = page.getByLabel("Browser checks", { exact: true });
   const select = card.getByLabel("Acceptance criterion");
   await expect(select).toHaveValue(String(criterion.offset));

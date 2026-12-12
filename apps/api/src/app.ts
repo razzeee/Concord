@@ -1,3 +1,4 @@
+import { workbenchActor, requestUser } from "./workbench-actions.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { piDurableAdapterName } from "@concord/agents";
 import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
@@ -623,7 +624,7 @@ export async function createApp(options: AppOptions) {
     });
 
     async function requireUser(request: FastifyRequest, reply: FastifyReply) {
-      const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+      const user = await requestUser(db, request);
       if (!user) {
         await reply.code(401).send({
           error: {
@@ -8322,6 +8323,12 @@ export async function createApp(options: AppOptions) {
                 404,
                 "command_not_found",
                 "Command not found",
+              );
+            if (workbenchActor(request) && command.workbenchCapture)
+              throw new HttpError(
+                409,
+                "command_secret_denied",
+                "Workbench captures cannot receive a secret grant.",
               );
             const [decision] = await tx
               .select()

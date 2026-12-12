@@ -6665,6 +6665,7 @@ export async function startWorker(
     analysisAdapter?: AnalysisSessionAdapter;
     commandRunner?: CommandRunnerClient;
     penpot?: PenpotWorkerOptions;
+    workbenchApiUrl?: string;
     schedules?: {
       apiBaseUrl: string;
       internalToken: string;
@@ -6911,6 +6912,30 @@ export async function startWorker(
       await sweepDueSchedules(db, { now: new Date(), dispatchRun });
     });
     await boss.schedule("schedule-sweep", "* * * * *");
+    const watchApi =
+      repositoryOptions?.workbenchApiUrl ??
+      repositoryOptions?.schedules?.apiBaseUrl;
+    await work(boss, "workbench-watch-sweep", async () => {
+      if (!watchApi || !repositoryOptions)
+        throw new Error(
+          "Configure INTERNAL_API_URL to deliver Workbench notifications.",
+        );
+      const base = watchApi.replace(/\/+$/, "");
+      const response = await fetch(
+        `${base}/api/internal/workbench/watches/check`,
+        {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            Authorization: `Bearer ${workbenchNotificationToken(repositoryOptions.encryptionKey)}`,
+          },
+          signal: AbortSignal.timeout(60000),
+        },
+      );
+      if (!response.ok)
+        throw new Error(`Workbench watch check failed: ${response.status}`);
+    });
+    await boss.schedule("workbench-watch-sweep", "* * * * *");
     if (repositoryOptions) {
       await work(boss, "context-branch-check", async (jobs) => {
         for (const job of jobs) {

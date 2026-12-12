@@ -111,7 +111,9 @@ export async function queueBrowserCheck(
             width: proposal.width,
             height: proposal.height,
             expectedListState: instructions?.listState ?? null,
-            ...(screenshotOnly ? { mode: "screenshot" } : {}),
+            ...(screenshotOnly
+              ? { mode: "screenshot", steps: proposal.steps }
+              : {}),
           }),
           instructions ? draftPreviewAction : proposal.action,
           instructions?.expected ?? proposal.expected,

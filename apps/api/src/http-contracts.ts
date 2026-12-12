@@ -371,6 +371,12 @@ export const publicContracts: Record<string, HttpContract> = {
       500: object({ executed: z.literal(false), error: string }),
     },
   },
+  "POST /api/internal/workbench/watches/check": {
+    response: {
+      200: object({ checked: z.literal(true) }),
+      403: object({ checked: z.literal(false) }),
+    },
+  },
   "POST /api/internal/workbench/commands/:commandId/notify": {
     response: {
       200: object({
@@ -842,6 +848,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
       ),
     }),
   ),
+  "GET /forge-issues": read(
+    c.forgeIssueListSchema,
+    c.forgeIssueSelectionSchema,
+  ),
   "GET /stories/:storyArtifactId/browser-checks": read(c.storyChecksSchema),
   "GET /stories/:storyArtifactId/browser-checks/:attemptId": read(
     c.browserCheckSchema,
@@ -1021,6 +1031,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       diff,
       commands: z.array(c.commandReceiptSchema),
       viewers: z.array(c.workbenchThreadViewerSchema),
+      activeWaits: z.array(c.workbenchWaitSchema).optional(),
       commandGrants: z.array(c.workbenchCommandGrantSchema),
       canApproveCommands: boolean,
     }),
@@ -1073,9 +1084,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
   },
   "DELETE /workbench/threads/:threadId/attachments/:attachmentId": noContent,
   "GET /workbench/threads/:threadId/attachments/:attachmentId": {
+    querystring: object({ preview: z.literal("1").optional() }),
     response: {
       200: {
-        content: { "application/octet-stream": { schema: string } },
+        content: {
+          "application/octet-stream": { schema: string },
+          "text/html": { schema: string },
+        },
         description: "Workbench message file attachment bytes",
       },
     },
@@ -1089,6 +1104,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.postWorkbenchMessageSchema,
   ),
   "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),
+  "POST /workbench/threads/:threadId/waits/:watchId/cancel": read(
+    object({ cancelled: boolean }),
+  ),
   "POST /workbench/threads/:threadId/compact": response(
     202,
     object({ compacted: boolean, taskId: string }),

@@ -4,6 +4,7 @@ import {
   draftPreviewAction,
   draftPreviewExpectation,
   previewScreenshotAction,
+  previewStepsAction,
   previewScreenshotExpectation,
 } from "@concord/contracts";
 import { collectBrowserCheck } from "./browser-check.js";
@@ -115,12 +116,13 @@ const png =
   "iVBORw0KGgoAAAANSUhEUgAAAYYAAANMAQAAAABwFzezAAAAQElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACANwOk2AABTsCd1wAAAABJRU5ErkJggg==";
 
 test.each([
-  ["screenshot", png, "Passed"],
-  ["screenshot", null, "Blocked"],
-  [undefined, png, "Blocked"],
+  ["screenshot", png, "Passed", false],
+  ["screenshot", png, "Blocked", true],
+  ["screenshot", null, "Blocked", false],
+  [undefined, png, "Blocked", false],
 ] as const)(
   "capture-only receipt requires its mode and a valid PNG %#",
-  async (mode, screenshot, outcome) => {
+  async (mode, screenshot, outcome, steps) => {
     const store = {
       bucket: "local",
       get: vi.fn().mockResolvedValue(
@@ -142,7 +144,10 @@ test.each([
         ...check,
         proposal: {
           ...check.proposal,
-          action: previewScreenshotAction,
+          ...(steps ? { steps: [{ action: "reload" as const }] } : {}),
+          action: steps
+            ? previewStepsAction([{ action: "reload" }])
+            : previewScreenshotAction,
           expected: previewScreenshotExpectation,
         },
       },

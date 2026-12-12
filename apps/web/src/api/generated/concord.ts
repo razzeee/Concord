@@ -82,6 +82,8 @@ import type {
   GetApiWorkspacesWorkspaceIdDraftsDraftId200,
   GetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200,
   GetApiWorkspacesWorkspaceIdDraftsParams,
+  GetApiWorkspacesWorkspaceIdForgeIssues200,
+  GetApiWorkspacesWorkspaceIdForgeIssuesParams,
   GetApiWorkspacesWorkspaceIdGitForge200,
   GetApiWorkspacesWorkspaceIdGitForgeRepositories200Item,
   GetApiWorkspacesWorkspaceIdImports200,
@@ -118,6 +120,7 @@ import type {
   GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item,
   GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams,
   GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200,
+  GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams,
   GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200,
   GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200,
   GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesParams,
@@ -178,6 +181,8 @@ import type {
   PostApiInternalWorkbenchCommandsCommandIdNotify200,
   PostApiInternalWorkbenchCommandsCommandIdNotify403,
   PostApiInternalWorkbenchCommandsCommandIdNotify500,
+  PostApiInternalWorkbenchWatchesCheck200,
+  PostApiInternalWorkbenchWatchesCheck403,
   PostApiSessionImpersonationStop200,
   PostApiSystemWorkspacesWorkspaceIdProvisioningRetry202,
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanup200,
@@ -324,6 +329,7 @@ import type {
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdResetBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry202,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetryBody,
+  PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel200,
   PutApiAccountPenpot200,
   PutApiAccountPenpotBody,
   PutApiAdminAuthOidc200,
@@ -5389,6 +5395,115 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationOptions(options), queryClient);
     }
 
+export const getGetApiWorkspacesWorkspaceIdForgeIssuesUrl = (workspaceId: string,
+    params: GetApiWorkspacesWorkspaceIdForgeIssuesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspaces/${workspaceId}/forge-issues?${stringifiedParams}` : `/api/workspaces/${workspaceId}/forge-issues`
+}
+
+export const getApiWorkspacesWorkspaceIdForgeIssues = async (workspaceId: string,
+    params: GetApiWorkspacesWorkspaceIdForgeIssuesParams, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdForgeIssues200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdForgeIssues200>(getGetApiWorkspacesWorkspaceIdForgeIssuesUrl(workspaceId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdForgeIssuesQueryKey = (workspaceId: string,
+    params?: GetApiWorkspacesWorkspaceIdForgeIssuesParams,) => {
+    return [
+    'api','workspaces',workspaceId,'forge-issues', ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdForgeIssuesQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError = ErrorType<ApiError>>(workspaceId: string,
+    params: GetApiWorkspacesWorkspaceIdForgeIssuesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdForgeIssuesQueryKey(workspaceId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>> = ({ signal }) => getApiWorkspacesWorkspaceIdForgeIssues(workspaceId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdForgeIssuesQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>>
+export type GetApiWorkspacesWorkspaceIdForgeIssuesQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdForgeIssues<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    params: GetApiWorkspacesWorkspaceIdForgeIssuesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdForgeIssues<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    params: GetApiWorkspacesWorkspaceIdForgeIssuesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdForgeIssues<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    params: GetApiWorkspacesWorkspaceIdForgeIssuesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdForgeIssues<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    params: GetApiWorkspacesWorkspaceIdForgeIssuesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgeIssues>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdForgeIssuesQueryOptions(workspaceId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdUrl = (workspaceId: string,
     storyArtifactId: string,
     attemptId: string,) => {
@@ -7489,19 +7604,28 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdUrl = (workspaceId: string,
     threadId: string,
-    attachmentId: string,) => {
+    attachmentId: string,
+    params?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/attachments/${attachmentId}`
+  return stringifiedParams.length > 0 ? `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/attachments/${attachmentId}?${stringifiedParams}` : `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/attachments/${attachmentId}`
 }
 
 export const getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId = async (workspaceId: string,
     threadId: string,
-    attachmentId: string, options?: Parameters<typeof concordFetch>[1]): Promise<Blob> => {
+    attachmentId: string,
+    params?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams, options?: Parameters<typeof concordFetch>[1]): Promise<Blob | string> => {
 
-  return concordFetch<Blob>(getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdUrl(workspaceId,threadId,attachmentId),
+  return concordFetch<Blob | string>(getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdUrl(workspaceId,threadId,attachmentId,params),
   {
     ...options,
     method: 'GET'
@@ -7516,25 +7640,27 @@ export const getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttac
 
 export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdQueryKey = (workspaceId: string,
     threadId: string,
-    attachmentId: string,) => {
+    attachmentId: string,
+    params?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams,) => {
     return [
-    'api','workspaces',workspaceId,'workbench','threads',threadId,'attachments',attachmentId
+    'api','workspaces',workspaceId,'workbench','threads',threadId,'attachments',attachmentId, ...(params ? [params] : [])
     ] as const;
     }
 
 
 export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError = ErrorType<ApiError>>(workspaceId: string,
     threadId: string,
-    attachmentId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+    attachmentId: string,
+    params?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdQueryKey(workspaceId,threadId,attachmentId);
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdQueryKey(workspaceId,threadId,attachmentId,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>> = ({ signal }) => getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId(workspaceId,threadId,attachmentId, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>> = ({ signal }) => getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId(workspaceId,threadId,attachmentId,params, { signal, ...requestOptions });
 
 
 
@@ -7550,7 +7676,8 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttach
 export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError = ErrorType<ApiError>>(
  workspaceId: string,
     threadId: string,
-    attachmentId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>> & Pick<
+    attachmentId: string,
+    params: undefined |  GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>,
           TError,
@@ -7562,7 +7689,8 @@ export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachment
 export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError = ErrorType<ApiError>>(
  workspaceId: string,
     threadId: string,
-    attachmentId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>> & Pick<
+    attachmentId: string,
+    params?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>,
           TError,
@@ -7574,17 +7702,19 @@ export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachment
 export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError = ErrorType<ApiError>>(
  workspaceId: string,
     threadId: string,
-    attachmentId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+    attachmentId: string,
+    params?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError = ErrorType<ApiError>>(
  workspaceId: string,
     threadId: string,
-    attachmentId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+    attachmentId: string,
+    params?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdQueryOptions(workspaceId,threadId,attachmentId,options)
+  const queryOptions = getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdQueryOptions(workspaceId,threadId,attachmentId,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -7849,6 +7979,78 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespondMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelUrl = (workspaceId: string,
+    threadId: string,
+    watchId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/waits/${watchId}/cancel`
+}
+
+export const postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel = async (workspaceId: string,
+    threadId: string,
+    watchId: string, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel200>(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelUrl(workspaceId,threadId,watchId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationKey = () => ['postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel>>, PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationVariables> = (props) => {
+          const {workspaceId,threadId,watchId} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel(workspaceId,threadId,watchId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel>>>
+
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationVariables = {workspaceId: string;threadId: string;watchId: string}
+
+    export const usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbortUrl = (workspaceId: string,
@@ -9242,6 +9444,74 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiInternalWorkbenchCommandsCommandIdNotifyMutationOptions(options), queryClient);
+    }
+
+export const getPostApiInternalWorkbenchWatchesCheckUrl = () => {
+
+
+
+
+  return `/api/internal/workbench/watches/check`
+}
+
+export const postApiInternalWorkbenchWatchesCheck = async ( options?: Parameters<typeof concordFetch>[1]): Promise<PostApiInternalWorkbenchWatchesCheck200> => {
+
+  return concordFetch<PostApiInternalWorkbenchWatchesCheck200>(getPostApiInternalWorkbenchWatchesCheckUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPostApiInternalWorkbenchWatchesCheckMutationKey = () => ['postApiInternalWorkbenchWatchesCheck'] as const;
+
+export const getPostApiInternalWorkbenchWatchesCheckMutationOptions = <TError = ErrorType<PostApiInternalWorkbenchWatchesCheck403 | ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiInternalWorkbenchWatchesCheck>>, TError,void, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiInternalWorkbenchWatchesCheck>>, TError,void, TContext> => {
+
+const mutationKey = getPostApiInternalWorkbenchWatchesCheckMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiInternalWorkbenchWatchesCheck>>, void> = () => {
+
+
+          return  postApiInternalWorkbenchWatchesCheck(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiInternalWorkbenchWatchesCheckMutationResult = NonNullable<Awaited<ReturnType<typeof postApiInternalWorkbenchWatchesCheck>>>
+
+    export type PostApiInternalWorkbenchWatchesCheckMutationError = ErrorType<PostApiInternalWorkbenchWatchesCheck403 | ApiError>
+
+
+    export const usePostApiInternalWorkbenchWatchesCheck = <TError = ErrorType<PostApiInternalWorkbenchWatchesCheck403 | ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiInternalWorkbenchWatchesCheck>>, TError,void, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiInternalWorkbenchWatchesCheck>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPostApiInternalWorkbenchWatchesCheckMutationOptions(options), queryClient);
     }
 
 export const getGetApiWorkspacesWorkspaceIdSchedulesUrl = (workspaceId: string,) => {
