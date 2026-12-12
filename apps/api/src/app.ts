@@ -2170,6 +2170,7 @@ export async function createApp(options: AppOptions) {
     async function analysisSessionIsStale(
       session: typeof analysisSessions.$inferSelect,
       sources: readonly (typeof analysisSessionSources.$inferSelect)[],
+      executor: SqlExecutor = db,
     ) {
       if (session.staleAt) return true;
       let stale = false;
@@ -2187,7 +2188,7 @@ export async function createApp(options: AppOptions) {
               connection: await currentAnalysisConnection(
                 session.workspaceId,
                 source.kind,
-                db,
+                executor,
                 applicationId,
               ),
               run: undefined,
@@ -2195,7 +2196,7 @@ export async function createApp(options: AppOptions) {
           : await currentAnalysisSource(
               session.workspaceId,
               source.kind,
-              db,
+              executor,
               applicationId,
             );
         const currentIsAvailable = Boolean(
@@ -2229,8 +2230,8 @@ export async function createApp(options: AppOptions) {
           stale = true;
         if (stale) break;
       }
-      if (!stale) return false;
-      await db
+      if (!stale || executor !== db) return stale;
+      await executor
         .update(analysisSessions)
         .set({ staleAt: new Date() })
         .where(
@@ -2241,6 +2242,93 @@ export async function createApp(options: AppOptions) {
           ),
         );
       return true;
+    }
+
+    async function draftFindingSource(
+      tx: Transaction,
+      userId: string,
+      workspaceId: string,
+      artifactId: string,
+      base: {
+        connectionId: string;
+        baseRevision: string;
+        baseSourceGeneration: number | null;
+      },
+      selection: NonNullable<
+        ReturnType<typeof createContextDraftSchema.parse>["findingSelection"]
+      >,
+    ) {
+      const { filter } = await authorizeAnalysisRead(
+        userId,
+        workspaceId,
+        tx,
+        artifactId,
+      );
+      const [session] = await tx
+        .select()
+        .from(analysisSessions)
+        .where(
+          and(
+            filter,
+            eq(analysisSessions.id, selection.sessionId),
+            eq(analysisSessions.status, "completed"),
+          ),
+        )
+        .for("share");
+      if (!session)
+        throw new HttpError(
+          404,
+          "analysis_session_not_found",
+          "Completed validation was not found.",
+        );
+      const findings = await tx
+        .select({ id: analysisSessionFindings.id })
+        .from(analysisSessionFindings)
+        .where(
+          and(
+            eq(analysisSessionFindings.workspaceId, workspaceId),
+            eq(analysisSessionFindings.analysisSessionId, session.id),
+            inArray(analysisSessionFindings.id, selection.findingIds),
+          ),
+        );
+      if (findings.length !== selection.findingIds.length)
+        throw new HttpError(
+          400,
+          "invalid_findings",
+          "Select findings from this validation.",
+        );
+      const sources = await tx
+        .select()
+        .from(analysisSessionSources)
+        .where(eq(analysisSessionSources.analysisSessionId, session.id));
+      const context = sources.find(
+        (source) =>
+          source.kind === "context" && source.availability === "available",
+      );
+      await tx
+        .select({ id: repositoryConnections.id })
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, workspaceId),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .orderBy(asc(repositoryConnections.id))
+        .for("share");
+      if (
+        !context?.revision ||
+        context.connectionId !== base.connectionId ||
+        context.revision !== base.baseRevision ||
+        context.sourceGeneration !== base.baseSourceGeneration ||
+        (await analysisSessionIsStale(session, sources, tx))
+      )
+        throw new HttpError(
+          409,
+          "stale_findings",
+          "The selected findings are stale. Run validation again.",
+        );
+      return { ...selection, revision: context.revision };
     }
 
     async function publicAnalysisSession(
@@ -6462,6 +6550,19 @@ export async function createApp(options: AppOptions) {
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
       const input = createContextDraftSchema.parse(request.body);
+      if (
+        input.findingSelection &&
+        (!input.existing ||
+          !input.artifact ||
+          input.reviewUpdate ||
+          input.mergeReceiptId ||
+          input.sourceDraftId)
+      )
+        throw new HttpError(
+          400,
+          "invalid_finding_target",
+          "Choose the published document used for validation.",
+        );
       if (input.reviewUpdate) {
         if (
           !input.artifact ||
@@ -6602,6 +6703,20 @@ export async function createApp(options: AppOptions) {
         );
         if (artifact.type === "story")
           await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+        const findingSource = input.findingSelection
+          ? await draftFindingSource(
+              tx,
+              user.id,
+              workspaceId,
+              artifact.id,
+              {
+                connectionId: source.connection.id,
+                baseRevision: source.revision,
+                baseSourceGeneration: source.connection.sourceGeneration,
+              },
+              input.findingSelection,
+            )
+          : undefined;
         if (input.requestId) {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`draft:${input.requestId}`}))`,
@@ -6618,7 +6733,14 @@ export async function createApp(options: AppOptions) {
               existing.path !== input.path ||
               existing.status !== "draft" ||
               existing.reviewInputOnly ||
-              existing.renderedMarkdown !== renderedMarkdown
+              existing.renderedMarkdown !== renderedMarkdown ||
+              (findingSource &&
+                !existing.findingSources.some(
+                  (source) =>
+                    source.sessionId === findingSource.sessionId &&
+                    source.findingIds.join() ===
+                      findingSource.findingIds.join(),
+                ))
             )
               throw new HttpError(
                 409,
@@ -6672,6 +6794,9 @@ export async function createApp(options: AppOptions) {
             baseSourceGeneration: source.connection.sourceGeneration,
             baseContent: baseFile?.content ?? null,
             mergeReceiptId: input.mergeReceiptId ?? previous?.mergeReceiptId,
+            findingSources: findingSource
+              ? [findingSource]
+              : (previous?.findingSources ?? []),
             reviewUpdate: input.reviewUpdate ?? null,
             ...(input.requestId && { id: input.requestId }),
             artifact,
@@ -6683,7 +6808,9 @@ export async function createApp(options: AppOptions) {
                 sourceDraftId: previous.id,
                 restored: !baseFile && previous.baseContent !== null,
               }
-            : {},
+            : findingSource
+              ? { findingSource }
+              : {},
         );
       });
       return reply.code(201).send(await publicDraft(draft));
@@ -6701,13 +6828,41 @@ export async function createApp(options: AppOptions) {
         const draft = await loadDraft(user.id, workspaceId, draftId, db, {
           allowArchived: true,
         });
-        if (draft.status !== "draft") return publicDraft(draft);
-        const connections = await db
-          .select()
-          .from(repositoryConnections)
-          .where(eq(repositoryConnections.id, draft.connectionId))
-          .limit(1);
-        return publicDraft(withDraftStaleness(draft, connections));
+        const connections =
+          draft.status === "draft"
+            ? await db
+                .select()
+                .from(repositoryConnections)
+                .where(eq(repositoryConnections.id, draft.connectionId))
+                .limit(1)
+            : [];
+        const result = await publicDraft(
+          withDraftStaleness(draft, connections),
+        );
+        if (draft.findingSources.length) {
+          const { filter } = await authorizeAnalysisRead(
+            user.id,
+            workspaceId,
+            db,
+            draft.artifact.id,
+          );
+          const visible = await db
+            .select({ id: analysisSessions.id })
+            .from(analysisSessions)
+            .where(
+              and(
+                filter,
+                inArray(
+                  analysisSessions.id,
+                  draft.findingSources.map((source) => source.sessionId),
+                ),
+              ),
+            );
+          result.findingSources = draft.findingSources.filter((source) =>
+            visible.some((row) => row.id === source.sessionId),
+          );
+        }
+        return result;
       },
     );
 
@@ -6720,7 +6875,7 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           draftId: string;
         };
-        const { expectedUpdatedAt, ...artifact } =
+        const { expectedUpdatedAt, findingSelection, ...artifact } =
           updateContextDraftSchema.parse(request.body);
         const current = await db.transaction(async (tx) => {
           await tx.execute(
@@ -6752,6 +6907,45 @@ export async function createApp(options: AppOptions) {
               "story_identity_immutable",
               "A story keeps its original identity and type",
             );
+          const findingSources = draft.findingSources;
+          if (findingSelection) {
+            if (
+              !draft.baseContent ||
+              artifact.id !== draft.artifact.id ||
+              artifact.type !== draft.artifact.type
+            )
+              throw new HttpError(
+                400,
+                "invalid_finding_target",
+                "Choose a draft of the validated document.",
+              );
+            const source = await draftFindingSource(
+              tx,
+              user.id,
+              workspaceId,
+              artifact.id,
+              draft,
+              findingSelection,
+            );
+            const prior = findingSources.find(
+              (item) => item.sessionId === source.sessionId,
+            );
+            if (prior)
+              prior.findingIds = [
+                ...new Set([...prior.findingIds, ...source.findingIds]),
+              ];
+            else findingSources.push(source);
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "context_draft.findings_added",
+              targetType: "context_draft",
+              targetId: draft.id,
+              requestId: request.id,
+              outcome: "succeeded",
+              metadata: { findingSource: source },
+            });
+          }
           const renderedMarkdown = renderContextArtifact(
             draft.renderedMarkdown,
             artifact,
@@ -6760,6 +6954,7 @@ export async function createApp(options: AppOptions) {
             .update(contextDrafts)
             .set({
               artifact,
+              findingSources,
               renderedMarkdown,
               lastSavedByUserId: user.id,
               updatedAt: new Date(

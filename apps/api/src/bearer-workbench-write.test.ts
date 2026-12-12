@@ -199,7 +199,9 @@ describe.skipIf(!url)(
                 },
               }
             : messages.at(-1)?.role === "user" ||
-                messages.at(-2)?.tool_calls?.[0]?.function.name === "write"
+                ["write", "tool_search"].includes(
+                  messages.at(-2)?.tool_calls?.[0]?.function.name,
+                )
               ? guestCalls.shift()
               : undefined;
           guestWrite = false;
@@ -607,6 +609,162 @@ describe.skipIf(!url)(
       }
       expect((await start(randomUUID())).statusCode).toBe(400);
     });
+
+    test(
+      "a shared handoff excludes ignored content and credentials and refuses a replaced repository",
+      { timeout: 30000 },
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const start = async (cookie: string) => {
+          const response = await app.inject({
+            method: "POST",
+            url: root,
+            headers: { cookie, origin: "http://web.test" },
+            payload: {
+              branch: `handoff-${randomUUID()}`,
+              agentProfileId: _botProfileId,
+            },
+          });
+          expect(response.statusCode, response.body).toBe(201);
+          const [row] = await database.db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, response.json().id));
+          return row!;
+        };
+        const source = await start(engineerCookie);
+        const target = await start(teammateCookie);
+        const name = "handoff_worktree_changes";
+        const handle = (await workbench.getCachedInteractiveSession(
+          target.id,
+        ))!;
+        const call = async (applyDigest?: string, reverseDigest?: string) => {
+          const before = (await handle.snapshot()).items.length;
+          guestCalls.push(
+            { name: "tool_search", arguments: { query: name } },
+            {
+              name,
+              arguments: {
+                sourceThreadId: source.id,
+                paths: ["README.md"],
+                applyDigest,
+                reverseDigest,
+              },
+            },
+          );
+          const response = await app.inject({
+            method: "POST",
+            url: `${root}/${target.id}/messages`,
+            headers: { cookie: engineerCookie, origin: "http://web.test" },
+            payload: { content: "Review the handoff", requestId: randomUUID() },
+          });
+          expect(response.statusCode, response.body).toBe(202);
+          return vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              expect(view.busy).toBe(false);
+              const items = view.items.slice(before);
+              const result = items.find(
+                (item) => item.kind === "tool_result" && item.toolName === name,
+              );
+              if (result?.kind !== "tool_result")
+                throw new Error(JSON.stringify(items));
+              return result;
+            },
+            { timeout: 5000 },
+          );
+        };
+        try {
+          const file = join(source.worktreePath, "README.md");
+          const ignore = join(source.worktreePath, ".gitignore");
+          await writeFile(file, "ignored-canary\n");
+          await writeFile(ignore, "README.md\n");
+          expect((await call()).isError).toBe(true);
+          await rm(ignore);
+          await writeFile(file, "password=secret-canary\n");
+          expect((await call()).isError).toBe(true);
+          await writeFile(file, "reviewed\n");
+          const preview = await call();
+          expect(preview.isError, preview.text).toBe(false);
+          const { digest } = JSON.parse(preview.text);
+          await database.db
+            .update(interactiveThreads)
+            .set({ baseRevision: "f".repeat(40) })
+            .where(eq(interactiveThreads.id, source.id));
+          expect((await call(digest)).isError).toBe(true);
+          await database.db
+            .update(interactiveThreads)
+            .set({ baseRevision })
+            .where(eq(interactiveThreads.id, source.id));
+          await database.db
+            .update(repositoryConnections)
+            .set({ sourceGeneration: 2 })
+            .where(eq(repositoryConnections.id, repoId));
+          const stale = await call(digest);
+          expect(stale.isError, stale.text).toBe(true);
+          expect(
+            await readFile(join(target.worktreePath, "README.md"), "utf8"),
+          ).toBe("# Acme App\n");
+          await database.db
+            .update(repositoryConnections)
+            .set({ sourceGeneration: 1 })
+            .where(eq(repositoryConnections.id, repoId));
+          const applied = await call(digest);
+          expect(applied.isError, applied.text).toBe(false);
+          const { reverseDigest } = JSON.parse(applied.text);
+          expect(
+            await readFile(join(target.worktreePath, "README.md"), "utf8"),
+          ).toBe("reviewed\n");
+          const undo = await call(undefined, reverseDigest);
+          const undoDigest = JSON.parse(undo.text).digest;
+          const undone = await call(undoDigest, reverseDigest);
+          expect(undone.isError, undone.text).toBe(false);
+          expect(
+            await readFile(join(target.worktreePath, "README.md"), "utf8"),
+          ).toBe("# Acme App\n");
+          await workbench.closeInteractiveSession(target.id);
+          const reopened = await app.inject({
+            url: `${root}/${target.id}`,
+            headers: { cookie: teammateCookie },
+          });
+          expect(reopened.statusCode, reopened.body).toBe(200);
+          expect(reopened.body).toContain("reviewed");
+          expect(reopened.body).not.toContain("canary");
+          const audits = await database.db
+            .select()
+            .from(auditEvents)
+            .where(eq(auditEvents.requestId, `workbench:${target.id}`))
+            .orderBy(auditEvents.id);
+          expect(
+            audits.filter((event) => event.action === "workbench.handoff"),
+          ).toMatchObject([
+            {
+              actorId: engineerId,
+              targetId: target.id,
+              metadata: { sourceThreadId: source.id, digest, reverse: false },
+            },
+            {
+              actorId: engineerId,
+              targetId: target.id,
+              metadata: {
+                sourceThreadId: source.id,
+                digest: undoDigest,
+                reverse: true,
+              },
+            },
+          ]);
+          expect(JSON.stringify(audits)).not.toContain("canary");
+        } finally {
+          guestCalls.length = 0;
+          await database.db
+            .update(repositoryConnections)
+            .set({ sourceGeneration: 1 })
+            .where(eq(repositoryConnections.id, repoId));
+          await workbench.closeInteractiveSession(source.id);
+          await workbench.closeInteractiveSession(target.id);
+        }
+      },
+    );
 
     test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       "runs the reviewed guest capture",

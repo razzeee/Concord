@@ -25,6 +25,47 @@ function checkSize(text: string) {
   if (Buffer.byteLength(text) > 256000)
     throw new Error("Split this file into smaller sections.");
 }
+
+export async function readStoredReport(
+  file: {
+    mimeType: string;
+    sizeBytes: number;
+    diskPath: string;
+  } | null,
+) {
+  if (!file || file.mimeType !== reportType || file.sizeBytes > 256000)
+    return null;
+  const text = await readFile(file.diskPath, "utf8").catch(() => null);
+  if (!text) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const report = storedReport.safeParse(value);
+  if (!report.success) return null;
+  return {
+    digest: createHash("sha256").update(text).digest("hex"),
+    data: report.data,
+  };
+}
+
+export async function readReportPage(
+  thread: { id: string; storagePath: string },
+  attachmentId: string,
+  offset: number,
+) {
+  const report = await readStoredReport(
+    await resolveClaimedWorkbenchAttachment(thread.storagePath, attachmentId),
+  );
+  if (!report || report.data.threadId !== thread.id) return null;
+  return {
+    digest: report.digest,
+    ...workbenchTextPage(reportFallback(report.data), offset),
+  };
+}
+
 async function saveReport(
   {
     actorId,

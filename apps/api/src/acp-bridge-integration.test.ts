@@ -31,7 +31,11 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { recordCommandRequest } from "@concord/commands";
-import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import {
+  commandLimits,
+  commandRequestSchema,
+  workbenchReportPageSchema,
+} from "@concord/contracts";
 import {
   analysisSessionAttempts,
   analysisSessions,
@@ -51,6 +55,7 @@ import {
 } from "@concord/database";
 import { encryptRepositoryCredential } from "@concord/git";
 import { createApp } from "./app.js";
+import { prepareWorkbenchFile } from "./workbench-files.js";
 import {
   closeInteractiveSession,
   getCachedInteractiveSession,
@@ -188,6 +193,19 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
   const storyId = "STORY-ACP";
   const storyPath = "context/product/stories/acp.md";
   const storyRevision = "a".repeat(40);
+  function startApi() {
+    return createApp({
+      databaseUrl: url!,
+      webOrigin: "http://web.test",
+      publicApiUrl: "https://api.test",
+      cookieSecure: false,
+      repositoryEncryptionKey: encryptionKey,
+      gitForgeProviderFactory: () => {
+        throw new Error("unused");
+      },
+      logger: false,
+    });
+  }
   const storyText = "Keep the same story when reconnecting.";
   let contextConnectionId: string;
 
@@ -573,17 +591,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     threadId = thread!.id;
     threadNumber = thread!.number;
 
-    app = await createApp({
-      databaseUrl: url!,
-      webOrigin: "http://web.test",
-      publicApiUrl: "https://api.test",
-      cookieSecure: false,
-      repositoryEncryptionKey: encryptionKey,
-      gitForgeProviderFactory: () => {
-        throw new Error("unused");
-      },
-      logger: false,
-    });
+    app = await startApi();
 
     const session = await createSession(database.db, owner!.id);
     ownerCookie = `${sessionCookieName}=${session.token}`;
@@ -772,6 +780,168 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
           fixtures.map((f) => f.id),
         ),
       );
+    }
+  });
+
+  test("shared report pages follow the author's access changes after restart", async () => {
+    const tool = (
+      actorId: string,
+      name: string,
+      args: Record<string, unknown>,
+    ) =>
+      prepareWorkbenchFile(
+        name,
+        args,
+        { actorId, workspaceId, threadId, webOrigin: "http://web.test" },
+        async (id) => ({ id, storagePath: join(tempDir, "storage") }),
+      );
+    const prefix = "Build\n\n<script>alert(1)</script>\n\nResults\n";
+    const text = "A".repeat(7999 - prefix.length) + "🔎";
+    const report = {
+      title: "Build",
+      summary: "<script>alert(1)</script>",
+      sections: [
+        { heading: "Results", text },
+        {
+          heading: "Jobs",
+          text: "B".repeat(8000),
+          columns: ["Job", "Result"],
+          rows: [["Unit", "OK"]],
+        },
+      ],
+      sources: ["https://example.test/build"],
+    };
+    const preview = z
+      .object({
+        previewId: z.string(),
+        digest: z.string(),
+        previewUrl: z.url(),
+      })
+      .parse(await tool(teammateUserId, "render_html_report", report));
+    const share = {
+      ...report,
+      previewId: preview.previewId,
+      shareDigest: preview.digest,
+    };
+    await expect(
+      tool(teammateUserId, "render_html_report", {
+        ...report,
+        shareDigest: preview.digest,
+      }),
+    ).rejects.toThrow("Preview this report");
+    const read = (url: string, cookie = ownerCookie) =>
+      app.inject({ url, headers: { cookie } });
+    expect((await read(preview.previewUrl)).statusCode).toBe(404);
+    expect((await read(preview.previewUrl, teammateCookie)).statusCode).toBe(
+      200,
+    );
+    await expect(
+      tool(ownerUserId, "render_html_report", share),
+    ).rejects.toThrow("Preview this report");
+    await expect(
+      tool(teammateUserId, "render_html_report", {
+        ...share,
+        title: "Changed",
+      }),
+    ).rejects.toThrow("Preview this report");
+    const { attachmentId, url: link } = z
+      .object({ attachmentId: z.string(), url: z.url() })
+      .parse(await tool(teammateUserId, "render_html_report", share));
+
+    await app.close();
+    app = await startApi();
+    serverUrl = await app.listen({ port: 0, host: "127.0.0.1" });
+    const html = await read(link);
+    expect(html.statusCode).toBe(200);
+    expect(html.headers["content-security-policy"]).toContain(
+      "sandbox allow-scripts;",
+    );
+    expect(html.headers["cache-control"]).toContain("no-store");
+    expect(html.body).toContain('sandbox="allow-scripts"');
+    expect(html.body).toContain("&amp;lt;script&amp;gt;alert(1)");
+    expect(html.body).toContain(text);
+    const token = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/access-tokens`,
+      headers: { cookie: ownerCookie },
+      payload: { name: "Write only", scopes: ["workbench:write"] },
+    });
+    expect(token.statusCode).toBe(201);
+    const denied = await app.inject({
+      url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/reports/${attachmentId}/text`,
+      headers: { authorization: `Bearer ${token.json().secret}` },
+    });
+    expect(denied.statusCode).toBe(403);
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: patSecret,
+    });
+    let id = 0;
+    const page = async (textOffset = 0) => {
+      driver.send({
+        jsonrpc: "2.0",
+        id: ++id,
+        method: "_concord/read_report",
+        params: { sessionId: threadId, attachmentId, textOffset },
+      });
+      return driver.waitForMessage((message) => message.id === id);
+    };
+    try {
+      const first = await page();
+      expect(first).toMatchObject({
+        result: { digest: preview.digest, nextTextOffset: 7999 },
+      });
+      const change = (shared: boolean, sharingVersion: number) =>
+        tool(teammateUserId, "set_report_sharing", {
+          attachmentId,
+          shared,
+          sharingVersion,
+        });
+      expect(
+        await tool(ownerUserId, "set_report_sharing", {
+          attachmentId,
+          shared: false,
+          sharingVersion: 0,
+        }),
+      ).toBeNull();
+      expect(await Promise.all([change(false, 0), change(false, 0)])).toEqual(
+        expect.arrayContaining([
+          { attachmentId, shared: false, sharingVersion: 1 },
+          { attachmentId, conflict: true, shared: false, sharingVersion: 1 },
+        ]),
+      );
+      expect(await change(true, 0)).toMatchObject({
+        conflict: true,
+        shared: false,
+        sharingVersion: 1,
+      });
+      expect((await read(link)).statusCode).toBe(404);
+      expect(await page(7999)).toMatchObject({
+        error: { data: { status: 404 } },
+      });
+      expect(await change(true, 1)).toMatchObject({
+        shared: true,
+        sharingVersion: 2,
+      });
+      expect((await read(link)).body).toBe(html.body);
+      const expected = `${prefix}${text}\n\nJobs\n${report.sections[1]!.text}\nJob | Result\nUnit | OK\n\nhttps://example.test/build`;
+      let output = "";
+      for (;;) {
+        const result = workbenchReportPageSchema.parse(
+          (await page(output.length)).result,
+        );
+        expect(result.digest).toBe(preview.digest);
+        expect(result.text.length).toBeGreaterThan(0);
+        expect(result.text).not.toMatch(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/);
+        output += result.text;
+        if (result.nextTextOffset === undefined) break;
+        expect(result.nextTextOffset).toBe(output.length);
+        expect(output.length).toBeLessThan(expected.length);
+      }
+      expect(output).toBe(expected);
+    } finally {
+      await driver.close();
     }
   });
 

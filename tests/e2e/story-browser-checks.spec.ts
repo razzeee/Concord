@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { issueStream } from "./issue-stream";
 import {
   browserCheckConfirmationSchema,
   draftPreviewAction,
@@ -14,6 +15,8 @@ test("review one criterion before each attempt and keep the original evidence af
   test.setTimeout(90000);
   const workspaceId = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${workspaceId}`;
+  const send = await issueStream(page, `${base}/events`);
+  let hasLink = true;
   const path = "context/product/stories/draft.md";
   const criterion = {
     offset: 25,
@@ -177,13 +180,15 @@ test("review one criterion before each attempt and keep the original evidence af
           },
         ],
         [`${base}/forge-issues`]: {
-          issues: [
-            {
-              repository: "drafts/web",
-              number: 42,
-              url: "https://forge.test/drafts/web/issues/42",
-            },
-          ],
+          issues: hasLink
+            ? [
+                {
+                  repository: "drafts/web",
+                  number: 42,
+                  url: "https://forge.test/drafts/web/issues/42",
+                },
+              ]
+            : [],
         },
         [`${base}/artifact`]: {
           artifact,
@@ -227,6 +232,12 @@ test("review one criterion before each attempt and keep the original evidence af
     "href",
     "https://forge.test/drafts/web/issues/42",
   );
+  await expect(linked).toBeVisible();
+  hasLink = false;
+  await send("workbench.issues_changed");
+  await expect(linked).toHaveCount(0);
+  hasLink = true;
+  await send("open");
   await expect(linked).toBeVisible();
   const card = page.getByLabel("Browser checks", { exact: true });
   const select = card.getByLabel("Acceptance criterion");

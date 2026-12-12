@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +12,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { openInteractivePiSession } from "@concord/agents/interactive";
+import { encryptRepositoryCredential } from "@concord/git";
 import { recordCommandRequest } from "@concord/commands";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { prepareCommandExecution } from "@concord/commands/execution";
@@ -33,7 +34,9 @@ import {
   jobOutbox,
   migrateDatabase,
   repositoryConnections,
+  sessionEvents,
   users,
+  workbenchIssueLinks,
   workspaceAgentProfiles,
   workspaceMemberships,
   workspaces,
@@ -45,6 +48,7 @@ import {
   watchStore,
   activeWaits,
   childWaitStore,
+  requireWaitJournal,
 } from "./workbench-followups.js";
 import { submitForgeRequest } from "./workbench-forge.js";
 import { workbenchWatches } from "@concord/database";
@@ -532,6 +536,237 @@ describe.skipIf(!url)(
       });
     });
 
+    test("participants see the same delegated tasks and who cancelled a wait after reopening", async ({
+      onTestFinished,
+    }) => {
+      onTestFinished(async () => {
+        await database.db
+          .delete(workbenchWatches)
+          .where(eq(workbenchWatches.threadId, threadId));
+        await database.db
+          .delete(interactiveThreads)
+          .where(eq(interactiveThreads.parentThreadId, threadId));
+      });
+      const [parent] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, threadId));
+      const store = childWaitStore(database.db, threadId);
+      const waits = [];
+      const titles = ["Review tax", "Check totals", "Check rounding"];
+      for (const [index, title] of titles.entries()) {
+        const childId = randomUUID();
+        await database.db.insert(interactiveThreads).values({
+          ...parent!,
+          id: childId,
+          number: index + 2,
+          parentThreadId: threadId,
+          title,
+          branch: childId,
+          storagePath: join(tempRoot, childId),
+          worktreePath: join(tempRoot, childId, "worktree"),
+        });
+        const wait = {
+          id: randomUUID(),
+          childId,
+          actorId: ownerId,
+          taskId: String(index + 30),
+          deadline: Date.now() + 60000 + index,
+        };
+        await store.parkChild(wait);
+        waits.push(wait);
+      }
+      const url = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
+      const read = async (cookie: string) => {
+        const response = await app.inject({
+          method: "GET",
+          url,
+          headers: { cookie },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json().activeWaits;
+      };
+      for (const cookie of [ownerCookie, engineerCookie]) {
+        expect(await read(cookie)).toMatchObject(
+          waits.map((wait, index) => ({
+            id: wait.id,
+            childNumber: index + 2,
+            actorId: ownerId,
+            actorName: "Administrator",
+            childTitle: titles[index],
+            deadline: new Date(wait.deadline).toISOString(),
+          })),
+        );
+      }
+      const cancelled = waits[1]!;
+      const result = await app.inject({
+        method: "POST",
+        url: `${url}/waits/${cancelled.id}/cancel`,
+        headers: { cookie: engineerCookie, origin: "http://web.test" },
+      });
+      expect(result.json()).toEqual({ cancelled: true });
+      await store.finishChildWait(waits[2]!.id, "Needs input");
+      await store.finishChildWait(waits[0]!.id, "Finished");
+      expect(await store.finishChildWait(cancelled.id, "Finished")).toBe(true);
+      for (const cookie of [ownerCookie, engineerCookie]) {
+        expect(await read(cookie)).toMatchObject([
+          { childNumber: 2, outcome: "Finished" },
+          {
+            id: cancelled.id,
+            childNumber: 3,
+            outcome: "Cancelled",
+            cancelledBy: "Grant Engineer",
+          },
+          { childNumber: 4, outcome: "Needs input" },
+        ]);
+      }
+      const [privateProfile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId,
+          createdByUserId: ownerId,
+          ownerUserId: ownerId,
+          scope: "user_agent",
+          name: "Private",
+          provider: "openai-compatible",
+          model: "gpt-4o-mini",
+          baseUrl: "http://127.0.0.1:1/v1",
+        })
+        .returning();
+      await database.db
+        .update(interactiveThreads)
+        .set({ agentProfileId: privateProfile!.id })
+        .where(eq(interactiveThreads.id, cancelled.childId));
+      expect(await read(engineerCookie)).toMatchObject([
+        { childNumber: 2 },
+        { childNumber: 4 },
+      ]);
+      expect(await read(ownerCookie)).toHaveLength(3);
+    });
+
+    test("opening a parked thread with a missing journal requires restoration", async () => {
+      await mkdir(storagePath, { recursive: true });
+      const session = await openInteractivePiSession({
+        storageDir: storagePath,
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      await session.close();
+      const wait = {
+        id: randomUUID(),
+        actorId: engineerId,
+        childId: randomUUID(),
+        deadline: Date.now() + 60000,
+        taskId: "19",
+      };
+      const store = childWaitStore(database.db, threadId);
+      await store.parkChild(wait);
+      const backup = join(tempRoot, "backup");
+      const journal = join(storagePath, "session.sqlite");
+      await rename(journal, backup);
+      try {
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+          headers: { cookie: engineerCookie },
+        });
+        expect(response.statusCode).toBe(409);
+        expect(response.body).toContain(
+          "Restore the missing Workbench journal",
+        );
+      } finally {
+        await store.finishChildWait(wait.id, "Cancelled");
+        await rename(backup, journal);
+      }
+    });
+
+    test("the worker retries a missing journal and reconciles a lost delivery acknowledgement", async () => {
+      const dir = await mkdtemp(join(tempRoot, "wait-"));
+      const session = await openInteractivePiSession({
+        storageDir: dir,
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      await session.close();
+      const journal = join(dir, "session.sqlite");
+      const backup = join(dir, "backup");
+      await rename(journal, backup);
+      const store = watchStore(database.db, threadId, engineerId, true);
+      const watch = await store.create({ kind: "thread", threadId }, 10);
+      const messages: string[] = [];
+      const sweep = () =>
+        checkWatches(
+          database.db,
+          async () => "Finished",
+          async (_watch, outcome) => {
+            requireWaitJournal(dir);
+            messages.push(outcome);
+            throw new Error("worker interrupted");
+          },
+          undefined,
+          async () => messages.length > 0,
+        );
+      const retry = async () => {
+        const row = (await store.list()).find((item) => item.id === watch.id);
+        expect(row?.nextCheckAt).toBeInstanceOf(Date);
+        await database.db
+          .update(workbenchWatches)
+          .set({ nextCheckAt: new Date(0) })
+          .where(eq(workbenchWatches.id, watch.id));
+        await sweep();
+      };
+      await expect(sweep()).rejects.toThrow("Restore the missing");
+      expect(
+        await activeWaits(
+          database.db,
+          threadId,
+          workspaceId,
+          engineerId,
+          true,
+          async () => true,
+        ),
+      ).toContainEqual(
+        expect.objectContaining({
+          id: watch.id,
+          deliveryStatus: "missing_journal",
+        }),
+      );
+      await rename(backup, journal);
+      await expect(retry()).rejects.toThrow("worker interrupted");
+      await retry();
+      await sweep();
+      expect(messages).toEqual(["Finished"]);
+    });
+
+    test("a worker cannot wake a parked call after losing access to its child", async () => {
+      const wait = {
+        id: randomUUID(),
+        actorId: engineerId,
+        childId: randomUUID(),
+        deadline: Date.now() + 60000,
+        taskId: "19",
+      };
+      await childWaitStore(database.db, threadId).parkChild(wait);
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/internal/workbench/watches/check",
+        headers: { authorization: `Bearer ${"w".repeat(48)}` },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(
+        await watchStore(database.db, threadId, engineerId, true).list(),
+      ).toContainEqual(
+        expect.objectContaining({
+          id: wait.id,
+          outcome: "Access changed",
+          deliveredAt: null,
+          nextCheckAt: null,
+        }),
+      );
+    });
+
     test("a recovered child wait keeps its task identity and respects cancellation", async () => {
       const wait = {
         id: randomUUID(),
@@ -546,8 +781,8 @@ describe.skipIf(!url)(
       await expect(
         recovered.parkChild({ ...wait, taskId: "20" }),
       ).rejects.toThrow("identity");
-      await recovered.finishChildWait(wait.id, true);
-      expect(await recovered.finishChildWait(wait.id, false)).toBe(true);
+      await recovered.finishChildWait(wait.id, "Cancelled");
+      expect(await recovered.finishChildWait(wait.id, "Finished")).toBe(true);
       expect(await recovered.parkChild(wait)).toBe(false);
       const deliver = vi.fn();
       await checkWatches(database.db, async () => "Finished", deliver);
@@ -691,6 +926,10 @@ describe.skipIf(!url)(
         10,
       );
       const deliver = vi.fn().mockRejectedValue(new Error("offline"));
+      await database.db
+        .update(workbenchWatches)
+        .set({ nextCheckAt: new Date(0) })
+        .where(eq(workbenchWatches.id, watch.id));
       await expect(
         checkWatches(database.db, async () => "Finished", deliver),
       ).rejects.toThrow("offline");
@@ -706,6 +945,7 @@ describe.skipIf(!url)(
         .values({
           threadId,
           actorId: engineerId,
+          nextCheckAt: new Date(0),
           target: { kind: "thread", threadId: randomUUID() },
           expiresAt: new Date(Date.now() + 60000),
         })
@@ -735,6 +975,258 @@ describe.skipIf(!url)(
       ]);
       await checkWatches(database.db, inspect, deliver);
       expect(deliver).toHaveBeenCalledTimes(2);
+    });
+
+    test("shared Forge issues follow repository generations and announce each audited change once", async () => {
+      const session = await openInteractivePiSession({
+        storageDir: join(tempRoot, "issues"),
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      const open = vi
+        .spyOn(workbench, "getOrOpenInteractiveSession")
+        .mockResolvedValue(session);
+      const storyArtifactId = randomUUID();
+      const otherThreadId = randomUUID();
+      const repos: string[] = [];
+      const forges: string[] = [];
+      const connect = async (provider: "forgejo" | "gitlab") => {
+        const baseUrl = `https://${provider}.test`;
+        const fullName = `team/${provider}`;
+        const [forge] = await database.db
+          .insert(gitForgeConnections)
+          .values({
+            workspaceId,
+            provider,
+            baseUrl,
+            managed: provider === "forgejo",
+            accountId: 1,
+            accountUsername: "test",
+            apiTokenEncrypted: encryptRepositoryCredential(
+              { token: "fixture" },
+              encryptionKey,
+            ),
+            webhookSecretEncrypted: "unused",
+          })
+          .returning();
+        forges.push(forge!.id);
+        const [repo] = await database.db
+          .insert(repositoryConnections)
+          .values({
+            workspaceId,
+            kind: "application",
+            fullName,
+            gitForgeConnectionId: forge!.id,
+            externalRepositoryId: 1,
+            defaultBranch: "main",
+            url: `${baseUrl}/${fullName}`,
+            ref: "main",
+            status: "current",
+          })
+          .returning();
+        repos.push(repo!.id);
+        return { connectionId: repo!.id, sourceGeneration: 1, number: 8 };
+      };
+      const read = (cookie: string, kind: "story" | "thread") =>
+        app.inject({
+          method: "GET",
+          headers: { cookie },
+          url: `/api/workspaces/${workspaceId}/forge-issues?kind=${kind}&id=${kind === "story" ? storyArtifactId : threadId}`,
+        });
+      try {
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product", "delivery"] })
+          .where(eq(workspaces.id, workspaceId));
+        const [thread] = await database.db
+          .update(interactiveThreads)
+          .set({ storyArtifactId })
+          .where(eq(interactiveThreads.id, threadId))
+          .returning();
+        await database.db.insert(interactiveThreads).values({
+          ...thread!,
+          id: otherThreadId,
+          number: 42,
+          storagePath: join(tempRoot, "other"),
+        });
+        const forgejo = await connect("forgejo");
+        const gitlab = await connect("gitlab");
+        vi.spyOn(session, "compact").mockResolvedValue({ taskId: "compact" });
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/compact`,
+          headers: { cookie: engineerCookie },
+          payload: {},
+        });
+        expect(response.statusCode).toBe(202);
+        const { mcp } = await open.mock.lastCall![1]();
+        const call = async (
+          name: string,
+          args: Record<string, unknown>,
+          userId = engineerId,
+        ) => {
+          const result = await mcp!.callTool(name, args, {
+            kind: "user",
+            userId,
+          });
+          expect(result.isError, result.content[0]?.text).not.toBe(true);
+          return JSON.parse(result.content[0]!.text);
+        };
+        const writes: string[] = [];
+        vi.stubGlobal(
+          "fetch",
+          async (url: URL | string, init?: RequestInit) => {
+            if (init?.method && init.method !== "GET") writes.push(init.method);
+            if (/\/(notes|comments)/.test(String(url)))
+              return Response.json([]);
+            return Response.json({
+              iid: 8,
+              number: 8,
+              title: "Change",
+              description: "Details",
+              state: "opened",
+              web_url: "https://gitlab.test/team/gitlab/-/issues/8",
+              html_url: "https://forgejo.test/team/forgejo/issues/8",
+              updated_at: "now",
+            });
+          },
+        );
+        await call("link_forge_issue", forgejo);
+        await call("link_forge_issue", forgejo);
+        await call("link_forge_issue", gitlab);
+        const urls = [
+          "https://forgejo.test/team/forgejo/issues/8",
+          "https://gitlab.test/team/gitlab/-/issues/8",
+        ];
+        for (const [cookie, kind] of [
+          [ownerCookie, "story"],
+          [engineerCookie, "thread"],
+        ] as const) {
+          const result = await read(cookie, kind);
+          expect(result.statusCode, result.body).toBe(200);
+          expect(
+            result
+              .json()
+              .issues.map((issue: { url: string }) => issue.url)
+              .sort(),
+          ).toEqual(urls);
+        }
+        await database.db
+          .insert(workbenchIssueLinks)
+          .values({ ...forgejo, threadId: otherThreadId, linkedBy: ownerId });
+        expect((await read(ownerCookie, "story")).json().issues).toHaveLength(
+          2,
+        );
+        await call("unlink_forge_issue", forgejo, ownerId);
+        expect((await read(ownerCookie, "story")).json().issues).toHaveLength(
+          2,
+        );
+        expect(
+          (await read(engineerCookie, "thread")).json().issues,
+        ).toHaveLength(1);
+        expect(writes).toEqual([]);
+        const changes = await database.db
+          .select()
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.targetId, threadId),
+              inArray(auditEvents.action, [
+                "workbench.issue_linked",
+                "workbench.issue_unlinked",
+              ]),
+            ),
+          );
+        expect(changes).toHaveLength(3);
+        expect(changes).toEqual(
+          expect.arrayContaining([
+            ...[forgejo, gitlab].map((metadata) =>
+              expect.objectContaining({
+                actorId: engineerId,
+                action: "workbench.issue_linked",
+                outcome: "succeeded",
+                metadata,
+              }),
+            ),
+            expect.objectContaining({
+              actorId: ownerId,
+              action: "workbench.issue_unlinked",
+              outcome: "succeeded",
+              metadata: forgejo,
+            }),
+          ]),
+        );
+        const events = await database.db
+          .select()
+          .from(sessionEvents)
+          .where(
+            and(
+              eq(sessionEvents.workspaceId, workspaceId),
+              eq(sessionEvents.type, "workbench.issues_changed"),
+            ),
+          );
+        expect(events.map((event) => event.payload)).toEqual([{}, {}, {}]);
+        const setProfileEnabled = (enabled: boolean) =>
+          database.db
+            .update(workspaceAgentProfiles)
+            .set({ enabled })
+            .where(eq(workspaceAgentProfiles.id, thread!.agentProfileId));
+        await setProfileEnabled(false);
+        try {
+          expect((await read(engineerCookie, "story")).json().issues).toEqual(
+            [],
+          );
+          const denied = await mcp!.callTool(
+            "list_thread_forge_issues",
+            {},
+            {
+              kind: "user",
+              userId: engineerId,
+            },
+          );
+          expect(denied.isError).toBe(true);
+          expect(denied.content[0]?.text).not.toContain(gitlab.connectionId);
+        } finally {
+          await setProfileEnabled(true);
+        }
+        await database.db
+          .update(repositoryConnections)
+          .set({ sourceGeneration: 2 })
+          .where(eq(repositoryConnections.id, gitlab.connectionId));
+        expect((await read(ownerCookie, "story")).json().issues).toEqual([
+          expect.objectContaining({ url: urls[0] }),
+        ]);
+        expect((await call("list_thread_forge_issues", {})).issues).toEqual([]);
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
+        const denied = await read(engineerCookie, "story");
+        expect(denied.statusCode).toBe(403);
+        expect(denied.body).not.toContain("team/forgejo");
+      } finally {
+        vi.unstubAllGlobals();
+        open.mockRestore();
+        await session.close();
+        await database.db
+          .update(interactiveThreads)
+          .set({ storyArtifactId: null })
+          .where(eq(interactiveThreads.id, threadId));
+        await database.db
+          .delete(interactiveThreads)
+          .where(eq(interactiveThreads.id, otherThreadId));
+        await database.db
+          .delete(repositoryConnections)
+          .where(inArray(repositoryConnections.id, repos));
+        await database.db
+          .delete(gitForgeConnections)
+          .where(inArray(gitForgeConnections.id, forges));
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
+      }
     });
 
     test("Workbench actions use the submitting member and keep reports private", async () => {

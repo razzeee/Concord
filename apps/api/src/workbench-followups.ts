@@ -1,14 +1,28 @@
 import { recordAudit } from "@concord/audit";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
-import { and, asc, desc, eq, isNull, isNotNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  isNull,
+  isNotNull,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   type createDatabase,
+  users,
+  auditEvents,
   workbenchWatches as watches,
   workbenchIssueLinks as links,
   interactiveThreads,
   analysisSessions,
   workspaceAgentProfiles,
   repositoryConnections,
+  sessionEvents,
   gitForgeConnections,
 } from "@concord/database";
 import { z } from "zod";
@@ -22,6 +36,8 @@ import type {
 import {
   workbenchIssueSchema as issue,
   workbenchWatchTargetSchema,
+  childWaitOutcomeSchema,
+  type ChildWaitOutcome,
   type ForgeIssueSelection,
   idSchema,
 } from "@concord/contracts";
@@ -29,19 +45,20 @@ import {
 type Database = ReturnType<typeof createDatabase>["db"];
 type Watch = typeof watches.$inferSelect;
 const cancelledOutcome = "Cancelled";
-const endedOutcome = "Wait ended";
 const deliveryFailure = "Notification could not be delivered.";
 export const accessChanged = "Access changed";
-const missingJournal =
+export const missingJournal =
   "Restore the missing Workbench journal before resuming the wait.";
 export class MissingWaitJournal extends Error {
   constructor() {
     super(missingJournal);
   }
 }
+export function hasWaitJournal(storagePath: string) {
+  return existsSync(join(storagePath, INTERACTIVE_SQLITE_FILENAME));
+}
 export function requireWaitJournal(storagePath: string) {
-  if (!existsSync(join(storagePath, INTERACTIVE_SQLITE_FILENAME)))
-    throw new MissingWaitJournal();
+  if (!hasWaitJournal(storagePath)) throw new MissingWaitJournal();
 }
 export function childStatus(view: InteractiveThreadView) {
   if (view.pendingQuestions.length) return "Needs input";
@@ -105,15 +122,19 @@ export async function activeWaits(
       id: watches.id,
       target: watches.target,
       childNumber: interactiveThreads.number,
+      childTitle: interactiveThreads.title,
+      actorName: users.name,
       sessionNumber: analysisSessions.number,
       repository: repositoryConnections.fullName,
       actorId: watches.actorId,
       expiresAt: watches.expiresAt,
       outcome: watches.outcome,
+      deliveredAt: watches.deliveredAt,
       retrying: watches.retrying,
       nextCheckAt: watches.nextCheckAt,
     })
     .from(watches)
+    .innerJoin(users, eq(users.id, watches.actorId))
     .leftJoin(
       interactiveThreads,
       and(
@@ -147,41 +168,82 @@ export async function activeWaits(
     .where(
       and(
         eq(watches.threadId, threadId),
-        isNull(watches.deliveredAt),
-        sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
+        or(
+          isNotNull(interactiveThreads.id),
+          and(
+            isNull(watches.deliveredAt),
+            sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
+          ),
+        ),
         sql`(${workspaceAgentProfiles.id} is not null or ${analysisSessions.id} is not null or (${delivery} and ${repositoryConnections.id} is not null))`,
       ),
     )
-    .orderBy(asc(watches.expiresAt));
-  return (await authorizedWatches(rows, authorize)).map(
+    .orderBy(
+      sql`(${watches.nextCheckAt} is null or ${watches.deliveredAt} is not null)`,
+      asc(watches.expiresAt),
+    );
+  const visible = await authorizedWatches(rows, authorize);
+  const cancellations = visible.some((row) => row.outcome === cancelledOutcome)
+    ? await db
+        .select({
+          id: sql<string>`${auditEvents.metadata}->>'watchId'`,
+          name: users.name,
+        })
+        .from(auditEvents)
+        .innerJoin(users, eq(users.id, auditEvents.actorId))
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            eq(auditEvents.targetId, threadId),
+            eq(auditEvents.action, "workbench.wait_cancelled"),
+          ),
+        )
+    : [];
+  const cancelledBy = new Map(cancellations.map((row) => [row.id, row.name]));
+  return visible.map(
     ({
       id,
       target,
       childNumber,
+      childTitle,
+      actorName,
       sessionNumber,
       repository,
       actorId,
       expiresAt,
       outcome,
+      deliveredAt,
       retrying,
       nextCheckAt,
     }) => ({
       id,
-      ...(outcome
+      actorName,
+      ...(target.kind === "thread" &&
+      outcome &&
+      (!nextCheckAt || deliveredAt) &&
+      ![deliveryFailure, missingJournal, accessChanged].includes(outcome)
         ? {
-            deliveryStatus: nextCheckAt
-              ? retrying
-                ? ("retrying" as const)
-                : ("delivering" as const)
-              : outcome === missingJournal
-                ? ("missing_journal" as const)
-                : ("failed" as const),
+            outcome: childWaitOutcomeSchema
+              .catch("Failed")
+              .parse(outcome.split(": ")[0]),
+            cancelledBy: cancelledBy.get(id),
           }
-        : {}),
+        : outcome
+          ? {
+              deliveryStatus:
+                outcome === missingJournal
+                  ? ("missing_journal" as const)
+                  : nextCheckAt
+                    ? retrying
+                      ? ("retrying" as const)
+                      : ("delivering" as const)
+                    : ("failed" as const),
+            }
+          : {}),
       actorId,
       deadline: expiresAt.toISOString(),
       ...(target.kind === "thread"
-        ? { childNumber: childNumber! }
+        ? { childNumber: childNumber!, childTitle: childTitle! }
         : {
             label:
               target.kind === "analysis"
@@ -270,11 +332,11 @@ export function childWaitStore(
       if (!row) throw new Error("Wait identity changed");
       return row.outcome !== cancelledOutcome;
     },
-    async finishChildWait(id: string, cancelled: boolean) {
+    async finishChildWait(id: string, outcome: ChildWaitOutcome) {
       const updated = await db
         .update(watches)
         .set({
-          outcome: cancelled ? cancelledOutcome : endedOutcome,
+          outcome,
           nextCheckAt: null,
         })
         .where(
@@ -287,7 +349,7 @@ export function childWaitStore(
         )
         .returning();
       notify();
-      if (updated.length) return cancelled;
+      if (updated.length) return outcome === cancelledOutcome;
       const [row] = await db
         .select({ outcome: watches.outcome })
         .from(watches)
@@ -295,6 +357,23 @@ export function childWaitStore(
       return row?.outcome === cancelledOutcome;
     },
   };
+}
+
+function currentIssueRepository(workspaceId: string) {
+  return and(
+    eq(repositoryConnections.id, links.connectionId),
+    eq(repositoryConnections.sourceGeneration, links.sourceGeneration),
+    eq(repositoryConnections.workspaceId, workspaceId),
+    isNull(repositoryConnections.deletedAt),
+    isNotNull(repositoryConnections.fullName),
+  );
+}
+
+function currentIssueForge(workspaceId: string) {
+  return and(
+    eq(gitForgeConnections.id, repositoryConnections.gitForgeConnectionId),
+    eq(gitForgeConnections.workspaceId, workspaceId),
+  );
 }
 
 export async function visibleIssueLinks(
@@ -321,23 +400,11 @@ export async function visibleIssueLinks(
         eq(workspaceAgentProfiles.workspaceId, workspaceId),
       ),
     )
-    .innerJoin(
-      repositoryConnections,
-      and(
-        eq(repositoryConnections.id, links.connectionId),
-        eq(repositoryConnections.sourceGeneration, links.sourceGeneration),
-      ),
-    )
-    .innerJoin(
-      gitForgeConnections,
-      eq(gitForgeConnections.id, repositoryConnections.gitForgeConnectionId),
-    )
+    .innerJoin(repositoryConnections, currentIssueRepository(workspaceId))
+    .innerJoin(gitForgeConnections, currentIssueForge(workspaceId))
     .where(
       and(
         eq(interactiveThreads.workspaceId, workspaceId),
-        eq(repositoryConnections.workspaceId, workspaceId),
-        eq(gitForgeConnections.workspaceId, workspaceId),
-        isNull(repositoryConnections.deletedAt),
         readableProfile(actorId),
         selection.kind === "thread"
           ? eq(links.threadId, selection.id)
@@ -443,36 +510,49 @@ export function issueStore(
   requestId: string,
 ) {
   return {
-    list: () => db.select().from(links).where(eq(links.threadId, threadId)),
-    add: (link: z.infer<typeof issue>) =>
+    list: () =>
       db
-        .insert(links)
-        .values({ ...link, threadId, linkedBy })
-        .onConflictDoNothing(),
-    remove: (link: z.infer<typeof issue>) =>
+        .select(getTableColumns(links))
+        .from(links)
+        .innerJoin(repositoryConnections, currentIssueRepository(workspaceId))
+        .innerJoin(gitForgeConnections, currentIssueForge(workspaceId))
+        .where(eq(links.threadId, threadId)),
+    setLinked: (link: z.infer<typeof issue>, linked: boolean) =>
       db.transaction(async (tx) => {
-        const [removed] = await tx
-          .delete(links)
-          .where(
-            and(
-              eq(links.threadId, threadId),
-              eq(links.number, link.number),
-              eq(links.connectionId, link.connectionId),
-              eq(links.sourceGeneration, link.sourceGeneration),
-            ),
-          )
-          .returning();
-        if (removed)
-          await recordAudit(tx, {
-            workspaceId,
-            actorId: linkedBy,
-            action: "workbench.issue_unlinked",
-            targetType: "workbench_thread",
-            targetId: threadId,
-            requestId,
-            outcome: "succeeded",
-            metadata: link,
-          });
+        const [changed] = linked
+          ? await tx
+              .insert(links)
+              .values({ ...link, threadId, linkedBy })
+              .onConflictDoNothing()
+              .returning()
+          : await tx
+              .delete(links)
+              .where(
+                and(
+                  eq(links.threadId, threadId),
+                  eq(links.number, link.number),
+                  eq(links.connectionId, link.connectionId),
+                  eq(links.sourceGeneration, link.sourceGeneration),
+                ),
+              )
+              .returning();
+        if (!changed) return false;
+        await recordAudit(tx, {
+          workspaceId,
+          actorId: linkedBy,
+          action: linked
+            ? "workbench.issue_linked"
+            : "workbench.issue_unlinked",
+          targetType: "workbench_thread",
+          targetId: threadId,
+          requestId,
+          outcome: "succeeded",
+          metadata: link,
+        });
+        await tx
+          .insert(sessionEvents)
+          .values({ workspaceId, type: "workbench.issues_changed" });
+        return true;
       }),
   };
 }
@@ -523,7 +603,10 @@ export async function checkWatches(
       continue;
     }
     const outcome =
-      (claimed.target.kind === "pull_request" ? null : claimed.outcome) ??
+      (claimed.target.kind === "pull_request" ||
+      claimed.outcome === missingJournal
+        ? null
+        : claimed.outcome) ??
       (claimed.expiresAt <= new Date()
         ? "Timed out"
         : await inspect(claimed).catch((error) =>
@@ -565,6 +648,7 @@ export async function checkWatches(
     if (!ready) continue;
     notify?.(ready.threadId);
     try {
+      if (outcome === missingJournal) throw new MissingWaitJournal();
       const delivery = await deliver({ ...ready, retryDeadline }, outcome);
       await db
         .update(watches)
@@ -575,10 +659,7 @@ export async function checkWatches(
         )
         .where(ownsLease);
     } catch (error) {
-      if (
-        error instanceof MissingWaitJournal ||
-        ready.expiresAt <= new Date()
-      ) {
+      if (ready.expiresAt <= new Date()) {
         await db
           .update(watches)
           .set({
@@ -593,6 +674,9 @@ export async function checkWatches(
         await db
           .update(watches)
           .set({
+            ...(error instanceof MissingWaitJournal
+              ? { outcome: missingJournal }
+              : {}),
             retrying: true,
             nextCheckAt: new Date(
               Math.min(Date.now() + 10000, ready.expiresAt.getTime()),

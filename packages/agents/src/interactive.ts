@@ -142,6 +142,7 @@ import {
   type WorkbenchUploadedAttachment,
   replaceWorkbenchPromptBlocks,
   workbenchWaitLimits,
+  type ChildWaitOutcome,
   workbenchWaitResultSchema,
 } from "@concord/contracts";
 import {
@@ -2575,7 +2576,7 @@ export interface InteractiveMcpBridge {
     actorId: string;
     deadline: number;
   }): Promise<boolean>;
-  finishChildWait?(id: string, cancelled: boolean): Promise<boolean>;
+  finishChildWait?(id: string, outcome: ChildWaitOutcome): Promise<boolean>;
   subscribeToThread?(
     threadId: string,
     wake: () => void,
@@ -2753,6 +2754,7 @@ export function createConcordMcpExtension(
             }
             if (child) await subscribe?.(api.taskId);
             const result = await mcp.callTool(tool.name, input, actor);
+            let childOutcome: ChildWaitOutcome = "Failed";
             if (waiting && !result.isError) {
               const status = workbenchWaitResultSchema.parse(
                 JSON.parse(result.content[0]?.text ?? "{}"),
@@ -2814,6 +2816,7 @@ export function createConcordMcpExtension(
                     checkpoint: { deadline },
                   };
                 }
+                childOutcome = "Timed out";
                 result.content[0] = {
                   type: "text",
                   text: JSON.stringify({
@@ -2822,11 +2825,18 @@ export function createConcordMcpExtension(
                     timedOut: true,
                   }),
                 };
+              } else if (child) {
+                childOutcome =
+                  "waitingForQuestion" in status && status.waitingForQuestion
+                    ? "Needs input"
+                    : "runFailure" in status && status.runFailure
+                      ? "Failed"
+                      : "Finished";
               }
             }
             if (child) {
               const id = await api.memo<string>("child_wait", context);
-              if (id && (await mcp.finishChildWait?.(id, false)))
+              if (id && (await mcp.finishChildWait?.(id, childOutcome)))
                 return cancelledWait();
             }
             return {
@@ -2852,7 +2862,7 @@ export function createConcordMcpExtension(
           if (!child) return;
           await subscribe?.(api.taskId);
           const id = await api.memo<string>("child_wait", context);
-          if (id) await mcp.finishChildWait?.(id, true);
+          if (id) await mcp.finishChildWait?.(id, "Cancelled");
         },
       });
     }),
