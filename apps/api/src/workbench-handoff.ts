@@ -17,7 +17,7 @@ import {
   workspaceAgentProfiles as profiles,
   type createDatabase,
 } from "@concord/database";
-import { and, desc, eq, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { readableProfile } from "./workbench-followups.js";
 import type { pushInput } from "./workbench-actions.js";
 import { withThreadMutation } from "./workbench-thread-lock.js";
@@ -248,6 +248,7 @@ export async function handoff(
   targetId: string,
   input: z.infer<typeof handoffInput>,
   audit?: HandoffAudit,
+  repository?: { id: string; generation: number; check: () => Promise<void> },
 ) {
   commitShaSchema.parse(base);
   const run = async (cwd: string, ...args: string[]) =>
@@ -270,6 +271,24 @@ export async function handoff(
   ];
   const reverse = !!input.reverseDigest;
   const from = reverse ? target : source;
+  async function checkIgnored(cwd: string) {
+    const ignored = await git(
+      "git",
+      ["check-ignore", "--no-index", "--", ...input.paths],
+      {
+        cwd,
+        timeout: 15000,
+      },
+    ).then(
+      () => true,
+      (error) => {
+        if (error.code === 1) return false;
+        throw error;
+      },
+    );
+    if (ignored) throw new Error("The worktree ignores a selected file.");
+  }
+  await checkIgnored(from);
   const { patch, names, head } = await previewTree(from, base, input.paths);
   if (
     names.length !== input.paths.length ||
@@ -288,17 +307,7 @@ export async function handoff(
   )
     throw new Error("Choose changed text files without credentials.");
   async function checkTarget() {
-    const ignored = await git("git", ["check-ignore", "--", ...input.paths], {
-      cwd: target,
-      timeout: 15000,
-    }).then(
-      () => true,
-      (error) => {
-        if (error.code === 1) return false;
-        throw error;
-      },
-    );
-    if (ignored) throw new Error("The target ignores a selected file.");
+    await checkIgnored(target);
     const head = (await run(target, "rev-parse", "HEAD")).trim();
     const current = reverse
       ? (await previewTree(target, base, input.paths)).patch
@@ -306,6 +315,9 @@ export async function handoff(
     if (
       head !== base ||
       current !== (reverse ? patch : "") ||
+      /^[a-zS] /m.test(
+        await run(target, "ls-files", "-v", "--", ...input.paths),
+      ) ||
       (
         await run(
           target,
@@ -326,7 +338,15 @@ export async function handoff(
   const fingerprint = (revision: string) =>
     createHash("sha256")
       .update(
-        JSON.stringify([input.sourceThreadId, targetId, base, revision, patch]),
+        JSON.stringify([
+          input.sourceThreadId,
+          targetId,
+          repository?.id,
+          repository?.generation,
+          base,
+          revision,
+          patch,
+        ]),
       )
       .digest("hex");
   const reverseDigest = fingerprint("imported");
@@ -347,11 +367,13 @@ export async function handoff(
     await run(target, ...args, "--check", file);
     if (input.applyDigest) {
       if (!reverse) {
+        await checkIgnored(source);
         const latest = await previewTree(source, base, input.paths);
         if (latest.head !== head || latest.patch !== patch)
           throw new Error("Source changed during handoff.");
       }
       await checkTarget();
+      await repository?.check();
       await run(target, ...args, file);
       try {
         await audit?.({ digest, reverse });
@@ -366,7 +388,7 @@ export async function handoff(
           );
         } catch (cause) {
           throw new HandoffRecoveryRequired(
-            "The audit failed and Git could not restore the target. Inspect the selected files before retrying.",
+            `Handoff ${digest} to thread ${targetId}: the audit failed and Git could not restore the target. Inspect the selected files before retrying.`,
             { cause },
           );
         }
@@ -388,27 +410,56 @@ export async function handoff(
 }
 
 export function lockedHandoff(
+  db: ReturnType<typeof createDatabase>["db"],
   origin: typeof threads.$inferSelect,
   target: typeof threads.$inferSelect,
   base: string,
   input: z.infer<typeof handoffInput>,
   audit?: HandoffAudit,
 ) {
+  const id = target.applicationConnectionId;
+  const generation = target.applicationSourceGeneration;
+  if (!id || !generation) throw new Error("Missing handoff repository.");
+  const check = async () => {
+    const current = await db
+      .select({ id: threads.id })
+      .from(threads)
+      .innerJoin(
+        repositories,
+        eq(repositories.id, threads.applicationConnectionId),
+      )
+      .where(
+        and(
+          inArray(threads.id, [origin.id, target.id]),
+          eq(threads.workspaceId, target.workspaceId),
+          eq(threads.baseRevision, base),
+          eq(threads.applicationSourceGeneration, generation),
+          eq(repositories.workspaceId, target.workspaceId),
+          eq(repositories.id, id),
+          eq(repositories.sourceGeneration, generation),
+          isNull(repositories.deletedAt),
+        ),
+      );
+    if (current.length !== 2)
+      throw new Error("The handoff repository changed.");
+  };
   const [first, second] =
     origin.id < target.id ? [origin, target] : [target, origin];
   return withThreadMutation(first.id, () =>
     withThreadMutation(second.id, () =>
       withWorkbenchFiles(first.worktreePath, () =>
-        withWorkbenchFiles(second.worktreePath, () =>
-          handoff(
+        withWorkbenchFiles(second.worktreePath, async () => {
+          await check();
+          return handoff(
             origin.worktreePath,
             target.worktreePath,
             base,
             target.id,
             input,
             audit,
-          ),
-        ),
+            { id, generation, check },
+          );
+        }),
       ),
     ),
   );
