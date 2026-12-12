@@ -1,5 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { callForge, inspectPullRequest } from "./workbench-forge.js";
+import { createGitForgeOperations, gitForgeIssueUrl } from "@concord/git";
+import {
+  callForge as runForgeTool,
+  forgeInput,
+  inspectPullRequest,
+} from "./workbench-forge.js";
 import { redactWorkbenchCredentials } from "./workbench-text.js";
 
 test.each([
@@ -16,8 +21,229 @@ test.each([
   );
 });
 
+function callForge(
+  name: string,
+  args: Record<string, unknown>,
+  base: string,
+  repository: string,
+  token: string,
+  reconcile = false,
+) {
+  return runForgeTool(
+    name,
+    args,
+    createGitForgeOperations("forgejo", base, repository, token),
+    token,
+    reconcile,
+  );
+}
 afterEach(() => vi.unstubAllGlobals());
 const sha = "a".repeat(40);
+const base = "https://forge.test/site";
+const project = "org/team/repo";
+const root = `${base}/api/v4/projects/org%2Fteam%2Frepo`;
+const pin = { connectionId: crypto.randomUUID(), sourceGeneration: 1 };
+const resource = {
+  iid: 8,
+  title: "Change",
+  description: "Details",
+  state: "opened",
+  web_url: `${base}/${project}/-/issues/8`,
+  updated_at: "now",
+};
+
+function gitlab(...responses: Response[]) {
+  const send = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => {
+    const next = responses.shift();
+    if (!next) throw new Error("Unexpected request");
+    return next;
+  });
+  const client = createGitForgeOperations(
+    "gitlab",
+    base,
+    project,
+    "private",
+    send,
+  );
+  return {
+    send,
+    run(name: string, args: Record<string, unknown>, reconcile = false) {
+      const { input } = forgeInput(name, { ...pin, ...args })!;
+      return runForgeTool(name, input, client, "private", reconcile);
+    },
+  };
+}
+
+test("GitLab repository capabilities and issue links respect subgroups and disabled features", async () => {
+  const { run, send } = gitlab(
+    Response.json({ builds_access_level: "disabled", issues_enabled: true }),
+    Response.json(resource, { headers: { etag: '"opaque"' } }),
+  );
+  expect(await run("get_forge_capabilities", {})).toMatchObject({
+    ci: false,
+    retryScope: null,
+    issues: true,
+    conditionalIssueEdits: false,
+    conditionalPullRequestEdits: false,
+  });
+  expect(send).toHaveBeenCalledWith(
+    root,
+    expect.objectContaining({
+      headers: { "PRIVATE-TOKEN": "private" },
+      redirect: "error",
+    }),
+  );
+  expect(gitForgeIssueUrl("gitlab", base, project, 8)).toBe(resource.web_url);
+  expect(
+    await run("set_issue_state", {
+      number: 8,
+      state: "closed",
+      updatedAt: "now",
+    }),
+  ).toMatchObject({ unavailable: expect.any(String), url: resource.web_url });
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual([
+    "GET",
+    "GET",
+  ]);
+});
+
+test.each(["issue", "pull_request"])(
+  "GitLab %s retries reconcile only the selected note collection",
+  async (target) => {
+    const requestId = crypto.randomUUID();
+    const body = `Checked\n\n<!-- concord-request:${requestId} -->`;
+    const note = { id: 32, body, created_at: "now" };
+    const { run, send } = gitlab(
+      Response.json(note),
+      Response.json([{ ...note, body: "other" }], {
+        headers: { "x-next-page": "2" },
+      }),
+      Response.json([note]),
+    );
+    const path = target === "issue" ? "issues/8" : "merge_requests/8";
+    const input = { target, number: 8, body: "Checked", requestId };
+    expect(await run("comment_on_issue", input)).toMatchObject({
+      id: 32,
+      html_url: `${base}/${project}/-/${path}#note_32`,
+    });
+    expect(await run("comment_on_issue", input, true)).toMatchObject({
+      id: 32,
+    });
+    expect(send.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`${root}/${path}/notes`, "POST"],
+      [`${root}/${path}/notes?per_page=50&page=1`, "GET"],
+      [`${root}/${path}/notes?per_page=50&page=2`, "GET"],
+    ]);
+    expect(send.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ body }));
+  },
+);
+
+test("GitLab comments cannot run quick actions", async () => {
+  const { run, send } = gitlab();
+  await expect(
+    run("comment_on_issue", {
+      number: 8,
+      body: "Hello\n/close",
+      requestId: crypto.randomUUID(),
+    }),
+  ).rejects.toThrow("Quick actions");
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("GitLab waits read checks at the pinned head and reviews include approvals and notes", async () => {
+  const mr = {
+    ...resource,
+    sha,
+    web_url: `${base}/${project}/-/merge_requests/8`,
+  };
+  const user = { id: 4, username: "reviewer" };
+  const { run, send } = gitlab(
+    Response.json(mr),
+    Response.json([{ sha, name: "test", status: "failed" }]),
+    Response.json(mr),
+    Response.json({ approved_by: [{ user }] }),
+    Response.json([
+      {
+        id: 5,
+        system: false,
+        author: user,
+        body: "Looks good",
+        created_at: "now",
+      },
+    ]),
+  );
+  expect(
+    await run("wait_for_pull_request", {
+      number: 8,
+      expectedHeadRevision: sha,
+    }),
+  ).toMatchObject({
+    waiting: false,
+    state: "open",
+    checks: [{ status: "failure", context: "test" }],
+  });
+  expect(send.mock.calls[1]?.[0]).toBe(
+    `${root}/repository/commits/${sha}/statuses?per_page=50&page=1`,
+  );
+  expect(await run("list_pull_request_reviews", { number: 8 })).toMatchObject({
+    partial: false,
+    reviews: [
+      { state: "APPROVED", user: { login: "reviewer" } },
+      { state: "COMMENT", body: "Looks good" },
+    ],
+  });
+});
+
+test("GitLab pipeline jobs expose only matching traces and retry once", async () => {
+  const pipeline = {
+    id: 7,
+    sha,
+    web_url: "https://forge.test/run",
+    status: "failed",
+  };
+  const job = {
+    id: 9,
+    pipeline,
+    name: "test",
+    commit: { id: sha },
+    status: "failed",
+    web_url: "https://forge.test/job",
+  };
+  const { run, send } = gitlab(
+    Response.json([pipeline]),
+    Response.json([job]),
+    Response.json(job),
+    Response.json(job),
+    new Response("failed private"),
+    Response.json(pipeline),
+    Response.json(pipeline),
+  );
+  expect(await run("list_ci_runs", { headRevision: sha })).toMatchObject([
+    { id: 7, commit_sha: sha },
+  ]);
+  expect(await run("list_ci_jobs", { runId: 7 })).toMatchObject([
+    { id: 9, run_id: 7 },
+  ]);
+  expect(
+    await run("get_ci_logs", {
+      jobId: 9,
+      expectedHeadRevision: "b".repeat(40),
+    }),
+  ).toMatchObject({ stale: true });
+  expect(
+    await run("get_ci_logs", { jobId: 9, expectedHeadRevision: sha }),
+  ).toMatchObject({ excerpt: "failed [REDACTED]" });
+  const input = { runId: 7, requestId: crypto.randomUUID() };
+  await run("rerun_ci", input);
+  await run("rerun_ci", input, true);
+  expect(
+    send.mock.calls.slice(4).map(([url, init]) => [url, init?.method]),
+  ).toEqual([
+    [`${root}/jobs/9/trace`, "GET"],
+    [`${root}/pipelines/7/retry`, "POST"],
+    [`${root}/pipelines/7`, "GET"],
+  ]);
+});
 const args = {
   connectionId: crypto.randomUUID(),
   sourceGeneration: 1,

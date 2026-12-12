@@ -70,7 +70,7 @@ const descriptions = {
     "Stop a pending notification without interrupting the child thread or CI.",
   list_workbench_watches:
     "List this thread's recent background watches, deadlines and outcomes.",
-  link_issue: "Associate a Forgejo issue with this thread and its Story.",
+  link_issue: "Associate an issue with this thread and its Story.",
   unlink_issue: "Remove the issue association without closing the issue.",
   list_thread_issues: "List issue associations for this thread.",
 };
@@ -307,6 +307,7 @@ export async function visibleIssueLinks(
       repository: repositoryConnections.fullName,
       number: links.number,
       base: gitForgeConnections.baseUrl,
+      provider: gitForgeConnections.provider,
     })
     .from(links)
     .innerJoin(interactiveThreads, eq(interactiveThreads.id, links.threadId))
@@ -334,7 +335,6 @@ export async function visibleIssueLinks(
         eq(repositoryConnections.workspaceId, workspaceId),
         eq(gitForgeConnections.workspaceId, workspaceId),
         isNull(repositoryConnections.deletedAt),
-        eq(gitForgeConnections.provider, "forgejo"),
         readableProfile(actorId),
         selection.kind === "thread"
           ? eq(links.threadId, selection.id)
@@ -346,7 +346,7 @@ export async function visibleIssueLinks(
   for (const id of new Set(rows.map((row) => row.threadId)))
     if (await canRead(id)) readable.add(id);
   const seen = new Set<string>();
-  return rows.flatMap(({ threadId, repository, number, base }) => {
+  return rows.flatMap(({ threadId, repository, number, base, provider }) => {
     if (!readable.has(threadId)) return [];
     if (!repository) return [];
     const url = new URL(base);
@@ -356,7 +356,12 @@ export async function visibleIssueLinks(
       !["http:", "https:"].includes(url.protocol)
     )
       return [];
-    const href = `${url.origin}${url.pathname.replace(/\/+$/, "")}/${repository.split("/").map(encodeURIComponent).join("/")}/issues/${number}`;
+    const href = gitForgeIssueUrl(
+      parseGitForgeType(provider),
+      base,
+      repository,
+      number,
+    );
     if (seen.has(href)) return [];
     seen.add(href);
     return [{ repository, number, url: href }];
@@ -604,3 +609,4 @@ export async function checkWatches(
       "Workbench notifications failed. Check delivery status in the affected threads.",
     );
 }
+import { gitForgeIssueUrl, parseGitForgeType } from "@concord/git";

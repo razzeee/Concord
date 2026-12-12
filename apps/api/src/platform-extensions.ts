@@ -363,6 +363,7 @@ import {
 } from "@concord/agents/pi-durable";
 import {
   createGitForgeProvider,
+  createGitForgeOperations,
   encryptRepositoryCredential,
   decryptRepositoryCredential,
   gitHttpUsername,
@@ -5329,25 +5330,22 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  // ==================== 2E. LIST FORGEJO PULL REQUESTS ====================
-
-  async function forgejoRepository(
-    workspaceId: string,
-    selection: ReviewSource,
-  ) {
-    const repository = await deliveryRepository(workspaceId, selection);
-    return repository?.forge.provider === "forgejo" ? repository : null;
-  }
   function forgeClient({
     forge,
     fullName,
-  }: NonNullable<Awaited<ReturnType<typeof forgejoRepository>>>) {
+  }: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>) {
     const { token } = decryptRepositoryCredential(
       forge.apiTokenEncrypted,
       options.encryptionKey,
     );
+    const operations = createGitForgeOperations(
+      parseGitForgeType(forge.provider),
+      forge.baseUrl,
+      fullName,
+      token,
+    );
     return (name: string, input: Record<string, unknown>, reconcile = false) =>
-      callForge(name, input, forge.baseUrl, fullName, token, reconcile);
+      callForge(name, input, operations, token, reconcile);
   }
   async function deliveryRepository(
     workspaceId: string,
@@ -13798,7 +13796,7 @@ export function registerPlatformExtensionRoutes(
       if (target.kind === "analysis")
         return !!(await watchedAnalysis(ctx, target.sessionId));
       if (target.kind === "pull_request")
-        return !!(await forgejoRepository(ctx.workspaceId, target));
+        return !!(await deliveryRepository(ctx.workspaceId, target));
       await checkJournalProfiles(
         ctx,
         await findWorkspaceThread(ctx.workspaceId, target.threadId),
@@ -13880,8 +13878,8 @@ export function registerPlatformExtensionRoutes(
     if (toolName === "unlink_issue") {
       await issues.remove(link);
     } else {
-      const repository = await forgejoRepository(ctx.workspaceId, link);
-      if (!repository) return fail(-32004, "Choose a Forgejo repository.");
+      const repository = await deliveryRepository(ctx.workspaceId, link);
+      if (!repository) return fail(-32004, "Choose a connected repository.");
       await forgeClient(repository)("get_issue", link).catch(() => {
         throw new ExtensionHttpError(
           404,
@@ -14153,7 +14151,7 @@ export function registerPlatformExtensionRoutes(
     args: Record<string, unknown>,
   ): Promise<McpToolResult> {
     const selection = forgeInput(toolName, args);
-    if (!selection) return fail(-32602, "Invalid Forgejo selection");
+    if (!selection) return fail(-32602, "Invalid repository selection");
     if (
       decideWorkspaceAction(
         ctx.access.roles,
@@ -14164,9 +14162,8 @@ export function registerPlatformExtensionRoutes(
     )
       return fail(-32001, "Delivery permission required");
     const { input, textOffset } = selection;
-    const repository = await forgejoRepository(ctx.workspaceId, input);
-    if (!repository)
-      return fail(-32004, "Select a connected Forgejo repository.");
+    const repository = await deliveryRepository(ctx.workspaceId, input);
+    if (!repository) return fail(-32004, "Select a connected repository.");
     try {
       const result = await executeForgeTool(
         db,
@@ -14181,7 +14178,7 @@ export function registerPlatformExtensionRoutes(
     } catch {
       return fail(
         -32000,
-        "Forgejo could not complete this action. Check the current revision, host support and access before retrying.",
+        "The Git host could not complete this action. Check the current revision, host support and access before retrying.",
       );
     }
   }
@@ -15486,7 +15483,7 @@ export function registerPlatformExtensionRoutes(
           const status = childStatus(view);
           return status ? `${status}: ${link}` : null;
         }
-        const repository = await forgejoRepository(ctx.workspaceId, target);
+        const repository = await deliveryRepository(ctx.workspaceId, target);
         if (!repository) return "Repository unavailable";
         return inspectPullRequest(forgeClient(repository), target);
       },
@@ -15514,7 +15511,10 @@ export function registerPlatformExtensionRoutes(
           requireWaitJournal(ctx.thread.storagePath);
           const target = watch.target;
           if (target.kind === "pull_request" && outcome !== "Timed out") {
-            const repository = await forgejoRepository(ctx.workspaceId, target);
+            const repository = await deliveryRepository(
+              ctx.workspaceId,
+              target,
+            );
             if (!repository) return { delivered: false } as const;
             const current = await forgeClient(repository)(
               "verify_pull_request_head",
