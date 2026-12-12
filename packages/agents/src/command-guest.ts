@@ -17,6 +17,43 @@ import {
   type GuestImage,
 } from "./workbench-guest.js";
 
+export async function stageWorkbenchDiff(
+  base: string,
+  files: string,
+  git: (cwd: string, ...args: string[]) => Promise<Buffer>,
+  writeAttributes: (attributes: string) => Promise<void>,
+) {
+  await git(base, "init", "-q", "--template=");
+  await writeAttributes(
+    "* -filter -text -ident -working-tree-encoding !diff\n",
+  );
+  await git(base, "add", "-f", "-A", "--", ".");
+  await git(
+    base,
+    "-c",
+    "user.name=Concord",
+    "-c",
+    "user.email=guest@concord.invalid",
+    "commit",
+    "-qm",
+    "Base",
+    "--allow-empty",
+    "--no-gpg-sign",
+  );
+  await git(files, "read-tree", "--empty");
+  await git(files, "add", "-f", "-A", "--", ".");
+  return (...args: string[]) =>
+    git(
+      files,
+      "diff",
+      "--cached",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      ...args,
+    );
+}
+
 async function restore(directory: string, name: string, bytes: Buffer) {
   const archive = join(directory, `${name}.tar.gz`);
   const target = join(directory, name);
@@ -24,12 +61,16 @@ async function restore(directory: string, name: string, bytes: Buffer) {
   await writeFile(archive, bytes);
   await promisify(execFile)(
     "tar",
-    ["--no-same-owner", "-xzf", archive, "-C", target],
+    ["--no-same-owner", "--same-permissions", "-xzf", archive, "-C", target],
     {
       env: { PATH: "/usr/bin:/bin" },
       timeout: 60000,
     },
   );
+  if (name === "base")
+    await promisify(execFile)("chmod", ["-R", "a+rX", "--", target], {
+      timeout: 60000,
+    });
 }
 
 export async function openCommandGuest(
@@ -62,8 +103,8 @@ export async function openCommandGuest(
   ) {
     const stdout: Buffer[] = [],
       stderr: Buffer[] = [];
-    let out = 0,
-      err = 0;
+    let stdoutBytes = 0,
+      stderrBytes = 0;
     const child = await openProcess(connection, {
       cwd,
       argv,
@@ -76,13 +117,13 @@ export async function openCommandGuest(
         GIT_CONFIG_GLOBAL: "/dev/null",
       },
       onStdout(bytes) {
-        out += bytes.length;
-        if (out > limit) connection.close();
+        stdoutBytes += bytes.length;
+        if (stdoutBytes > limit) connection.close();
         else stdout.push(Buffer.from(bytes));
       },
       onStderr(bytes) {
-        err += bytes.length;
-        if (err > commandLimits.stderrBytes) connection.close();
+        stderrBytes += bytes.length;
+        if (stderrBytes > commandLimits.stderrBytes) connection.close();
         else stderr.push(Buffer.from(bytes));
       },
     });
@@ -103,46 +144,25 @@ export async function openCommandGuest(
     if (result.exitCode !== 0) throw Error("Guest Git failed");
     return result.stdout;
   }
-  async function baseline(dir: string) {
-    await git(dir, "/base", "init", "-q", "--template=");
+  async function stage(dir: string) {
     const remote = new RemoteExecutionEnv({
       connection,
       cwd: "/workspace",
       id: randomUUID(),
     });
-    const attributes = await remote.writeFile(
-      `${dir}/info/attributes`,
-      "* -filter -text -ident -working-tree-encoding !diff\n",
-      BACKGROUND_CONTEXT,
-    );
-    if (!attributes.ok) throw attributes.error;
-    await git(dir, "/base", "add", "-f", "-A", "--", ".");
-    await git(
-      dir,
+    return stageWorkbenchDiff(
       "/base",
-      "-c",
-      "user.name=Concord",
-      "-c",
-      "user.email=guest@concord.invalid",
-      "commit",
-      "-qm",
-      "Base",
-      "--allow-empty",
+      "/workspace",
+      (cwd, ...args) => git(dir, cwd, ...args),
+      async (contents) => {
+        const attributes = await remote.writeFile(
+          `${dir}/info/attributes`,
+          contents,
+          BACKGROUND_CONTEXT,
+        );
+        if (!attributes.ok) throw attributes.error;
+      },
     );
-  }
-  const diffArgs = [
-    "diff",
-    "--cached",
-    "--no-renames",
-    "--no-ext-diff",
-    "--no-textconv",
-  ];
-  async function stage(dir: string) {
-    await baseline(dir);
-    const workspaceGit = (...args: string[]) => git(dir, "/workspace", ...args);
-    await workspaceGit("read-tree", "--empty");
-    await workspaceGit("add", "-f", "-A", "--", ".");
-    return workspaceGit;
   }
   try {
     await copyGuestImage(directory, image);
@@ -150,15 +170,15 @@ export async function openCommandGuest(
     await restore(directory, "files", capture.worktree);
     await makeGuestDisks(directory);
     await connection.info();
-    const checkout = await stage("/workspace/.git");
-    const reviewed = await checkout(...diffArgs, "--binary");
+    const review = await stage("/workspace/.git");
+    const reviewed = await review("--binary");
     if (
       createHash("sha256")
         .update(reviewed.length ? reviewed : "(no diff)")
         .digest("hex") !== reviewDiffChecksum
     )
       throw Error("command_review_diff_mismatch");
-    await checkout("read-tree", "HEAD");
+    await git("/workspace/.git", "/workspace", "read-tree", "HEAD");
     return {
       close,
       execute(command: Command) {
@@ -168,14 +188,14 @@ export async function openCommandGuest(
         );
       },
       async changes() {
-        const workspaceGit = await stage(`/tmp/${randomUUID()}`);
-        const names = await workspaceGit(...diffArgs, "--name-status", "-z");
+        const changes = await stage(`/tmp/${randomUUID()}`);
+        const names = await changes("--raw", "--no-abbrev", "-z");
         const entries = new TextDecoder("utf8", { fatal: true })
           .decode(names)
           .split("\0");
         const files: CommandResult["changedFiles"]["files"] = [];
         for (let i = 0; i < entries.length - 1; i += 2) {
-          const change = entries[i];
+          const [, , before, after, change] = entries[i]!.split(" ");
           files.push({
             path: entries[i + 1]!,
             change:
@@ -183,11 +203,13 @@ export async function openCommandGuest(
                 ? "added"
                 : change === "D"
                   ? "deleted"
-                  : "modified",
+                  : before === after
+                    ? "mode_changed"
+                    : "modified",
           });
         }
         files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-        const diff = await workspaceGit(...diffArgs, "--binary");
+        const diff = await changes("--binary");
         return { files, diff };
       },
     };

@@ -13,4 +13,4 @@
 
 ## Verification
 
-The [host test](../../../tests/guest/review.sh) passed on KVM with a disposable PostgreSQL database. The worker verified the runner signature. The API rejected a mismatched dispatch digest and a second launch claim. Both policy denial and reviewer denial left the request without an execution. See [guest setup](../../../docs/runner-host.md#workbench-editing-guests) and [Issue #51](51-recover-guest-execution.md) for isolation and recovery work.
+The [host test](../../../tests/guest/review.sh) passed on KVM with a disposable PostgreSQL database and test admission in place of the production pool checks. The worker verified the runner signature. The API rejected a mismatched dispatch digest, a stale session and a second launch claim. Neither policy denial nor reviewer denial queued an execution. See [guest setup](../../../docs/runner-host.md#workbench-editing-guests) and [Issue #51](51-recover-guest-execution.md) for isolation and recovery work.

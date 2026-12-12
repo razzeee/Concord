@@ -30,7 +30,10 @@ import {
   workspaces,
 } from "@concord/database";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
-import { recordedRequestDigest } from "./workbench-capture.js";
+import {
+  matchesRecordedRequest,
+  recordedRequestDigest,
+} from "./workbench-capture.js";
 import { hasOtherCommandReviewer } from "./review-access.js";
 import { deriveCommandGrantPattern, matchesCommandGrant } from "./grants.js";
 
@@ -648,11 +651,7 @@ export async function reviewCommand(
       if (
         !parsed.success ||
         command.requestedByUserId !== session.requestedByUserId ||
-        (await recordedRequestDigest(
-          parsed.data,
-          command.workbenchCapture,
-          command.requestedByUserId,
-        )) !== command.digest ||
+        !(await matchesRecordedRequest(command, parsed.data)) ||
         decision.commandDigest !== command.digest ||
         parsed.data.generation !== command.generation ||
         parsed.data.commandRequestId !== command.id ||

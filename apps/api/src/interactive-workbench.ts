@@ -30,6 +30,7 @@ import {
   type WorkbenchThreadViewer,
 } from "@concord/contracts";
 import { promisify } from "node:util";
+import { stageWorkbenchDiff } from "@concord/agents/command-guest";
 import {
   openInteractivePiSession,
   withWorkbenchFiles,
@@ -676,27 +677,16 @@ async function captureStableArchive(
           },
         )
       ).stdout;
-    await git(base, "init", "-q", "--template=");
-    await mkdir(join(repository, "info"), { recursive: true });
-    await writeFile(
-      join(repository, "info", "attributes"),
-      "* -filter -text -ident -working-tree-encoding !diff\n",
-    );
-    await git(base, "add", "-f", "-A", "--", ".");
-    const tree = (await git(base, "write-tree")).toString().trim();
-    await git(files, "read-tree", "--empty");
-    await git(files, "add", "-f", "-A", "--", ".");
-    const stdout = await git(
+    const diff = await stageWorkbenchDiff(
+      base,
       files,
-      "diff",
-      "--cached",
-      "--binary",
-      "--no-renames",
-      "--no-ext-diff",
-      "--no-textconv",
-      tree,
-      "--",
+      git,
+      async (attributes) => {
+        await mkdir(join(repository, "info"), { recursive: true });
+        await writeFile(join(repository, "info", "attributes"), attributes);
+      },
     );
+    const stdout = await diff("--binary");
     const reviewDiff = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
     return {
       base: await archive(base),

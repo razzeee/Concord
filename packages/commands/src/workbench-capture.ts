@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { commandRequests } from "@concord/database";
 import {
   digestCommandRequest,
   digestWorkbenchCommandRequest,
@@ -10,7 +11,7 @@ import {
 export async function recordedRequestDigest(
   request: NormalizedCommandRequest,
   capture: WorkbenchCapture | null,
-  requestedByUserId?: string,
+  requestedByUserId: string | undefined,
 ) {
   if (!capture) return digestCommandRequest(request);
   const parsed = workbenchCaptureSchema.safeParse(capture);
@@ -31,4 +32,32 @@ export async function recordedRequestDigest(
     worktreeChecksum,
     reviewDiffChecksum,
   });
+}
+
+export async function matchesRecordedRequest(
+  command: typeof commandRequests.$inferSelect,
+  request: NormalizedCommandRequest,
+) {
+  return (
+    command.digest ===
+    (await recordedRequestDigest(
+      request,
+      command.workbenchCapture,
+      command.requestedByUserId,
+    ))
+  );
+}
+
+export async function matchesWorkbenchReceipt(
+  command: typeof commandRequests.$inferSelect,
+) {
+  return (
+    (await matchesRecordedRequest(command, command.request)) ||
+    command.digest ===
+      (await recordedRequestDigest(
+        command.request,
+        command.workbenchCapture,
+        undefined,
+      ))
+  );
 }

@@ -40,7 +40,7 @@ import {
   type CommandResult,
 } from "@concord/contracts";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
-import { recordedRequestDigest } from "./workbench-capture.js";
+import { matchesRecordedRequest } from "./workbench-capture.js";
 import {
   collectBrowserCheck,
   blockBrowserCheckOnTransition,
@@ -113,11 +113,7 @@ async function authority(
     parsed.data.attemptId !== command.attemptId ||
     parsed.data.generation !== command.generation ||
     command.requestedByUserId !== session.requestedByUserId ||
-    (await recordedRequestDigest(
-      parsed.data,
-      command.workbenchCapture,
-      command.requestedByUserId,
-    )) !== command.digest ||
+    !(await matchesRecordedRequest(command, parsed.data)) ||
     execution.commandDigest !== command.digest ||
     decision.commandDigest !== command.digest ||
     (checkAttempt && attempt.attemptNumber !== session.attemptCount)
