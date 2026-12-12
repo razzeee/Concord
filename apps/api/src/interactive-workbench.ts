@@ -426,6 +426,8 @@ export async function commitAndPushWorktree(input: {
   username: string;
   token: string;
   expectedBranchHead?: string | undefined;
+  expectedTree?: string;
+  expectedHead?: string;
   beforePush?: (headSha: string) => Promise<void>;
 }): Promise<{ committed: boolean; headSha: string }> {
   const { committed, headSha } = await withWorkbenchFiles(
@@ -435,8 +437,21 @@ export async function commitAndPushWorktree(input: {
         cwd: input.worktreePath,
       });
       let committed = false;
+      if (
+        input.expectedHead &&
+        (
+          await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
+        ).trim() !== input.expectedHead
+      )
+        throw new WorkbenchReviewHeadChangedError();
       if (statusOut.trim().length > 0) {
         await runGit(["add", "-A"], { cwd: input.worktreePath });
+        if (
+          input.expectedTree &&
+          (await runGit(["write-tree"], { cwd: input.worktreePath })).trim() !==
+            input.expectedTree
+        )
+          throw new WorkbenchReviewHeadChangedError();
         await runGit(["commit", "-m", input.commitMessage], {
           cwd: input.worktreePath,
           author: input.author,
@@ -450,6 +465,15 @@ export async function commitAndPushWorktree(input: {
     },
   );
   const destination = `refs/heads/${input.branch}`;
+  if (
+    input.expectedTree &&
+    (
+      await runGit(["rev-parse", `${headSha}^{tree}`], {
+        cwd: input.worktreePath,
+      })
+    ).trim() !== input.expectedTree
+  )
+    throw new WorkbenchReviewHeadChangedError();
   if (
     input.expectedBranchHead &&
     !(await worktreeContainsRevision(
@@ -781,6 +805,10 @@ function wrapManagedHandle(
     respond(taskId, response, author) {
       touch();
       return raw.respond(taskId, response, author);
+    },
+    async signalChild(taskId, key) {
+      touch();
+      return raw.signalChild?.(taskId, key) ?? "not_found";
     },
     signalCommandResult(taskId, result) {
       touch();

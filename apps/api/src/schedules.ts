@@ -1,3 +1,4 @@
+import { requestUser, workbenchRequestId } from "./workbench-actions.js";
 import crypto, { timingSafeEqual } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -13,13 +14,10 @@ import {
   workspaceMemberships,
   workspaceScheduleRuns,
   workspaceSchedules,
+  auditEvents,
   workspaces,
 } from "@concord/database";
-import {
-  getSessionUser,
-  loadWorkspaceAccess,
-  sessionCookieName,
-} from "@concord/auth";
+import { loadWorkspaceAccess } from "@concord/auth";
 import {
   workbenchProfileRestriction,
   decideWorkspaceAction,
@@ -501,7 +499,7 @@ export function registerScheduleRoutes(
     reply: FastifyReply,
     action: "workspace.view" | "schedules.manage",
   ) {
-    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+    const user = await requestUser(db, request);
     if (!user) {
       reply.code(401).send({
         error: {
@@ -1314,6 +1312,28 @@ export function registerScheduleRoutes(
       const nextRuns = computeNextRunTimes(timingConfig, now, 3).map((d) =>
         d.toISOString(),
       );
+      if (input.agentProfileId) {
+        const profile = await validateBotProfile(
+          ctx.workspaceId,
+          input.agentProfileId,
+        );
+        const primary = await loadPrimaryAppRepo(ctx.workspaceId);
+        return {
+          valid: !!primary,
+          repository: primary?.repo.fullName ?? null,
+          agentProfile: { id: profile.id, name: profile.name },
+          timezone: input.timezone,
+          nextRuns,
+          localRuns: nextRuns.map((time) =>
+            new Date(time).toLocaleString("en-GB", {
+              timeZone: input.timezone,
+              timeZoneName: "short",
+            }),
+          ),
+          cadenceSummary: validation.value.cadenceSummary,
+          error: primary ? null : "Connect a primary application repository.",
+        };
+      }
       return {
         valid: true,
         cadenceSummary: validation.value.cadenceSummary,
@@ -1333,6 +1353,48 @@ export function registerScheduleRoutes(
       if (!ctx) return;
 
       const body = createScheduleInputSchema.parse(request.body);
+      const cronExpression =
+        body.triggerKind === "recurring" ? (body.cronExpression ?? null) : null;
+      const runAt =
+        body.triggerKind === "once" && body.runAt ? new Date(body.runAt) : null;
+      const requestedId = workbenchRequestId(request)?.toLowerCase();
+      const replay = async (requestedId: string) => {
+        const [existing] = await db
+          .select()
+          .from(workspaceSchedules)
+          .where(
+            and(
+              eq(workspaceSchedules.id, requestedId),
+              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
+              eq(workspaceSchedules.createdByUserId, ctx.user.id),
+            ),
+          );
+        if (existing) {
+          if (
+            existing.name !== body.name ||
+            existing.prompt !== body.prompt ||
+            existing.triggerKind !== body.triggerKind ||
+            existing.timezone !== body.timezone ||
+            existing.agentProfileId !== body.agentProfileId.toLowerCase() ||
+            existing.modelOverride !== (body.modelOverride ?? null) ||
+            existing.baseBranch !== (body.baseBranch ?? null) ||
+            existing.cronExpression !== cronExpression ||
+            existing.runAt?.getTime() !== runAt?.getTime()
+          ) {
+            throw new ScheduleHttpError(
+              409,
+              "schedule_changed",
+              "This request ID belongs to a different Schedule.",
+            );
+          }
+          return await loadScheduleSummaryById(ctx, requestedId);
+        }
+        return null;
+      };
+      if (requestedId) {
+        const existing = await replay(requestedId);
+        if (existing) return reply.code(201).send(existing);
+      }
       const primaryRepo = await loadPrimaryAppRepo(ctx.workspaceId);
       if (!primaryRepo) {
         throw new ScheduleHttpError(
@@ -1353,35 +1415,53 @@ export function registerScheduleRoutes(
         throw new ScheduleHttpError(400, "invalid_timing", timingResult.error);
       }
 
-      const scheduleId = crypto.randomUUID();
-      await db.transaction(async (tx) => {
-        await tx.insert(workspaceSchedules).values({
-          id: scheduleId,
-          workspaceId: ctx.workspaceId,
-          name: body.name,
-          prompt: body.prompt,
-          triggerKind: body.triggerKind,
-          cronExpression:
-            body.triggerKind === "recurring"
-              ? (body.cronExpression ?? null)
-              : null,
-          runAt:
-            body.triggerKind === "once" && body.runAt
-              ? new Date(body.runAt)
-              : null,
-          timezone: body.timezone,
-          agentProfileId: body.agentProfileId,
-          modelOverride: body.modelOverride ?? null,
-          baseBranch: body.baseBranch ?? null,
-          status: "active",
-          pauseReason: null,
-          consecutiveFailures: 0,
-          nextRunAt: timingResult.value.nextRunAt,
-          createdByUserId: ctx.user.id,
-          updatedByUserId: ctx.user.id,
-          createdAt: now,
-          updatedAt: now,
-        });
+      const scheduleId = requestedId ?? crypto.randomUUID();
+      const inserted = await db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(workspaceSchedules)
+          .values({
+            id: scheduleId,
+            workspaceId: ctx.workspaceId,
+            name: body.name,
+            prompt: body.prompt,
+            triggerKind: body.triggerKind,
+            cronExpression,
+            runAt,
+            timezone: body.timezone,
+            agentProfileId: body.agentProfileId,
+            modelOverride: body.modelOverride ?? null,
+            baseBranch: body.baseBranch ?? null,
+            status: "active",
+            pauseReason: null,
+            consecutiveFailures: 0,
+            nextRunAt: timingResult.value.nextRunAt,
+            createdByUserId: ctx.user.id,
+            updatedByUserId: ctx.user.id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoNothing({ target: workspaceSchedules.id })
+          .returning({ id: workspaceSchedules.id });
+        if (!created) return false;
+        if (requestedId) {
+          const [previous] = await tx
+            .select({ id: auditEvents.id })
+            .from(auditEvents)
+            .where(
+              and(
+                eq(auditEvents.targetType, "schedule"),
+                sql`lower(${auditEvents.targetId}) = ${scheduleId}`,
+                eq(auditEvents.action, "schedule.created"),
+              ),
+            )
+            .limit(1);
+          if (previous)
+            throw new ScheduleHttpError(
+              409,
+              "schedule_deleted",
+              "This Schedule was deleted. Use a new request ID to create another.",
+            );
+        }
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
@@ -1396,9 +1476,17 @@ export function registerScheduleRoutes(
             timezone: body.timezone,
           },
         });
+        return true;
       });
-
-      const summary = await loadScheduleSummaryById(ctx, scheduleId);
+      const summary = inserted
+        ? await loadScheduleSummaryById(ctx, scheduleId)
+        : await replay(scheduleId);
+      if (!summary)
+        throw new ScheduleHttpError(
+          409,
+          "schedule_changed",
+          "Choose a new request ID.",
+        );
       return reply.code(201).send(summary);
     } catch (error) {
       return sendScheduleError(request, reply, error);
@@ -1891,19 +1979,44 @@ export function registerScheduleRoutes(
         }
 
         const now = new Date();
-        const runId = crypto.randomUUID();
+        const runId = workbenchRequestId(request) ?? crypto.randomUUID();
         await db.transaction(async (tx) => {
-          await tx.insert(workspaceScheduleRuns).values({
-            id: runId,
-            workspaceId: ctx.workspaceId,
-            scheduleId: schedule.id,
-            triggerSource: "manual",
-            triggeredByUserId: ctx.user.id,
-            scheduledFor: now,
-            status: "queued",
-            createdAt: now,
-            updatedAt: now,
-          });
+          const [created] = await tx
+            .insert(workspaceScheduleRuns)
+            .values({
+              id: runId,
+              workspaceId: ctx.workspaceId,
+              scheduleId: schedule.id,
+              triggerSource: "manual",
+              triggeredByUserId: ctx.user.id,
+              scheduledFor: now,
+              status: "queued",
+              createdAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoNothing({ target: workspaceScheduleRuns.id })
+            .returning();
+          if (!created) {
+            const [existing] = await tx
+              .select()
+              .from(workspaceScheduleRuns)
+              .where(
+                and(
+                  eq(workspaceScheduleRuns.id, runId),
+                  eq(workspaceScheduleRuns.workspaceId, ctx.workspaceId),
+                  eq(workspaceScheduleRuns.scheduleId, schedule.id),
+                  eq(workspaceScheduleRuns.triggerSource, "manual"),
+                  eq(workspaceScheduleRuns.triggeredByUserId, ctx.user.id),
+                ),
+              );
+            if (!existing)
+              throw new ScheduleHttpError(
+                409,
+                "schedule_run_changed",
+                "Choose a new request ID.",
+              );
+            return;
+          }
           await recordAudit(tx, {
             workspaceId: ctx.workspaceId,
             actorId: ctx.user.id,

@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/native-select";
 import { RelativeTime } from "@/components/relative-time";
 import { browserForgeUrl } from "@/lib/git-forge";
+import { ForgeIssueLinks } from "./forge-issue-links";
 import {
   formatFindingFixPrompt,
   findingForDiff,
@@ -1142,6 +1143,10 @@ export function InteractiveWorkbenchPanel({
       client.invalidateQueries({ queryKey: detailKey }),
       client.invalidateQueries({ queryKey: threadsKey }),
     ]);
+  const cancelWait =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel(
+      { mutation: { onSettled: () => void refreshThreadDetail() } },
+    );
   const approveCommand =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
@@ -3076,6 +3081,12 @@ export function InteractiveWorkbenchPanel({
                     </span>
                   </Link>
                 ) : null}
+                {workspace?.actions.includes("delivery.use") && (
+                  <ForgeIssueLinks
+                    workspaceId={workspaceId}
+                    selection={{ kind: "thread", id: thread.id }}
+                  />
+                )}
                 {thread.pullRequestUrl && thread.pullRequestNumber ? (
                   <a
                     href={browserForgeUrl(thread.pullRequestUrl)}
@@ -3327,6 +3338,89 @@ export function InteractiveWorkbenchPanel({
                   </span>
                 </div>
               ) : null}
+              {accessibleDetail?.activeWaits?.length ? (
+                <div className="max-h-32 shrink-0 overflow-y-auto border-b bg-muted/40 px-4 py-1 text-xs">
+                  {accessibleDetail.activeWaits.map((wait) => (
+                    <div
+                      key={wait.id}
+                      className="flex flex-wrap items-center gap-2 py-1"
+                    >
+                      <span>
+                        {wait.deliveryStatus
+                          ? "Notification for"
+                          : "Waiting for"}{" "}
+                        {wait.childNumber ? (
+                          <Link
+                            className="text-primary underline underline-offset-2"
+                            to="/$workspaceSlug/workbench/$threadNumber"
+                            params={{
+                              workspaceSlug,
+                              threadNumber: String(wait.childNumber),
+                            }}
+                          >
+                            thread #{wait.childNumber}
+                          </Link>
+                        ) : (
+                          wait.label
+                        )}{" "}
+                        {wait.deliveryStatus === "delivering" ? (
+                          "is being delivered."
+                        ) : wait.deliveryStatus === "missing_journal" ? (
+                          "failed. Restore the thread journal and start a new wait."
+                        ) : wait.deliveryStatus === "failed" ? (
+                          "failed. Start a new wait."
+                        ) : (
+                          <>
+                            {wait.deliveryStatus === "retrying"
+                              ? "will retry until"
+                              : "until"}{" "}
+                            <time dateTime={wait.deadline}>
+                              {new Date(wait.deadline).toLocaleString()}
+                            </time>
+                          </>
+                        )}
+                      </span>
+                      {canUseEngineering &&
+                        (!wait.deliveryStatus ||
+                          wait.deliveryStatus === "retrying") && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={cancelWait.isPending}
+                            onClick={() =>
+                              cancelWait.mutate({
+                                workspaceId,
+                                threadId: accessibleDetail.thread.id,
+                                watchId: wait.id,
+                              })
+                            }
+                          >
+                            Cancel wait
+                          </Button>
+                        )}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {(cancelWait.isError || cancelWait.data?.cancelled === false) &&
+                cancelWait.variables?.threadId ===
+                  accessibleDetail?.thread.id && (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 border-b px-4 py-1 text-xs"
+                  >
+                    {cancelWait.isError
+                      ? "Could not cancel this wait. Try again."
+                      : "The wait changed before you could cancel it."}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => cancelWait.reset()}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                )}
               {streamState === "reconnecting" || streamState === "error" ? (
                 <div
                   role={streamState === "error" ? "alert" : "status"}

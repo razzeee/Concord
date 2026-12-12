@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locks } from "node:worker_threads";
+import { workbenchActions } from "./workbench-actions.js";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { and, desc, eq } from "drizzle-orm";
 import {
@@ -364,6 +365,80 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     await database.pool.end();
     if (worktreeTempDir) {
       await rm(worktreeTempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("Workbench retries return the same Schedule and reject conflicting prompts", async () => {
+    const [admin] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.id, adminUserId));
+    const actor = { ...admin!, avatarUrl: null };
+    const threadId = randomUUID();
+    const input = {
+      requestId: randomUUID(),
+      name: "Check CI",
+      prompt: "Summarize failures",
+      runAt: new Date(Date.now() + 3600000).toISOString(),
+      triggerKind: "recurring",
+      cronExpression: "0 9 * * 1",
+      timezone: "Europe/Berlin",
+      agentProfileId: botProfileId.toUpperCase(),
+    };
+    const run = (args: Record<string, unknown>) =>
+      workbenchActions
+        .get("create_schedule")!
+        .run(app, workspaceId, threadId, actor, args);
+    try {
+      const { triggerKind, cronExpression, timezone, agentProfileId } = input;
+      expect(
+        await workbenchActions
+          .get("preview_schedule")!
+          .run(app, workspaceId, threadId, actor, {
+            triggerKind,
+            cronExpression,
+            timezone,
+            agentProfileId,
+          }),
+      ).toMatchObject({
+        ok: true,
+        data: {
+          valid: true,
+          timezone,
+          agentProfile: { id: botProfileId },
+          localRuns: expect.any(Array),
+          repository: expect.any(String),
+        },
+      });
+      for (const response of await Promise.all([run(input), run(input)])) {
+        expect(response).toMatchObject({
+          ok: true,
+          data: { id: input.requestId },
+        });
+      }
+      expect(await run(input)).toMatchObject({
+        ok: true,
+        data: { id: input.requestId },
+      });
+      expect(await run({ ...input, prompt: "Different" })).toMatchObject({
+        ok: false,
+      });
+      const deleted = await app.inject({
+        method: "DELETE",
+        url: `/api/workspaces/${workspaceId}/schedules/${input.requestId}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(deleted.statusCode, deleted.body).toBe(200);
+      expect(
+        await run({ ...input, requestId: input.requestId.toUpperCase() }),
+      ).toMatchObject({
+        ok: false,
+        message: expect.stringContaining("deleted"),
+      });
+    } finally {
+      await database.db
+        .delete(workspaceSchedules)
+        .where(eq(workspaceSchedules.id, input.requestId));
     }
   });
 
@@ -816,6 +891,23 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(threadId).toBeTruthy();
     expect(run.triggerSource).toBe("manual");
     expect(run.triggeredByUserId).toBe(poUserId);
+    const [participant] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.id, poUserId));
+    const replay = await workbenchActions
+      .get("run_schedule_now")!
+      .run(
+        app,
+        workspaceId,
+        threadId,
+        { ...participant!, avatarUrl: null },
+        { scheduleId: schedule.id, requestId: run.id },
+      );
+    expect(replay).toMatchObject({
+      ok: true,
+      data: { run: { id: run.id }, threadId },
+    });
     expect(run.branch).toMatch(
       /^concord\/schedule-nightly-test-cleanup-[a-f0-9]{6}$/,
     );

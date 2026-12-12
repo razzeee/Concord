@@ -367,6 +367,25 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
           .error.code,
       ).toBe(-32602);
       const capture = await mcp("capture_preview_screenshot", captureArgs);
+      const steps = [
+        { action: "appearance", scheme: "dark" },
+        { action: "click", text: "Submit" },
+      ];
+      const interactive = await mcp("capture_preview_screenshot", {
+        ...captureArgs,
+        steps,
+      });
+      const stepped = JSON.parse(interactive.result.content[0].text).proposal;
+      expect(stepped.steps).toEqual(steps);
+      expect(stepped.action).toContain(JSON.stringify(steps));
+      expect(
+        (
+          await mcp("capture_preview_screenshot", {
+            ...captureArgs,
+            steps: [{ action: "navigate", url: "https://example.test/" }],
+          })
+        ).error.code,
+      ).toBe(-32602);
       const captureReview = JSON.parse(capture.result.content[0].text);
       expect(captureReview.proposal).toEqual({
         ...proposal,

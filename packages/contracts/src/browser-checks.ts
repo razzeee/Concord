@@ -6,7 +6,46 @@ export const criterionPassageSchema = z.object({
   text: z.string().min(1),
 });
 
+const capturePrefix = "Capture the preview after these steps: ";
+const maxActionLength = 1000;
+export const previewStepsSchema = z
+  .array(
+    z.discriminatedUnion("action", [
+      z.strictObject({
+        action: z.literal("click"),
+        text: z.string().trim().min(1).max(100),
+      }),
+      z.strictObject({
+        action: z.literal("fill"),
+        label: z.string().trim().min(1).max(100),
+        value: z.string().max(120),
+      }),
+      z.strictObject({
+        action: z.literal("select"),
+        label: z.string().trim().min(1).max(100),
+        value: z.string().max(120),
+      }),
+      z.strictObject({
+        action: z.literal("wait"),
+        text: z.string().trim().min(1).max(100),
+      }),
+      z.strictObject({ action: z.literal("reload") }),
+      z.strictObject({
+        action: z.literal("appearance"),
+        scheme: z.enum(["light", "dark"]),
+      }),
+    ]),
+  )
+  .min(1)
+  .max(10)
+  .refine(
+    (steps) =>
+      capturePrefix.length + JSON.stringify(steps).length <= maxActionLength,
+    "Shorten the preview steps to fit the confirmation.",
+  );
+
 export const browserCheckProposalSchema = z.strictObject({
+  steps: previewStepsSchema.exactOptional(),
   storyRevision: commitShaSchema,
   application: z.object({
     connectionId: z.uuid(),
@@ -15,7 +54,7 @@ export const browserCheckProposalSchema = z.strictObject({
     revision: commitShaSchema,
   }),
   criterion: criterionPassageSchema,
-  action: z.string().trim().min(1).max(1000),
+  action: z.string().trim().min(1).max(maxActionLength),
   expected: z.string().trim().min(1).max(1000),
   width: z.number().int().min(240).max(2560),
   height: z.number().int().min(240).max(2560),
@@ -75,6 +114,10 @@ export function matchesCheckProposal(
       submitted,
     ) &&
     recorded.action === submitted.action &&
+    (recorded.steps && submitted.steps
+      ? previewStepsAction(recorded.steps) ===
+        previewStepsAction(submitted.steps)
+      : recorded.steps === submitted.steps) &&
     recorded.expected === submitted.expected &&
     recorded.width === submitted.width &&
     recorded.height === submitted.height
@@ -89,11 +132,18 @@ export const previewScreenshotAction =
 export const previewScreenshotExpectation =
   "The preview viewport is captured as a PNG.";
 
+export function previewStepsAction(steps: z.infer<typeof previewStepsSchema>) {
+  return capturePrefix + JSON.stringify(previewStepsSchema.parse(steps));
+}
+
 export function isPreviewScreenshot(
-  proposal: Pick<BrowserCheckProposal, "action" | "expected">,
+  proposal: Pick<BrowserCheckProposal, "action" | "expected" | "steps">,
 ) {
   return (
-    proposal.action === previewScreenshotAction &&
+    proposal.action ===
+      (proposal.steps
+        ? previewStepsAction(proposal.steps)
+        : previewScreenshotAction) &&
     proposal.expected === previewScreenshotExpectation
   );
 }
@@ -125,6 +175,7 @@ export const browserPreviewConfigSchema = z.strictObject({
 });
 export type BrowserPreviewConfig = z.infer<typeof browserPreviewConfigSchema>;
 export const draftPreviewRecordSchema = z.strictObject({
+  completedSteps: z.int().min(0).max(10).optional(),
   mode: z.literal("screenshot").optional(),
   id: z.uuid(),
   revision: commitShaSchema,

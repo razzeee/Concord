@@ -18,6 +18,8 @@ import type {
   ScheduleStatus,
   ScheduleTriggerKind,
   WorkbenchCapture,
+  WorkbenchWatchTarget,
+  ForgeReceipt,
   WorkbenchSearchPage,
   WorkspaceAccessTokenScope,
   PenpotObject,
@@ -2808,6 +2810,78 @@ export const interactiveThreads = pgTable(
     uniqueIndex("interactive_thread_workspace_client_request_uidx")
       .on(table.workspaceId, table.clientRequestId)
       .where(sql`${table.clientRequestId} is not null`),
+  ],
+);
+
+export const workbenchForgeRequests = pgTable("workbench_forge_requests", {
+  id: uuid("id").primaryKey(),
+  threadId: uuid("thread_id")
+    .notNull()
+    .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+  actorId: uuid("actor_id")
+    .notNull()
+    .references(() => users.id),
+  digest: text("digest").notNull(),
+  receipt: jsonb("receipt").$type<ForgeReceipt>(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const workbenchIssueLinks = pgTable(
+  "workbench_issue_links",
+  {
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+    connectionId: uuid("connection_id")
+      .notNull()
+      .references(() => repositoryConnections.id, { onDelete: "cascade" }),
+    sourceGeneration: integer("source_generation").notNull(),
+    number: integer("number").notNull(),
+    linkedBy: uuid("linked_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.threadId,
+        table.connectionId,
+        table.sourceGeneration,
+        table.number,
+      ],
+    }),
+  ],
+);
+
+export const workbenchWatches = pgTable(
+  "workbench_watches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    target: jsonb("target").$type<WorkbenchWatchTarget>().notNull(),
+    parkedTaskId: text("parked_task_id"),
+    retrying: boolean("retrying").notNull().default(false),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    nextCheckAt: timestamp("next_check_at", {
+      withTimezone: true,
+    }).defaultNow(),
+    outcome: text("outcome"),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("workbench_watches_due")
+      .on(table.nextCheckAt)
+      .where(sql`${table.deliveredAt} is null`),
   ],
 );
 

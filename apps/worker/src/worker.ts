@@ -56,6 +56,10 @@ const disabledDeterministicAdapter = {
     };
   },
 };
+const workbenchApiUrl =
+  process.env.INTERNAL_API_URL ??
+  process.env.PUBLIC_API_URL ??
+  "http://127.0.0.1:4100";
 const stopWorker = await startWorker(
   databaseUrl,
   Number(process.env.WORKER_PORT ?? 4101),
@@ -92,10 +96,9 @@ const stopWorker = await startWorker(
           }
         : undefined,
     ),
+    workbenchApiUrl,
     workbenchCommandNotifier: createHttpWorkbenchCommandNotifier(
-      process.env.INTERNAL_API_URL ??
-        process.env.PUBLIC_API_URL ??
-        "http://127.0.0.1:4100",
+      workbenchApiUrl,
       workbenchNotificationToken(repositoryEncryptionKey),
     ),
     penpot: {

@@ -4,6 +4,10 @@ import {
   draftPreviewAction,
   draftPreviewExpectation,
   previewScreenshotAction,
+  previewStepsAction,
+  previewStepsSchema,
+  matchesCheckProposal,
+  isPreviewScreenshot,
   previewScreenshotExpectation,
 } from "@concord/contracts";
 import { collectBrowserCheck } from "./browser-check.js";
@@ -25,6 +29,34 @@ const check = {
     height: 844,
   },
 };
+test("the screenshot step budget includes the serialized confirmation", () => {
+  expect(
+    previewStepsSchema.safeParse(
+      Array(10).fill({ action: "click", text: "x".repeat(100) }),
+    ).success,
+  ).toBe(false);
+});
+test("stored screenshot steps keep their confirmation after JSONB reorders keys", () => {
+  const steps = [{ action: "click" as const, text: "Open" }];
+  const submitted = {
+    ...check.proposal,
+    action: previewStepsAction(steps),
+    expected: previewScreenshotExpectation,
+    steps,
+  };
+  const stored = {
+    ...submitted,
+    steps: [{ text: "Open", action: "click" as const }],
+  };
+  expect(isPreviewScreenshot(stored)).toBe(true);
+  expect(matchesCheckProposal(stored, submitted)).toBe(true);
+  expect(
+    matchesCheckProposal(stored, {
+      ...submitted,
+      steps: [{ action: "click", text: "Close" }],
+    }),
+  ).toBe(false);
+});
 const record = {
   id: check.id,
   revision: check.proposal.application.revision,
@@ -115,12 +147,13 @@ const png =
   "iVBORw0KGgoAAAANSUhEUgAAAYYAAANMAQAAAABwFzezAAAAQElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACANwOk2AABTsCd1wAAAABJRU5ErkJggg==";
 
 test.each([
-  ["screenshot", png, "Passed"],
-  ["screenshot", null, "Blocked"],
-  [undefined, png, "Blocked"],
+  ["screenshot", png, "Passed", false],
+  ["screenshot", png, "Blocked", true],
+  ["screenshot", null, "Blocked", false],
+  [undefined, png, "Blocked", false],
 ] as const)(
   "capture-only receipt requires its mode and a valid PNG %#",
-  async (mode, screenshot, outcome) => {
+  async (mode, screenshot, outcome, steps) => {
     const store = {
       bucket: "local",
       get: vi.fn().mockResolvedValue(
@@ -142,7 +175,10 @@ test.each([
         ...check,
         proposal: {
           ...check.proposal,
-          action: previewScreenshotAction,
+          ...(steps ? { steps: [{ action: "reload" as const }] } : {}),
+          action: steps
+            ? previewStepsAction([{ action: "reload" }])
+            : previewScreenshotAction,
           expected: previewScreenshotExpectation,
         },
       },

@@ -4,8 +4,14 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdSchedulesPreview200AgentProfile } from './postApiWorkspacesWorkspaceIdSchedulesPreview200AgentProfile';
 
 export type PostApiWorkspacesWorkspaceIdSchedulesPreview200 = {
+  agentProfile?: PostApiWorkspacesWorkspaceIdSchedulesPreview200AgentProfile;
+  /** @nullable */
+  repository?: string | null;
+  timezone?: string;
+  localRuns?: string[];
   valid: boolean;
   /** @nullable */
   cadenceSummary: string | null;

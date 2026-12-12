@@ -24,6 +24,14 @@ import {
 
 import { createForgejoProvider, forgejoWebhookAdapter } from "./forgejo.js";
 import { createGitLabProvider, gitLabWebhookAdapter } from "./gitlab.js";
+import { gitLabOperations } from "./gitlab-operations.js";
+import { forgejoOperations } from "./forgejo-operations.js";
+import { repositoryLocation, type GitForgeOperations } from "./operations.js";
+export type {
+  GitForgeOperations,
+  ForgeCheck,
+  ForgeReview,
+} from "./operations.js";
 import type {
   GitForgeProvider,
   GitForgeProviderType,
@@ -44,18 +52,46 @@ const gitForgeRegistry: Record<
       fetchImplementation?: typeof fetch,
     ) => GitForgeProvider;
     webhookAdapter: GitForgeWebhookAdapter;
+    operations: typeof forgejoOperations;
+    issuePath: string;
   }
 > = {
   forgejo: {
     createProvider: createForgejoProvider,
+    operations: forgejoOperations,
+    issuePath: "issues",
     webhookAdapter: forgejoWebhookAdapter,
   },
   gitlab: {
     createProvider: createGitLabProvider,
+    operations: gitLabOperations,
+    issuePath: "-/issues",
     webhookAdapter: gitLabWebhookAdapter,
   },
 };
 
+export function createGitForgeOperations(
+  type: GitForgeProviderType,
+  base: string,
+  repository: string,
+  token: string,
+  fetchImplementation?: typeof fetch,
+): GitForgeOperations {
+  return gitForgeRegistry[type].operations(
+    base,
+    repository,
+    token,
+    fetchImplementation,
+  );
+}
+export function gitForgeIssueUrl(
+  type: GitForgeProviderType,
+  base: string,
+  repository: string,
+  number: number,
+) {
+  return `${repositoryLocation(base, repository).web}/${gitForgeRegistry[type].issuePath}/${number}`;
+}
 export function parseGitForgeType(value: string): GitForgeProviderType {
   if (Object.hasOwn(gitForgeRegistry, value))
     return value as GitForgeProviderType;

@@ -23,6 +23,7 @@ import {
 import { DeliveryRevision } from "./delivery-revisions";
 import { DraftMergeReceipt } from "./merge-receipt";
 import { StoryBrowserChecks } from "./story-browser-checks";
+import { ForgeIssueLinks } from "./forge-issue-links";
 import { SchedulesView } from "./schedules-view";
 import {
   browserForgeUrl,
@@ -4507,6 +4508,16 @@ function ArtifactPage() {
                   </div>
                 </article>
 
+                {artifact.type === "story" &&
+                  artifact.id &&
+                  artifact.authoritative &&
+                  !detail.data.historical &&
+                  workspace?.actions.includes("delivery.use") && (
+                    <ForgeIssueLinks
+                      workspaceId={workspaceId}
+                      selection={{ kind: "story", id: artifact.id }}
+                    />
+                  )}
                 {artifact.type === "story" &&
                   session &&
                   artifact.authoritative &&

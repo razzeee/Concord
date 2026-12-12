@@ -171,6 +171,8 @@ export async function collectBrowserCheck(
     record.viewport.width !== check.proposal.width ||
     record.viewport.height !== check.proposal.height ||
     (record.mode === "screenshot") !== screenshotOnly ||
+    (record.outcome === "Passed" &&
+      record.completedSteps !== check.proposal.steps?.length) ||
     (screenshotOnly &&
       (record.outcome === "Failed" ||
         record.listState !== undefined ||

@@ -7,6 +7,16 @@
 
 export type GetApiWorkspacesWorkspaceIdAnalysisSessionsParams = {
   /**
+   * @maximum 9007199254740991
+   * @exclusiveMinimum 0
+   */
+  beforeNumber?: number;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  limit?: number;
+  /**
    * @minLength 1
    * @maxLength 255
    */

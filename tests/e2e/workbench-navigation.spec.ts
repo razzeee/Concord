@@ -18,11 +18,20 @@ for (const theme of ["light", "dark"] as const)
     const patch =
       "diff --git a/round.cpp b/round.cpp\n--- a/round.cpp\n+++ b/round.cpp\n@@ -1 +1 @@\n-const int amount = 1;\n+const int amount = 2;\n" +
       "diff --git a/tax.el b/tax.el\n--- a/tax.el\n+++ b/tax.el\n@@ -1 +1 @@\n-(defvar tax 1)\n+(defvar tax 2)\n";
+    let waiting = true;
     await page.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname.replace(
         /\/workbench\/threads\/1$/,
         `/workbench/threads/${thread.id}`,
       );
+      if (
+        path ===
+          `/api/workspaces/${workspaceId}/workbench/threads/${thread.id}/waits/${workspaceId}/cancel` &&
+        route.request().method() === "POST"
+      ) {
+        waiting = false;
+        return route.fulfill({ json: { cancelled: theme === "dark" } });
+      }
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
         "/api/session": {
@@ -38,10 +47,19 @@ for (const theme of ["light", "dark"] as const)
             name: "Billing",
             slug: "billing",
             roles: ["designer"],
-            actions: ["product.use"],
-            capabilities: ["core", "product"],
+            actions: ["product.use", "delivery.use", "engineering.use"],
+            capabilities: ["core", "product", "delivery"],
           },
         ],
+        [`/api/workspaces/${workspaceId}/forge-issues`]: {
+          issues: [
+            {
+              repository: "billing/web",
+              number: 42,
+              url: "https://forge.test/billing/web/issues/42",
+            },
+          ],
+        },
         [`/api/workspaces/${workspaceId}/artifacts`]: {
           artifacts: [],
           indexStatus: "current",
@@ -59,6 +77,24 @@ for (const theme of ["light", "dark"] as const)
         [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],
         [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]: {
           thread,
+          activeWaits: waiting
+            ? [
+                {
+                  id: workspaceId,
+                  childNumber: 2,
+                  deliveryStatus: theme === "dark" ? "retrying" : undefined,
+                  actorId: workspaceId,
+                  deadline: new Date(Date.now() + 60000).toISOString(),
+                },
+                {
+                  id: thread.id,
+                  label: "checks on billing/web PR #8",
+                  actorId: workspaceId,
+                  deliveryStatus: "failed",
+                  deadline: new Date().toISOString(),
+                },
+              ]
+            : [],
           view: {
             busy: true,
             items: [],
@@ -92,6 +128,31 @@ for (const theme of ["light", "dark"] as const)
       page.getByRole("option", { name: thread.title }),
     ).toBeVisible();
     await page.getByRole("option", { name: thread.title }).click();
+    const linked = page.getByRole("link", { name: "billing/web issue #42" });
+    await expect(linked).toHaveAttribute(
+      "href",
+      "https://forge.test/billing/web/issues/42",
+    );
+    await expect(linked).toBeVisible();
+    const child = page.getByRole("link", { name: "thread #2" });
+    await expect(child).toHaveAttribute("href", "/billing/workbench/2");
+    if (theme === "dark")
+      await expect(page.getByText(/will retry until/)).toBeVisible();
+    await expect(
+      page.getByText(
+        "Notification for checks on billing/web PR #8 failed. Start a new wait.",
+      ),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Cancel wait" }).click();
+    await expect(child).toHaveCount(0);
+    if (theme === "light") {
+      const notice = page.getByText(
+        "The wait changed before you could cancel it.",
+      );
+      await expect(notice).toBeVisible();
+      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await expect(notice).toHaveCount(0);
+    }
     await expect(page).toHaveURL(/\/billing\/workbench\/1$/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByRole("cell", { name: "Cart" })).toBeVisible();

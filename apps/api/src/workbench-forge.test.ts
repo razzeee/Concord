@@ -1,0 +1,660 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { createGitForgeOperations, gitForgeIssueUrl } from "@concord/git";
+import {
+  callForge as runForgeTool,
+  forgeInput,
+  inspectPullRequest,
+} from "./workbench-forge.js";
+import { redactWorkbenchCredentials } from "./workbench-text.js";
+
+test.each([
+  '<server password="\nfixture\n"/>',
+  "<session>\nfixture\n</session>",
+  "password:\n  fixture",
+  '<password name="password">\nfixture\n</password>',
+  '<add value="a>fixture"\n key="ClearTextPassword" />',
+  "<key>password</key>\n<string>fixture</string>",
+  '<add value="a>fixture"',
+])("CI logs exclude sensitive or incomplete markup: %s", (markup) => {
+  expect(redactWorkbenchCredentials(`build failed\n${markup}`, "log")).toBe(
+    "build failed\n[REDACTED]",
+  );
+});
+
+function callForge(
+  name: string,
+  args: Record<string, unknown>,
+  base: string,
+  repository: string,
+  token: string,
+  reconcile = false,
+) {
+  return runForgeTool(
+    name,
+    args,
+    createGitForgeOperations("forgejo", base, repository, token),
+    token,
+    reconcile,
+  );
+}
+afterEach(() => vi.unstubAllGlobals());
+const sha = "a".repeat(40);
+const base = "https://forge.test/site";
+const project = "org/team/repo";
+const root = `${base}/api/v4/projects/org%2Fteam%2Frepo`;
+const pin = { connectionId: crypto.randomUUID(), sourceGeneration: 1 };
+const resource = {
+  iid: 8,
+  title: "Change",
+  description: "Details",
+  state: "opened",
+  web_url: `${base}/${project}/-/issues/8`,
+  updated_at: "now",
+};
+
+function gitlab(...responses: Response[]) {
+  const send = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => {
+    const next = responses.shift();
+    if (!next) throw new Error("Unexpected request");
+    return next;
+  });
+  const client = createGitForgeOperations(
+    "gitlab",
+    base,
+    project,
+    "private",
+    send,
+  );
+  return {
+    send,
+    run(name: string, args: Record<string, unknown>, reconcile = false) {
+      const { input } = forgeInput(name, { ...pin, ...args })!;
+      return runForgeTool(name, input, client, "private", reconcile);
+    },
+  };
+}
+
+test("GitLab repository capabilities and issue links respect subgroups and disabled features", async () => {
+  const { run, send } = gitlab(
+    Response.json({ builds_access_level: "disabled", issues_enabled: true }),
+    Response.json(resource, { headers: { etag: '"opaque"' } }),
+  );
+  expect(await run("get_forge_capabilities", {})).toMatchObject({
+    ci: false,
+    retryScope: null,
+    issues: true,
+    conditionalIssueEdits: false,
+    conditionalPullRequestEdits: false,
+  });
+  expect(send).toHaveBeenCalledWith(
+    root,
+    expect.objectContaining({
+      headers: { "PRIVATE-TOKEN": "private" },
+      redirect: "error",
+    }),
+  );
+  expect(gitForgeIssueUrl("gitlab", base, project, 8)).toBe(resource.web_url);
+  expect(
+    await run("set_forge_issue_state", {
+      number: 8,
+      state: "closed",
+      updatedAt: "now",
+    }),
+  ).toMatchObject({ unavailable: expect.any(String), url: resource.web_url });
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual([
+    "GET",
+    "GET",
+  ]);
+});
+
+test.each(["issue", "pull_request"])(
+  "GitLab %s retries reconcile only the selected note collection",
+  async (target) => {
+    const requestId = crypto.randomUUID();
+    const body = `Checked\n\n<!-- concord-request:${requestId} -->`;
+    const note = { id: 32, body, created_at: "now" };
+    const { run, send } = gitlab(
+      Response.json(note),
+      Response.json([{ ...note, body: "other" }], {
+        headers: { "x-next-page": "2" },
+      }),
+      Response.json([note]),
+    );
+    const path = target === "issue" ? "issues/8" : "merge_requests/8";
+    const input = { target, number: 8, body: "Checked", requestId };
+    expect(await run("comment_on_forge_issue", input)).toMatchObject({
+      id: 32,
+      html_url: `${base}/${project}/-/${path}#note_32`,
+    });
+    expect(await run("comment_on_forge_issue", input, true)).toMatchObject({
+      id: 32,
+    });
+    expect(send.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`${root}/${path}/notes`, "POST"],
+      [`${root}/${path}/notes?per_page=50&page=1`, "GET"],
+      [`${root}/${path}/notes?per_page=50&page=2`, "GET"],
+    ]);
+    expect(send.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ body }));
+  },
+);
+
+test("GitLab comments cannot run quick actions", async () => {
+  const { run, send } = gitlab();
+  await expect(
+    run("comment_on_forge_issue", {
+      number: 8,
+      body: "Hello\n/close",
+      requestId: crypto.randomUUID(),
+    }),
+  ).rejects.toThrow("Quick actions");
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("GitLab waits read checks at the pinned head and reviews include approvals and notes", async () => {
+  const mr = {
+    ...resource,
+    sha,
+    web_url: `${base}/${project}/-/merge_requests/8`,
+  };
+  const user = { id: 4, username: "reviewer" };
+  const { run, send } = gitlab(
+    Response.json(mr),
+    Response.json([{ sha, name: "test", status: "failed" }]),
+    Response.json(mr),
+    Response.json({ approved_by: [{ user }] }),
+    Response.json([
+      {
+        id: 5,
+        system: false,
+        author: user,
+        body: "Looks good",
+        created_at: "now",
+      },
+    ]),
+  );
+  expect(
+    await run("wait_for_pull_request", {
+      number: 8,
+      expectedHeadRevision: sha,
+    }),
+  ).toMatchObject({
+    waiting: false,
+    state: "open",
+    checks: [{ status: "failure", context: "test" }],
+  });
+  expect(send.mock.calls[1]?.[0]).toBe(
+    `${root}/repository/commits/${sha}/statuses?per_page=50&page=1`,
+  );
+  expect(await run("list_pull_request_reviews", { number: 8 })).toMatchObject({
+    partial: false,
+    reviews: [
+      { state: "APPROVED", user: { login: "reviewer" } },
+      { state: "COMMENT", body: "Looks good" },
+    ],
+  });
+});
+
+test("GitLab pipeline jobs expose only matching traces and retry once", async () => {
+  const pipeline = {
+    id: 7,
+    sha,
+    web_url: "https://forge.test/run",
+    status: "failed",
+  };
+  const job = {
+    id: 9,
+    pipeline,
+    name: "test",
+    commit: { id: sha },
+    status: "failed",
+    web_url: "https://forge.test/job",
+  };
+  const { run, send } = gitlab(
+    Response.json([pipeline]),
+    Response.json([job]),
+    Response.json(job),
+    Response.json(job),
+    new Response("failed private"),
+    Response.json(pipeline),
+    Response.json(pipeline),
+  );
+  expect(await run("list_ci_runs", { headRevision: sha })).toMatchObject([
+    { id: 7, commit_sha: sha },
+  ]);
+  expect(await run("list_ci_jobs", { runId: 7 })).toMatchObject([
+    { id: 9, run_id: 7 },
+  ]);
+  expect(
+    await run("get_ci_logs", {
+      jobId: 9,
+      expectedHeadRevision: "b".repeat(40),
+    }),
+  ).toMatchObject({ stale: true });
+  expect(
+    await run("get_ci_logs", { jobId: 9, expectedHeadRevision: sha }),
+  ).toMatchObject({ excerpt: "failed [REDACTED]" });
+  const input = { runId: 7, requestId: crypto.randomUUID() };
+  await run("rerun_ci", input);
+  await run("rerun_ci", input, true);
+  expect(
+    send.mock.calls.slice(4).map(([url, init]) => [url, init?.method]),
+  ).toEqual([
+    [`${root}/jobs/9/trace`, "GET"],
+    [`${root}/pipelines/7/retry`, "POST"],
+    [`${root}/pipelines/7`, "GET"],
+  ]);
+});
+const args = {
+  connectionId: crypto.randomUUID(),
+  sourceGeneration: 1,
+  number: 8,
+  expectedHeadRevision: sha,
+};
+const pull = {
+  number: 8,
+  title: "Change",
+  state: "open",
+  html_url: "https://forge.test/org/repo/pulls/8",
+  updated_at: "now",
+  merged: false,
+  head: { sha },
+};
+const run = (input = args) =>
+  callForge(
+    "wait_for_pull_request",
+    input,
+    "https://forge.test/site",
+    "org/repo",
+    "private",
+  );
+test("pull request details put failed checks and their links before long successful checks", async () => {
+  const failed = {
+    context: "lint",
+    status: "failure",
+    target_url: "https://forge.test/jobs/4",
+  };
+  const statuses = [
+    { context: "build", status: "success", description: "x".repeat(22000) },
+    failed,
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(pull))
+      .mockResolvedValueOnce(Response.json({ sha, total_count: 2, statuses }))
+      .mockResolvedValueOnce(Response.json(pull)),
+  );
+  const result = await callForge(
+    "get_pull_request",
+    args,
+    "https://forge.test",
+    "org/repo",
+    "private",
+  );
+  expect(result).toMatchObject({ checks: [failed, statuses[0]] });
+});
+test("a push during review retrieval invalidates the review change", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(
+        Response.json({ ...pull, head: { sha: "b".repeat(40) } }),
+      ),
+  );
+  expect(
+    await inspectPullRequest(
+      (name, input) =>
+        callForge(name, input, "https://forge.test", "org/repo", "private"),
+      { ...args, kind: "pull_request", reviewDigest: "0".repeat(64) },
+    ),
+  ).toBe("Head changed");
+});
+test("reconciliation finds an edited comment by its marker on the second page", async () => {
+  const requestId = crypto.randomUUID();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        Array.from({ length: 50 }, (_, id) => ({ id, body: "other" })),
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json([
+        { id: 51, body: `Edited\n\n<!-- concord-request:${requestId} -->` },
+      ]),
+    );
+  vi.stubGlobal("fetch", fetch);
+  expect(
+    await callForge(
+      "comment_on_forge_issue",
+      { ...args, body: "Original", requestId: requestId.toUpperCase() },
+      "https://forge.test",
+      "org/repo",
+      "private",
+      true,
+    ),
+  ).toMatchObject({ id: 51 });
+  expect(fetch.mock.calls[1]![0]).toContain("page=2");
+});
+test("review watches detect edits beyond the first page", async () => {
+  const first = Array.from({ length: 50 }, (_, id) => ({
+    id,
+    state: "APPROVED",
+    body: "text".repeat(500),
+  }));
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const read = async (state: string) => {
+    fetch
+      .mockResolvedValueOnce(Response.json(first))
+      .mockResolvedValueOnce(Response.json([{ id: 51, state }]));
+    const result = await callForge(
+      "list_pull_request_reviews",
+      { connectionId: args.connectionId, sourceGeneration: 1, number: 8 },
+      "https://forge.test",
+      "org/repo",
+      "private",
+    );
+    if (!result || !("reviewDigest" in result))
+      throw new Error("Missing digest");
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(20480);
+    return result.reviewDigest;
+  };
+  expect(await read("APPROVED")).not.toBe(await read("REQUEST_CHANGES"));
+  expect(fetch.mock.calls[1]![0]).toContain("page=2");
+});
+test("a running workflow cannot confirm who requested a rerun", async () => {
+  const fetch = vi.fn().mockResolvedValue(
+    Response.json({
+      id: 9,
+      status: "running",
+      html_url: "https://forge.test/run",
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  expect(
+    await callForge(
+      "rerun_ci",
+      { connectionId: args.connectionId, sourceGeneration: 1, runId: 9 },
+      "https://forge.test",
+      "org/repo",
+      "private",
+      true,
+    ),
+  ).toEqual({ id: 9, status: "running", html_url: "https://forge.test/run" });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    "https://forge.test/api/v1/repos/org/repo/actions/runs/9",
+    expect.objectContaining({ method: "GET" }),
+  );
+});
+test("a stale job cannot supply evidence for a new commit", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        id: 42,
+        run_id: 3,
+        status: "failure",
+        html_url: "https://forge.test/jobs/42",
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ id: 3, commit_sha: sha }));
+  vi.stubGlobal("fetch", fetch);
+  const result = await callForge(
+    "get_ci_logs",
+    {
+      connectionId: args.connectionId,
+      sourceGeneration: 1,
+      jobId: 42,
+      expectedHeadRevision: "b".repeat(40),
+    },
+    "https://forge.test",
+    "org/repo",
+    "private",
+  );
+  expect(result).toMatchObject({ stale: true, sha });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+test("a broken log stream preserves the job link and discards partial output", async () => {
+  const jobUrl = "https://forge.test/job/42";
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          id: 42,
+          head_sha: sha,
+          status: "failure",
+          html_url: jobUrl,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(new Error("offline"));
+            },
+          }),
+        ),
+      ),
+  );
+  const result = await callForge(
+    "get_ci_logs",
+    {
+      connectionId: args.connectionId,
+      sourceGeneration: 1,
+      jobId: 42,
+      expectedHeadRevision: sha,
+    },
+    "https://forge.test",
+    "org/repo",
+    "private",
+  );
+  expect(result).toMatchObject({ jobUrl, unavailable: expect.any(String) });
+  expect(result).not.toHaveProperty("excerpt");
+});
+test("missing job metadata links to Actions instead of the API", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
+  );
+  expect(
+    await callForge(
+      "get_ci_logs",
+      {
+        connectionId: args.connectionId,
+        sourceGeneration: 1,
+        jobId: 42,
+        expectedHeadRevision: sha,
+      },
+      "https://forge.test/site",
+      "org/repo",
+      "private",
+    ),
+  ).toMatchObject({
+    jobUrl: null,
+    actionsUrl: "https://forge.test/site/org/repo/actions",
+    unavailable: expect.stringContaining("job link"),
+  });
+});
+test("an old head cannot satisfy a wait, and an empty check list is not success", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(pull))
+    .mockResolvedValueOnce(Response.json(pull))
+    .mockResolvedValueOnce(
+      Response.json({ sha, total_count: 0, statuses: null }),
+    )
+    .mockResolvedValueOnce(Response.json(pull));
+  vi.stubGlobal("fetch", fetch);
+  expect(await run({ ...args, expectedHeadRevision: "b".repeat(40) })).toEqual({
+    headChanged: true,
+    sha,
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await run()).toMatchObject({ waiting: true, checks: [] });
+  expect(fetch.mock.calls[2]![0]).toBe(
+    `https://forge.test/site/api/v1/repos/org/repo/commits/${sha}/status?limit=50`,
+  );
+});
+test("a failure beyond the first status page wakes the thread with a job link", async () => {
+  const first = Array.from({ length: 50 }, (_, i) => ({
+    context: `job${i}`,
+    status: "pending",
+  }));
+  const job = "https://forge.test/jobs/51";
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json(pull))
+      .mockResolvedValueOnce(
+        Response.json({ sha, total_count: 51, statuses: first }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          sha,
+          total_count: 51,
+          statuses: [{ context: "last", status: "failure", target_url: job }],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json(pull)),
+  );
+  expect(
+    await inspectPullRequest(
+      (name, input) =>
+        callForge(name, input, "https://forge.test", "org/repo", "private"),
+      { ...args, kind: "pull_request", reviewDigest: "0".repeat(64) },
+    ),
+  ).toContain(`failure ${job}`);
+});
+test("reading a pull request discards checks superseded during the read", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(pull))
+      .mockResolvedValueOnce(
+        Response.json({ sha, total_count: 0, statuses: [] }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ ...pull, head: { sha: "b".repeat(40) } }),
+      ),
+  );
+  expect(
+    await callForge(
+      "get_pull_request",
+      args,
+      "https://forge.test",
+      "org/repo",
+      "private",
+    ),
+  ).toEqual({ headChanged: true, sha: "b".repeat(40) });
+});
+test("an unfamiliar status cannot finish a wait", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(pull))
+      .mockResolvedValueOnce(
+        Response.json({
+          sha,
+          total_count: 1,
+          statuses: [{ context: "build", status: "starting" }],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json(pull)),
+  );
+  expect(await run()).toMatchObject({
+    waiting: true,
+    checks: [{ status: "unknown" }],
+  });
+});
+test("a failed check wakes a wait even while a second job is pending", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(pull))
+    .mockResolvedValueOnce(
+      Response.json({
+        sha,
+        total_count: 2,
+        statuses: [
+          {
+            context: "build",
+            status: "failure",
+            target_url: "https://forge.test/job/1",
+          },
+          { context: "test", status: "pending" },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json(pull));
+  vi.stubGlobal("fetch", fetch);
+  expect(await run()).toMatchObject({
+    waiting: false,
+    checks: [{ target_url: "https://forge.test/job/1" }, { status: "pending" }],
+  });
+});
+test("job output omits secrets and never follows a redirect with credentials", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        id: 42,
+        head_sha: sha,
+        status: "failure",
+        html_url: "https://forge.test/job/42",
+      }),
+    )
+    .mockResolvedValue(
+      new Response(
+        'token=hidden\nAPI_KEY=hidden\n-----BEGIN RSA PRIVATE KEY-----\nhidden\n-----END RSA PRIVATE KEY-----\nconcord_pat_hidden concord_mcp_hidden\nsession=fixture\nfailed: private\n<add value="fixture"\n key="ClearTextPassword" />',
+      ),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const result = await callForge(
+    "get_ci_logs",
+    {
+      connectionId: args.connectionId,
+      sourceGeneration: 1,
+      jobId: 42,
+      expectedHeadRevision: sha,
+    },
+    "https://forge.test",
+    "org/repo",
+    "private",
+  );
+  expect(result).toMatchObject({
+    jobUrl: "https://forge.test/job/42",
+    excerpt:
+      "[REDACTED]\n[REDACTED]\n[REDACTED]\n[REDACTED] [REDACTED]\n[REDACTED]\nfailed: [REDACTED]\n[REDACTED]",
+  });
+  expect(fetch.mock.calls[0]![1].redirect).toBe("error");
+});
+test("an edit at the same head cannot replace another participant's description", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ...pull, body: "edited" }));
+  vi.stubGlobal("fetch", fetch);
+  expect(
+    await callForge(
+      "update_pull_request",
+      {
+        ...args,
+        expectedContentDigest: "a".repeat(64),
+        title: "New",
+        body: "Old",
+      },
+      "https://forge.test",
+      "org/repo",
+      "private",
+    ),
+  ).toMatchObject({ conflict: true });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

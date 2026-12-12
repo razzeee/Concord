@@ -512,6 +512,9 @@ importers:
       undici:
         specifier: ^7.30.5
         version: 7.30.5
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       typescript:
         specifier: ^5.9.2
