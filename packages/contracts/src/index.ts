@@ -237,9 +237,19 @@ export const workbenchWaitLimits = {
   thread: 300_000,
   pullRequest: 86_400_000,
 } as const;
+export const childWaitPurposeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .optional();
 export const workbenchWatchTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("analysis"), sessionId: idSchema }),
-  z.strictObject({ kind: z.literal("thread"), threadId: idSchema }),
+  z.strictObject({
+    kind: z.literal("thread"),
+    threadId: idSchema,
+    purpose: childWaitPurposeSchema,
+  }),
   workbenchIssueSchema.extend({
     kind: z.literal("pull_request"),
     expectedHeadRevision: commitShaSchema,
@@ -266,6 +276,7 @@ export const workbenchWaitSchema = z.strictObject({
   id: idSchema,
   childNumber: z.int().positive().optional(),
   childTitle: z.string().optional(),
+  purpose: childWaitPurposeSchema,
   actorName: z.string(),
   outcome: childWaitOutcomeSchema.optional(),
   cancelledBy: z.string().optional(),

@@ -24194,6 +24194,11 @@
                           "childTitle": {
                             "type": "string"
                           },
+                          "purpose": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          },
                           "actorName": {
                             "type": "string"
                           },

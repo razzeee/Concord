@@ -28,7 +28,10 @@ import {
 import { z } from "zod";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { INTERACTIVE_SQLITE_FILENAME } from "@concord/agents/interactive";
+import {
+  INTERACTIVE_SQLITE_FILENAME,
+  terminalChildOutcome,
+} from "@concord/agents/interactive";
 import type {
   InteractiveThreadView,
   InteractiveMcpBridge,
@@ -61,11 +64,16 @@ export function requireWaitJournal(storagePath: string) {
   if (!hasWaitJournal(storagePath)) throw new MissingWaitJournal();
 }
 export function childStatus(view: InteractiveThreadView) {
-  if (view.pendingQuestions.length) return "Needs input";
-  if (view.runFailure) return "Failed";
-  return view.busy || view.compacting || view.queuedInputs > 0
-    ? null
-    : "Finished";
+  const outcome = terminalChildOutcome({
+    waitingForQuestion: view.pendingQuestions.length > 0,
+    runFailure: view.runFailure,
+  });
+  if (
+    outcome === "Finished" &&
+    (view.busy || view.compacting || view.queuedInputs > 0)
+  )
+    return null;
+  return outcome;
 }
 const watch = z.strictObject({
   requestId: idSchema.optional(),
@@ -224,7 +232,7 @@ export async function activeWaits(
       ![deliveryFailure, missingJournal, accessChanged].includes(outcome)
         ? {
             outcome: childWaitOutcomeSchema
-              .catch("Failed")
+              .catch("Wait ended")
               .parse(outcome.split(": ")[0]),
             cancelledBy: cancelledBy.get(id),
           }
@@ -243,7 +251,11 @@ export async function activeWaits(
       actorId,
       deadline: expiresAt.toISOString(),
       ...(target.kind === "thread"
-        ? { childNumber: childNumber!, childTitle: childTitle! }
+        ? {
+            childNumber: childNumber!,
+            childTitle: childTitle!,
+            purpose: target.purpose,
+          }
         : {
             label:
               target.kind === "analysis"
@@ -300,7 +312,11 @@ export function childWaitStore(
     async parkChild(
       wait: Parameters<NonNullable<InteractiveMcpBridge["parkChild"]>>[0],
     ) {
-      const target = { kind: "thread" as const, threadId: wait.childId };
+      const target = {
+        kind: "thread" as const,
+        threadId: wait.childId,
+        purpose: wait.purpose,
+      };
       const created = await db
         .insert(watches)
         .values({

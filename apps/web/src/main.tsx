@@ -4115,6 +4115,7 @@ function ArtifactPage() {
       storyId={artifact.id}
       story={artifact}
       drafts={relatedDrafts.data?.drafts}
+      canEditDraft={canEditDraft}
       storyRevision={displayedValidation.pin}
       viewedRevision={detail.data?.indexedRevision}
       targetRepositoryId={
@@ -5262,6 +5263,7 @@ function StartImplementationPlan({
 }
 
 function StoryValidationReport({
+  canEditDraft,
   story,
   drafts,
   workspaceId,
@@ -5279,6 +5281,7 @@ function StoryValidationReport({
   storyId: string;
   story: ArtifactDetail["artifact"];
   drafts: ContextDraft[] | undefined;
+  canEditDraft: boolean;
   storyRevision: string | undefined;
   viewedRevision: string | undefined;
   targetRepositoryId?: string | undefined;
@@ -5383,7 +5386,10 @@ function StoryValidationReport({
   const findings = detail.data?.findings ?? [];
   const [selected, setSelected] = useState<string[]>([]);
   const canPropose =
-    dedicated && canUseProduct && session?.status === "completed";
+    dedicated &&
+    canEditDraft &&
+    canUseProduct &&
+    session?.status === "completed";
   const stale = session?.stale || storyRevision !== viewedRevision;
   const isActive = Boolean(
     session &&

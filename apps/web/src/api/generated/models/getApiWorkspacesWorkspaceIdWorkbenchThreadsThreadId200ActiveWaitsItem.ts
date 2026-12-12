@@ -17,6 +17,11 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsIte
      */
   childNumber?: number;
   childTitle?: string;
+  /**
+     * @minLength 1
+     * @maxLength 500
+     */
+  purpose?: string;
   actorName: string;
   outcome?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItemOutcome;
   cancelledBy?: string;

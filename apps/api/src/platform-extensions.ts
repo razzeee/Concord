@@ -120,6 +120,7 @@ import {
   forgeIssueSelectionSchema,
   workbenchWaitLimits,
   workbenchWaitResultSchema,
+  childWaitPurposeSchema,
   contextDraftPreviewSchema,
   browserCheckConfirmationSchema,
   legacyBrowserCheckIdSchema,
@@ -9528,6 +9529,7 @@ export function registerPlatformExtensionRoutes(
             status: analysisSessions.status,
             stale: analysisSessions.staleAt,
             cancelled: analysisSessions.cancellationRequestedAt,
+            origin: analysisSessions.origin,
           })
           .from(analysisSessions)
           .where(
@@ -9564,6 +9566,12 @@ export function registerPlatformExtensionRoutes(
       for (const s of linkedCommandSessions) {
         const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
         for (const receipt of receipts) {
+          if (
+            !receipt.privateRequest &&
+            (s.origin.kind !== "task" ||
+              s.origin.taskId !== `workbench:${thread.id}`)
+          )
+            continue;
           if (receipt.privateRequest) {
             if (receipt.privateRequest.threadId !== thread.id) continue;
             receipt.privateRequest.canRespond =
@@ -10564,7 +10572,7 @@ export function registerPlatformExtensionRoutes(
       const { textOffset = 0 } = request.query as { textOffset?: number };
       const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
       const page = await withThreadMutation(thread.id, async () => {
-        const current = await requireReadableThreadProfile(ctx, thread);
+        const current = await checkJournalProfiles(ctx, thread);
         return readReportPage(
           current,
           parseAttachmentIdParam(attachmentId),
@@ -10595,13 +10603,16 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         params.threadId,
       );
-      await requireReadableThreadProfile(ctx, thread);
       const preview = (request.query as { preview?: string }).preview === "1";
-      const attachment = await withThreadMutation(thread.id, async () =>
-        preview
-          ? pendingAttachment(thread.storagePath, attachmentId)
-          : resolveClaimedWorkbenchAttachment(thread.storagePath, attachmentId),
-      );
+      const attachment = await withThreadMutation(thread.id, async () => {
+        const current = await checkJournalProfiles(ctx, thread);
+        return preview
+          ? pendingAttachment(current.storagePath, attachmentId)
+          : resolveClaimedWorkbenchAttachment(
+              current.storagePath,
+              attachmentId,
+            );
+      });
       if (!attachment) {
         throw new ExtensionHttpError(
           404,
@@ -13511,6 +13522,11 @@ export function registerPlatformExtensionRoutes(
         type: "object",
         properties: {
           threadId: { type: "string" },
+          purpose: z.toJSONSchema(
+            childWaitPurposeSchema
+              .unwrap()
+              .describe("Why this thread needs the child result."),
+          ),
           timeoutMs: {
             type: "number",
             description: `Maximum time to wait in milliseconds (default 60000, min 1000, max ${workbenchWaitLimits.thread}).`,
@@ -13899,6 +13915,7 @@ export function registerPlatformExtensionRoutes(
   const waitForWorkbenchThreadArgsSchema = z
     .object({
       threadId: idSchema,
+      purpose: childWaitPurposeSchema,
       timeoutMs: z.number().finite().optional(),
     })
     .strict();

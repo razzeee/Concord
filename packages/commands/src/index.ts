@@ -735,6 +735,20 @@ export async function reviewCommand(
     }
     const operationId =
       input.outcome === "approved" ? crypto.randomUUID() : null;
+    const privateOutcomes = {
+      cancel: {
+        note: "Command cancelled.",
+        status: "cancelled",
+        transition: "cancelled",
+      },
+      decline: {
+        note: "Private request declined.",
+        status: "review_denied",
+        transition: "private_request_declined",
+      },
+    } as const;
+    const resolution =
+      privateDecision && privateOutcomes[privateDecision.action];
     const [review] = await tx
       .insert(commandReviews)
       .values({
@@ -743,11 +757,7 @@ export async function reviewCommand(
         commandDigest: command.digest,
         reviewerUserId: input.reviewerUserId,
         outcome: input.outcome,
-        note: privateDecision
-          ? privateDecision.action === "cancel"
-            ? "Command cancelled."
-            : "Private request declined."
-          : input.note,
+        note: resolution?.note ?? input.note,
         decidedAt: now,
         consumingOperationId: operationId,
         consumedAt: operationId ? now : null,
@@ -757,11 +767,8 @@ export async function reviewCommand(
       .update(commandRequests)
       .set({
         status:
-          input.outcome === "approved"
-            ? "execution_queued"
-            : privateDecision?.action === "cancel"
-              ? "cancelled"
-              : "review_denied",
+          resolution?.status ??
+          (operationId ? "execution_queued" : "review_denied"),
         completedAt: input.outcome === "denied" ? now : null,
         updatedAt: now,
       })
@@ -826,13 +833,8 @@ export async function reviewCommand(
     await recordTransition(
       tx,
       command,
-      privateDecision
-        ? privateDecision.action === "cancel"
-          ? "cancelled"
-          : "private_request_declined"
-        : input.outcome === "approved"
-          ? "review_approved"
-          : "review_denied",
+      resolution?.transition ??
+        (operationId ? "review_approved" : "review_denied"),
       input.reviewerUserId,
       input.requestId,
       {

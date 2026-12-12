@@ -16,7 +16,7 @@ export function ForgeIssueLinks({
   const { data, isError, refetch } = useGetApiWorkspacesWorkspaceIdForgeIssues(
     workspaceId,
     selection,
-    { query: { retry: false } },
+    { query: { retry: false, refetchInterval: 15_000 } },
   );
   useEffect(() => {
     if (selection.kind !== "story") return;

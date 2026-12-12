@@ -17,6 +17,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   const base = `/api/workspaces/${workspaceId}`;
   const path = "context/product/stories/notifications.md";
   const revision = "a".repeat(40);
+  let historical = false;
   const story = {
     id: "story-notifications",
     type: "story",
@@ -123,7 +124,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
           artifact: story,
           indexedRevision,
           sourceRevision: indexedRevision,
-          historical: false,
+          historical,
           indexStatus: "current",
           sourceStatus: "current",
           backlinks: [],
@@ -281,6 +282,19 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await retry.click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
+  historical = true;
+  indexedRevision = revision;
+  await page.reload();
+  await history.selectOption(previous.id);
+  await expect(finding).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Include in draft" }),
+  ).toHaveCount(0);
+  await page.screenshot({
+    path: testInfo.outputPath("historical-findings.png"),
+    animations: "disabled",
+  });
+  historical = false;
   workspace.archivedAt = new Date().toISOString();
   workspace.actions = ["workspace.view"];
   await page.reload();

@@ -863,9 +863,12 @@ test.each(["early", "missed", "live"])(
       fauxAssistantMessage(fauxToolCall("tool_search", { query: name }), {
         stopReason: "toolUse",
       }),
-      fauxAssistantMessage(fauxToolCall(name, { threadId }), {
-        stopReason: "toolUse",
-      }),
+      fauxAssistantMessage(
+        fauxToolCall(name, { threadId, purpose: "Verify invoice totals" }),
+        {
+          stopReason: "toolUse",
+        },
+      ),
       fauxAssistantMessage("Finished"),
     ]);
     models.models.setProvider(faux.provider);
@@ -920,6 +923,7 @@ test.each(["early", "missed", "live"])(
         crypto.randomUUID(),
       );
       await vi.waitFor(() => expect(wake).toBeDefined());
+      expect(parked).toMatchObject({ purpose: "Verify invoice totals" });
       if (event === "live") {
         wake!();
         wake!();

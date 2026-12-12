@@ -56,7 +56,6 @@ import {
   watchStore,
   activeWaits,
   childWaitStore,
-  requireWaitJournal,
 } from "./workbench-followups.js";
 import { submitForgeRequest } from "./workbench-forge.js";
 import { workbenchWatches } from "@concord/database";
@@ -259,7 +258,11 @@ describe.skipIf(!url)(
       commandArtifacts = createCommandArtifactStore({
         CONCORD_ARTIFACT_DIR: join(tempRoot, "artifacts"),
       })!;
-      app = await createApp({
+      app = await startApp();
+    });
+
+    function startApp() {
+      return createApp({
         databaseUrl: url!,
         webOrigin: "http://web.test",
         publicApiUrl: "https://api.test",
@@ -276,7 +279,7 @@ describe.skipIf(!url)(
         logger: false,
         commandArtifacts,
       });
-    });
+    }
 
     afterEach(async () => {
       await workbench.closeInteractiveSession(threadId);
@@ -665,6 +668,7 @@ describe.skipIf(!url)(
           childId,
           actorId: ownerId,
           taskId: String(index + 30),
+          purpose: `Verify invoice line ${index + 1}`,
           deadline: Date.now() + 60000 + index,
         };
         await store.parkChild(wait);
@@ -688,6 +692,7 @@ describe.skipIf(!url)(
             actorId: ownerId,
             actorName: "Administrator",
             childTitle: titles[index],
+            purpose: wait.purpose,
             deadline: new Date(wait.deadline).toISOString(),
           })),
         );
@@ -776,32 +781,25 @@ describe.skipIf(!url)(
     });
 
     test("the worker retries a missing journal and reconciles a lost delivery acknowledgement", async () => {
-      const dir = await mkdtemp(join(tempRoot, "wait-"));
+      await mkdir(storagePath, { recursive: true });
       const session = await openInteractivePiSession({
-        storageDir: dir,
+        storageDir: storagePath,
         worktreeDir: worktreePath,
         provider: "fixture",
         model: "fixture",
       });
       await session.close();
-      const journal = join(dir, "session.sqlite");
-      const backup = join(dir, "backup");
+      const journal = join(storagePath, "session.sqlite");
+      const backup = join(storagePath, "backup");
       await rename(journal, backup);
       const store = watchStore(database.db, threadId, engineerId, true);
       const watch = await store.create({ kind: "thread", threadId }, 10);
-      const messages: string[] = [];
       const sweep = () =>
-        checkWatches(
-          database.db,
-          async () => "Finished",
-          async (_watch, outcome) => {
-            requireWaitJournal(dir);
-            messages.push(outcome);
-            throw new Error("worker interrupted");
-          },
-          undefined,
-          async () => messages.length > 0,
-        );
+        app.inject({
+          method: "POST",
+          url: "/api/internal/workbench/watches/check",
+          headers: { authorization: `Bearer ${"w".repeat(48)}` },
+        });
       const retry = async () => {
         const row = (await store.list()).find((item) => item.id === watch.id);
         expect(row?.nextCheckAt).toBeInstanceOf(Date);
@@ -809,29 +807,65 @@ describe.skipIf(!url)(
           .update(workbenchWatches)
           .set({ nextCheckAt: new Date(0) })
           .where(eq(workbenchWatches.id, watch.id));
-        await sweep();
+        return sweep();
       };
-      await expect(retry()).rejects.toThrow("Restore the missing");
-      expect(
-        await activeWaits(
-          database.db,
-          threadId,
-          workspaceId,
-          engineerId,
-          true,
-          async () => true,
-        ),
-      ).toContainEqual(
-        expect.objectContaining({
-          id: watch.id,
-          deliveryStatus: "missing_journal",
-        }),
+      try {
+        expect((await retry()).statusCode).toBe(500);
+        expect(
+          await activeWaits(
+            database.db,
+            threadId,
+            workspaceId,
+            engineerId,
+            true,
+            async () => true,
+          ),
+        ).toContainEqual(
+          expect.objectContaining({
+            id: watch.id,
+            deliveryStatus: "missing_journal",
+          }),
+        );
+      } finally {
+        await rename(backup, journal);
+      }
+      const constraint = `interrupt_${watch.id.replaceAll("-", "")}`;
+      await database.pool.query(
+        `ALTER TABLE workbench_message_requests ADD CONSTRAINT ${constraint} CHECK (thread_id <> '${threadId}' OR submission_id IS NULL) NOT VALID`,
       );
-      await rename(backup, journal);
-      await expect(retry()).rejects.toThrow("worker interrupted");
-      await retry();
-      await sweep();
-      expect(messages).toEqual(["Finished"]);
+      try {
+        expect((await retry()).statusCode).toBe(500);
+        const handle = await workbench.getCachedInteractiveSession(threadId);
+        expect((await handle!.snapshot()).items).toContainEqual(
+          expect.objectContaining({
+            kind: "user",
+            text: expect.stringContaining("Automated Workbench notification"),
+          }),
+        );
+        await app.close();
+        await workbench.closeInteractiveSession(threadId);
+      } finally {
+        await database.pool.query(
+          `ALTER TABLE workbench_message_requests DROP CONSTRAINT ${constraint}`,
+        );
+      }
+      app = await startApp();
+      expect((await retry()).statusCode).toBe(200);
+      expect((await sweep()).statusCode).toBe(200);
+      const response = await app.inject({
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(
+        response
+          .json()
+          .view.items.filter(
+            (item: { kind: string; text: string }) =>
+              item.kind === "user" &&
+              item.text.includes("Automated Workbench notification"),
+          ),
+      ).toHaveLength(1);
     });
 
     test("a worker cannot wake a parked call after losing access to its child", async () => {

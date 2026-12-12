@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
+import { issueStream } from "./issue-stream";
 
 test("participants follow separate child outcomes and reopen a cancelled wait", async ({
   page,
   browser,
-}) => {
+}, testInfo) => {
   const peer = await browser.newPage({
     viewport: page.viewportSize(),
     colorScheme: "dark",
@@ -31,34 +32,24 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
     id: crypto.randomUUID(),
     childNumber: child.number,
     childTitle: child.title,
+    purpose: `Verify invoice line ${child.number}`,
     actorId: owner,
     actorName: "Alex",
     deadline,
   }));
   const outcomes = new Map<number, string>();
+  let missingJournal = false;
   const participants = [page, peer];
+  const streams = await Promise.all(
+    participants.map((p) => issueStream(p, "/stream")),
+  );
   const update = () =>
-    Promise.all(
-      participants.map((p) =>
-        p.evaluate(() => window.dispatchEvent(new Event("wait-update"))),
-      ),
-    );
+    Promise.all(streams.map((send) => send("thread_updated")));
   for (const participant of participants) {
     const user =
       participant === page
         ? { id: owner, name: "Alex" }
         : { id: crypto.randomUUID(), name: "Jo" };
-    await participant.addInitScript(() => {
-      window.EventSource = class extends window.EventSource {
-        constructor() {
-          super("data:text/event-stream,");
-          this.close();
-          window.addEventListener("wait-update", () =>
-            this.dispatchEvent(new MessageEvent("thread_updated")),
-          );
-        }
-      };
-    });
     await participant.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (
@@ -102,6 +93,10 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
             thread === parent
               ? waits.map((wait) => ({
                   ...wait,
+                  deliveryStatus:
+                    missingJournal && wait.childNumber === 4
+                      ? "missing_journal"
+                      : undefined,
                   outcome: outcomes.get(wait.childNumber),
                   cancelledBy:
                     outcomes.get(wait.childNumber) === "Cancelled"
@@ -149,10 +144,17 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
         name: `Wait for thread #${wait.childNumber}`,
       });
       await expect(row).toContainText(wait.childTitle);
+      await expect(row).toContainText(wait.purpose);
       await expect(row).toContainText("Alex");
       await expect(row.locator("time")).toHaveAttribute("datetime", deadline);
     }
   }
+  await page.screenshot({ path: testInfo.outputPath("waits.png") });
+  await peer.screenshot({ path: testInfo.outputPath("waits-dark.png") });
+  missingJournal = true;
+  await update();
+  await expect(peer.getByText(/Concord retries automatically/)).toBeVisible();
+  missingJournal = false;
   outcomes.set(4, "Needs input");
   await update();
   await expect(peer.getByText("Needs input", { exact: true })).toBeVisible();

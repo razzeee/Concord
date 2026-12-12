@@ -3384,7 +3384,7 @@ export function InteractiveWorkbenchPanel({
                         ) : wait.deliveryStatus === "delivering" ? (
                           "is being delivered."
                         ) : wait.deliveryStatus === "missing_journal" ? (
-                          "failed. Restore the thread journal and start a new wait."
+                          "needs the missing thread journal. Restore it before the deadline. Concord retries automatically until then."
                         ) : wait.deliveryStatus === "failed" ? (
                           "failed. Start a new wait."
                         ) : (
@@ -3398,6 +3398,7 @@ export function InteractiveWorkbenchPanel({
                           </>
                         )}
                       </span>
+                      {wait.purpose && <span>Purpose: {wait.purpose}</span>}
                       <span className="text-muted-foreground">
                         Owner: {wait.actorName}
                       </span>

@@ -226,6 +226,7 @@ test("review one criterion before each attempt and keep the original evidence af
   };
   const legacyLink = testInfo.project.name === "narrow";
   const reviewUrl = `/drafts/artifacts/${path}#${new URLSearchParams({ browserCheck: JSON.stringify(linkedProposal), ...(legacyLink ? {} : { confirmationId: linkedConfirmationId }) })}`;
+  await page.clock.install();
   await page.goto(reviewUrl, { waitUntil: "domcontentloaded" });
   const linked = page.getByRole("link", { name: "drafts/web issue #42" });
   await expect(linked).toHaveAttribute(
@@ -239,6 +240,9 @@ test("review one criterion before each attempt and keep the original evidence af
   hasLink = true;
   await send("open");
   await expect(linked).toBeVisible();
+  hasLink = false;
+  await page.clock.fastForward(16_000);
+  await expect(linked).toHaveCount(0);
   const card = page.getByLabel("Browser checks", { exact: true });
   const select = card.getByLabel("Acceptance criterion");
   await expect(select).toHaveValue(String(criterion.offset));

@@ -3740,6 +3740,27 @@ describe.skipIf(!url)(
           limits: commandLimits,
           resultContractVersion: "command-result-v1",
         });
+        const earlierId = randomUUID();
+        if (!captured) {
+          await recordCommandRequest(
+            database.db,
+            {
+              ...req,
+              commandRequestId: earlierId,
+              command: { ...req.command, executable: "sudo" },
+            },
+            `analysis:${sessionId}:earlier`,
+          );
+          await database.db
+            .update(analysisSessions)
+            .set({ status: "running" })
+            .where(eq(analysisSessions.id, sessionId));
+          await database.db
+            .update(analysisSessionAttempts)
+            .set({ status: "running" })
+            .where(eq(analysisSessionAttempts.id, attemptId));
+          req.generation = 2;
+        }
         const rec = await recordCommandRequest(
           database.db,
           req,
@@ -3747,18 +3768,44 @@ describe.skipIf(!url)(
           captured ? capture : undefined,
         );
         expect(rec.status).toBe("waiting_for_approval");
-        return { sessionId, command: rec };
+        return { sessionId, command: rec, earlierId };
       };
       return { threadId, createPendingCommand };
     }
+
+    test("report and attachment reads respect a private active profile", async () => {
+      const { threadId } = await approvalThread();
+      const url = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
+      await app.inject({ url, headers: { cookie: engineerCookie } });
+      const handle = await workbench.getCachedInteractiveSession(threadId);
+      await handle!.setModel({
+        ...handle!.getModel(),
+        agentProfileId: engineerPersonalProfileId,
+      });
+      for (const path of [
+        `reports/${randomUUID()}-html/text`,
+        `attachments/${randomUUID()}-txt`,
+      ]) {
+        const response = await app.inject({
+          url: `${url}/${path}`,
+          headers: path.startsWith("reports/")
+            ? { authorization: `Bearer ${teammateWriteToken}` }
+            : { cookie: teammateCookie },
+        });
+        expect(response.json().error.code, response.body).toBe(
+          "agent_profile_required",
+        );
+      }
+    });
 
     test.each(["decline", "cancel"] as const)(
       "only another reviewer can %s a private request in the originating thread",
       async (action) => {
         const { threadId, createPendingCommand } = await approvalThread();
-        const { sessionId, command } = await createPendingCommand(
+        const original = await approvalThread();
+        const { sessionId, command, earlierId } = await createPendingCommand(
           ["test"],
-          "private",
+          `workbench:${original.threadId}`,
           false,
         );
         const tool = workbenchActions.get("request_private_value");
@@ -3784,15 +3831,18 @@ describe.skipIf(!url)(
           );
         const result = await request(sessionId, command.id, command.digest);
         expect(result).toMatchObject({ ok: true });
-        const read = async (cookie: string) => {
+        const read = async (cookie: string, id = threadId) => {
           const response = await app.inject({
             method: "GET",
-            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${id}`,
             headers: { cookie },
           });
           expect(response.statusCode, response.body).toBe(200);
           return response.json().commands;
         };
+        expect(await read(teammateCookie, original.threadId)).toMatchObject([
+          { id: earlierId },
+        ]);
         expect(await read(teammateCookie)).toMatchObject([
           {
             id: command.id,

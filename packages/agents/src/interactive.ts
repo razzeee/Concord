@@ -2568,9 +2568,18 @@ export interface InteractiveMcpTool {
   replay?: "safe" | "unsafe";
 }
 
+export function terminalChildOutcome(status: {
+  waitingForQuestion: boolean;
+  runFailure: unknown;
+}) {
+  if (status.waitingForQuestion) return "Needs input";
+  return status.runFailure ? "Failed" : "Finished";
+}
+
 export interface InteractiveMcpBridge {
   parkChild?(wait: {
     id: string;
+    purpose?: string;
     taskId: string;
     childId: string;
     actorId: string;
@@ -2790,6 +2799,9 @@ export function createConcordMcpExtension(
                         id: key,
                         taskId: String(api.taskId),
                         childId: String(input.threadId),
+                        ...(typeof input.purpose === "string"
+                          ? { purpose: input.purpose.trim() }
+                          : {}),
                         actorId: actor.userId,
                         deadline,
                       }))
@@ -2826,12 +2838,12 @@ export function createConcordMcpExtension(
                   }),
                 };
               } else if (child) {
-                childOutcome =
-                  "waitingForQuestion" in status && status.waitingForQuestion
-                    ? "Needs input"
-                    : "runFailure" in status && status.runFailure
-                      ? "Failed"
-                      : "Finished";
+                childOutcome = terminalChildOutcome({
+                  waitingForQuestion: Boolean(
+                    "waitingForQuestion" in status && status.waitingForQuestion,
+                  ),
+                  runFailure: "runFailure" in status && status.runFailure,
+                });
               }
             }
             if (child) {
