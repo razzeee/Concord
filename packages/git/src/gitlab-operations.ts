@@ -1,6 +1,6 @@
 import { commitShaSchema } from "@concord/contracts";
 import { z } from "zod";
-import { GitForgeRequestError } from "./forge.js";
+import { GitForgePreflightError, GitForgeRequestError } from "./forge.js";
 import {
   projectApi,
   repositoryLocation,
@@ -303,7 +303,7 @@ export function gitLabOperations(
 
 function rejectQuickActions(body: string) {
   if (/^\s*\/[a-z][\w-]*(?:\s|$)/im.test(body))
-    throw new Error(
+    throw new GitForgePreflightError(
       "Quick actions are not supported in issue text or comments.",
     );
 }

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import {
+  type codeReviews,
   interactiveThreads,
   workbenchForgeRequests as requests,
   type createDatabase,
 } from "@concord/database";
-import { GitForgeRequestError, type GitForgeProvider } from "@concord/git";
+import { forgeWriteRejected, type GitForgeProvider } from "@concord/git";
 import { eq } from "drizzle-orm";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -29,12 +30,11 @@ export function workbenchPullRequest(
   provider: GitForgeProvider,
   threadId: string,
   actorId: string,
-  repository: {
-    connectionId: string;
-    sourceGeneration: number;
-    forgeId: string;
-  },
+  repository: NonNullable<typeof codeReviews.$inferSelect.repositoryPin>,
   target: { fullName: string; head: string; base: string },
+  requireAccess: (
+    tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+  ) => Promise<void>,
 ) {
   const id = requestKey(threadId);
   const digest = createHash("sha256")
@@ -54,7 +54,10 @@ export function workbenchPullRequest(
       });
     },
     async create(title: string, body: string) {
-      await db.insert(requests).values({ id, threadId, actorId, digest });
+      await db.transaction(async (tx) => {
+        await requireAccess(tx);
+        await tx.insert(requests).values({ id, threadId, actorId, digest });
+      });
       try {
         return await provider.createPullRequest(target.fullName, {
           head: target.head,
@@ -64,16 +67,14 @@ export function workbenchPullRequest(
           body,
         });
       } catch (error) {
-        if (
-          error instanceof GitForgeRequestError &&
-          [400, 401, 403, 404, 409, 422].includes(error.status)
-        )
+        if (forgeWriteRejected(error))
           await db.delete(requests).where(eq(requests.id, id));
         throw error;
       }
     },
     async link({ number, url }: { number: number; url: string }) {
       await db.transaction(async (tx) => {
+        await requireAccess(tx);
         await tx
           .update(interactiveThreads)
           .set({

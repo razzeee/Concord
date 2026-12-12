@@ -4,6 +4,8 @@ import {
   GitForgeError,
   GitForgePullRequestRejectedError,
   GitForgeRequestError,
+  rethrowForgeConnectionError,
+  pullRequestBody,
   type GitForgeConnection,
   type GitForgeProvider,
   type GitForgePullRequest,
@@ -1062,18 +1064,16 @@ export function createGitLabProvider(
     },
 
     async createPullRequest(fullName, input) {
-      const res = await rawRequest(
+      const res = await sendFetch(
         "POST",
         `${projectPath(fullName)}/merge_requests`,
         {
           source_branch: input.head,
           target_branch: input.base,
           title: input.title,
-          description: input.operationId
-            ? `${input.body}\n\n${operationMarker(input.operationId)}`
-            : input.body,
+          description: pullRequestBody(input, operationMarker),
         },
-      );
+      ).catch(rethrowForgeConnectionError);
       await assertOk(res);
       const json: unknown = await res.json();
       if (!isRecord(json)) {
