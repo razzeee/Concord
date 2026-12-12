@@ -27,6 +27,7 @@ import {
 export interface CommandArtifactStore {
   bucket: string;
   put(key: string, bytes: Uint8Array, checksum: string): Promise<void>;
+  remove(key: string): Promise<void>;
   get(artifact: CommandArtifact): Promise<Buffer>;
   close(): void;
 }
@@ -163,6 +164,7 @@ export function createCommandArtifactStore(
   const bucket = "local";
   return {
     bucket,
+    remove: (key) => rm(resolveArtifactPath(rootDir, key), { force: true }),
     put: async (key, bytes, checksum) => {
       if (
         bytes.length > commandLimits.diffBytes ||

@@ -7,6 +7,7 @@ import {
 } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
+import { EvidenceControls } from "@/components/workbench-evidence";
 import {
   Dialog,
   DialogClose,
@@ -138,6 +139,13 @@ export function PreviewDialog({
               className="w-full rounded-md border"
               src={`data:image/png;base64,${frame.screenshot}`}
               alt={frame.title || "Preview page"}
+            />
+            <EvidenceControls
+              key={frame.id}
+              workspaceId={workspaceId}
+              threadId={threadId}
+              id={frame.id}
+              pending={pending}
             />
           </>
         ) : (

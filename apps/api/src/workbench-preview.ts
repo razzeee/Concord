@@ -6,7 +6,10 @@ import type { FastifyReply } from "fastify";
 import {
   commitShaSchema,
   previewFrames,
+  recordingLimits,
+  type PreviewEvidenceRequest,
   type PreviewStep,
+  type WorkbenchPreview,
   runnerPreviewSchema,
 } from "@concord/contracts";
 import { captureWorktreeArchive } from "./interactive-workbench.js";
@@ -16,7 +19,36 @@ const digest = (data: Buffer | string) =>
   createHash("sha256").update(data).digest("hex");
 
 type PreviewOwner = { actorId: string; threadId: string };
+function evidenceFrame(
+  { viewport, theme, screenshot }: WorkbenchPreview,
+  offsetMs: number,
+) {
+  return { viewport, theme, screenshot, offsetMs };
+}
+
+function record(first: WorkbenchPreview) {
+  const started = performance.now();
+  const frames = [evidenceFrame(first, 0)];
+  let bytes = JSON.stringify(frames).length;
+  return {
+    frames,
+    append(frame: WorkbenchPreview) {
+      const offsetMs = Math.round(performance.now() - started);
+      if (
+        offsetMs > recordingLimits.durationMs ||
+        bytes >= recordingLimits.bytes ||
+        frames.length >= 61
+      )
+        return;
+      const next = evidenceFrame(frame, offsetMs);
+      bytes += JSON.stringify(next).length + 1;
+      if (bytes <= recordingLimits.bytes) frames.push(next);
+    },
+  };
+}
 type PreviewSession = PreviewOwner & {
+  frame: WorkbenchPreview;
+  recording?: ReturnType<typeof record>;
   check: () => Promise<void>;
   stop: () => void;
   signal: AbortSignal;
@@ -43,6 +75,52 @@ function runner(path: string, input: object, signal: AbortSignal) {
 export function workbenchPreviews() {
   const sessions = new Map<string, PreviewSession>();
   return {
+    async evidence(
+      owner: PreviewOwner,
+      { id, action }: PreviewEvidenceRequest,
+    ) {
+      const session = sessions.get(id);
+      if (
+        !session ||
+        session.actorId !== owner.actorId ||
+        session.threadId !== owner.threadId
+      )
+        return;
+      await session.check();
+      const { capture, revision, expiresAt } = session.frame;
+      if (Date.parse(expiresAt) <= Date.now()) return;
+      if (action === "start") {
+        if (session.recording) return;
+        session.recording = record(session.frame);
+        return true;
+      }
+      if (action === "discard") {
+        delete session.recording;
+        return true;
+      }
+      const frames =
+        action === "finish"
+          ? session.recording?.frames
+          : [evidenceFrame(session.frame, 0)];
+      if (action === "finish") delete session.recording;
+      if (!frames || (action === "finish" && frames.length < 2)) return;
+      const { viewport, theme } = frames[0]!;
+      const bytes = Buffer.from(JSON.stringify(frames));
+      return {
+        bytes,
+        metadata: {
+          id: crypto.randomUUID(),
+          capture,
+          revision,
+          viewport,
+          theme,
+          kind: action === "finish" ? "recording" : "screenshot",
+          createdAt: new Date().toISOString(),
+          checksum: digest(bytes),
+          bytes: bytes.length,
+        },
+      };
+    },
     async step(owner: PreviewOwner, step: PreviewStep) {
       const session = sessions.get(step.id);
       if (
@@ -142,7 +220,6 @@ export function workbenchPreviews() {
             id = frame.id;
             await opened({ id, capture, revision, expiresAt: frame.expiresAt });
             signal.throwIfAborted();
-            sessions.set(id, { ...owner, stop, signal, check });
             reply.hijack();
             reply.raw.writeHead(200, {
               "content-type": "application/x-ndjson",
@@ -153,9 +230,14 @@ export function workbenchPreviews() {
           }
           if (id !== frame.id || Date.parse(frame.expiresAt) <= Date.now())
             break;
-          reply.raw.write(
-            JSON.stringify({ ...frame, capture, revision }) + "\n",
-          );
+          const current = { ...frame, capture, revision };
+          const session = sessions.get(id);
+          if (session) {
+            session.frame = current;
+            session.recording?.append(current);
+          } else
+            sessions.set(id, { ...owner, stop, signal, check, frame: current });
+          reply.raw.write(JSON.stringify(current) + "\n");
         }
       } catch {
         return reply.raw.headersSent ? id : undefined;
