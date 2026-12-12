@@ -98,6 +98,9 @@ export async function readCommandReceipts(
           completedAt: command.completedAt?.toISOString() ?? null,
           requestedDestination: command.requestedDestination ?? undefined,
           requestedSecretName: command.requestedSecretName ?? undefined,
+          privateRequest: command.privateRequest
+            ? { ...command.privateRequest, canRespond: false }
+            : undefined,
           decision: {
             id: decision.id,
             policy: {

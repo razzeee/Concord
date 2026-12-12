@@ -842,77 +842,128 @@ test("submit primes @file and @symbol mentions alongside $skill references and s
   }
 });
 
-test("a parked child wakes on the first completion signal and releases the subscription", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-child-signal-"));
-  const config = {
-    storageDir,
-    worktreeDir: storageDir,
-    model: "fixture",
-    provider: "fixture",
-  };
-  const models = await pi.createConfiguredModelsWithStore(config);
-  const faux = fauxProvider({
-    provider: config.provider,
-    models: [{ id: config.model }],
-  });
-  const name = "wait_for_workbench_thread";
-  const threadId = crypto.randomUUID();
-  faux.setResponses([
-    fauxAssistantMessage(fauxToolCall("tool_search", { query: name }), {
-      stopReason: "toolUse",
-    }),
-    fauxAssistantMessage(fauxToolCall(name, { threadId }), {
-      stopReason: "toolUse",
-    }),
-    fauxAssistantMessage("Finished"),
-  ]);
-  models.models.setProvider(faux.provider);
-  const provider = vi
-    .spyOn(pi, "createConfiguredModelsWithStore")
-    .mockResolvedValue(models);
-  let wake: (() => void) | undefined;
-  const stop = vi.fn(async () => {});
-  const callTool = vi
-    .fn()
-    .mockResolvedValueOnce({
-      content: [{ type: "text", text: '{"waiting":true}' }],
-    })
-    .mockResolvedValue({
-      content: [{ type: "text", text: '{"waiting":false,"busy":false}' }],
+test.each(["early", "missed", "live"])(
+  "a child wait produces one result after a %s notification",
+  async (event) => {
+    const storageDir = await mkdtemp(join(tmpdir(), "concord-child-signal-"));
+    const config = {
+      storageDir,
+      worktreeDir: storageDir,
+      model: "fixture",
+      provider: "fixture",
+    };
+    const models = await pi.createConfiguredModelsWithStore(config);
+    const faux = fauxProvider({
+      provider: config.provider,
+      models: [{ id: config.model }],
     });
-  let session;
-  try {
-    session = await openInteractivePiSession({
-      ...config,
-      mcp: {
-        tools: [
-          {
-            name,
-            description: "Wait for a child",
-            inputSchema: { type: "object" },
-            replay: "safe",
-          },
-        ],
-        callTool,
-        async subscribeToThread(id, notify) {
-          expect(id).toBe(threadId);
-          wake = notify;
-          return stop;
+    const name = "wait_for_workbench_thread";
+    const threadId = crypto.randomUUID();
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("tool_search", { query: name }), {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage(
+        fauxToolCall(name, { threadId, purpose: "Verify invoice totals" }),
+        {
+          stopReason: "toolUse",
         },
-      },
-    });
-    await session.submit("Wait for a child");
-    await vi.waitFor(() => expect(wake).toBeDefined());
-    wake!();
-    wake!();
-    await vi.waitFor(() => expect(callTool).toHaveBeenCalledTimes(2));
-    expect(stop).toHaveBeenCalledOnce();
-  } finally {
-    await session?.close();
-    provider.mockRestore();
-    await rm(storageDir, { recursive: true, force: true });
-  }
-});
+      ),
+      fauxAssistantMessage("Finished"),
+    ]);
+    models.models.setProvider(faux.provider);
+    const provider = vi
+      .spyOn(pi, "createConfiguredModelsWithStore")
+      .mockResolvedValue(models);
+    let wake: (() => void) | undefined;
+    const stop = vi.fn(async () => {});
+    const callTool = vi
+      .fn()
+      .mockResolvedValueOnce({
+        content: [{ type: "text", text: '{"waiting":true}' }],
+      })
+      .mockResolvedValue({
+        content: [{ type: "text", text: '{"waiting":false,"busy":false}' }],
+      });
+    let parked: { taskId: string; id: string } | undefined;
+    const open = () =>
+      openInteractivePiSession({
+        ...config,
+        mcp: {
+          tools: [
+            {
+              name,
+              description: "Wait for a child",
+              inputSchema: { type: "object" },
+              replay: "safe",
+            },
+          ],
+          callTool,
+          async parkChild(wait) {
+            parked = wait;
+            return true;
+          },
+          async subscribeToThread(id, notify) {
+            expect(id).toBe(threadId);
+            wake = notify;
+            if (event === "early") {
+              notify();
+              notify();
+            }
+            return stop;
+          },
+        },
+      });
+    let session;
+    try {
+      session = await open();
+      await session.submit(
+        "Wait for a child",
+        "follow-up",
+        crypto.randomUUID(),
+      );
+      await vi.waitFor(() => expect(wake).toBeDefined());
+      expect(parked).toMatchObject({ purpose: "Verify invoice totals" });
+      if (event === "live") {
+        wake!();
+        wake!();
+      } else if (event === "missed") {
+        await vi.waitFor(async () =>
+          expect((await session!.snapshot()).activeTools).toContainEqual(
+            expect.objectContaining({ name, status: "sleeping" }),
+          ),
+        );
+        await session.close();
+        session = await open();
+        await session.signalChild!(parked!.taskId, parked!.id);
+        await session.close();
+        session = await open();
+        await session.signalChild!(parked!.taskId, parked!.id);
+      }
+      await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+      if (event === "missed")
+        expect(await session.signalChild!(parked!.taskId, parked!.id)).toBe(
+          "closed",
+        );
+      const { items } = await session.snapshot();
+      expect(
+        items.filter(
+          (item) => item.kind === "tool_result" && item.toolName === name,
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          isError: false,
+          text: '{"waiting":false,"busy":false}',
+        }),
+      ]);
+      expect(stop).toHaveBeenCalledOnce();
+    } finally {
+      await session?.close();
+      provider.mockRestore();
+      await rm(storageDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a parked thread wait rechecks the child as the original participant", async () => {
   const dir = await mkdtemp(join(tmpdir(), "concord-child-wait-"));

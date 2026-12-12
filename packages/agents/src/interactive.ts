@@ -142,6 +142,7 @@ import {
   type WorkbenchUploadedAttachment,
   replaceWorkbenchPromptBlocks,
   workbenchWaitLimits,
+  type ChildWaitOutcome,
   workbenchWaitResultSchema,
 } from "@concord/contracts";
 import {
@@ -2567,15 +2568,24 @@ export interface InteractiveMcpTool {
   replay?: "safe" | "unsafe";
 }
 
+export function terminalChildOutcome(status: {
+  waitingForQuestion: boolean;
+  runFailure: unknown;
+}) {
+  if (status.waitingForQuestion) return "Needs input";
+  return status.runFailure ? "Failed" : "Finished";
+}
+
 export interface InteractiveMcpBridge {
   parkChild?(wait: {
     id: string;
+    purpose?: string;
     taskId: string;
     childId: string;
     actorId: string;
     deadline: number;
   }): Promise<boolean>;
-  finishChildWait?(id: string, cancelled: boolean): Promise<boolean>;
+  finishChildWait?(id: string, outcome: ChildWaitOutcome): Promise<boolean>;
   subscribeToThread?(
     threadId: string,
     wake: () => void,
@@ -2753,6 +2763,7 @@ export function createConcordMcpExtension(
             }
             if (child) await subscribe?.(api.taskId);
             const result = await mcp.callTool(tool.name, input, actor);
+            let childOutcome: ChildWaitOutcome = "Failed";
             if (waiting && !result.isError) {
               const status = workbenchWaitResultSchema.parse(
                 JSON.parse(result.content[0]?.text ?? "{}"),
@@ -2788,6 +2799,9 @@ export function createConcordMcpExtension(
                         id: key,
                         taskId: String(api.taskId),
                         childId: String(input.threadId),
+                        ...(typeof input.purpose === "string"
+                          ? { purpose: input.purpose.trim() }
+                          : {}),
                         actorId: actor.userId,
                         deadline,
                       }))
@@ -2814,6 +2828,7 @@ export function createConcordMcpExtension(
                     checkpoint: { deadline },
                   };
                 }
+                childOutcome = "Timed out";
                 result.content[0] = {
                   type: "text",
                   text: JSON.stringify({
@@ -2822,11 +2837,18 @@ export function createConcordMcpExtension(
                     timedOut: true,
                   }),
                 };
+              } else if (child) {
+                childOutcome = terminalChildOutcome({
+                  waitingForQuestion: Boolean(
+                    "waitingForQuestion" in status && status.waitingForQuestion,
+                  ),
+                  runFailure: "runFailure" in status && status.runFailure,
+                });
               }
             }
             if (child) {
               const id = await api.memo<string>("child_wait", context);
-              if (id && (await mcp.finishChildWait?.(id, false)))
+              if (id && (await mcp.finishChildWait?.(id, childOutcome)))
                 return cancelledWait();
             }
             return {
@@ -2852,7 +2874,7 @@ export function createConcordMcpExtension(
           if (!child) return;
           await subscribe?.(api.taskId);
           const id = await api.memo<string>("child_wait", context);
-          if (id) await mcp.finishChildWait?.(id, true);
+          if (id) await mcp.finishChildWait?.(id, "Cancelled");
         },
       });
     }),

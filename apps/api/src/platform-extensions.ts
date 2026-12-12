@@ -7,6 +7,8 @@ import {
   issueStore,
   childStatus,
   childWaitStore,
+  hasWaitJournal,
+  missingJournal,
   requireWaitJournal,
   activeWaits,
   authorizedWatches,
@@ -68,14 +70,13 @@ import {
   startWorkbenchSearchIndex,
 } from "./workbench-search.js";
 import { Readable } from "node:stream";
-import { readFile } from "node:fs/promises";
-import { fileTools, prepareWorkbenchFile } from "./workbench-files.js";
 import {
-  reportFrame,
-  reportType,
-  storedReport,
-  reportPolicy,
-} from "./workbench-reports.js";
+  fileTools,
+  prepareWorkbenchFile,
+  readReportPage,
+  readStoredReport,
+} from "./workbench-files.js";
+import { reportFrame, reportPolicy } from "./workbench-reports.js";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
   citedPassage,
@@ -119,6 +120,7 @@ import {
   forgeIssueSelectionSchema,
   workbenchWaitLimits,
   workbenchWaitResultSchema,
+  childWaitPurposeSchema,
   contextDraftPreviewSchema,
   browserCheckConfirmationSchema,
   legacyBrowserCheckIdSchema,
@@ -313,6 +315,8 @@ import {
 import { withThreadStorage } from "./thread-storage.js";
 import {
   approvePendingWorkbenchCommands,
+  CommandConflict,
+  reviewCommand,
   cancelPendingCommands,
   listThreadCommandGrants,
   recordCommandRequest,
@@ -326,6 +330,7 @@ import {
 import { readCommandReceipts } from "@concord/commands/receipts";
 import {
   commandLimits,
+  privateCommandDecisionSchema,
   commandRequestSchema,
   isTerminalWorkbenchCommandStatus,
   type CommandReceipt,
@@ -8031,6 +8036,24 @@ export function registerPlatformExtensionRoutes(
     thread: typeof interactiveThreads.$inferSelect,
     purpose?: "abort" | { replacementId: string; model: string | null },
   ) {
+    if (!hasWaitJournal(thread.storagePath)) {
+      const [wait] = await db
+        .select({ id: workbenchWatches.id })
+        .from(workbenchWatches)
+        .where(
+          or(
+            eq(workbenchWatches.threadId, thread.id),
+            sql`${workbenchWatches.target}->>'threadId' = ${thread.id}`,
+          ),
+        )
+        .limit(1);
+      if (wait)
+        throw new ExtensionHttpError(
+          409,
+          "missing_wait_journal",
+          missingJournal,
+        );
+    }
     thread = await reconcileAcceptedMessageModels(thread, "opening");
     if (purpose && purpose !== "abort") {
       if (await readInteractiveRunBusy(thread.storagePath))
@@ -8584,9 +8607,10 @@ export function registerPlatformExtensionRoutes(
     workspaceId: string,
     threadId?: string,
   ): Promise<Map<string, number>> {
+    const taskId = sql<string>`coalesce('workbench:' || (${commandRequests.privateRequest}->>'threadId'), ${analysisSessions.origin}->>'taskId')`;
     const rows = await db
       .select({
-        taskId: sql<string>`${analysisSessions.origin}->>'taskId'`,
+        taskId,
       })
       .from(commandRequests)
       .innerJoin(
@@ -8616,10 +8640,13 @@ export function registerPlatformExtensionRoutes(
             isNull(commandPolicyDecisions.expiresAt),
             gt(commandPolicyDecisions.expiresAt, new Date()),
           ),
-          sql`${analysisSessions.origin}->>'kind' = 'task'`,
+          or(
+            isNotNull(commandRequests.privateRequest),
+            sql`${analysisSessions.origin}->>'kind' = 'task'`,
+          ),
           threadId
-            ? sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${threadId}`}`
-            : sql`${analysisSessions.origin}->>'taskId' like 'workbench:%'`,
+            ? sql`${taskId} = ${`workbench:${threadId}`}`
+            : sql`${taskId} like 'workbench:%'`,
         ),
       );
     const counts = new Map<string, number>();
@@ -9497,25 +9524,32 @@ export function registerPlatformExtensionRoutes(
           .where(eq(users.id, openingThread.createdByUserId))
           .limit(1),
         db
-          .select({ id: analysisSessions.id })
+          .select({
+            id: analysisSessions.id,
+            status: analysisSessions.status,
+            stale: analysisSessions.staleAt,
+            cancelled: analysisSessions.cancellationRequestedAt,
+            origin: analysisSessions.origin,
+          })
           .from(analysisSessions)
           .where(
             and(
-              eq(analysisSessions.workspaceId, ctx.workspaceId),
-              sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${openingThread.id}`}`,
+              visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id),
+              or(
+                sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${openingThread.id}`}`,
+                sql`exists (select 1 from ${commandRequests} where ${commandRequests.analysisSessionId} = ${analysisSessions.id} and ${commandRequests.privateRequest}->>'threadId' = ${openingThread.id})`,
+              ),
             ),
           )
-          .orderBy(desc(analysisSessions.createdAt))
+          .orderBy(
+            desc(sql`${analysisSessions.status} = 'waiting_for_approval'`),
+            desc(analysisSessions.createdAt),
+          )
           .limit(10),
         countPendingWorkbenchApprovals(ctx.workspaceId, openingThread.id),
         listThreadCommandGrants(db, ctx.workspaceId, openingThread.id),
         loadWorkspaceSlug(ctx.workspaceId),
       ]);
-      const commands: CommandReceipt[] = [];
-      for (const s of linkedCommandSessions) {
-        const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
-        commands.push(...receipts);
-      }
       const userCanApproveCommands =
         decideWorkspaceAction(
           ctx.access.roles,
@@ -9528,6 +9562,35 @@ export function registerPlatformExtensionRoutes(
         (!("patScopes" in ctx) ||
           !ctx.patScopes ||
           ctx.patScopes.includes("workbench:approve"));
+      const commands: CommandReceipt[] = [];
+      for (const s of linkedCommandSessions) {
+        const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
+        for (const receipt of receipts) {
+          if (
+            !receipt.privateRequest &&
+            (s.origin.kind !== "task" ||
+              s.origin.taskId !== `workbench:${thread.id}`)
+          )
+            continue;
+          if (receipt.privateRequest) {
+            if (receipt.privateRequest.threadId !== thread.id) continue;
+            receipt.privateRequest.canRespond =
+              userCanApproveCommands &&
+              !request.headers.authorization &&
+              thread.status === "active" &&
+              ctx.user.id !== receipt.requestedByUserId &&
+              s.status === "waiting_for_approval" &&
+              !s.stale &&
+              !s.cancelled &&
+              receipt.status === "waiting_for_approval" &&
+              !receipt.capture &&
+              receipt.digest === receipt.privateRequest.expectedDigest &&
+              !!receipt.decision.expiresAt &&
+              Date.parse(receipt.decision.expiresAt) > Date.now();
+          }
+          commands.push(receipt);
+        }
+      }
       return {
         thread: {
           id: thread.id,
@@ -9682,6 +9745,56 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/private-requests/:commandId",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Engineering access is required.",
+      );
+      if (!access) return;
+      if (request.headers.origin !== options.webOrigin)
+        throw new ExtensionHttpError(
+          403,
+          "invalid_origin",
+          "Request origin is required",
+        );
+      const { ctx, thread } = access;
+      assertThreadActive(await requireReadableJournalThread(ctx, thread));
+      const { sessionId, expectedDigest, action } =
+        privateCommandDecisionSchema.parse(request.body);
+      const commandId = idSchema.parse(
+        (request.params as { commandId: string }).commandId,
+      );
+      try {
+        await reviewCommand(db, {
+          workspaceId: ctx.workspaceId,
+          analysisSessionId: sessionId,
+          commandId,
+          expectedDigest,
+          reviewerUserId: ctx.user.id,
+          requestId: request.id,
+          outcome: "denied",
+          privateDecision: { threadId: thread.id, action },
+        });
+      } catch (error) {
+        if (error instanceof CommandConflict)
+          throw new ExtensionHttpError(
+            error.code === "command_forbidden"
+              ? 403
+              : error.code === "command_not_found"
+                ? 404
+                : 409,
+            error.code,
+            "This private request cannot be answered.",
+          );
+        throw error;
+      }
+      notifyThreadUpdated(thread.id);
+      return reply.code(204).send();
+    },
+  );
   app.patch(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId",
     serializeThreadMutation(async (request, reply) => {
@@ -10445,6 +10558,38 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/reports/:attachmentId/text",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
+      if (!ctx) return;
+      const { threadId, attachmentId } = request.params as {
+        threadId: string;
+        attachmentId: string;
+      };
+      const { textOffset = 0 } = request.query as { textOffset?: number };
+      const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
+      const page = await withThreadMutation(thread.id, async () => {
+        const current = await checkJournalProfiles(ctx, thread);
+        return readReportPage(
+          current,
+          parseAttachmentIdParam(attachmentId),
+          textOffset,
+        );
+      });
+      if (!page)
+        throw new ExtensionHttpError(
+          404,
+          "attachment_not_found",
+          "Report unavailable",
+        );
+      return reply.header("Cache-Control", "private, no-store").send(page);
+    },
+  );
+
+  app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments/:attachmentId",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
@@ -10458,13 +10603,16 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         params.threadId,
       );
-      await requireReadableThreadProfile(ctx, thread);
       const preview = (request.query as { preview?: string }).preview === "1";
-      const attachment = await withThreadMutation(thread.id, async () =>
-        preview
-          ? pendingAttachment(thread.storagePath, attachmentId)
-          : resolveClaimedWorkbenchAttachment(thread.storagePath, attachmentId),
-      );
+      const attachment = await withThreadMutation(thread.id, async () => {
+        const current = await checkJournalProfiles(ctx, thread);
+        return preview
+          ? pendingAttachment(current.storagePath, attachmentId)
+          : resolveClaimedWorkbenchAttachment(
+              current.storagePath,
+              attachmentId,
+            );
+      });
       if (!attachment) {
         throw new ExtensionHttpError(
           404,
@@ -10472,28 +10620,19 @@ export function registerPlatformExtensionRoutes(
           "Message attachment not found",
         );
       }
+      const report = await readStoredReport(attachment);
       if (
-        attachment.mimeType === reportType &&
-        attachment.sizeBytes <= 256000
-      ) {
-        const report = storedReport.safeParse(
-          await readFile(attachment.diskPath, "utf8")
-            .then((text) => JSON.parse(text))
-            .catch(() => null),
-        );
-        if (
-          report.success &&
-          (!preview ||
-            (report.data.authorId === ctx.user.id &&
-              report.data.threadId === thread.id))
-        )
-          return reply
-            .type("text/html; charset=utf-8")
-            .header("Content-Security-Policy", reportPolicy)
-            .header("X-Content-Type-Options", "nosniff")
-            .header("Cache-Control", "private, no-store")
-            .send(reportFrame(report.data));
-      }
+        report &&
+        (!preview ||
+          (report.data.authorId === ctx.user.id &&
+            report.data.threadId === thread.id))
+      )
+        return reply
+          .type("text/html; charset=utf-8")
+          .header("Content-Security-Policy", reportPolicy)
+          .header("X-Content-Type-Options", "nosniff")
+          .header("Cache-Control", "private, no-store")
+          .send(reportFrame(report.data));
       if (preview)
         throw new ExtensionHttpError(
           404,
@@ -10508,7 +10647,7 @@ export function registerPlatformExtensionRoutes(
         )
         .header("Content-Security-Policy", "sandbox")
         .header("X-Content-Type-Options", "nosniff")
-        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .header("Cache-Control", "private, no-store")
         .send(createReadStream(attachment.diskPath));
     },
   );
@@ -13383,6 +13522,11 @@ export function registerPlatformExtensionRoutes(
         type: "object",
         properties: {
           threadId: { type: "string" },
+          purpose: z.toJSONSchema(
+            childWaitPurposeSchema
+              .unwrap()
+              .describe("Why this thread needs the child result."),
+          ),
           timeoutMs: {
             type: "number",
             description: `Maximum time to wait in milliseconds (default 60000, min 1000, max ${workbenchWaitLimits.thread}).`,
@@ -13771,6 +13915,7 @@ export function registerPlatformExtensionRoutes(
   const waitForWorkbenchThreadArgsSchema = z
     .object({
       threadId: idSchema,
+      purpose: childWaitPurposeSchema,
       timeoutMs: z.number().finite().optional(),
     })
     .strict();
@@ -13861,7 +14006,10 @@ export function registerPlatformExtensionRoutes(
       return respond(created);
     }
     if (!delivery) return fail(-32001, "Delivery permission required");
-    const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
+    const thread = await checkJournalProfiles(
+      ctx,
+      await findWorkspaceThread(ctx.workspaceId, threadId),
+    );
     const issues = issueStore(
       db,
       threadId,
@@ -13874,12 +14022,12 @@ export function registerPlatformExtensionRoutes(
         storyArtifactId: thread.storyArtifactId,
         issues: await issues.list(),
       });
+    assertThreadActive(thread);
     const link = followupSchemas.link_forge_issue.parse(args);
-    if (toolName === "unlink_forge_issue") {
-      await issues.remove(link);
-    } else {
-      const repository = await deliveryRepository(ctx.workspaceId, link);
-      if (!repository) return fail(-32004, "Choose a connected repository.");
+    const linked = toolName === "link_forge_issue";
+    const repository = await deliveryRepository(ctx.workspaceId, link);
+    if (!repository) return fail(-32004, "Choose a connected repository.");
+    if (linked) {
       await forgeClient(repository)("get_forge_issue", link).catch(() => {
         throw new ExtensionHttpError(
           404,
@@ -13887,13 +14035,12 @@ export function registerPlatformExtensionRoutes(
           "Issue unavailable",
         );
       });
-      await issues.add(link);
     }
-    notifyThreadUpdated(threadId);
+    if (await issues.setLinked(link, linked)) notifyThreadUpdated(threadId);
     return respond({
       threadId,
       ...link,
-      linked: toolName === "link_forge_issue",
+      linked,
       storyArtifactId: thread.storyArtifactId,
     });
   }
@@ -13950,6 +14097,7 @@ export function registerPlatformExtensionRoutes(
         const base = origin.baseRevision;
         const slug = await loadWorkspaceSlug(ctx.workspaceId);
         const result = await lockedHandoff(
+          db,
           origin,
           target,
           base,
@@ -14996,14 +15144,12 @@ export function registerPlatformExtensionRoutes(
         if (!thread) return fail(-32004, "Workbench thread not found");
         if (source.kind === "workbench") {
           await requireReadableJournalThread(ctx, thread);
-          try {
-            requireWaitJournal(thread.storagePath);
-          } catch {
-            return fail(
-              -32000,
-              "Restore the missing Workbench journal before resuming the wait.",
-            );
-          }
+          if (!hasWaitJournal(thread.storagePath))
+            return respond({
+              waiting: true,
+              threadId: thread.id,
+              message: missingJournal,
+            });
         }
         const handle = await readThreadSession(ctx, thread, (handle) => handle);
         const snapshot =
@@ -15488,21 +15634,42 @@ export function registerPlatformExtensionRoutes(
         return inspectPullRequest(forgeClient(repository), target);
       },
       async (watch, outcome) => {
-        const checkDeadline = () => {
+        const checkDelivery = async () => {
+          const [currentLease] = await db
+            .select({ nextCheckAt: workbenchWatches.nextCheckAt })
+            .from(workbenchWatches)
+            .where(
+              and(
+                eq(workbenchWatches.id, watch.id),
+                isNull(workbenchWatches.deliveredAt),
+              ),
+            );
+          if (
+            !watch.nextCheckAt ||
+            currentLease?.nextCheckAt?.getTime() !== watch.nextCheckAt.getTime()
+          )
+            throw new Error("Another worker claimed the notification.");
           if (watch.retryDeadline && watch.retryDeadline <= new Date())
             throw new Error("The notification retry expired.");
         };
         const taskId = watch.parkedTaskId;
         if (taskId) {
           const ctx = await watchContext(watch);
-          if (!ctx) return { delivered: false } as const;
+          if (!ctx || !(await canReadWatchTarget(ctx, watch.target)))
+            return { delivered: false } as const;
           requireWaitJournal(ctx.thread.storagePath);
-          const result = await readThreadSession(ctx, ctx.thread, (handle) => {
-            checkDeadline();
-            return handle.signalChild?.(taskId, watch.id);
-          });
+          const result = await readThreadSession(
+            ctx,
+            ctx.thread,
+            async (handle) => {
+              await checkDelivery();
+              return handle.signalChild?.(taskId, watch.id);
+            },
+          );
           if (result === "delivered" || result === "duplicate")
             return { delivered: true, outcome } as const;
+          if (result === "closed")
+            return { delivered: true, outcome: "Wait ended" } as const;
           throw new Error("Could not resume the parked Workbench wait.");
         }
         return withThreadMutation(watch.threadId, async () => {
@@ -15521,9 +15688,8 @@ export function registerPlatformExtensionRoutes(
               target,
             );
             if (
-              current &&
-              "headChanged" in current &&
-              outcome !== "Head changed"
+              !current ||
+              "headChanged" in current !== (outcome === "Head changed")
             )
               throw new Error(
                 "The pull request head changed before notification. Recheck the watch.",
@@ -15536,16 +15702,7 @@ export function registerPlatformExtensionRoutes(
               : target.kind === "thread"
                 ? `Workbench thread ${target.threadId}`
                 : `Pull request ${target.number} in repository ${target.connectionId} at generation ${target.sourceGeneration}`;
-          const [currentLease] = await db
-            .select({ nextCheckAt: workbenchWatches.nextCheckAt })
-            .from(workbenchWatches)
-            .where(eq(workbenchWatches.id, watch.id));
-          if (
-            !watch.nextCheckAt ||
-            currentLease?.nextCheckAt?.getTime() !== watch.nextCheckAt.getTime()
-          )
-            throw new Error("Another worker claimed the notification.");
-          checkDeadline();
+          await checkDelivery();
           await submitWorkbenchMessage(
             ctx,
             ctx.thread,

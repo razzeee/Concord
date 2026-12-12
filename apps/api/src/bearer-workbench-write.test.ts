@@ -50,6 +50,7 @@ import {
   workspaces,
 } from "@concord/database";
 import { createApp } from "./app.js";
+import { workbenchActions } from "./workbench-actions.js";
 import * as workbench from "./interactive-workbench.js";
 import {
   startWorkbenchAttachmentSweeper,
@@ -198,7 +199,9 @@ describe.skipIf(!url)(
                 },
               }
             : messages.at(-1)?.role === "user" ||
-                messages.at(-2)?.tool_calls?.[0]?.function.name === "write"
+                ["write", "tool_search"].includes(
+                  messages.at(-2)?.tool_calls?.[0]?.function.name,
+                )
               ? guestCalls.shift()
               : undefined;
           guestWrite = false;
@@ -606,6 +609,162 @@ describe.skipIf(!url)(
       }
       expect((await start(randomUUID())).statusCode).toBe(400);
     });
+
+    test(
+      "a shared handoff excludes ignored content and credentials and refuses a replaced repository",
+      { timeout: 30000 },
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const start = async (cookie: string) => {
+          const response = await app.inject({
+            method: "POST",
+            url: root,
+            headers: { cookie, origin: "http://web.test" },
+            payload: {
+              branch: `handoff-${randomUUID()}`,
+              agentProfileId: _botProfileId,
+            },
+          });
+          expect(response.statusCode, response.body).toBe(201);
+          const [row] = await database.db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, response.json().id));
+          return row!;
+        };
+        const source = await start(engineerCookie);
+        const target = await start(teammateCookie);
+        const name = "handoff_worktree_changes";
+        const handle = (await workbench.getCachedInteractiveSession(
+          target.id,
+        ))!;
+        const call = async (applyDigest?: string, reverseDigest?: string) => {
+          const before = (await handle.snapshot()).items.length;
+          guestCalls.push(
+            { name: "tool_search", arguments: { query: name } },
+            {
+              name,
+              arguments: {
+                sourceThreadId: source.id,
+                paths: ["README.md"],
+                applyDigest,
+                reverseDigest,
+              },
+            },
+          );
+          const response = await app.inject({
+            method: "POST",
+            url: `${root}/${target.id}/messages`,
+            headers: { cookie: engineerCookie, origin: "http://web.test" },
+            payload: { content: "Review the handoff", requestId: randomUUID() },
+          });
+          expect(response.statusCode, response.body).toBe(202);
+          return vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              expect(view.busy).toBe(false);
+              const items = view.items.slice(before);
+              const result = items.find(
+                (item) => item.kind === "tool_result" && item.toolName === name,
+              );
+              if (result?.kind !== "tool_result")
+                throw new Error(JSON.stringify(items));
+              return result;
+            },
+            { timeout: 5000 },
+          );
+        };
+        try {
+          const file = join(source.worktreePath, "README.md");
+          const ignore = join(source.worktreePath, ".gitignore");
+          await writeFile(file, "ignored-canary\n");
+          await writeFile(ignore, "README.md\n");
+          expect((await call()).isError).toBe(true);
+          await rm(ignore);
+          await writeFile(file, "password=secret-canary\n");
+          expect((await call()).isError).toBe(true);
+          await writeFile(file, "reviewed\n");
+          const preview = await call();
+          expect(preview.isError, preview.text).toBe(false);
+          const { digest } = JSON.parse(preview.text);
+          await database.db
+            .update(interactiveThreads)
+            .set({ baseRevision: "f".repeat(40) })
+            .where(eq(interactiveThreads.id, source.id));
+          expect((await call(digest)).isError).toBe(true);
+          await database.db
+            .update(interactiveThreads)
+            .set({ baseRevision })
+            .where(eq(interactiveThreads.id, source.id));
+          await database.db
+            .update(repositoryConnections)
+            .set({ sourceGeneration: 2 })
+            .where(eq(repositoryConnections.id, repoId));
+          const stale = await call(digest);
+          expect(stale.isError, stale.text).toBe(true);
+          expect(
+            await readFile(join(target.worktreePath, "README.md"), "utf8"),
+          ).toBe("# Acme App\n");
+          await database.db
+            .update(repositoryConnections)
+            .set({ sourceGeneration: 1 })
+            .where(eq(repositoryConnections.id, repoId));
+          const applied = await call(digest);
+          expect(applied.isError, applied.text).toBe(false);
+          const { reverseDigest } = JSON.parse(applied.text);
+          expect(
+            await readFile(join(target.worktreePath, "README.md"), "utf8"),
+          ).toBe("reviewed\n");
+          const undo = await call(undefined, reverseDigest);
+          const undoDigest = JSON.parse(undo.text).digest;
+          const undone = await call(undoDigest, reverseDigest);
+          expect(undone.isError, undone.text).toBe(false);
+          expect(
+            await readFile(join(target.worktreePath, "README.md"), "utf8"),
+          ).toBe("# Acme App\n");
+          await workbench.closeInteractiveSession(target.id);
+          const reopened = await app.inject({
+            url: `${root}/${target.id}`,
+            headers: { cookie: teammateCookie },
+          });
+          expect(reopened.statusCode, reopened.body).toBe(200);
+          expect(reopened.body).toContain("reviewed");
+          expect(reopened.body).not.toContain("canary");
+          const audits = await database.db
+            .select()
+            .from(auditEvents)
+            .where(eq(auditEvents.requestId, `workbench:${target.id}`))
+            .orderBy(auditEvents.id);
+          expect(
+            audits.filter((event) => event.action === "workbench.handoff"),
+          ).toMatchObject([
+            {
+              actorId: engineerId,
+              targetId: target.id,
+              metadata: { sourceThreadId: source.id, digest, reverse: false },
+            },
+            {
+              actorId: engineerId,
+              targetId: target.id,
+              metadata: {
+                sourceThreadId: source.id,
+                digest: undoDigest,
+                reverse: true,
+              },
+            },
+          ]);
+          expect(JSON.stringify(audits)).not.toContain("canary");
+        } finally {
+          guestCalls.length = 0;
+          await database.db
+            .update(repositoryConnections)
+            .set({ sourceGeneration: 1 })
+            .where(eq(repositoryConnections.id, repoId));
+          await workbench.closeInteractiveSession(source.id);
+          await workbench.closeInteractiveSession(target.id);
+        }
+      },
+    );
 
     test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       "runs the reviewed guest capture",
@@ -2420,6 +2579,28 @@ describe.skipIf(!url)(
       });
       expect(download.statusCode).toBe(200);
       expect(download.body).toBe("notes");
+      expect(download.headers["cache-control"]).toContain("no-store");
+      const savedLink = () =>
+        app.inject({
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}/attachments/${attachment.json().id}`,
+          headers: { cookie: teammateCookie },
+        });
+      expect((await savedLink()).body).toBe("notes");
+      await database.db
+        .update(workspaceAgentProfiles)
+        .set({ scope: "user_agent", ownerUserId: engineerId })
+        .where(eq(workspaceAgentProfiles.id, secondBotProfileId));
+      try {
+        const denied = await savedLink();
+        expect(denied.json().error.code).toBe("agent_profile_required");
+        expect(denied.headers["content-disposition"]).toBeUndefined();
+        expect(denied.body).not.toContain("notes");
+      } finally {
+        await database.db
+          .update(workspaceAgentProfiles)
+          .set({ scope: "workspace_bot", ownerUserId: null })
+          .where(eq(workspaceAgentProfiles.id, secondBotProfileId));
+      }
       expect(firstMsgRes.json().model).toBe("gpt-4.1-mini");
       const receipt = await app.inject({
         method: "GET",
@@ -3443,12 +3624,15 @@ describe.skipIf(!url)(
       expect(questionAudit?.actorId).toBe(engineerId);
     });
 
-    test("command approve/deny and grant revocation accept workbench:approve PAT without Origin while keeping Origin CSRF check for cookies", async () => {
+    async function approvalThread() {
       const createRes = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/workbench/threads`,
         headers: { authorization: `Bearer ${writeToken}` },
-        payload: { title: "Command Approval Thread" },
+        payload: {
+          title: "Command Approval Thread",
+          agentProfileId: _botProfileId,
+        },
       });
       expect(createRes.statusCode).toBe(201);
       const threadId = createRes.json().id as string;
@@ -3459,6 +3643,7 @@ describe.skipIf(!url)(
       const createPendingCommand = async (
         args: string[],
         taskSuffix: string,
+        captured = true,
       ) => {
         const sessionId = randomUUID();
         const attemptId = randomUUID();
@@ -3467,7 +3652,10 @@ describe.skipIf(!url)(
           workspaceId,
           requestedByUserId: engineerId,
           operationId: randomUUID(),
-          origin: { kind: "task", taskId: `workbench:${threadId}` },
+          origin: {
+            kind: "task",
+            taskId: captured ? `workbench:${threadId}` : taskSuffix,
+          },
           instruction: `Command ${taskSuffix}`,
           capabilities: ["core"],
           status: "running",
@@ -3552,15 +3740,182 @@ describe.skipIf(!url)(
           limits: commandLimits,
           resultContractVersion: "command-result-v1",
         });
+        const earlierId = randomUUID();
+        if (!captured) {
+          await recordCommandRequest(
+            database.db,
+            {
+              ...req,
+              commandRequestId: earlierId,
+              command: { ...req.command, executable: "sudo" },
+            },
+            `analysis:${sessionId}:earlier`,
+          );
+          await database.db
+            .update(analysisSessions)
+            .set({ status: "running" })
+            .where(eq(analysisSessions.id, sessionId));
+          await database.db
+            .update(analysisSessionAttempts)
+            .set({ status: "running" })
+            .where(eq(analysisSessionAttempts.id, attemptId));
+          req.generation = 2;
+        }
         const rec = await recordCommandRequest(
           database.db,
           req,
           `workbench:${threadId}:${taskSuffix}`,
-          capture,
+          captured ? capture : undefined,
         );
         expect(rec.status).toBe("waiting_for_approval");
-        return { sessionId, command: rec };
+        return { sessionId, command: rec, earlierId };
       };
+      return { threadId, createPendingCommand };
+    }
+
+    test("report and attachment reads respect a private active profile", async () => {
+      const { threadId } = await approvalThread();
+      const url = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
+      await app.inject({ url, headers: { cookie: engineerCookie } });
+      const handle = await workbench.getCachedInteractiveSession(threadId);
+      await handle!.setModel({
+        ...handle!.getModel(),
+        agentProfileId: engineerPersonalProfileId,
+      });
+      for (const path of [
+        `reports/${randomUUID()}-html/text`,
+        `attachments/${randomUUID()}-txt`,
+      ]) {
+        const response = await app.inject({
+          url: `${url}/${path}`,
+          headers: path.startsWith("reports/")
+            ? { authorization: `Bearer ${teammateWriteToken}` }
+            : { cookie: teammateCookie },
+        });
+        expect(response.json().error.code, response.body).toBe(
+          "agent_profile_required",
+        );
+      }
+    });
+
+    test.each(["decline", "cancel"] as const)(
+      "only another reviewer can %s a private request in the originating thread",
+      async (action) => {
+        const { threadId, createPendingCommand } = await approvalThread();
+        const original = await approvalThread();
+        const { sessionId, command, earlierId } = await createPendingCommand(
+          ["test"],
+          `workbench:${original.threadId}`,
+          false,
+        );
+        const tool = workbenchActions.get("request_private_value");
+        expect(tool).toBeDefined();
+        const request = (
+          sessionId: string,
+          commandId: string,
+          expectedDigest: string,
+        ) =>
+          tool!.run(
+            app,
+            workspaceId,
+            threadId,
+            {
+              id: engineerId,
+              name: "PAT Engineer",
+              email: engineerEmail,
+              isAdministrator: false,
+              themePreference: "system",
+              avatarUrl: null,
+            },
+            { sessionId, commandId, expectedDigest, purpose: "Read a package" },
+          );
+        const result = await request(sessionId, command.id, command.digest);
+        expect(result).toMatchObject({ ok: true });
+        const read = async (cookie: string, id = threadId) => {
+          const response = await app.inject({
+            method: "GET",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${id}`,
+            headers: { cookie },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          return response.json().commands;
+        };
+        expect(await read(teammateCookie, original.threadId)).toMatchObject([
+          { id: earlierId },
+        ]);
+        expect(await read(teammateCookie)).toMatchObject([
+          {
+            id: command.id,
+            privateRequest: {
+              purpose: "Read a package",
+              requester: "PAT Engineer",
+              canRespond: true,
+            },
+          },
+        ]);
+        expect(await read(engineerCookie)).toMatchObject([
+          { privateRequest: { canRespond: false } },
+        ]);
+        const respond = (cookie: string, choice: string) =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/private-requests/${command.id}`,
+            headers: { cookie, origin: "http://web.test" },
+            payload: {
+              sessionId,
+              expectedDigest: command.digest,
+              action: choice,
+            },
+          });
+        const approve = () =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${command.id}/approve`,
+            headers: { cookie: teammateCookie, origin: "http://web.test" },
+            payload: { expectedDigest: command.digest },
+          });
+        expect((await approve()).statusCode).toBe(409);
+        expect((await respond(engineerCookie, action)).statusCode).toBe(403);
+        expect((await respond(teammateCookie, action)).statusCode).toBe(204);
+        expect(
+          (
+            await respond(
+              _ownerCookie,
+              action === "decline" ? "cancel" : "decline",
+            )
+          ).statusCode,
+        ).toBe(409);
+        expect((await approve()).statusCode).toBe(409);
+        for (const cookie of [engineerCookie, teammateCookie]) {
+          expect(await read(cookie)).toMatchObject([
+            {
+              status: action === "decline" ? "review_denied" : "cancelled",
+              privateRequest: { canRespond: false },
+              audit: expect.arrayContaining([
+                expect.objectContaining({
+                  actorId: teammateId,
+                  action:
+                    action === "decline"
+                      ? "command.private_request_declined"
+                      : "command.cancelled",
+                }),
+              ]),
+            },
+          ]);
+        }
+        const captured = await createPendingCommand(["lint"], "captured");
+        expect(
+          await request(
+            captured.sessionId,
+            captured.command.id,
+            captured.command.digest,
+          ),
+        ).toMatchObject({ ok: false });
+      },
+    );
+
+    test("command approve/deny and grant revocation accept workbench:approve PAT without Origin while keeping Origin CSRF check for cookies", async () => {
+      const { threadId, createPendingCommand } = await approvalThread();
 
       const { sessionId: session1Id, command: cmd1 } =
         await createPendingCommand(["test"], "cmd-approve");
@@ -3675,6 +4030,12 @@ describe.skipIf(!url)(
 
       try {
         const checks = [
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+            headers: { cookie: teammateCookie, origin: "http://web.test" },
+            payload: { content: "archived" },
+          }),
           app.inject({
             method: "POST",
             url: `/api/workspaces/${workspaceId}/workbench/threads`,

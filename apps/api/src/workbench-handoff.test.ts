@@ -6,6 +6,116 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { handoff, previewTree } from "./workbench-handoff.js";
 
+test("a stale handoff or undo leaves both worktrees and staged changes intact", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "handoff-"));
+  const source = join(dir, "source");
+  const target = join(dir, "target");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" });
+  const state = (cwd: string) => ({
+    files: git(cwd, "diff", "--binary", "HEAD"),
+    index: git(cwd, "ls-files", "--stage"),
+    untracked: git(cwd, "ls-files", "--others"),
+  });
+  try {
+    git(dir, "init", "-q", "-b", "main", source);
+    const tail = "unchanged\n".repeat(10);
+    await writeFile(join(source, "feature"), `base\n${tail}`);
+    await writeFile(join(source, "other"), "base\n");
+    git(source, "add", ".");
+    git(
+      source,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-qm",
+      "base",
+    );
+    const base = git(source, "rev-parse", "HEAD").trim();
+    git(dir, "clone", "-q", source, target);
+    for (const cwd of [source, target]) {
+      await writeFile(join(cwd, "other"), "staged\n");
+      git(cwd, "add", "other");
+      await writeFile(join(cwd, "other"), "unrelated edit\n");
+    }
+    const sourceFile = join(source, "feature");
+    const targetFile = join(target, "feature");
+    await writeFile(sourceFile, "staged source\n");
+    git(source, "add", "feature");
+    const reviewed = `reviewed\n${tail}`;
+    await writeFile(sourceFile, reviewed);
+    await writeFile(join(source, "another"), "unselected\n");
+    const input = { sourceThreadId: randomUUID(), paths: ["feature"] };
+    const id = randomUUID();
+    const before = state(target);
+    const original = state(source);
+    const preview = await handoff(source, target, base, id, input);
+    const apply = { ...input, applyDigest: preview.digest };
+    await expect(
+      handoff(source, target, base, id, { ...apply, paths: ["another"] }),
+    ).rejects.toThrow("changed");
+    await expect(
+      handoff(source, target, base, randomUUID(), apply),
+    ).rejects.toThrow("changed");
+    await writeFile(sourceFile, "changed\n");
+    await expect(handoff(source, target, base, id, apply)).rejects.toThrow(
+      "changed",
+    );
+    await writeFile(sourceFile, reviewed);
+    expect(state(target)).toEqual(before);
+    const concurrent = `base\n${tail}later edit\n`;
+    await writeFile(targetFile, concurrent);
+    await expect(handoff(source, target, base, id, apply)).rejects.toThrow(
+      "conflicting",
+    );
+    git(target, "add", "feature");
+    await writeFile(targetFile, `base\n${tail}`);
+    await expect(handoff(source, target, base, id, apply)).rejects.toThrow(
+      "conflicting",
+    );
+    expect(git(target, "show", ":feature")).toBe(concurrent);
+    git(target, "restore", "--staged", "feature");
+    await writeFile(targetFile, concurrent);
+    git(target, "update-index", "--assume-unchanged", "feature");
+    await expect(handoff(source, target, base, id, apply)).rejects.toThrow(
+      "conflicting",
+    );
+    expect(await readFile(targetFile, "utf8")).toBe(concurrent);
+    git(target, "update-index", "--no-assume-unchanged", "feature");
+    git(target, "restore", "feature");
+    const imported = await handoff(source, target, base, id, apply);
+    expect(await readFile(targetFile, "utf8")).toBe(reviewed);
+    expect(state(source)).toEqual(original);
+    expect(state(target).index).toBe(before.index);
+    expect(await readFile(join(target, "other"), "utf8")).toBe(
+      "unrelated edit\n",
+    );
+    const reverse = { ...input, reverseDigest: imported.reverseDigest! };
+    const undo = await handoff(source, target, base, id, reverse);
+    const revert = { ...reverse, applyDigest: undo.digest };
+    await writeFile(targetFile, "participant edit\n");
+    await expect(handoff(source, target, base, id, revert)).rejects.toThrow(
+      "changed",
+    );
+    expect(await readFile(targetFile, "utf8")).toBe("participant edit\n");
+    await writeFile(targetFile, reviewed);
+    const after = state(target);
+    await expect(
+      handoff(source, target, base, id, revert, async () => {
+        throw new Error("audit interrupted");
+      }),
+    ).rejects.toThrow("audit interrupted");
+    expect(state(target)).toEqual(after);
+    await handoff(source, target, base, id, revert);
+    expect(state(target)).toEqual(before);
+    expect(state(source)).toEqual(original);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a handoff pins the preview and preserves unrelated target changes on import and undo", async () => {
   const dir = await mkdtemp(join(tmpdir(), "handoff-"));
   const source = join(dir, "source");
@@ -161,7 +271,7 @@ test("a handoff pins the preview and preserves unrelated target changes on impor
           throw new Error("audit failed");
         },
       ),
-    ).rejects.toThrow("could not restore the target");
+    ).rejects.toThrow(`Handoff ${added.digest} to thread ${id}`);
     expect(await readFile(join(target, "new.txt"), "utf8")).toBe(
       "concurrent edit\n",
     );

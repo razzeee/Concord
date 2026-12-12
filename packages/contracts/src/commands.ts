@@ -242,6 +242,23 @@ export const requestCommandSecretSchema = z
     expectedDigest: snapshotChecksum,
   })
   .strict();
+export const requestPrivateValueSchema = z.strictObject({
+  purpose: z.string().trim().min(1).max(300),
+  expectedDigest: snapshotChecksum,
+});
+export const privateCommandRequestSchema = requestPrivateValueSchema.extend({
+  threadId: z.string().uuid(),
+  requester: z.string().min(1),
+});
+export type PrivateCommandRequest = z.infer<typeof privateCommandRequestSchema>;
+export const privateCommandDecisionSchema = z.strictObject({
+  sessionId: z.string().uuid(),
+  expectedDigest: snapshotChecksum,
+  action: z.enum(["decline", "cancel"]),
+});
+export type PrivateCommandDecision = z.infer<
+  typeof privateCommandDecisionSchema
+>;
 export const commandReviewRequestSchema = z
   .object({
     expectedSecretName: commandSecretNameSchema.optional(),

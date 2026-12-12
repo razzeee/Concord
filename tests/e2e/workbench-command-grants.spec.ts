@@ -1,8 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("grant always-allow and revoke thread command grants in the Workbench dock", async ({
-  page,
-}) => {
+async function openDock(page: Page, privateValue = false) {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const threadId = "04fbd4a1-9fd9-46e1-a763-9199692081d7";
   const sessionId = "11111111-1111-4111-8111-111111111111";
@@ -26,8 +24,11 @@ test("grant always-allow and revoke thread command grants in the Workbench dock"
     updatedAt: nowIso,
   };
 
-  let commandStatus: "waiting_for_approval" | "execution_queued" =
-    "waiting_for_approval";
+  let commandStatus:
+    | "waiting_for_approval"
+    | "execution_queued"
+    | "review_denied"
+    | "cancelled" = "waiting_for_approval";
   let commandReview: Record<string, unknown> | null = null;
   let commandGrants: Array<{
     id: string;
@@ -40,6 +41,7 @@ test("grant always-allow and revoke thread command grants in the Workbench dock"
   }> = [];
 
   const approvePayloads: unknown[] = [];
+  const decisions: unknown[] = [];
   const revokedGrantIds: string[] = [];
 
   await page.addInitScript(() => {
@@ -58,6 +60,16 @@ test("grant always-allow and revoke thread command grants in the Workbench dock"
     if (!path.startsWith("/api/")) return route.continue();
 
     if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+    if (
+      req.method() === "POST" &&
+      path === `${root}/${threadId}/private-requests/${commandId}`
+    ) {
+      const decision = req.postDataJSON();
+      decisions.push(decision);
+      commandStatus =
+        decision.action === "cancel" ? "cancelled" : "review_denied";
+      return route.fulfill({ status: 204 });
+    }
 
     if (
       req.method() === "POST" &&
@@ -139,10 +151,23 @@ test("grant always-allow and revoke thread command grants in the Workbench dock"
             id: commandId,
             status: commandStatus,
             digest,
-            requestedByUserId: userId,
+            requestedByUserId: privateValue ? "another-user" : userId,
+            privateRequest: privateValue
+              ? {
+                  threadId,
+                  requester: "Sam",
+                  purpose: "Read a package",
+                  canRespond: commandStatus === "waiting_for_approval",
+                  expectedDigest: digest,
+                }
+              : undefined,
             requestedDestination: null,
             requestedSecretName: null,
-            decision: { expiresAt: null },
+            decision: {
+              expiresAt: privateValue
+                ? new Date(Date.now() + 300000).toISOString()
+                : null,
+            },
             review: commandReview,
             request: {
               analysisSessionId: sessionId,
@@ -172,6 +197,53 @@ test("grant always-allow and revoke thread command grants in the Workbench dock"
 
   const banner = page.locator('[data-slot="composer-approval-banner"]');
   await expect(banner).toBeVisible();
+  return {
+    banner,
+    digest,
+    sessionId,
+    decisions,
+    approvePayloads,
+    revokedGrantIds,
+    grantId,
+  };
+}
+
+for (const action of ["decline", "cancel"]) {
+  test(`${action} a private request in the Workbench dock`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({
+      colorScheme: action === "decline" ? "light" : "dark",
+    });
+    const { banner, decisions, digest, sessionId } = await openDock(page, true);
+    await expect(banner).toContainText("Sam");
+    await expect(banner).toContainText("Read a package");
+    await expect(banner).toContainText("pnpm");
+    await expect(
+      banner.getByRole("button", { name: /Approve|Always allow/ }),
+    ).toHaveCount(0);
+    await banner
+      .getByRole("button", {
+        name: action === "decline" ? "Decline request" : "Cancel command",
+      })
+      .click();
+    await expect(banner).toHaveCount(0);
+    expect(decisions).toEqual([{ sessionId, expectedDigest: digest, action }]);
+    await page.reload();
+    await expect(
+      page.getByText(
+        action === "decline" ? "Private request declined" : "Command cancelled",
+        { exact: true },
+      ),
+    ).toBeVisible();
+  });
+}
+
+test("grant always-allow and revoke thread command grants in the Workbench dock", async ({
+  page,
+}) => {
+  const { banner, digest, approvePayloads, revokedGrantIds, grantId } =
+    await openDock(page);
   const alwaysAllowButton = banner.getByRole("button", {
     name: "Always allow",
   });

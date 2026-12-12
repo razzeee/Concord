@@ -1929,68 +1929,95 @@ integration("workspace worker durability", () => {
     }
   });
 
-  test("deterministic phase one waits durably and reviewer denial resumes phase two exactly once", async () => {
-    const fixture = await createQueuedAnalysis();
-    const adapter = createDeterministicCommandAnalysisAdapter();
-    await processAnalysisSession(
-      database.db,
-      fixture.job,
-      "command-phase-one",
-      adapter,
-    );
-    expect((await database.db.select().from(analysisSessions))[0]!.status).toBe(
-      "waiting_for_approval",
-    );
-    const [command] = await database.db.select().from(commandRequests);
-    const [reviewer] = await database.db
-      .insert(users)
-      .values({
-        name: "Reviewer",
-        email: "reviewer@example.com",
-        passwordHash: "unused",
-      })
-      .returning();
-    await database.db
-      .insert(workspaceMemberships)
-      .values({ workspaceId, userId: reviewer!.id, roles: ["engineer"] });
-    await reviewCommand(database.db, {
-      workspaceId,
-      analysisSessionId: fixture.session.id,
-      commandId: command!.id,
-      reviewerUserId: reviewer!.id,
-      outcome: "denied",
-      requestId: "deny",
-    });
-    const [outbox] = await database.db
-      .select()
-      .from(jobOutbox)
-      .where(eq(jobOutbox.queue, "analysis-command-resume"));
-    await processCommandContinuation(
-      database.db,
-      outbox!.payload,
-      "phase-two",
-      adapter,
-    );
-    await processCommandContinuation(
-      database.db,
-      outbox!.payload,
-      "phase-two-retry",
-      adapter,
-    );
-    expect((await database.db.select().from(analysisSessions))[0]!.status).toBe(
-      "completed",
-    );
-    expect(
-      await database.db.select().from(analysisSessionFindings),
-    ).toHaveLength(1);
-    expect(
-      (await database.db.select().from(analysisSessionEvents)).filter(
-        (event) =>
-          event.payload.type === "conversation" &&
-          event.payload.message.includes("review_denied"),
-      ),
-    ).toHaveLength(1);
-  });
+  test.each([
+    [undefined, "review_denied"],
+    ["decline", "private request declined"],
+    ["cancel", "cancelled"],
+  ] as const)(
+    "deterministic phase one waits durably and resumes exactly once after %s (%s)",
+    async (action, message) => {
+      const fixture = await createQueuedAnalysis();
+      const adapter = createDeterministicCommandAnalysisAdapter();
+      await processAnalysisSession(
+        database.db,
+        fixture.job,
+        "command-phase-one",
+        adapter,
+      );
+      expect(
+        (await database.db.select().from(analysisSessions))[0]!.status,
+      ).toBe("waiting_for_approval");
+      const [command] = await database.db.select().from(commandRequests);
+      const threadId = crypto.randomUUID();
+      if (action) {
+        await database.db
+          .update(commandRequests)
+          .set({
+            privateRequest: {
+              threadId,
+              requester: "Engineer",
+              purpose: "Read a package",
+              expectedDigest: command!.digest,
+            },
+          })
+          .where(eq(commandRequests.id, command!.id));
+      }
+      const [reviewer] = await database.db
+        .insert(users)
+        .values({
+          name: "Reviewer",
+          email: "reviewer@example.com",
+          passwordHash: "unused",
+        })
+        .returning();
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: reviewer!.id, roles: ["engineer"] });
+      await reviewCommand(database.db, {
+        workspaceId,
+        analysisSessionId: fixture.session.id,
+        commandId: command!.id,
+        reviewerUserId: reviewer!.id,
+        outcome: "denied",
+        ...(action
+          ? {
+              privateDecision: { threadId, action },
+              expectedDigest: command!.digest,
+            }
+          : {}),
+        requestId: "deny",
+      });
+      const [outbox] = await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "analysis-command-resume"));
+      await processCommandContinuation(
+        database.db,
+        outbox!.payload,
+        "phase-two",
+        adapter,
+      );
+      await processCommandContinuation(
+        database.db,
+        outbox!.payload,
+        "phase-two-retry",
+        adapter,
+      );
+      expect(
+        (await database.db.select().from(analysisSessions))[0]!.status,
+      ).toBe("completed");
+      expect(
+        await database.db.select().from(analysisSessionFindings),
+      ).toHaveLength(1);
+      expect(
+        (await database.db.select().from(analysisSessionEvents)).filter(
+          (event) =>
+            event.payload.type === "conversation" &&
+            event.payload.message.includes(message),
+        ),
+      ).toHaveLength(1);
+    },
+  );
 
   test("a repository advance before continuation preserves the original receipt and refuses to publish a report on replay", async () => {
     const fixture = await createApprovedSourceCommand();

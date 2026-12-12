@@ -65,6 +65,7 @@ export interface AgentSessionInput {
   };
   commandOutcome?: {
     status: CommandTerminalStatus;
+    privateRequestDeclined?: boolean;
     result: CommandResult | null;
     preparationReason?: CommandPreparationFailureReason;
   };
@@ -293,7 +294,7 @@ export function createDeterministicCommandAnalysisAdapter(): AgentAnalysisAdapte
         sequence: 1,
         type: "conversation",
         role: "assistant",
-        message: `Command outcome: ${outcome.status}${outcome.result ? `; exit code ${outcome.result.exitCode ?? "none"}; reason ${outcome.result.reason}; cleanup ${outcome.result.cleanup}` : outcome.preparationReason ? `; source preparation failed: ${outcome.preparationReason}` : ""}.`,
+        message: `Command outcome: ${outcome.status}${outcome.privateRequestDeclined ? "; private request declined" : outcome.result ? `; exit code ${outcome.result.exitCode ?? "none"}; reason ${outcome.result.reason}; cleanup ${outcome.result.cleanup}` : outcome.preparationReason ? `; source preparation failed: ${outcome.preparationReason}` : ""}.`,
       };
       for await (const event of adapter.analyze(input, signal))
         yield { ...event, sequence: event.sequence + 1 };

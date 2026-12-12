@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   commandDestinationSchema,
   commandSecretNameSchema,
+  privateCommandRequestSchema,
 } from "./commands.js";
 import {
   commandLimits,
@@ -443,6 +444,9 @@ export const commandReceiptSchema = z
   .object({
     requestedDestination: commandDestinationSchema.optional(),
     requestedSecretName: commandSecretNameSchema.optional(),
+    privateRequest: privateCommandRequestSchema
+      .extend({ canRespond: z.boolean() })
+      .optional(),
     capture: workbenchCaptureSchema.optional(),
     id: z.string().uuid(),
     requestedByUserId: z.string().uuid(),
