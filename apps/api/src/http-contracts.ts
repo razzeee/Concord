@@ -361,6 +361,13 @@ export const publicContracts: Record<string, HttpContract> = {
     body: c.commandVerificationRequestSchema,
     response: internalVerification,
   },
+  "POST /api/internal/command-policy-decisions/:decisionId/consume-private": {
+    body: c.commandVerificationRequestSchema,
+    response: {
+      200: object({ bytes: z.base64() }),
+      403: internalVerification[403],
+    },
+  },
   "POST /api/internal/command-policy-decisions/:decisionId/claim-workbench": {
     body: c.commandVerificationRequestSchema,
     response: internalVerification,

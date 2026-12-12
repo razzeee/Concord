@@ -8,18 +8,21 @@ import {
 } from "@concord/contracts";
 import {
   verifyExecutionAuthority,
+  consumePrivateResponse,
   verifyCommandPreparationAuthority,
 } from "@concord/commands/execution";
 
 export function registerCommandVerification(
   app: FastifyInstance,
   db: ReturnType<typeof createDatabase>["db"],
+  encryptionKey: string,
   token?: string,
 ) {
   for (const action of [
     "verify",
     "verify-preparation",
     "claim-workbench",
+    "consume-private",
   ] as const)
     app.post(
       `/api/internal/command-policy-decisions/:decisionId/${action}`,
@@ -57,6 +60,22 @@ export function registerCommandVerification(
         }
         const body = commandVerificationRequestSchema.safeParse(request.body);
         if (!body.success) return deny();
+        if (action === "consume-private") {
+          reply.header("Cache-Control", "no-store");
+          const value = await consumePrivateResponse(
+            db,
+            decision.data,
+            body.data.operationId,
+            body.data.signedBodyDigest,
+            encryptionKey,
+          );
+          if (!value) return deny();
+          try {
+            return { bytes: value.toString("base64") };
+          } finally {
+            value.fill(0);
+          }
+        }
         const result = await verifyExecutionAuthority(
           db,
           decision.data,

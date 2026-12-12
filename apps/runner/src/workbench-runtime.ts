@@ -132,6 +132,7 @@ export async function collectGuestCommand(
     if (secretCommand) {
       if (!grants) throw Error("command_secret_unavailable");
       await grants.deliver(secretCommand, async (bytes) => {
+        controller.signal.throwIfAborted();
         const secret = Uint8Array.from(bytes);
         try {
           const output = await guest.execute(body.command.command, secret);

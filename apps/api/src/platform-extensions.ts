@@ -482,6 +482,7 @@ export type PlatformExtensionOptions = {
   ) => Promise<typeof analysisSessionSources.$inferInsert>;
   commandArtifacts?: CommandArtifactStore | undefined;
   browserRunnerReady?: () => Promise<boolean>;
+  privateRunnerReady?: () => Promise<boolean>;
   internalToken?: string;
 };
 
@@ -9563,6 +9564,7 @@ export function registerPlatformExtensionRoutes(
           !ctx.patScopes ||
           ctx.patScopes.includes("workbench:approve"));
       const commands: CommandReceipt[] = [];
+      let privateRunnerReady: boolean | undefined;
       for (const s of linkedCommandSessions) {
         const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
         for (const receipt of receipts) {
@@ -9584,9 +9586,18 @@ export function registerPlatformExtensionRoutes(
               !s.cancelled &&
               receipt.status === "waiting_for_approval" &&
               !receipt.capture &&
+              !receipt.requestedSecretName &&
+              !receipt.requestedDestination &&
+              !receipt.review &&
               receipt.digest === receipt.privateRequest.expectedDigest &&
               !!receipt.decision.expiresAt &&
               Date.parse(receipt.decision.expiresAt) > Date.now();
+            if (receipt.privateRequest.canRespond) {
+              privateRunnerReady ??=
+                (await options.privateRunnerReady?.().catch(() => false)) ??
+                false;
+              receipt.privateRequest.canAnswer = privateRunnerReady;
+            }
           }
           commands.push(receipt);
         }
@@ -9762,8 +9773,24 @@ export function registerPlatformExtensionRoutes(
         );
       const { ctx, thread } = access;
       assertThreadActive(await requireReadableJournalThread(ctx, thread));
-      const { sessionId, expectedDigest, action } =
-        privateCommandDecisionSchema.parse(request.body);
+      reply.header("Cache-Control", "no-store");
+      const decision = privateCommandDecisionSchema.parse(request.body);
+      const { sessionId, expectedDigest, action } = decision;
+      if (request.headers.authorization)
+        throw new ExtensionHttpError(
+          403,
+          "session_required",
+          "Sign in to answer this request.",
+        );
+      if (
+        action === "answer" &&
+        !(await options.privateRunnerReady?.().catch(() => false))
+      )
+        throw new ExtensionHttpError(
+          503,
+          "runner_unavailable",
+          "The command runner is unavailable.",
+        );
       const commandId = idSchema.parse(
         (request.params as { commandId: string }).commandId,
       );
@@ -9775,8 +9802,16 @@ export function registerPlatformExtensionRoutes(
           expectedDigest,
           reviewerUserId: ctx.user.id,
           requestId: request.id,
-          outcome: "denied",
-          privateDecision: { threadId: thread.id, action },
+          outcome: action === "answer" ? "approved" : "denied",
+          privateDecision:
+            decision.action === "answer"
+              ? {
+                  threadId: thread.id,
+                  action: decision.action,
+                  value: decision.value,
+                  encryptionKey: options.encryptionKey,
+                }
+              : { threadId: thread.id, action: decision.action },
         });
       } catch (error) {
         if (error instanceof CommandConflict)

@@ -66,8 +66,13 @@ async function openDock(page: Page, privateValue = false) {
     ) {
       const decision = req.postDataJSON();
       decisions.push(decision);
-      commandStatus =
-        decision.action === "cancel" ? "cancelled" : "review_denied";
+      if (decision.action === "answer") {
+        commandStatus = "execution_queued";
+        commandReview = { outcome: "approved", reviewerUserId: userId };
+      } else {
+        commandStatus =
+          decision.action === "cancel" ? "cancelled" : "review_denied";
+      }
       return route.fulfill({ status: 204 });
     }
 
@@ -158,6 +163,7 @@ async function openDock(page: Page, privateValue = false) {
                   requester: "Sam",
                   purpose: "Read a package",
                   canRespond: commandStatus === "waiting_for_approval",
+                  canAnswer: commandStatus === "waiting_for_approval",
                   expectedDigest: digest,
                 }
               : undefined,
@@ -206,6 +212,31 @@ async function openDock(page: Page, privateValue = false) {
     revokedGrantIds,
     grantId,
   };
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`answer privately in the Workbench dock in ${colorScheme} mode`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    const { banner, decisions, digest, sessionId } = await openDock(page, true);
+    const field = banner.getByLabel("Private value");
+    await expect(field).toHaveAttribute("type", "password");
+    const value = crypto.randomUUID();
+    await field.fill(value);
+    await banner.getByRole("button", { name: "Send once" }).click();
+    await expect(banner).toHaveCount(0);
+    expect(decisions).toEqual([
+      { sessionId, expectedDigest: digest, action: "answer", value },
+    ]);
+    await page.reload();
+    await expect(
+      page.getByText("Private request answered", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Private value")).toHaveCount(0);
+    expect(await page.content()).not.toContain(value);
+    expect(page.url()).not.toContain(value);
+  });
 }
 
 for (const action of ["decline", "cancel"]) {

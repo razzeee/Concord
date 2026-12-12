@@ -4,7 +4,6 @@ import {
   commandLimitsSchema,
   commandRequestSchema,
   workbenchCaptureSchema,
-  type PrivateCommandDecision,
   type WorkbenchCapture,
   type WorkbenchCommandGrant,
   type WorkbenchPermissionMode,
@@ -22,6 +21,7 @@ import {
   commandPolicyDecisions,
   commandRequests,
   commandReviews,
+  privateCommandResponses,
   interactiveThreads,
   type createDatabase,
   jobOutbox,
@@ -36,6 +36,11 @@ import {
   recordedRequestDigest,
 } from "./workbench-capture.js";
 import { hasOtherCommandReviewer } from "./review-access.js";
+import {
+  canDeliverPrivateResponse,
+  responseKey,
+  sealResponse,
+} from "./private-response.js";
 import { deriveCommandGrantPattern, matchesCommandGrant } from "./grants.js";
 
 export { deriveCommandGrantPattern, matchesCommandGrant } from "./grants.js";
@@ -505,10 +510,10 @@ export async function reviewCommand(
     expectedSecretName?: string;
     note?: string;
     alwaysAllow?: boolean;
-    privateDecision?: {
-      threadId: string;
-      action: PrivateCommandDecision["action"];
-    };
+    privateDecision?: { threadId: string } & (
+      | { action: "decline" | "cancel" }
+      | { action: "answer"; value: string; encryptionKey: string }
+    );
     requestId: string;
   },
 ) {
@@ -566,10 +571,17 @@ export async function reviewCommand(
         command.workbenchCapture ||
         command.requestedDestination ||
         command.requestedSecretName ||
-        input.outcome !== "denied"
+        (privateDecision.action === "answer") !== (input.outcome === "approved")
       )
         throw new CommandConflict("command_state_changed");
       if (command.requestedByUserId === input.reviewerUserId)
+        throw new CommandConflict("command_forbidden");
+      if (
+        privateDecision.action === "answer" &&
+        (!privateDecision.value ||
+          Buffer.byteLength(privateDecision.value) > 8192 ||
+          !(await canDeliverPrivateResponse(tx, command, input.reviewerUserId)))
+      )
         throw new CommandConflict("command_forbidden");
     }
     const { session, attempt } = await lockSession(
@@ -748,7 +760,9 @@ export async function reviewCommand(
       },
     } as const;
     const resolution =
-      privateDecision && privateOutcomes[privateDecision.action];
+      privateDecision && privateDecision.action !== "answer"
+        ? privateOutcomes[privateDecision.action]
+        : undefined;
     const [review] = await tx
       .insert(commandReviews)
       .values({
@@ -763,6 +777,20 @@ export async function reviewCommand(
         consumedAt: operationId ? now : null,
       })
       .returning();
+    if (privateDecision?.action === "answer") {
+      await tx.insert(privateCommandResponses).values({
+        commandId: command.id,
+        ciphertext: sealResponse(
+          responseKey(
+            privateDecision.encryptionKey,
+            command,
+            review!,
+            decision!.expiresAt!,
+          ),
+          privateDecision.value,
+        ),
+      });
+    }
     await tx
       .update(commandRequests)
       .set({
@@ -1051,6 +1079,17 @@ export async function expireCommandReview(
         ),
       )
       .for("update");
+    if (command?.privateRequest && command.status !== "waiting_for_approval") {
+      await tx
+        .delete(privateCommandResponses)
+        .where(
+          and(
+            eq(privateCommandResponses.commandId, command.id),
+            sql`exists (select 1 from ${commandPolicyDecisions} where ${commandPolicyDecisions.commandId} = ${command.id} and ${commandPolicyDecisions.expiresAt} <= clock_timestamp())`,
+          ),
+        );
+      return false;
+    }
     if (
       !command ||
       command.status !== "waiting_for_approval" ||

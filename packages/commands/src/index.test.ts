@@ -16,7 +16,14 @@ import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -249,14 +256,19 @@ integration("durable command approval", () => {
     root: string,
     access:
       | { destination: string }
-      | { secretName: string; hash: string; exitCode: number },
+      | {
+          secretName: string;
+          hash: string;
+          exitCode: number;
+          privateValue?: string;
+        },
     cancel?: Promise<void>,
   ) {
     const secret = "secretName" in access;
     await database.db.insert(commandAccessPolicies).values({
       workspaceId,
       destinations: secret ? [] : [access.destination],
-      secretNames: secret ? [access.secretName] : [],
+      secretNames: secret && !access.privateValue ? [access.secretName] : [],
     });
     const code = readFileSync("../../tests/guest/grant.mjs", "utf8");
     const pin = await pinGuestSource(root);
@@ -268,6 +280,36 @@ integration("durable command approval", () => {
     ]);
     input.sources[1] = pin;
     const command = await recordCommandRequest(database.db, input, "grant");
+    if (secret && access.privateValue) {
+      const threadId = await createGuestThread(pin);
+      await database.db
+        .update(commandRequests)
+        .set({
+          privateRequest: {
+            threadId,
+            requester: "Requester",
+            purpose: "Verify package",
+            expectedDigest: command.digest,
+          },
+        })
+        .where(eq(commandRequests.id, command.id));
+      const approved = await reviewCommand(database.db, {
+        workspaceId,
+        analysisSessionId: sessionId,
+        commandId: command.id,
+        reviewerUserId: reviewerId,
+        requestId: randomUUID(),
+        outcome: "approved",
+        expectedDigest: command.digest,
+        privateDecision: {
+          threadId,
+          action: "answer",
+          value: access.privateValue,
+          encryptionKey: Buffer.alloc(32, 9).toString("base64"),
+        },
+      });
+      return dispatchSignedGuest(root, command.id, approved, 75000);
+    }
     await database.db
       .update(commandRequests)
       .set(
@@ -357,17 +399,24 @@ integration("durable command approval", () => {
     return result;
   }
 
-  test.runIf(process.env.TEST_GUEST_INTEGRATIONS).each([0, 17])(
-    "a signed guest command receives one sealed file and withholds output on exit %i",
-    async (exitCode) => {
+  test.runIf(process.env.TEST_GUEST_INTEGRATIONS).each([
+    [0, "configured"],
+    [17, "configured"],
+    [0, "private"],
+  ] as const)(
+    "a signed guest command receives one sealed file and withholds output on exit %i for %s input",
+    async (exitCode, kind) => {
       const root = await mkdtemp(join(tmpdir(), "secret-guest-"));
       try {
         const secret = randomUUID();
         const secretName = "PACKAGE_READ_TOKEN";
-        await mkdir(join(root, workspaceId));
-        await writeFile(join(root, workspaceId, secretName), secret);
+        if (kind === "configured") {
+          await mkdir(join(root, workspaceId));
+          await writeFile(join(root, workspaceId, secretName), secret);
+        }
         const result = await runGuestGrant(root, {
           secretName,
+          ...(kind === "private" ? { privateValue: secret } : {}),
           exitCode,
           hash: createHash("sha256").update(secret).digest("hex"),
         });
@@ -383,7 +432,47 @@ integration("durable command approval", () => {
           .select()
           .from(auditEvents)
           .where(eq(auditEvents.workspaceId, workspaceId));
-        expect(JSON.stringify({ result, audit })).not.toContain(secret);
+        const receipts = await readCommandReceipts(
+          database.db,
+          workspaceId,
+          sessionId,
+        );
+        expect(JSON.stringify({ result, audit, receipts })).not.toContain(
+          secret,
+        );
+        if (kind === "private") {
+          for (const file of await readdir(root, {
+            recursive: true,
+            withFileTypes: true,
+          })) {
+            expect(file.name.includes(secret)).toBe(false);
+            if (file.isFile()) {
+              const retained = await readFile(join(file.parentPath, file.name));
+              expect(retained.includes(secret)).toBe(false);
+              expect(
+                retained.includes(Buffer.from(secret).toString("base64")),
+              ).toBe(false);
+            }
+          }
+          const events = await database.db.select().from(analysisSessionEvents);
+          const jobs = await database.db.select().from(jobOutbox);
+          expect(JSON.stringify({ events, jobs })).not.toContain(secret);
+          expect(receipts[0]!.requestedByUserId).toBe(requesterId);
+          expect(receipts[0]!.review?.reviewerUserId).toBe(reviewerId);
+          expect(
+            audit.filter(
+              (event) => event.action === "command.private_response_consumed",
+            ),
+          ).toMatchObject([
+            {
+              actorId: requesterId,
+              metadata: {
+                reviewId: receipts[0]!.review!.id,
+                operationId: result.executionOperationId,
+              },
+            },
+          ]);
+        }
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -597,9 +686,9 @@ integration("durable command approval", () => {
     return pin;
   }
 
-  test("a frozen diff requires its displayed digest and grants one launch across database clients", async () => {
-    const revision = "b".repeat(40);
-    const pin = await pinApplication(revision);
+  async function createGuestThread(
+    pin: Awaited<ReturnType<typeof pinApplication>>,
+  ) {
     const [profile] = await database.db
       .insert(workspaceAgentProfiles)
       .values({
@@ -619,13 +708,20 @@ integration("durable command approval", () => {
         agentProfileId: profile!.id,
         title: "Test",
         branch: "test",
-        baseRevision: revision,
+        baseRevision: pin.revision,
         applicationConnectionId: pin.connectionId,
         applicationSourceGeneration: 1,
         worktreePath: "unused",
         storagePath: "unused",
       })
       .returning();
+    return thread!.id;
+  }
+
+  test("a frozen diff requires its displayed digest and grants one launch across database clients", async () => {
+    const revision = "b".repeat(40);
+    const pin = await pinApplication(revision);
+    const thread = { id: await createGuestThread(pin) };
     const reviewDiff = "-base\n+reviewed\n";
     const capture = {
       threadId: thread!.id,

@@ -24,13 +24,19 @@ const sources = await createCommandSources(
 );
 const hostRuntime = await createHostCommandRuntime({
   root: checkoutRoot,
+  consumePrivate: async (...args) => {
+    const result = await verifyCommand("consume-private", ...args);
+    return typeof result.bytes === "string"
+      ? Buffer.from(result.bytes, "base64")
+      : null;
+  },
 }).catch((error) => {
   reportException(error);
   console.warn("command_runtime_configuration_unavailable");
   return { ...unavailableCommandRuntime, close: async () => {} };
 });
 async function verifyCommand(
-  action: "verify" | "claim-workbench",
+  action: "verify" | "claim-workbench" | "consume-private",
   decisionId: string,
   operationId: string,
   signedBodyDigest: string,
@@ -42,6 +48,8 @@ async function verifyCommand(
     ),
     {
       method: "POST",
+      redirect: "error",
+      cache: "no-store",
       headers: {
         authorization: `Bearer ${process.env.RUNNER_VERIFICATION_TOKEN}`,
         "content-type": "application/json",

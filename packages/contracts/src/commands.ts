@@ -251,11 +251,17 @@ export const privateCommandRequestSchema = requestPrivateValueSchema.extend({
   requester: z.string().min(1),
 });
 export type PrivateCommandRequest = z.infer<typeof privateCommandRequestSchema>;
-export const privateCommandDecisionSchema = z.strictObject({
+const privateCommandTarget = z.strictObject({
   sessionId: z.string().uuid(),
   expectedDigest: snapshotChecksum,
-  action: z.enum(["decline", "cancel"]),
 });
+export const privateCommandDecisionSchema = z.discriminatedUnion("action", [
+  privateCommandTarget.extend({ action: z.enum(["decline", "cancel"]) }),
+  privateCommandTarget.extend({
+    action: z.literal("answer"),
+    value: z.string().min(1).max(8192),
+  }),
+]);
 export type PrivateCommandDecision = z.infer<
   typeof privateCommandDecisionSchema
 >;

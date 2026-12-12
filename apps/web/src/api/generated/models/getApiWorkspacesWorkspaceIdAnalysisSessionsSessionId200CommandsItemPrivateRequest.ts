@@ -18,4 +18,5 @@ export type GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemP
   /** @minLength 1 */
   requester: string;
   canRespond: boolean;
+  canAnswer: boolean;
 };

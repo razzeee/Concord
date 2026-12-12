@@ -171,6 +171,9 @@ import type {
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench200,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench403,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbenchBody,
+  PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate200,
+  PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate403,
+  PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateBody,
   PostApiInternalCommandPolicyDecisionsDecisionIdVerify200,
   PostApiInternalCommandPolicyDecisionsDecisionIdVerify403,
   PostApiInternalCommandPolicyDecisionsDecisionIdVerifyBody,
@@ -10843,6 +10846,75 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbenchMutationOptions(options), queryClient);
+    }
+
+export const getPostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateUrl = (decisionId: string,) => {
+
+
+
+
+  return `/api/internal/command-policy-decisions/${decisionId}/consume-private`
+}
+
+export const postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate = async (decisionId: string,
+    postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateBody: PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate200> => {
+
+  return concordFetch<PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate200>(getPostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateUrl(decisionId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationKey = () => ['postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate'] as const;
+
+export const getPostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationOptions = <TError = ErrorType<ApiError | PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate403>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate>>, TError,PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate>>, TError,PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationVariables, TContext> => {
+
+const mutationKey = getPostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate>>, PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationVariables> = (props) => {
+          const {decisionId,data} = props ?? {};
+
+          return  postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate(decisionId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationResult = NonNullable<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate>>>
+    export type PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationBody = PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateBody
+    export type PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationError = ErrorType<ApiError | PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate403>
+    export type PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationVariables = {decisionId: string;data: PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateBody}
+
+    export const usePostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate = <TError = ErrorType<ApiError | PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate403>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate>>, TError,PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdConsumePrivate>>,
+        TError,
+        PostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiInternalCommandPolicyDecisionsDecisionIdConsumePrivateMutationOptions(options), queryClient);
     }
 
 export const getGetApiAgentsviewAccessUrl = () => {

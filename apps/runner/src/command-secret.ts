@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
+import { commandBodyDigest } from "@concord/commands/protocol";
 import {
   commandExecutionRequestSchema,
   digestCommandRequest,
@@ -12,6 +13,11 @@ import {
 export function createSecretDelivery(
   db: DatabaseSync,
   root = "/run/concord-command-secrets",
+  consumePrivate?: (
+    decisionId: string,
+    operationId: string,
+    digest: string,
+  ) => Promise<Buffer | null>,
 ) {
   db.exec(
     "CREATE TABLE IF NOT EXISTS secret_uses (execution TEXT PRIMARY KEY, operation TEXT NOT NULL UNIQUE, review TEXT NOT NULL UNIQUE, digest TEXT NOT NULL)",
@@ -31,6 +37,37 @@ export function createSecretDelivery(
       Date.parse(grant.expiresAt) <= Date.now()
     )
       throw Error("command_secret_unavailable");
+    const claimOnce = () =>
+      claim.run(
+        request.executionId,
+        grant.operationId,
+        grant.reviewId,
+        grant.commandDigest,
+      ).changes;
+    if (grant.name === null) {
+      if (!consumePrivate || !claimOnce())
+        throw Error("command_secret_unavailable");
+      const bytes = await consumePrivate(
+        request.policyDecisionId,
+        grant.operationId,
+        commandBodyDigest(JSON.stringify(request)),
+      );
+      if (!bytes) throw Error("command_secret_unavailable");
+      const payload = [...bytes];
+      bytes.fill(0);
+      try {
+        if (
+          !payload.length ||
+          payload.length > 8192 ||
+          Date.parse(grant.expiresAt) <= Date.now()
+        )
+          throw Error("command_secret_unavailable");
+        await deliver(payload);
+      } finally {
+        payload.fill(0);
+      }
+      return;
+    }
     const directoryFlags =
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
     await using base = await open(root, directoryFlags);
@@ -51,12 +88,7 @@ export function createSecretDelivery(
       if (
         bytesRead !== stat.size ||
         Date.parse(grant.expiresAt) <= Date.now() ||
-        !claim.run(
-          request.executionId,
-          grant.operationId,
-          grant.reviewId,
-          grant.commandDigest,
-        ).changes
+        !claimOnce()
       )
         throw Error("command_secret_unavailable");
       const payload = [...bytes.subarray(0, bytesRead)];

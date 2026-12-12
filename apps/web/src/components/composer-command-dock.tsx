@@ -13,12 +13,12 @@ import {
 import type {
   WorkbenchCommandGrant,
   WorkbenchPermissionMode,
-  PrivateCommandDecision,
 } from "@concord/contracts";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { CommandReceiptCard } from "@/command-receipts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Item,
   ItemActions,
@@ -286,7 +286,8 @@ export function ComposerCommandDock({
   onRevokeGrant?: (grantId: string) => Promise<unknown>;
   onPrivateDecision: (
     cmd: CommandReceipt,
-    action: PrivateCommandDecision["action"],
+    decision:
+      { action: "decline" | "cancel" } | { action: "answer"; value: string },
   ) => Promise<unknown>;
   onApproveAndAllowThread?: (() => Promise<unknown>) | undefined;
   onAccessRequest?: (
@@ -345,6 +346,22 @@ export function ComposerCommandDock({
   }
 
   const privateRequest = activeApproval?.privateRequest;
+  async function decidePrivate(
+    decision: Parameters<typeof onPrivateDecision>[1],
+  ) {
+    if (!activeApproval || busyCommandId) return;
+    setBusyCommandId(activeApproval.id);
+    try {
+      await onPrivateDecision(activeApproval, decision);
+    } catch {
+      toast({
+        type: "error",
+        title: "Could not record your decision. Review the current request.",
+      });
+    } finally {
+      setBusyCommandId(null);
+    }
+  }
   const activeCanReview =
     activeApproval && !privateRequest
       ? canReviewCommand(activeApproval, permissions)
@@ -493,11 +510,18 @@ export function ComposerCommandDock({
                 )}
               </span>
               <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">
-                {privateStatus === "review_denied"
-                  ? "Private request declined"
-                  : privateStatus === "cancelled"
-                    ? "Command cancelled"
-                    : summary.label}
+                {privateStatus &&
+                singleCommand?.review?.outcome === "approved" ? (
+                  <>
+                    <span>Private request answered</span>. {summary.label}
+                  </>
+                ) : privateStatus === "review_denied" ? (
+                  "Private request declined"
+                ) : privateStatus === "cancelled" ? (
+                  "Command cancelled"
+                ) : (
+                  summary.label
+                )}
               </span>
               <ChevronDownIcon
                 className={cn(
@@ -553,6 +577,10 @@ export function ComposerCommandDock({
                               isDone ? "text-success" : "text-muted-foreground",
                             )}
                           >
+                            {cmd.privateRequest &&
+                            cmd.review?.outcome === "approved"
+                              ? "Answered. "
+                              : null}
                             {cmd.privateRequest && status === "review_denied"
                               ? "Declined"
                               : formatStatusLabel(
@@ -689,6 +717,40 @@ export function ComposerCommandDock({
                         {formatExactTime(activeApproval.decision.expiresAt)}
                       </span>
                     ) : null}
+                    {privateRequest.canAnswer ? (
+                      <form
+                        key={activeApproval.id}
+                        className="flex items-center gap-2"
+                        autoComplete="off"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const field =
+                            event.currentTarget.elements.namedItem(
+                              "private-value",
+                            );
+                          if (!(field instanceof HTMLInputElement)) return;
+                          const value = field.value;
+                          field.value = "";
+                          void decidePrivate({ action: "answer", value });
+                        }}
+                      >
+                        <Input
+                          id="private-value"
+                          type="password"
+                          autoComplete="off"
+                          required
+                          maxLength={8192}
+                          aria-label="Private value"
+                          placeholder="Private value"
+                          disabled={activeIsBusy}
+                        />
+                        <Button type="submit" size="sm" disabled={activeIsBusy}>
+                          Send once
+                        </Button>
+                      </form>
+                    ) : privateRequest.canRespond ? (
+                      <span>The command runner is unavailable.</span>
+                    ) : null}
                   </div>
                 ) : !activeCanReview ? (
                   <span className="text-[11px] text-muted-foreground">
@@ -709,18 +771,7 @@ export function ComposerCommandDock({
                         size="xs"
                         variant="outline"
                         disabled={activeIsBusy}
-                        onClick={() => {
-                          setBusyCommandId(activeApproval.id);
-                          void onPrivateDecision(activeApproval, action)
-                            .catch(() =>
-                              toast({
-                                type: "error",
-                                title:
-                                  "Could not record your decision. Review the current request.",
-                              }),
-                            )
-                            .finally(() => setBusyCommandId(null));
-                        }}
+                        onClick={() => void decidePrivate({ action })}
                       >
                         {action === "decline"
                           ? "Decline request"

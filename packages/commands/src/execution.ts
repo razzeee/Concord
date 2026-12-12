@@ -19,6 +19,7 @@ import {
   commandPolicyDecisions,
   commandRequests,
   commandReviews,
+  privateCommandResponses,
   type createDatabase,
   jobOutbox,
   repositoryConnections,
@@ -53,6 +54,11 @@ import {
   commandPreparationVerificationDigest,
 } from "./source-preparation.js";
 import { hasOtherCommandReviewer } from "./review-access.js";
+import {
+  canDeliverPrivateResponse,
+  openResponse,
+  responseKey,
+} from "./private-response.js";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -100,7 +106,9 @@ async function authority(
   const { command, decision, execution, session, attempt } = row;
   if (
     (command.requestedSecretName && command.requestedDestination) ||
-    ((command.requestedSecretName || command.requestedDestination) &&
+    ((command.privateRequest ||
+      command.requestedSecretName ||
+      command.requestedDestination) &&
       (!execution.reviewId || command.workbenchCapture))
   )
     return null;
@@ -182,6 +190,20 @@ async function authority(
       review.consumedAt.getTime() !== review.decidedAt.getTime()
     )
       return null;
+    if (
+      command.privateRequest &&
+      checkAccess &&
+      (session.staleAt ||
+        execution.cancellationOperationId ||
+        decision.expiresAt.getTime() <= Date.now() ||
+        !(await canDeliverPrivateResponse(
+          tx,
+          command,
+          review.reviewerUserId,
+          lockAccess,
+        )))
+    )
+      return null;
     const requiresCrossUserReview = Boolean(
       command.requestedDestination || command.requestedSecretName,
     );
@@ -224,8 +246,12 @@ async function authority(
       capture,
     });
   }
-  if (command.requestedDestination || command.requestedSecretName) {
-    if (checkAccess) {
+  if (
+    command.privateRequest ||
+    command.requestedDestination ||
+    command.requestedSecretName
+  ) {
+    if (checkAccess && !command.privateRequest) {
       const query = tx
         .select()
         .from(commandAccessPolicies)
@@ -272,7 +298,7 @@ async function authority(
     return commandExecutionRequestSchema.parse({
       version: "command-execution-v1",
       ...fields,
-      ...(command.requestedSecretName
+      ...(command.privateRequest || command.requestedSecretName
         ? {
             secretGrant: {
               ...grant,
@@ -512,6 +538,74 @@ export async function prepareCommandExecution(
   });
 }
 
+export async function consumePrivateResponse(
+  db: Database,
+  decisionId: string,
+  operationId: string,
+  signedBodyDigest: string,
+  encryptionKey: string,
+) {
+  return db.transaction(async (tx) => {
+    const [execution] = await tx
+      .select()
+      .from(commandExecutions)
+      .where(eq(commandExecutions.operationId, operationId));
+    if (!execution) return null;
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${execution.analysisSessionId}`}))`,
+    );
+    const row = await load(tx, operationId, true);
+    if (
+      !row?.command.privateRequest ||
+      row.decision.id !== decisionId ||
+      row.execution.state !== "running" ||
+      row.command.status !== "running" ||
+      row.session.status !== "running" ||
+      row.session.cancellationRequestedAt ||
+      row.execution.signedBodyDigest !== signedBodyDigest
+    )
+      return null;
+    const body = await authority(tx, row, true, true);
+    if (
+      body?.version !== "command-execution-v1" ||
+      body.secretGrant?.name !== null ||
+      commandBodyDigest(JSON.stringify(body)) !== signedBodyDigest
+    )
+      return null;
+    const [target] = await tx
+      .select()
+      .from(commandSourceTargets)
+      .where(eq(commandSourceTargets.executionOperationId, operationId))
+      .for("share");
+    if (target?.state !== "prepared") return null;
+    const [review] = await tx
+      .select()
+      .from(commandReviews)
+      .where(eq(commandReviews.id, body.secretGrant.reviewId))
+      .for("share");
+    if (!review) return null;
+    const [response] = await tx
+      .delete(privateCommandResponses)
+      .where(
+        and(
+          eq(privateCommandResponses.commandId, row.command.id),
+          sql`clock_timestamp() < ${body.secretGrant.expiresAt}::timestamptz`,
+        ),
+      )
+      .returning();
+    if (!response) return null;
+    const value = openResponse(
+      responseKey(encryptionKey, row.command, review, row.decision.expiresAt!),
+      response.ciphertext,
+    );
+    await transition(tx, row, "private_response_consumed", {
+      reviewId: review.id,
+      policyDecisionId: decisionId,
+    });
+    return value;
+  });
+}
+
 export async function verifyExecutionAuthority(
   db: Database,
   decisionId: string,
@@ -730,7 +824,7 @@ export async function finishCommandExecution(
       throw new Error("command_result_identity_invalid");
     if (
       Boolean(result.outputWithheld) !==
-      Boolean(row.command.requestedSecretName)
+      Boolean(row.command.requestedSecretName || row.command.privateRequest)
     )
       throw new Error("command_result_disclosure_invalid");
     const prefix = commandObjectPrefix(
