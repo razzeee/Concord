@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -45,6 +45,7 @@ import {
   watchStore,
   activeWaits,
   childWaitStore,
+  requireWaitJournal,
 } from "./workbench-followups.js";
 import { submitForgeRequest } from "./workbench-forge.js";
 import { workbenchWatches } from "@concord/database";
@@ -638,6 +639,129 @@ describe.skipIf(!url)(
         { childNumber: 4 },
       ]);
       expect(await read(ownerCookie)).toHaveLength(3);
+    });
+
+    test("opening a parked thread with a missing journal requires restoration", async () => {
+      await mkdir(storagePath, { recursive: true });
+      const session = await openInteractivePiSession({
+        storageDir: storagePath,
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      await session.close();
+      const wait = {
+        id: randomUUID(),
+        actorId: engineerId,
+        childId: randomUUID(),
+        deadline: Date.now() + 60000,
+        taskId: "19",
+      };
+      const store = childWaitStore(database.db, threadId);
+      await store.parkChild(wait);
+      const backup = join(tempRoot, "backup");
+      const journal = join(storagePath, "session.sqlite");
+      await rename(journal, backup);
+      try {
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+          headers: { cookie: engineerCookie },
+        });
+        expect(response.statusCode).toBe(409);
+        expect(response.body).toContain(
+          "Restore the missing Workbench journal",
+        );
+      } finally {
+        await store.finishChildWait(wait.id, "Cancelled");
+        await rename(backup, journal);
+      }
+    });
+
+    test("the worker retries a missing journal and reconciles a lost delivery acknowledgement", async () => {
+      const dir = await mkdtemp(join(tempRoot, "wait-"));
+      const session = await openInteractivePiSession({
+        storageDir: dir,
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      await session.close();
+      const journal = join(dir, "session.sqlite");
+      const backup = join(dir, "backup");
+      await rename(journal, backup);
+      const store = watchStore(database.db, threadId, engineerId, true);
+      const watch = await store.create({ kind: "thread", threadId }, 10);
+      const messages: string[] = [];
+      const sweep = () =>
+        checkWatches(
+          database.db,
+          async () => "Finished",
+          async (_watch, outcome) => {
+            requireWaitJournal(dir);
+            messages.push(outcome);
+            throw new Error("worker interrupted");
+          },
+          undefined,
+          async () => messages.length > 0,
+        );
+      const retry = async () => {
+        const row = (await store.list()).find((item) => item.id === watch.id);
+        expect(row?.nextCheckAt).toBeInstanceOf(Date);
+        await database.db
+          .update(workbenchWatches)
+          .set({ nextCheckAt: new Date(0) })
+          .where(eq(workbenchWatches.id, watch.id));
+        await sweep();
+      };
+      await expect(sweep()).rejects.toThrow("Restore the missing");
+      expect(
+        await activeWaits(
+          database.db,
+          threadId,
+          workspaceId,
+          engineerId,
+          true,
+          async () => true,
+        ),
+      ).toContainEqual(
+        expect.objectContaining({
+          id: watch.id,
+          deliveryStatus: "missing_journal",
+        }),
+      );
+      await rename(backup, journal);
+      await expect(retry()).rejects.toThrow("worker interrupted");
+      await retry();
+      await sweep();
+      expect(messages).toEqual(["Finished"]);
+    });
+
+    test("a worker cannot wake a parked call after losing access to its child", async () => {
+      const wait = {
+        id: randomUUID(),
+        actorId: engineerId,
+        childId: randomUUID(),
+        deadline: Date.now() + 60000,
+        taskId: "19",
+      };
+      await childWaitStore(database.db, threadId).parkChild(wait);
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/internal/workbench/watches/check",
+        headers: { authorization: `Bearer ${"w".repeat(48)}` },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(
+        await watchStore(database.db, threadId, engineerId, true).list(),
+      ).toContainEqual(
+        expect.objectContaining({
+          id: wait.id,
+          outcome: "Access changed",
+          deliveredAt: null,
+          nextCheckAt: null,
+        }),
+      );
     });
 
     test("a recovered child wait keeps its task identity and respects cancellation", async () => {
