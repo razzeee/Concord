@@ -2,6 +2,16 @@ import { createHash, type Hash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import {
+  findProtectedWorktreePrefix,
+  isRelativePathWithinRoot,
+} from "./workbench-paths.js";
+import {
+  type GuestEditorFor,
+  withEditRead,
+  withToolRead,
+} from "./workbench-guest.js";
+export { attachmentDataName, claimedDir } from "./workbench-paths.js";
+import {
   basename,
   dirname,
   isAbsolute,
@@ -245,37 +255,11 @@ const DANGEROUS_BASH_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
 ];
 
 const WRITE_GUARDED_TOOLS = new Set(["write", "edit"]);
-const PROTECTED_WORKTREE_PATHS = [".pi", ".agents/skills", ".git"] as const;
 const GUARD_UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 function normalizeGuardToolPath(rawPath: string): string {
   const normalized = rawPath.replace(GUARD_UNICODE_SPACES, " ");
   return normalized.startsWith("@") ? normalized.slice(1) : normalized;
-}
-
-function isRelativePathWithinRoot(rel: string): boolean {
-  if (rel === "") return true;
-  if (isAbsolute(rel)) return false;
-  return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\");
-}
-
-function findProtectedWorktreePrefix(
-  root: string,
-  target: string,
-): string | undefined {
-  const rel = relative(root, target);
-  if (!rel || !isRelativePathWithinRoot(rel)) return undefined;
-  const normalizedRel = rel
-    .split(/[\\/]+/)
-    .filter(Boolean)
-    .map((segment) => segment.normalize("NFC").toLowerCase())
-    .join("/");
-  for (const prefix of PROTECTED_WORKTREE_PATHS) {
-    if (normalizedRel === prefix || normalizedRel.startsWith(`${prefix}/`)) {
-      return prefix;
-    }
-  }
-  return undefined;
 }
 
 const OUTSIDE_WORKTREE_REASON =
@@ -2541,7 +2525,11 @@ export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
   return new NodeExecutionEnv({ cwd });
 }
 
-export { openEditingGuest, withWorkbenchFiles } from "./workbench-guest.js";
+export {
+  openEditingGuest,
+  withEditingGuest,
+  withWorkbenchFiles,
+} from "./workbench-guest.js";
 
 export async function listWorktreeSkills(
   source: string | ExecutionEnv,
@@ -2797,7 +2785,7 @@ export async function openInteractivePiSession(
     openForAbort?: boolean;
     closeEnvironment?: () => void;
     attachmentPath?: (path: string) => string;
-    childEnvironment?: (id: number) => ExecutionEnv;
+    editorFor?: GuestEditorFor;
     onReport?: (report: Report) => void;
     onMcpError?: (error: unknown, toolName: string) => void;
     cacheRetention?: CacheRetention;
@@ -2848,7 +2836,7 @@ export async function openInteractivePiSession(
   const registry = createRegistry();
   const resolveActiveActor = async (): Promise<InteractiveMcpActor> => {
     const placed = await storage.scanSubmissions(
-      { conversationId: conversation.id, status: "placed" },
+      { conversationId: ROOT_CONVERSATION_ID, status: "placed" },
       128,
       undefined,
       BACKGROUND_CONTEXT,
@@ -2861,6 +2849,10 @@ export async function openInteractivePiSession(
     if (actors.size > 1) return { kind: "ambiguous" };
     const [only] = actors;
     return only ? { kind: "user", userId: only } : { kind: "none" };
+  };
+  const resolveActiveUserId = async () => {
+    const actor = await resolveActiveActor();
+    return actor.kind === "user" ? actor.userId : undefined;
   };
   const requestCommand = config.requestCommand;
   const cancelCommand = config.cancelCommand;
@@ -2880,16 +2872,31 @@ export async function openInteractivePiSession(
   const abortActorByTaskId = new Map<TaskId, string>();
   const activeAbortActors: string[] = [];
   if (requestCommand) {
+    const edit = createEditTool();
+    const read = createReadTool(
+      imageProcessor ? { images: imageProcessor } : {},
+    );
     registry.install(
       defineExtension({
         name: "coding-tools",
         tools: [
-          createReadTool(imageProcessor ? { images: imageProcessor } : {}),
+          {
+            ...read,
+            execute: (...args: Parameters<typeof read.execute>) =>
+              withToolRead(
+                (args[0].offset ?? 1) === 1 && (args[0].limit ?? 1) >= 1,
+                () => read.execute(...args),
+              ),
+          },
           createGrepTool(),
           createFindTool(),
           createLsTool(),
           createWriteTool(),
-          createEditTool(),
+          {
+            ...edit,
+            execute: (...args: Parameters<typeof edit.execute>) =>
+              withEditRead(() => edit.execute(...args)),
+          },
           defineTool({
             name: "request_command",
             description:
@@ -2956,8 +2963,9 @@ export async function openInteractivePiSession(
                 crypto.randomUUID(),
                 context,
               );
-              const actor = await resolveActiveActor();
-              const actorId = actor.kind === "user" ? actor.userId : undefined;
+              const actorId = await resolveActiveUserId();
+              if (config.editorFor && !actorId)
+                throw Error("A command needs one identified requester.");
               const receipt = await requestCommand(
                 commandSchema.parse(args),
                 String(api.taskId),
@@ -3091,10 +3099,10 @@ export async function openInteractivePiSession(
       {
         models,
         registry,
-        env: ({ conversationId }) =>
-          conversationId === ROOT_CONVERSATION_ID
-            ? env
-            : (config.childEnvironment?.(conversationId) ?? env),
+        env: async ({ conversationId }) => {
+          if (!config.editorFor) return env;
+          return config.editorFor(conversationId, await resolveActiveUserId());
+        },
         ...(config.onReport !== undefined ? { onReport: config.onReport } : {}),
         settings: () => {
           const cacheRetention =

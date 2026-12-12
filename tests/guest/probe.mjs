@@ -1,84 +1,30 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
   copyFileSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
 } from "node:fs";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import {
-  Connection,
-  localDaemon,
-  RemoteExecutionEnv,
-} from "@earendil-works/pi-env";
+import { localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
+import { guestConnection } from "../../packages/agents/dist/guest-transport.js";
+import { imageDigest } from "../../packages/agents/dist/workbench-guest.js";
 
 const kernel = `/boot/vmlinuz-${release()}`;
 
 function openGuest(cwd, signal) {
   let guest;
   let stopped;
-  const connection = new Connection({
-    async transport(token, events) {
-      if (guest) throw new Error("Cannot replace a lost guest");
-      guest = spawn(
-        "qemu-system-x86_64",
-        [
-          "-accel",
-          "kvm",
-          "-cpu",
-          "host",
-          "-smp",
-          "2",
-          "-m",
-          "896",
-          "-nodefaults",
-          "-display",
-          "none",
-          "-no-reboot",
-          "-nic",
-          "none",
-          "-kernel",
-          kernel,
-          "-initrd",
-          "boot.cpio",
-          "-append",
-          `console=ttyS0 panic=1 quiet -- ${token}`,
-          "-serial",
-          "file:console.log",
-          "-device",
-          "virtio-serial-pci",
-          "-chardev",
-          "stdio,id=pi,signal=off",
-          "-device",
-          "virtserialport,chardev=pi,name=pi",
-          "-drive",
-          "file=workspace.raw,format=raw,if=virtio",
-          "-drive",
-          "file=base.raw,format=raw,if=virtio,readonly=on",
-        ],
-        {
-          cwd,
-          signal,
-          stdio: ["pipe", "pipe", "inherit"],
-          timeout: 60000,
-          killSignal: "SIGKILL",
-        },
-      );
+  const connection = guestConnection(cwd, {
+    signal,
+    started(child) {
+      guest = child;
       stopped = new Promise((resolve) => guest.once("close", resolve));
-      guest.once("error", (error) => events.end(error.message));
-      guest.stdin.on("error", (error) => events.end(error.message));
-      guest.stdout.on("data", events.data);
-      guest.stdout.once("end", () => events.end("Guest stopped"));
-      return {
-        write: (data) => guest.stdin.write(data),
-        close: () => guest.kill(),
-      };
     },
   });
   const env = new RemoteExecutionEnv({
@@ -193,6 +139,7 @@ try {
     stdio: "inherit",
     timeout: 60000,
   });
+  copyFileSync(kernel, join(directory, "kernel"));
   const guest = openGuest(directory, shutdown.signal);
   try {
     await exercise(guest.env);
@@ -203,19 +150,12 @@ try {
   if (!shutdown.signal.aborted) {
     console.log("Timeout, guest exit and refusal to reconnect passed");
     rmSync(join(directory, "workspace.raw"));
-    copyFileSync(kernel, join(directory, "kernel"));
     const env = {
       ...process.env,
       TMPDIR: directory,
       TEST_WORKBENCH_GUEST: "1",
       CONCORD_WORKBENCH_GUEST_DIR: directory,
-      CONCORD_WORKBENCH_GUEST_SHA256: ["kernel", "boot.cpio"]
-        .map((name) =>
-          createHash("sha256")
-            .update(readFileSync(join(directory, name)))
-            .digest("hex"),
-        )
-        .join(""),
+      CONCORD_WORKBENCH_GUEST_SHA256: await imageDigest(directory),
     };
     const test = (pkg, ...args) =>
       execFileSync(

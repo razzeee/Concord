@@ -14,6 +14,8 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import {
   readInteractiveSubmissionId,
+  attachmentDataName,
+  claimedDir,
   type WorkbenchSubmittedFile,
 } from "@concord/agents/interactive";
 import { tryThreadMaintenance } from "./workbench-thread-lock.js";
@@ -61,25 +63,20 @@ const storedAttachmentMetaSchema = workbenchUploadedAttachmentSchema.extend({
 
 type StoredAttachmentMeta = z.infer<typeof storedAttachmentMetaSchema>;
 
-function parseAttachmentExtension(attachmentId: string): string {
-  const parsed = workbenchAttachmentIdSchema.safeParse(attachmentId);
-  if (!parsed.success) {
+function requireAttachmentName(attachmentId: string): string {
+  const name = attachmentDataName(attachmentId);
+  if (!name) {
     throw new WorkbenchAttachmentError(
       400,
       "invalid_attachment_id",
       "Invalid attachment ID",
     );
   }
-  const lastDash = attachmentId.lastIndexOf("-");
-  return attachmentId.slice(lastDash + 1);
+  return name;
 }
 
 function pendingDir(storagePath: string): string {
   return join(storagePath, "attachments", "pending");
-}
-
-function claimedDir(storagePath: string): string {
-  return join(storagePath, "attachments", "claimed");
 }
 
 function reservationParts(name: string) {
@@ -139,12 +136,11 @@ async function sweepExpiredReservations(storagePath: string, nowMs: number) {
 }
 
 function attachmentDataPath(dir: string, id: string): string {
-  const ext = parseAttachmentExtension(id);
-  return join(dir, `${id}.${ext}`);
+  return join(dir, requireAttachmentName(id));
 }
 
 function attachmentMetaPath(dir: string, id: string): string {
-  parseAttachmentExtension(id);
+  requireAttachmentName(id);
   return join(dir, `${id}.meta.json`);
 }
 

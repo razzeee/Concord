@@ -208,21 +208,53 @@ export async function worktreeContainsRevision(
   }
 }
 
+type WorktreeRevision = {
+  worktreePath: string;
+  baseBranch: string;
+  baseRevision: string | null | undefined;
+};
+
 export async function readWorktreeDiff(
   worktreePath: string,
   baseBranch: string,
   baseRevision?: string | null,
 ) {
   return withWorkbenchFiles(worktreePath, () =>
-    readStableDiff(worktreePath, baseBranch, baseRevision),
+    readStableDiff({ worktreePath, baseBranch, baseRevision }),
   );
 }
 
-async function readStableDiff(
-  worktreePath: string,
-  baseBranch: string,
-  baseRevision?: string | null,
-): Promise<{
+const diffLimit = 60_000;
+function boundedDiff(diff: string) {
+  const notice = "\n\nDiff truncated";
+  return diff.length > diffLimit
+    ? diff.slice(0, diffLimit - notice.length) + notice
+    : diff;
+}
+async function readPatch(cwd: string, ...args: string[]) {
+  try {
+    return await runGit(["diff", "--no-ext-diff", "--no-textconv", ...args], {
+      cwd,
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
+      "stdout" in error &&
+      typeof error.stdout === "string" &&
+      error.stdout.length > diffLimit
+    )
+      return boundedDiff(error.stdout);
+    throw error;
+  }
+}
+
+async function readStableDiff({
+  worktreePath,
+  baseBranch,
+  baseRevision,
+}: WorktreeRevision): Promise<{
   changedFiles: Array<{ status: string; path: string }>;
   diff: string;
   headSha: string | null;
@@ -241,15 +273,20 @@ async function readStableDiff(
     /* empty repo */
   }
 
-  const statusOut = await runGit(["status", "--porcelain"], {
-    cwd: worktreePath,
-  }).catch(() => null);
+  const statusOut = await runGit(
+    ["status", "--porcelain", "-z", "--untracked-files=all"],
+    {
+      cwd: worktreePath,
+    },
+  ).catch(() => null);
   const changedFiles: Array<{ status: string; path: string }> = [];
   const untrackedPaths: string[] = [];
-  for (const line of (statusOut ?? "").split(/\r?\n/)) {
-    if (!line.trim()) continue;
+  const records = (statusOut ?? "").split("\0").values();
+  for (const line of records) {
+    if (!line) continue;
     const status = line.slice(0, 2).trim() || "M";
-    const filePath = line.slice(3).trim();
+    const filePath = line.slice(3);
+    if (/[RC]/.test(status)) records.next();
     if (filePath) {
       changedFiles.push({ status, path: filePath });
       if (status === "??") untrackedPaths.push(filePath);
@@ -265,17 +302,12 @@ async function readStableDiff(
         cwd: worktreePath,
       })
     ).trim();
-    baseDiff = await runGit(
-      ["diff", "--no-ext-diff", "--no-textconv", baseSha, headSha ?? "HEAD"],
-      { cwd: worktreePath },
-    );
   } catch {
     /* ignore if base ref missing */
   }
-  const workingDiff = await runGit(
-    ["diff", "--no-ext-diff", "--no-textconv", "HEAD"],
-    { cwd: worktreePath },
-  ).catch(() => "");
+  if (baseSha)
+    baseDiff = await readPatch(worktreePath, baseSha, headSha ?? "HEAD");
+  const workingDiff = headSha ? await readPatch(worktreePath, "HEAD") : "";
 
   const untrackedBlocks: string[] = [];
   for (const rel of untrackedPaths.slice(0, 12)) {
@@ -324,11 +356,10 @@ async function readStableDiff(
 
   const combinedDiff = [baseDiff.trim(), workingDiff.trim(), ...untrackedBlocks]
     .filter(Boolean)
-    .join("\n\n")
-    .slice(0, 60_000);
+    .join("\n\n");
   return {
     changedFiles,
-    diff: combinedDiff,
+    diff: boundedDiff(combinedDiff),
     ...(baseSha !== undefined ? { baseSha } : {}),
     headSha,
     ...(statusOut === null
@@ -364,18 +395,13 @@ export async function readPullRequestChanges(input: {
         ["log", "--format=%h %s%n%b", `${baseRef}..${input.headSha}`, "--"],
         git,
       ),
-      runGit(
-        [
-          "diff",
-          "--no-ext-diff",
-          "--no-textconv",
-          "--no-color",
-          "--stat",
-          "--patch",
-          `${baseRef}...${input.headSha}`,
-          "--",
-        ],
-        git,
+      readPatch(
+        input.worktreePath,
+        "--no-color",
+        "--stat",
+        "--patch",
+        `${baseRef}...${input.headSha}`,
+        "--",
       ),
     ]);
     return { commits, diff };
@@ -586,19 +612,18 @@ export async function captureWorktreeArchive(
   baseRevision: string,
 ) {
   return withWorkbenchFiles(worktreePath, () =>
-    captureStableArchive(worktreePath, baseBranch, baseRevision),
+    captureStableArchive({ worktreePath, baseBranch, baseRevision }),
   );
 }
 
 async function captureStableArchive(
-  worktreePath: string,
-  baseBranch: string,
-  baseRevision: string,
+  revision: WorktreeRevision & { baseRevision: string },
 ): Promise<{
   base: Buffer;
   worktree: Buffer;
   reviewDiff: string;
 }> {
+  const { worktreePath, baseRevision } = revision;
   const [baseRes, worktreeRes, diffRes] = await Promise.all([
     execFileAsync("git", ["archive", "--format=tar.gz", baseRevision], {
       cwd: worktreePath,
@@ -615,7 +640,7 @@ async function captureStableArchive(
         timeout: 60_000,
       },
     ),
-    readStableDiff(worktreePath, baseBranch, baseRevision),
+    readStableDiff(revision),
   ]);
   return {
     base: Buffer.from(baseRes.stdout),

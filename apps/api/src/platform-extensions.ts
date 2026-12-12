@@ -284,6 +284,7 @@ import {
   formatRunGuidance,
   listWorktreeSkills,
   openEditingGuest,
+  withEditingGuest,
   readInteractiveModelContext,
   readInteractiveSubmissionId,
   readInteractiveEntryContext,
@@ -9756,8 +9757,7 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         thread.storyRevision,
       );
-      const guest = await openEditingGuest(thread);
-      try {
+      return withEditingGuest(thread, async (guest) => {
         const skills = await listWorktreeSkills(
           guest?.env ?? thread.worktreePath,
           workspaceSkills,
@@ -9767,9 +9767,7 @@ export function registerPlatformExtensionRoutes(
           ),
         );
         return skills.map((s) => workbenchSkillSummarySchema.parse(s));
-      } finally {
-        guest?.closeEnvironment();
-      }
+      });
     },
   );
 
@@ -12011,52 +12009,50 @@ export function registerPlatformExtensionRoutes(
           await lockReviewSource(tx, ctx.workspaceId, repositoryPin);
         });
       };
-      const push = async () => {
-        const guest = await openEditingGuest(thread);
-        try {
-          return await commitAndPushWorktree({
-            worktreePath: thread.worktreePath,
-            repositoryUrl,
-            branch: pushBranch,
-            expectedBranchHead,
-            beforePush: async (headSha) => {
-              if (thread.reviewHandoff) {
-                const latest = await provider.getPullRequest(
-                  codeRepo.fullName!,
-                  thread.pullRequestNumber!,
-                );
-                if (
-                  !latest ||
-                  latest.url !== thread.pullRequestUrl ||
-                  latest.number !== thread.pullRequestNumber ||
-                  reviewPushBranch(codeRepo, latest) !== pushBranch ||
-                  latest.headSha !== expectedBranchHead
-                )
-                  throw new ExtensionHttpError(
-                    409,
-                    "review_head_changed",
-                    "The review changed. Open the current review before pushing.",
+      const push = () =>
+        withEditingGuest(thread, async (guest) => {
+          try {
+            return await commitAndPushWorktree({
+              worktreePath: thread.worktreePath,
+              repositoryUrl,
+              branch: pushBranch,
+              expectedBranchHead,
+              beforePush: async (headSha) => {
+                if (thread.reviewHandoff) {
+                  const latest = await provider.getPullRequest(
+                    codeRepo.fullName!,
+                    thread.pullRequestNumber!,
                   );
-              } else await generateDraftBeforePush(headSha);
-              await guest?.checkGuest();
-            },
-            commitMessage,
-            author: { name: ctx.user.name, email: ctx.user.email },
-            username,
-            token: forgejoToken,
-          });
-        } catch (error) {
-          if (error instanceof WorkbenchReviewHeadChangedError)
-            throw new ExtensionHttpError(
-              409,
-              "review_head_changed",
-              error.message,
-            );
-          throw error;
-        } finally {
-          guest?.closeEnvironment();
-        }
-      };
+                  if (
+                    !latest ||
+                    latest.url !== thread.pullRequestUrl ||
+                    latest.number !== thread.pullRequestNumber ||
+                    reviewPushBranch(codeRepo, latest) !== pushBranch ||
+                    latest.headSha !== expectedBranchHead
+                  )
+                    throw new ExtensionHttpError(
+                      409,
+                      "review_head_changed",
+                      "The review changed. Open the current review before pushing.",
+                    );
+                } else await generateDraftBeforePush(headSha);
+                await guest?.checkGuest();
+              },
+              commitMessage,
+              author: { name: ctx.user.name, email: ctx.user.email },
+              username,
+              token: forgejoToken,
+            });
+          } catch (error) {
+            if (error instanceof WorkbenchReviewHeadChangedError)
+              throw new ExtensionHttpError(
+                409,
+                "review_head_changed",
+                error.message,
+              );
+            throw error;
+          }
+        });
       const pushed = thread.reviewHandoff
         ? await db.transaction(async (tx) => {
             await requireCurrentThreadAccess(

@@ -21,11 +21,13 @@ These were trusted fixtures. The probe did not qualify hostile workloads, guest 
 
 ## What Pi needs
 
-The probe paired `@earendil-works/pi-env` 1.8.0 with [Concord's Pi Durable version](../../packages/agents/package.json). Pi starts a [command with `serve --token <hex>` appended](https://unpkg.com/@earendil-works/pi-env@1.8.0/dist/connection.js). The [daemon protocol](https://unpkg.com/@earendil-works/pi-env@1.8.0/README.md) needs clean binary stdin and stdout. A VM launcher must start the pinned daemon with those arguments, separate diagnostics and refuse a missing or replaced guest. Keep the launcher private to the runner.
+The probe paired `@earendil-works/pi-env` 1.8.0 with [Concord's Pi Durable version](../../packages/agents/package.json). Pi starts a [command with `serve --token <hex>` appended](https://unpkg.com/@earendil-works/pi-env@1.8.0/dist/connection.js). The [daemon protocol](https://unpkg.com/@earendil-works/pi-env@1.8.0/README.md) needs clean binary stdin and stdout. The API and probe use [QEMU's standard input and output](../../packages/agents/src/guest-transport.ts) for the editing guest's virtio serial port. They keep diagnostics separate and refuse to replace a lost guest.
 
 Use the [array form of `RemoteExecutionEnv.exec`](https://unpkg.com/@earendil-works/pi-env@1.8.0/dist/remote-env.d.ts) for the approved executable and arguments. Never join them into shell text. Keep the Workbench thread's editing VM separate. After the one-use launch claim, restore the retained capture into a fresh VM with the pinned base attached read-only. A lost connection cannot authorize a second launch.
 
-## Host and transport choices
+## Host and transport choices for the future command runner
+
+Only the command runner should launch guests that execute approved commands.
 
 - **QEMU/KVM.** Require `-accel kvm` and access to `/dev/kvm`. [QEMU excludes software emulation from its virtualization security guarantees](https://www.qemu.org/docs/master/system/security.html). Boot a guest with a trusted launcher. Use [`-nic none` and a private Unix socket chardev](https://www.qemu.org/docs/master/system/invocation.html) connected to a dedicated [`virtserialport`](https://github.com/qemu/qemu/blob/master/hw/char/virtio-console.c). Keep the console and monitor off that channel.
 - **Firecracker.** Supply [KVM access, a guest kernel and a root filesystem](https://github.com/firecracker-microvm/firecracker/blob/main/docs/getting-started.md). Plan for the [production jailer, privilege drop and cgroups](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md). Configure [read-only and writable drives, vCPUs and memory](https://github.com/firecracker-microvm/firecracker/blob/main/src/firecracker/swagger/firecracker.yaml) and omit network interfaces. The relay must complete the [vsock `CONNECT` handshake](https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md) before forwarding Pi frames. Give each VM a private socket directory with no `v.sock_PORT` listeners. The guest can initiate connections to those names.
