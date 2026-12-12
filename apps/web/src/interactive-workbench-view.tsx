@@ -4000,6 +4000,7 @@ export function InteractiveWorkbenchPanel({
                                           {displayText ? (
                                             <FormattedMessage
                                               text={displayText}
+                                              linkUrls
                                             />
                                           ) : null}
                                           {turn.item.findingId && (

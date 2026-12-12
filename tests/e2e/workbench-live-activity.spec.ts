@@ -144,7 +144,7 @@ test("keeps Workbench tool details stable through live updates", async ({
       {
         id: "u1",
         kind: "user",
-        text: "Run codemode inspection across packages",
+        text: "Run codemode inspection across packages (https://github.com/shadcn-ui/cn).",
         timestamp: thread.updatedAt,
       },
     ],
@@ -266,6 +266,11 @@ test("keeps Workbench tool details stable through live updates", async ({
   });
 
   await page.goto("/billing/workbench/1");
+
+  const pastedUrl = "https://github.com/shadcn-ui/cn";
+  const pastedLink = page.getByRole("link", { name: pastedUrl, exact: true });
+  await expect(pastedLink).toHaveAttribute("href", pastedUrl);
+  await pastedLink.click({ trial: true });
 
   const parentTool = page.getByTestId("active-tool-call_codemode_1");
   await expect(parentTool).toBeVisible();
