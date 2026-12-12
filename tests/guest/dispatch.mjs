@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createDatabase } from "../../packages/database/dist/index.js";
 import { createRunnerAppWithStubAdmission } from "../../apps/runner/dist/command-runtime-fixtures.js";
@@ -15,13 +16,33 @@ const token = randomUUID();
 const key = randomBytes(32).toString("base64");
 const checkoutRoot = join(ROOT, "runner");
 process.env.CONCORD_ARTIFACT_DIR = join(ROOT, "artifacts");
+const runtime = createWorkbenchRuntime(checkoutRoot, async () => true);
+const slot = join(checkoutRoot, "command-state", "workbench-slot");
+const mode = process.argv[3];
+if (mode === "interrupt") {
+  const execute = runtime.execute;
+  runtime.execute = (body, claim, checkpoint, lease) =>
+    execute(
+      body,
+      claim,
+      (result) => {
+        checkpoint(result);
+        process.exit(77);
+      },
+      lease,
+    );
+} else if (mode === "recover") {
+  assert(existsSync(slot));
+  runtime.execute = async () =>
+    assert.fail("recovery attempted another launch");
+}
 const runner = await createRunnerAppWithStubAdmission({
   token,
   checkoutRoot,
   logger: false,
   commands: {
     signingKeys: { v1: key },
-    workbench: createWorkbenchRuntime(checkoutRoot, async () => true),
+    workbench: runtime,
     async claimWorkbench(decision, operationId, signedBodyDigest) {
       const claim = (digest) =>
         fetch(
@@ -55,6 +76,7 @@ const runner = await createRunnerAppWithStubAdmission({
 });
 try {
   const url = await runner.listen({ host: "127.0.0.1", port: 0 });
+  if (mode === "recover") assert(!existsSync(slot));
   const { rows } = await pool.query(
     "select payload from job_outbox where queue='command-execute' and payload->>'commandId'=$1",
     [process.argv[2]],

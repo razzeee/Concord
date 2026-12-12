@@ -50,6 +50,8 @@ import { readCommandExecutionForRecovery } from "@concord/commands/execution";
 import { decryptRepositoryCredential } from "@concord/git";
 import {
   commandResultSchema,
+  commandNotStartedSchema,
+  type CommandNotStarted,
   type WorkbenchExecutionRequest,
   type CommandResult,
 } from "@concord/contracts";
@@ -58,7 +60,9 @@ import { commandRequests } from "@concord/database";
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 export interface CommandRunnerClient {
   workbenchAvailable?(): Promise<boolean>;
-  executeWorkbench?(body: WorkbenchExecutionRequest): Promise<CommandResult>;
+  executeWorkbench?(
+    body: WorkbenchExecutionRequest,
+  ): Promise<CommandResult | CommandNotStarted>;
   available(): Promise<boolean>;
   execute(body: CommandExecutionRequest): Promise<CommandExecutionResponse>;
   cancel(body: CommandCancellationRequest): Promise<{ started: boolean }>;
@@ -133,9 +137,9 @@ export function createCommandRunnerClient(
       return capabilities.workbenchExecution === true;
     },
     executeWorkbench: async (body) =>
-      commandResultSchema.parse(
-        await send("/commands/workbench-executions", body),
-      ),
+      commandResultSchema
+        .or(commandNotStartedSchema)
+        .parse(await send("/commands/workbench-executions", body)),
     available: async () => {
       if (!key) return false;
       try {
@@ -282,11 +286,13 @@ export async function processCommandExecution(
   if (body.version === "workbench-execution-v1") {
     if (!runner.executeWorkbench)
       throw new Error("command_runtime_unavailable");
-    const finished = await finishCommandExecution(
-      db,
-      job,
-      await runner.executeWorkbench(body),
-    );
+    const result = await runner.executeWorkbench(body);
+    if (result.version === "command-not-started-v1") {
+      await finishUnstartedCommandExecution(db, job, result);
+      await notifyWorkbenchCommand?.(job.commandId);
+      return;
+    }
+    const finished = await finishCommandExecution(db, job, result);
     if (finished) await notifyWorkbenchCommand?.(job.commandId);
     return;
   }

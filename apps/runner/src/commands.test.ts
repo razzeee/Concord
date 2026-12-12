@@ -279,7 +279,7 @@ async function signedExecutionFixture() {
   };
 }
 
-test.each(["claim", "cancellation", "cleanup"])(
+test.each(["claim", "denial", "cancellation", "cleanup"])(
   "interrupted Workbench %s fences redispatch across restart",
   async (phase) => {
     const { input, token, key } = await signedExecutionFixture();
@@ -300,6 +300,7 @@ test.each(["claim", "cancellation", "cleanup"])(
     };
     const claimWorkbench = vi.fn(async () => {
       if (phase === "claim") throw Error("response lost");
+      if (phase === "denial") return { verified: false };
       return { verified: true, verificationDigest: "b".repeat(64) };
     });
     const empty = { head: "", tail: "", artifact: null, omittedBytes: 0 };
@@ -327,10 +328,11 @@ test.each(["claim", "cancellation", "cleanup"])(
           },
           execute: async (
             _body: unknown,
-            claim: () => Promise<string>,
+            claim: () => Promise<string | null>,
             checkpoint: (receipt: CommandResult) => void,
           ) => {
             const verificationDigest = await claim();
+            if (!verificationDigest) return;
             if (phase === "cancellation") {
               launch();
               await interrupted;
@@ -403,10 +405,19 @@ test.each(["claim", "cancellation", "cleanup"])(
         await launched;
         expect((await post(true)).statusCode).toBe(503);
       }
-      expect(await first).toBe(500);
+      expect(await first).toBe(phase === "denial" ? 200 : 500);
       await app.close();
       app = await createRunnerAppWithRuntimeStub(options);
-      if (phase === "cleanup") {
+      if (phase === "denial") {
+        expect((await post()).json()).toMatchObject({
+          version: "command-not-started-v1",
+          reason: "verification_denied",
+        });
+        expect((await post(true)).json()).toEqual({
+          accepted: true,
+          started: false,
+        });
+      } else if (phase === "cleanup") {
         expect((await post()).statusCode).toBe(503);
         blocked = false;
         const restored = await post();

@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { promisify } from "node:util";
 import { createGunzip } from "node:zlib";
 import { openProcess, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -17,6 +15,7 @@ import { guestConnection } from "./guest-transport.js";
 import {
   copyGuestImage,
   makeGuestDisks,
+  prepareGuestFile,
   type GuestImage,
 } from "./workbench-guest.js";
 
@@ -57,7 +56,12 @@ export async function stageWorkbenchDiff(
     );
 }
 
-async function restore(directory: string, name: string, bytes: Buffer) {
+async function restore(
+  directory: string,
+  name: string,
+  bytes: Buffer,
+  leaseFd?: number,
+) {
   const archive = join(directory, `${name}.tar`);
   const target = join(directory, name);
   await mkdir(target);
@@ -75,19 +79,22 @@ async function restore(directory: string, name: string, bytes: Buffer) {
     },
     createWriteStream(archive),
   );
-  await promisify(execFile)(
-    "tar",
-    ["--no-same-owner", "--same-permissions", "-xf", archive, "-C", target],
-    {
-      env: { PATH: "/usr/bin:/bin" },
-      timeout: 60000,
-    },
-  );
+  await prepareGuestFile(directory, leaseFd, "tar", [
+    "--no-same-owner",
+    "--same-permissions",
+    "-xf",
+    `${name}.tar`,
+    "-C",
+    name,
+  ]);
   await rm(archive);
   if (name === "base")
-    await promisify(execFile)("chmod", ["-R", "a+rX", "--", target], {
-      timeout: 60000,
-    });
+    await prepareGuestFile(directory, leaseFd, "chmod", [
+      "-R",
+      "a+rX",
+      "--",
+      name,
+    ]);
 }
 
 export async function openCommandGuest(
@@ -102,15 +109,18 @@ export async function openCommandGuest(
     throw Error("Workbench guests require an unprivileged user");
   const directory = await mkdtemp(join(root, "command-guest-"));
   let stopped: Promise<void> | undefined;
+  let setupTimeout: NodeJS.Timeout | undefined;
   const connection = guestConnection(directory, {
     signal,
     leaseFd,
-    timeout: commandLimits.wallTimeMs + 60000,
+    timeout: 0,
     started(child) {
+      setupTimeout = setTimeout(() => child.kill("SIGKILL"), 60000);
       stopped = new Promise((resolve) => child.once("close", () => resolve()));
     },
   });
   async function close() {
+    clearTimeout(setupTimeout);
     connection.close();
     await stopped;
     await rm(directory, { force: true, recursive: true });
@@ -188,9 +198,9 @@ export async function openCommandGuest(
     if (storage.bavail * storage.bsize < 4 * 1024 ** 3)
       throw Error("command_guest_capacity");
     await copyGuestImage(directory, image);
-    await restore(directory, "base", capture.base);
-    await restore(directory, "files", capture.worktree);
-    await makeGuestDisks(directory);
+    await restore(directory, "base", capture.base, leaseFd);
+    await restore(directory, "files", capture.worktree, leaseFd);
+    await makeGuestDisks(directory, leaseFd);
     await connection.info();
     if (
       (await run(["/bin/concord-command", "/bin/bash", "-c", "exit 0"]))
@@ -209,6 +219,7 @@ export async function openCommandGuest(
     return {
       close,
       execute(command: Command) {
+        clearTimeout(setupTimeout);
         return run(
           ["/bin/concord-command", command.executable, ...command.arguments],
           `/workspace/${command.workingDirectory}`,

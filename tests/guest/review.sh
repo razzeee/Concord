@@ -21,7 +21,7 @@ submit() {
   digest=$(jq -er .digest "$ROOT/request")
 }
 dispatch() {
-  node dispatch.mjs "$(jq -er .id "$ROOT/request")"
+  node dispatch.mjs "$(jq -er .id "$ROOT/request")" "${1:-}"
   api "$REVIEWER" "$thread" | jq -e '.commands[0]' > "$ROOT/receipt"
   jq -e --arg digest "$digest" '.status=="completed" and .execution.result.commandDigest==$digest and .execution.result.runtime.kind=="qemu-kvm" and .execution.result.exitCode==0' "$ROOT/receipt" || { cat "$ROOT/receipt" >&2; exit 1; }
 }
@@ -29,7 +29,10 @@ submit waiting_for_approval
 jq -e '.capture.reviewDiff | contains("+approved")' "$ROOT/request"
 echo later > "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
 api "$REVIEWER" "$command/approve" --json "{\"expectedDigest\":\"$digest\"}" >/dev/null
-dispatch
+status=0
+node dispatch.mjs "$(jq -er .id "$ROOT/request")" interrupt || status=$?
+test "$status" = 77
+dispatch recover
 jq -e --arg reviewer "$REVIEWER_ID" '.review.reviewerUserId==$reviewer and .execution.result.changedFiles.files==[
   {path:"README.md",change:"mode_changed"}, {path:"output",change:"added"}, {path:"story",change:"added"}
 ]' "$ROOT/receipt"
