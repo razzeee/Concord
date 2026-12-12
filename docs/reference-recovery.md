@@ -180,17 +180,17 @@ decision before approving a cutover.
 ### Local rehearsal on 2026-12-12
 
 On rootless Podman 6.2.1, the drill upgraded `e21bc3c9` at migration `0026`
-to `19e04104` at `0028`. Backup took 9 seconds. Restoring nine volumes
+to `20d1941a` at `0028`. Backup took 9 seconds. Restoring nine volumes
 and the environment took 7 seconds, excluding service startup. The old API
 reopened the parked task at `0026` before the second upgrade.
-Sweep `270072f0-e640-402b-ade7-4920e99030f1` stayed unclaimed through both
+Sweep `cde50480-e49c-49bd-9172-00a63f5b2c66` stayed unclaimed through both
 upgrades and the restore. The worker completed it without a retry.
-Replay `81d68298-0c2c-44a4-ab45-a100a76188c3` completed without another
+Replay `8491b4c2-6f70-4e33-ac19-61ce2532c60a` completed without another
 HTTP dispatch.
 
 | Before upgrade                                                                                          | Observed after recovery                                                                                   |
 | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Workbench thread `db610b74-15ec-4524-a5f6-3af84849ff53`, task `12` pending                              | One attributed answer, one resumed reply and no pending question.                                         |
-| Schedule `3900fb8e-b906-4d83-bda0-363f0988fb11`, occurrence `2026-12-12T16:31:11.782Z`, zero Runs       | Run `9fad31ca-535a-49ce-836f-034eb8e3188d` completed once. Replay retained the same Run and thread.       |
-| Request `aac747cd-0683-44c1-93e0-6e91c9450cdf`, no receipt, one remote Forge issue                      | The receipt for issue number 1 survived migration and restart. The repository still had one issue.        |
-| Git revision `dce08b6d4a6bcb447fc18cb6b274362da113dfdb`, command `f9752f0b-ea6c-4a82-a846-e4e0b198c52c` | Git passed `fsck`. Both releases read the original base and worktree archives and mapped design document. |
+| Workbench thread `a1c577a0-eeb5-4774-bc2d-5e71dba1ba19`, task `12` pending                              | One attributed answer, one resumed reply and no pending question.                                         |
+| Schedule `1abeff90-3391-4d80-888d-169805619f96`, occurrence `2026-12-12T16:40:10.300Z`, zero Runs       | Run `dd41f30f-6514-493d-9df0-0997586d7aa0` completed once. Replay retained the same Run and thread.       |
+| Request `b3fdd414-f31c-4101-888c-10d2e07c6154`, no receipt, one remote Forge issue                      | The receipt for issue number 1 survived migration and restart. The repository still had one issue.        |
+| Git revision `bf6d5b9287674454987eedddfea0a4a5a1d046d6`, command `91ebae7f-e224-4b9e-99cd-ec195c994d2c` | Git passed `fsck`. Both releases read the original base and worktree archives and mapped design document. |
