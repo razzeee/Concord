@@ -4,11 +4,11 @@
 
 **Blocked by:** [Issue #51](51-recover-guest-execution.md).
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] Run [Issue #15](15-control-network-secret-access.md) through the guest boundary. Verify one-use HTTPS and sealed secrets, denial, redaction and cleanup after cancellation or failure.
 - [x] Run [Issue #1](../../story-browser-checks/issues/01-qualify-a-disposable-preview.md) against the pinned browser image. Record passed, failed and blocked results with authorized evidence.
-- [ ] Run isolation and signed-command acceptance on a disposable deployment. Record the revision, image identity and results.
+- [x] Run isolation and signed-command acceptance on a disposable deployment. Record the revision, image identity and results.
 
 ## Verification
 
@@ -34,4 +34,16 @@ At 390 × 844, the [browser checks](../../../apps/api/src/story-browser-checks.t
 
 Missing preview configuration blocked dispatch. An oversized PNG left the optional check Passed and the required check Blocked.
 
-The [signed harness](../../../tests/guest/signed.mjs) verifies PostgreSQL authority but supplies prepared sources and substitutes pool admission. Repeat [guest qualification](../../../docs/runner-host.md#qualify-command-guests) with the deployment's trusted image and verify deployment admission and source preparation before cutover. The legacy `pnpm test:isolation` and `pnpm test:acceptance` stopped at host preflight. This host has no designated rootless XFS pool.
+## Disposable deployment
+
+`pnpm test:isolation` and `pnpm test:acceptance` passed on KVM with disposable PostgreSQL. The acceptance run at `5dbdd022e71418fb985632b3ce35d7653752dc2f` used a fresh local image:
+
+| SHA-256       | Digest                                                             |
+| ------------- | ------------------------------------------------------------------ |
+| Kernel        | `905e668aae669e60dfc70fd247f3c51df1ab0cebe5e3ba9c09d6744c1bbc70cf` |
+| Initramfs     | `f33d3b64e90773f3d144a7d70b6793da4fd1b6da71ee5a50d81dcee0fc9a3687` |
+| Receipt image | `ac02a4402dc49403241358b396b51b0eae5ad9d05da7b6a9eeb54977da79eba6` |
+
+The [signed harness](../../../tests/guest/signed.mjs) used worker signatures, runner admission, PostgreSQL verification and source preparation against a local Git fixture. Both secret exits, HTTPS completion and cancellation, and the five-minute timeout returned replayable receipts. The guest could change its workspace but could not write to the code or context inputs.
+
+The browser checks reported Passed at `12a7d4c13876256a401496de6e2720cfbbaae7e6`, Failed at `998b300526f0f83fa07e9bee45bdd6bf79efbea4` and Blocked at `952a9895b4083172fca1408402715f19eec5412e`, as expected. Repeat [guest qualification](../../../docs/runner-host.md#qualify-command-guests) with the production image before deployment.
