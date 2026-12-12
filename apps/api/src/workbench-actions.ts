@@ -43,7 +43,8 @@ abstract class WorkbenchRequest extends IncomingMessage {
   abstract get actor(): SessionUser;
   abstract get requestId(): string | undefined;
 }
-type PushPin = Awaited<ReturnType<typeof previewPush>>["pin"];
+type PushPin =
+  Awaited<ReturnType<typeof previewPush>>["pin"] | { recover: true };
 export function workbenchRequestThread(request: FastifyRequest) {
   return request.raw instanceof WorkbenchRequest
     ? request.raw.threadId

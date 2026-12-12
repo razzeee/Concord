@@ -1069,7 +1069,9 @@ export function createGitLabProvider(
           source_branch: input.head,
           target_branch: input.base,
           title: input.title,
-          description: input.body,
+          description: input.operationId
+            ? `${input.body}\n\n${operationMarker(input.operationId)}`
+            : input.body,
         },
       );
       await assertOk(res);

@@ -988,7 +988,9 @@ export function createForgejoProvider(
         method: "POST",
         body: {
           title: input.title,
-          body: input.body,
+          body: input.operationId
+            ? `${input.body}\n\n${operationMarker(input.operationId)}`
+            : input.body,
           head: input.head,
           base: input.base,
         },

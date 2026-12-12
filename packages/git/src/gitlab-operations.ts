@@ -125,6 +125,8 @@ export function gitLabOperations(
     `${target === "pull_request" ? "merge_requests" : "issues"}/${number}`;
   const notes = (number: number, target: CommentTarget) =>
     `${targetPath(number, target)}/notes`;
+  const noteUrl = (number: number, target: CommentTarget, id: number) =>
+    `${web}/-/${targetPath(number, target)}#note_${id}`;
   const getRun = async (id: number) => {
     const run = pipeline.parse(await read(`pipelines/${id}`));
     if (run.id !== id) throw new Error("Unexpected pipeline");
@@ -278,7 +280,14 @@ export function gitLabOperations(
           ),
         );
     },
-    allComments: (number, target) => pages(notes(number, target), note),
+    allComments: (number, target) =>
+      pages(
+        notes(number, target),
+        note.transform((row) => ({
+          ...row,
+          html_url: noteUrl(number, target, row.id),
+        })),
+      ),
     async comment(number, target, body) {
       rejectQuickActions(body);
       const { id } = note.parse(
@@ -286,7 +295,7 @@ export function gitLabOperations(
       );
       return {
         id,
-        html_url: `${web}/-/${targetPath(number, target)}#note_${id}`,
+        html_url: noteUrl(number, target, id),
       };
     },
   };

@@ -142,6 +142,7 @@ test.each(["issue", "pull_request"])(
     });
     expect(await run("comment_on_forge_issue", input, true)).toMatchObject({
       id: 32,
+      html_url: `${base}/${project}/-/${path}#note_32`,
     });
     expect(send.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
       [`${root}/${path}/notes`, "POST"],
@@ -273,6 +274,36 @@ const pull = {
   merged: false,
   head: { sha },
 };
+test("Forgejo cannot protect edits even when a proxy supplies a strong ETag", async () => {
+  const send = vi.fn(async () =>
+    Response.json(pull, { headers: { etag: '"proxy"' } }),
+  );
+  const client = createGitForgeOperations(
+    "forgejo",
+    base,
+    "org/repo",
+    "private",
+    send,
+  );
+  expect(
+    await runForgeTool("get_forge_capabilities", pin, client, "private"),
+  ).toMatchObject({
+    conditionalIssueEdits: false,
+    conditionalPullRequestEdits: false,
+  });
+  expect(
+    await runForgeTool(
+      "set_forge_issue_state",
+      { ...pin, number: 8, state: "closed", updatedAt: "now" },
+      client,
+      "private",
+    ),
+  ).toMatchObject({
+    unavailable: expect.any(String),
+    url: pull.html_url,
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+});
 const run = (input = args) =>
   callForge(
     "wait_for_pull_request",
@@ -326,10 +357,36 @@ test("a push during review retrieval invalidates the review change", async () =>
     ),
   ).toBe("Head changed");
 });
+test.each([false, true])(
+  "Forgejo rejects a pull request as an issue comment target during recovery=%s",
+  async (reconcile) => {
+    const send = vi.fn(async () =>
+      Response.json({ ...pull, pull_request: {} }),
+    );
+    const client = createGitForgeOperations(
+      "forgejo",
+      base,
+      "org/repo",
+      "private",
+      send,
+    );
+    await expect(
+      runForgeTool(
+        "comment_on_forge_issue",
+        { ...pin, number: 8, body: "Checked", requestId: crypto.randomUUID() },
+        client,
+        "private",
+        reconcile,
+      ),
+    ).rejects.toThrow("target");
+    expect(send).toHaveBeenCalledOnce();
+  },
+);
 test("reconciliation finds an edited comment by its marker on the second page", async () => {
   const requestId = crypto.randomUUID();
   const fetch = vi
     .fn()
+    .mockResolvedValueOnce(Response.json({ ...pull, pull_request: {} }))
     .mockResolvedValueOnce(
       Response.json(
         Array.from({ length: 50 }, (_, id) => ({ id, body: "other" })),
@@ -344,14 +401,19 @@ test("reconciliation finds an edited comment by its marker on the second page", 
   expect(
     await callForge(
       "comment_on_forge_issue",
-      { ...args, body: "Original", requestId: requestId.toUpperCase() },
+      {
+        ...args,
+        target: "pull_request",
+        body: "Original",
+        requestId: requestId.toUpperCase(),
+      },
       "https://forge.test",
       "org/repo",
       "private",
       true,
     ),
   ).toMatchObject({ id: 51 });
-  expect(fetch.mock.calls[1]![0]).toContain("page=2");
+  expect(fetch.mock.calls[2]![0]).toContain("page=2");
 });
 test("review watches detect edits beyond the first page", async () => {
   const first = Array.from({ length: 50 }, (_, id) => ({

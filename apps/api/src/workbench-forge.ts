@@ -257,7 +257,7 @@ export async function submitForgeRequest(
     if (!existing) throw new Error("Request ID conflict");
     if (existing.receipt) return { ...existing.receipt, requestId: id };
   }
-  const result = reservation ? await submit() : await reconcile();
+  const result = await (reservation ? submit : reconcile)().catch(() => null);
   if (!reservation && name === "rerun_ci" && result) {
     const { expectedAttempt } = rerunInput.strip().parse(input);
     const { run_attempt } = z
@@ -278,7 +278,8 @@ export async function submitForgeRequest(
       requestId: id,
       unconfirmed: true,
       ...(result ? { currentRun: result } : {}),
-      message: "Check the Git host before submitting another request.",
+      message:
+        "The Git host did not confirm the action. Repeat the same call with this requestId to check it. Do not submit a new request.",
     };
   const receipt = forgeReceiptSchema.parse(result);
   await db.update(requests).set({ receipt }).where(eq(requests.id, id));

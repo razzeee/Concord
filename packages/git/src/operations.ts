@@ -123,12 +123,7 @@ export function projectApi(
   pageSizeKey: "limit" | "per_page",
   fetchImplementation: typeof fetch,
 ) {
-  async function request(
-    path: string,
-    method = "GET",
-    payload?: object,
-    etag?: string,
-  ) {
+  async function request(path: string, method = "GET", payload?: object) {
     const response = await fetchImplementation(
       path ? `${root}/${path}` : root,
       {
@@ -137,7 +132,6 @@ export function projectApi(
         signal: AbortSignal.timeout(15000),
         headers: {
           ...headers,
-          ...(etag ? { "If-Match": etag } : {}),
           ...(payload ? { "content-type": "application/json" } : {}),
         },
         ...(payload ? { body: JSON.stringify(payload) } : {}),

@@ -1455,6 +1455,7 @@ describe.skipIf(!url)(
 
       const title = "Keep receipts available after reload";
       const body = "## Why\n\nKeep receipt history when the page reloads.";
+      let remoteBody = "";
       const generate = vi
         .spyOn(piDurable, "generateModelText")
         .mockResolvedValueOnce("Invalid response")
@@ -1462,6 +1463,26 @@ describe.skipIf(!url)(
       const forge = vi
         .spyOn(globalThis, "fetch")
         .mockImplementation(async (url, init) => {
+          if (init?.method === "GET") {
+            expect(String(url)).toContain("/repos/acme/app/pulls?state=all");
+            return Response.json([
+              {
+                id: 17,
+                number: 8,
+                html_url: "https://forge.example/acme/app/pulls/8",
+                body: remoteBody,
+                head: {
+                  ref: branch,
+                  sha: (await git("rev-parse", "HEAD")).stdout.trim(),
+                },
+                base: { ref: "main", sha: thread!.baseRevision },
+                state: "open",
+                merged: false,
+                merge_commit_sha: null,
+                updated_at: new Date().toISOString(),
+              },
+            ]);
+          }
           expect(String(url)).toMatch(/\/repos\/acme\/app\/pulls$/);
           expect(init?.method).toBe("POST");
           expect(JSON.parse(String(init?.body))).toMatchObject({
@@ -1470,16 +1491,14 @@ describe.skipIf(!url)(
             head: branch,
             base: "main",
           });
-          return Response.json({
-            number: 8,
-            html_url: "https://forge.example/acme/app/pulls/8",
-          });
+          remoteBody = JSON.parse(String(init?.body)).body;
+          throw new Error("Lost response");
         });
-      const push = () =>
+      const push = (cookie = engineerCookie) =>
         app.inject({
           method: "POST",
           url: `${root}/workbench/threads/${threadId}/push-pr`,
-          headers,
+          headers: { ...headers, cookie },
           payload: {},
         });
       try {
@@ -1497,13 +1516,35 @@ describe.skipIf(!url)(
           ).stdout,
         ).toBe("");
 
+        const lost = await push();
+        expect(lost.statusCode, lost.body).toBe(502);
+        expect(remoteBody).toContain("<!-- concord-operation:");
+        const other = await push(teammateCookie);
+        expect(other.statusCode, other.body).toBe(409);
+        expect(other.json().error.code).toBe("pull_request_unconfirmed");
+        const marked = remoteBody;
+        remoteBody = body;
+        const unmatched = await push();
+        expect(unmatched.statusCode, unmatched.body).toBe(409);
+        remoteBody = marked;
+        await writeFile(
+          join(thread!.worktreePath, "later.txt"),
+          "not reviewed",
+        );
         const pushed = await push();
         expect(pushed.statusCode, pushed.body).toBe(200);
         expect(pushed.json()).toMatchObject({
           pullRequestNumber: 8,
           committed: false,
         });
-        expect(forge).toHaveBeenCalledOnce();
+        expect(forge.mock.calls.map(([, init]) => init?.method)).toEqual([
+          "POST",
+          "GET",
+          "GET",
+        ]);
+        expect((await git("status", "--short")).stdout).toContain(
+          "?? later.txt",
+        );
         const modelRequest = generate.mock.calls.at(-1)?.[0];
         expect(modelRequest?.model).toBe("gpt-4o-mini");
         expect(modelRequest?.prompt).toContain(instructions);
