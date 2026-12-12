@@ -330,7 +330,7 @@ function Evidence({
     return (
       <Link
         className="block text-primary underline"
-        to="/$workspaceSlug/code/$"
+        to="/$workspaceSlug/code/blob/$"
         params={{ workspaceSlug, _splat: path }}
         hash={range ? `L${range[1]}` : ""}
         search={{ connectionId, sourceGeneration, rev: revision }}

@@ -260,7 +260,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   );
   await expect(
     evidence.getByRole("link", { name: "src/notify.ts:12:0-15:1" }),
-  ).toHaveAttribute("href", /code\/src\/notify.ts\?.*#L12/);
+  ).toHaveAttribute("href", /code\/blob\/src\/notify\.ts\?.*#L12/);
   await page.screenshot({
     path: testInfo.outputPath("draft.png"),
     animations: "disabled",
