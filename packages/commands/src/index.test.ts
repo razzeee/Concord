@@ -7,13 +7,28 @@ import {
   test,
 } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import {
+  commandLimits,
+  commandRequestSchema,
+  commandResultSchema,
+} from "@concord/contracts";
+import { execFile, execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { createCommandArtifactStore } from "./artifact-store.js";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
   analysisSessionSources,
   analysisSessions,
   auditEvents,
+  commandAccessPolicies,
   commandExecutions,
   commandPolicyDecisions,
   commandRequests,
@@ -164,6 +179,213 @@ integration("durable command approval", () => {
       resultContractVersion: "command-result-v1",
     });
   }
+
+  async function runGuestGrant(
+    root: string,
+    access:
+      | { destination: string }
+      | { secretName: string; hash: string; exitCode: number },
+    cancel?: Promise<void>,
+  ) {
+    const secret = "secretName" in access;
+    await database.db.insert(commandAccessPolicies).values({
+      workspaceId,
+      destinations: secret ? [] : [access.destination],
+      secretNames: secret ? [access.secretName] : [],
+    });
+    const code = readFileSync("../../tests/guest/grant.mjs", "utf8");
+    const command = await recordCommandRequest(
+      database.db,
+      request("node", [
+        "--input-type=module",
+        "-e",
+        code,
+        ...(secret ? [access.hash, String(access.exitCode)] : []),
+      ]),
+      "grant",
+    );
+    await database.db
+      .update(commandRequests)
+      .set(
+        secret
+          ? { requestedSecretName: access.secretName }
+          : { requestedDestination: access.destination },
+      )
+      .where(eq(commandRequests.id, command.id));
+    const review = {
+      workspaceId,
+      analysisSessionId: sessionId,
+      commandId: command.id,
+      reviewerUserId: reviewerId,
+      requestId: randomUUID(),
+      outcome: "approved" as const,
+      expectedDigest: command.digest,
+      ...(secret
+        ? { expectedSecretName: access.secretName }
+        : { expectedDestination: access.destination }),
+    };
+    await expect(
+      reviewCommand(database.db, { ...review, reviewerUserId: requesterId }),
+    ).rejects.toMatchObject({ code: "command_self_review" });
+    const approved = await reviewCommand(database.db, review);
+    const job = {
+      workspaceId,
+      analysisSessionId: sessionId,
+      attemptId,
+      commandId: command.id,
+      policyDecisionId: approved.policyDecisionId,
+      operationId: approved.consumingOperationId!,
+    };
+    const body = await prepareCommandExecution(database.db, job);
+    if (body?.version !== "command-execution-v1")
+      throw Error("command was not dispatched");
+    expect(body.reviewId).toBe(approved.id);
+    const changed = structuredClone(body);
+    changed.command.command.arguments = ["-e", "process.exit(0)"];
+    expect(
+      await verifyExecutionAuthority(
+        database.db,
+        job.policyDecisionId,
+        job.operationId,
+        commandBodyDigest(JSON.stringify(changed)),
+      ),
+    ).toBeNull();
+    const env = {
+      ...process.env,
+      CONCORD_ARTIFACT_DIR: root,
+      ...(secret ? {} : { NODE_EXTRA_CA_CERTS: join(root, "cert") }),
+    };
+    const pending = promisify(execFile)(
+      process.execPath,
+      ["../../tests/guest/signed.mjs", ...(cancel ? ["cancel"] : [])],
+      { env, timeout: 75000 },
+    );
+    const stdin = pending.child.stdin!;
+    stdin.write(JSON.stringify(body) + "\n");
+    if (cancel) void cancel.then(() => stdin.end("cancel\n"));
+    else stdin.end();
+    const { stdout } = await pending;
+    const result = commandResultSchema.parse(JSON.parse(stdout));
+    expect(result).toMatchObject({
+      cleanup: "completed",
+      runtime: { kind: "qemu-kvm" },
+    });
+    expect(
+      await finishCommandExecution(
+        database.db,
+        job,
+        result,
+        createCommandArtifactStore(env),
+      ),
+    ).toBe(true);
+    return result;
+  }
+
+  test.runIf(process.env.TEST_GUEST_INTEGRATIONS).each([0, 17])(
+    "a signed guest command receives one sealed file and withholds output on exit %i",
+    async (exitCode) => {
+      const root = await mkdtemp(join(tmpdir(), "secret-guest-"));
+      try {
+        const secret = randomUUID();
+        const secretName = "PACKAGE_READ_TOKEN";
+        await mkdir(join(root, workspaceId));
+        await writeFile(join(root, workspaceId, secretName), secret);
+        const result = await runGuestGrant(root, {
+          secretName,
+          exitCode,
+          hash: createHash("sha256").update(secret).digest("hex"),
+        });
+        expect(result).toMatchObject({
+          exitCode,
+          outputWithheld: "secret",
+          stdout: { artifact: null },
+          stderr: { artifact: null },
+          diff: null,
+          changedFiles: { complete: false, files: [] },
+        });
+        const audit = await database.db
+          .select()
+          .from(auditEvents)
+          .where(eq(auditEvents.workspaceId, workspaceId));
+        expect(JSON.stringify({ result, audit })).not.toContain(secret);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    90000,
+  );
+
+  test.runIf(process.env.TEST_GUEST_INTEGRATIONS).each(["complete", "cancel"])(
+    "a signed guest command consumes one HTTPS grant on %s",
+    async (mode) => {
+      const root = await mkdtemp(join(tmpdir(), "destination-guest-"));
+      const requests: string[] = [];
+      const server = createServer();
+      try {
+        execFileSync(
+          "openssl",
+          [
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            "key",
+            "-out",
+            "cert",
+          ],
+          { cwd: root, stdio: "ignore" },
+        );
+        server.setSecureContext({
+          key: readFileSync(join(root, "key")),
+          cert: readFileSync(join(root, "cert")),
+        });
+        let closedPromptly: Promise<boolean> | undefined;
+        server.on("request", (req, res) => {
+          requests.push(req.url!);
+          if (mode === "complete") res.end("approved");
+          else
+            closedPromptly = once(res, "close", {
+              signal: AbortSignal.timeout(3000),
+            }).then(
+              () => true,
+              () => false,
+            );
+        });
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string")
+          throw Error("missing listener");
+        const cancel =
+          mode === "cancel"
+            ? once(server, "request").then(() => undefined)
+            : undefined;
+        const result = await runGuestGrant(
+          root,
+          { destination: `https://127.0.0.1:${address.port}` },
+          cancel,
+        );
+        expect(requests).toEqual(["/allowed"]);
+        if (cancel) {
+          expect(await closedPromptly).toBe(true);
+          expect(result.state).toBe("cancelled");
+        } else expect(result.exitCode, result.stderr.head).toBe(0);
+      } finally {
+        server.closeAllConnections();
+        server.close();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    90000,
+  );
 
   test("policy and waiting state persist atomically before any execution authority exists", async () => {
     const input = request();

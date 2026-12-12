@@ -21,13 +21,13 @@ if (process.env.CONCORD_SECRET_FILE) {
   const value = readFileSync(file);
   assert.equal(
     createHash("sha256").update(value).digest("hex"),
-    process.argv[2],
+    process.argv[1],
   );
   assert.throws(() => writeFileSync(file, "changed"), { code: "EPERM" });
   console.log(value.toString());
   console.error(value.toString());
   writeFileSync(value.toString(), value);
-  process.exitCode = 17;
+  process.exitCode = Number(process.argv[2]);
 } else {
   const url = process.env.CONCORD_DESTINATION_ORIGIN + "/allowed";
   assert.equal((await read("https://denied.invalid/")).status, 403);

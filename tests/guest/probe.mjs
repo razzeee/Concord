@@ -168,7 +168,7 @@ try {
     if (integrations) {
       await checkCaptureFailure(directory, image);
       env.TEST_GUEST_INTEGRATIONS = "1";
-      test("runner", "src/commands.test.ts", "-t", "a signed guest command");
+      test("commands", "src/index.test.ts", "-t", "a signed guest command");
       test(
         "api",
         "src/story-browser-checks.test.ts",

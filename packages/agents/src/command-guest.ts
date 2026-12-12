@@ -8,6 +8,8 @@ import { openProcess, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   commandLimits,
+  commandDestinationResponseSchema,
+  type CommandDestinationResponse,
   type Command,
   type CommandResult,
 } from "@concord/contracts";
@@ -222,12 +224,31 @@ export async function openCommandGuest(
     )
       throw Error("command_review_diff_mismatch");
     await git("/workspace/.git", "/workspace", "read-tree", "HEAD");
+    function execute(
+      command: Command,
+      secret?: Uint8Array,
+      env?: Record<string, string>,
+    ) {
+      clearTimeout(setupTimeout);
+      return run(
+        [
+          "/bin/concord-command",
+          ...(secret ? ["/bin/concord-secret"] : []),
+          command.executable,
+          ...command.arguments,
+        ],
+        `/workspace/${command.workingDirectory}`,
+        commandLimits.stdoutBytes,
+        secret,
+        env,
+      );
+    }
     return {
       close,
       async executeWithDestination(
         command: Command,
         origin: string,
-        read: (url: string) => Promise<{ status: number; bytes?: number[] }>,
+        read: (url: string) => Promise<CommandDestinationResponse>,
       ) {
         clearTimeout(setupTimeout);
         const socket = `/tmp/${randomUUID()}`;
@@ -258,7 +279,13 @@ export async function openCommandGuest(
               return listening();
             }
             void read(line)
-              .then((reply) => relay.write(JSON.stringify(reply) + "\n"))
+              .then((reply) =>
+                relay.write(
+                  JSON.stringify(
+                    commandDestinationResponseSchema.parse(reply),
+                  ) + "\n",
+                ),
+              )
               .catch(() => connection.close());
           },
         });
@@ -269,33 +296,16 @@ export async function openCommandGuest(
               throw Error("command_destination_unavailable");
             }),
           ]);
-          return await run(
-            ["/bin/concord-command", command.executable, ...command.arguments],
-            `/workspace/${command.workingDirectory}`,
-            commandLimits.stdoutBytes,
-            undefined,
-            {
-              CONCORD_DESTINATION_ORIGIN: origin,
-              CONCORD_DESTINATION_SOCKET: socket,
-            },
-          );
+          return await execute(command, undefined, {
+            CONCORD_DESTINATION_ORIGIN: origin,
+            CONCORD_DESTINATION_SOCKET: socket,
+          });
         } finally {
           relay.close();
         }
       },
       execute(command: Command, secret?: Uint8Array) {
-        clearTimeout(setupTimeout);
-        return run(
-          [
-            "/bin/concord-command",
-            ...(secret ? ["/bin/concord-secret"] : []),
-            command.executable,
-            ...command.arguments,
-          ],
-          `/workspace/${command.workingDirectory}`,
-          commandLimits.stdoutBytes,
-          secret,
-        );
+        return execute(command, secret);
       },
       async changes() {
         const changes = await stage(`/tmp/${randomUUID()}`);

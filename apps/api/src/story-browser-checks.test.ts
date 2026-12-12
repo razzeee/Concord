@@ -541,20 +541,21 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
       const result = guests
         ? commandResultSchema.parse(
             JSON.parse(
-              execFileSync(
-                process.execPath,
-                ["../../tests/guest/browser.mjs"],
-                {
-                  env: { ...process.env, CONCORD_ARTIFACT_DIR: dir },
-                  input: JSON.stringify(body),
-                  encoding: "utf8",
-                  timeout: 90000,
-                },
-              ),
+              execFileSync(process.execPath, ["../../tests/guest/signed.mjs"], {
+                env: { ...process.env, CONCORD_ARTIFACT_DIR: dir },
+                input: JSON.stringify(body),
+                encoding: "utf8",
+                timeout: 90000,
+              }),
             ),
           )
         : await fixtureResult();
       if (guests) {
+        expect(result).toMatchObject({
+          exitCode: 0,
+          cleanup: "completed",
+          runtime: { kind: "qemu-kvm" },
+        });
         const record = JSON.parse(
           (await store.get(result.stdout.artifact!)).toString(),
         );

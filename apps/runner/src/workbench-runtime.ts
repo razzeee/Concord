@@ -125,12 +125,13 @@ export async function collectGuestCommand(
     controller.abort("wall_time_limit");
   }, commandLimits.wallTimeMs);
   try {
-    if (body.version === "command-execution-v1" && body.secretGrant)
-      result.outputWithheld = "secret";
+    const secretCommand =
+      body.version === "command-execution-v1" && body.secretGrant ? body : null;
+    if (secretCommand) result.outputWithheld = "secret";
     controller.signal.throwIfAborted();
-    if (body.version === "command-execution-v1" && body.secretGrant) {
+    if (secretCommand) {
       if (!grants) throw Error("command_secret_unavailable");
-      await grants.deliver(body, async (bytes) => {
+      await grants.deliver(secretCommand, async (bytes) => {
         const secret = Uint8Array.from(bytes);
         try {
           const output = await guest.execute(body.command.command, secret);

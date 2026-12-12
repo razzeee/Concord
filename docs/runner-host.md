@@ -41,7 +41,7 @@ To build a development initramfs, run [build.sh](../tests/guest/build.sh) in an 
 
 ### Qualify command guests
 
-After `pnpm build`, set `TEST_DATABASE_URL` to a disposable PostgreSQL database and run `pnpm test:guest:integrations`. This runs the isolation and review checks above, signed commands with one-use grants, and browser checks with authorized screenshot retrieval. The test runner substitutes pool admission and prepared sources. It uses synthetic grant decisions and verifies browser decisions against PostgreSQL. It needs no XFS pool.
+After `pnpm build`, set `TEST_DATABASE_URL` to a disposable PostgreSQL database and run `pnpm test:guest:integrations`. The approval tests reset the test database. This suite runs the isolation and review checks above, signed commands with one-use grants, and browser checks with authorized screenshot retrieval. The test runner substitutes pool admission and prepared sources. It verifies both grant and browser decisions against PostgreSQL. It needs no XFS pool.
 
 With neither guest variable set, the suite builds a local image with the [pinned browser driver](../apps/runner/browser-qa/package-lock.json). The builder needs npm, `ip`, `fc-match`, a sans font and the libraries for Chromium headless shell. Grant tests need OpenSSL. To keep the image for repeat runs, use `--image-only --browser` with the builder. Pin the kernel and compressed `boot.cpio` as described above. The guest needs 1344 MiB of RAM to unpack Chromium and run Pi. The command still has a 512 MiB limit.
 

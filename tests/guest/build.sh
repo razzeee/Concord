@@ -26,7 +26,8 @@ if [[ ${2:-} == --browser || ${3:-} == --browser ]]; then
   cp "$source_dir"/../../apps/runner/browser-qa/{package*.json,*.mjs} "$qa/"
   npm ci --prefix "$qa" --omit=dev --ignore-scripts --no-audit --no-fund
   "$qa/node_modules/.bin/playwright" install --only-shell chromium
-  cp -r "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium_headless_shell-1234 "$qa/browsers/"
+  revision=$(node -p "require('./$qa/node_modules/playwright/node_modules/playwright-core/browsers.json').browsers.find(b=>b.name==='chromium-headless-shell').revision")
+  cp -r "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}/chromium_headless_shell-$revision" "$qa/browsers/"
   install -m 755 "$(command -v ip)" root/bin/ip
   install -Dm644 "$(fc-match -f '%{file}' sans)" root/usr/share/fonts/sans.ttf
   echo '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>' > root/etc/fonts/fonts.conf

@@ -23,13 +23,13 @@ export function guestRuntimeFixture(
   root: string,
   archive: Buffer,
   store: CommandArtifactStore,
-  journal?: DatabaseSync,
+  journal: DatabaseSync,
 ) {
   const image = {
     directory: process.env.CONCORD_WORKBENCH_GUEST_DIR!,
     digest: process.env.CONCORD_WORKBENCH_GUEST_SHA256!,
   };
-  const grants = journal && {
+  const grants = {
     deliver: createSecretDelivery(journal, root),
     read: createDestinationReader(journal),
   };
