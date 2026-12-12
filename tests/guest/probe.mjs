@@ -13,7 +13,7 @@ import {
 
 const kernel = `/boot/vmlinuz-${release()}`;
 
-function openGuest(cwd) {
+function openGuest(cwd, signal) {
   let guest;
   let stopped;
   const connection = new Connection({
@@ -57,6 +57,7 @@ function openGuest(cwd) {
         ],
         {
           cwd,
+          signal,
           stdio: ["pipe", "pipe", "inherit"],
           timeout: 60000,
           killSignal: "SIGKILL",
@@ -81,6 +82,11 @@ function openGuest(cwd) {
   });
   return {
     env,
+    async verifyGuestLoss() {
+      assert(guest.kill());
+      await stopped;
+      await assert.rejects(connection.info(), /Cannot replace a lost guest/);
+    },
     async stop() {
       connection.close();
       await stopped;
@@ -166,6 +172,13 @@ assert.equal(process.arch, "x64");
 assert.notEqual(process.getuid(), 0, "Run this probe as a non-root user");
 accessSync(kernel, constants.R_OK);
 accessSync("/dev/kvm", constants.R_OK | constants.W_OK);
+const shutdown = new AbortController();
+function interrupt(signal) {
+  process.exitCode = signal === "SIGINT" ? 130 : 143;
+  shutdown.abort();
+}
+process.on("SIGINT", interrupt);
+process.on("SIGTERM", interrupt);
 const directory = mkdtempSync(join(homedir(), ".concord-guest-"));
 try {
   execFileSync("bash", [join(import.meta.dirname, "build.sh"), localDaemon()], {
@@ -173,14 +186,19 @@ try {
     stdio: "inherit",
     timeout: 60000,
   });
-  const guest = openGuest(directory);
+  const guest = openGuest(directory, shutdown.signal);
   try {
     await exercise(guest.env);
+    await guest.verifyGuestLoss();
   } finally {
     await guest.stop();
   }
-  assert(!(await guest.env.exists("story", context)).ok);
-  console.log("Timeout, guest exit and refusal to reconnect passed");
+  if (!shutdown.signal.aborted)
+    console.log("Timeout, guest exit and refusal to reconnect passed");
+} catch (error) {
+  if (!shutdown.signal.aborted) throw error;
 } finally {
   rmSync(directory, { recursive: true, force: true });
+  process.off("SIGINT", interrupt);
+  process.off("SIGTERM", interrupt);
 }

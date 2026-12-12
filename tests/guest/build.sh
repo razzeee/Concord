@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+umask 022
 
 source_dir=$(dirname "$0")
 mkdir -p root/{bin,dev,etc,proc,sys,workspace,base,tmp} fixture

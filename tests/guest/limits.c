@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 static int disk(void) {
+    const long memory_budget = 512L * 1024 * 1024;
+    const long workspace_capacity = 1024L * 1024 * 1024;
     if (open("/base/story", O_WRONLY) != -1 || errno != EROFS)
         return 1;
     int fd = open("fill", O_CREAT | O_EXCL | O_WRONLY, 0600);
@@ -16,10 +18,10 @@ static int disk(void) {
         return 1;
     static char block[1024 * 1024];
     long total = 0;
-    while (total < 1073741824) {
+    while (total < workspace_capacity) {
         ssize_t written = write(fd, block, sizeof block);
         if (written <= 0) {
-            if (written != -1 || errno != ENOSPC || total <= 536870912)
+            if (written != -1 || errno != ENOSPC || total <= memory_budget)
                 return 1;
             printf("EROFS on base, ENOSPC after %ld bytes\n", total);
             return close(fd) || unlink("fill");
@@ -48,8 +50,9 @@ static int memory(void) {
 }
 
 static int tasks(void) {
+    const int task_budget = 128;
     int denied = 0;
-    for (int i = 0; i < 129; i++) {
+    for (int i = 0; i <= task_budget; i++) {
         pid_t pid = fork();
         if (pid < 0) {
             denied = errno == EAGAIN;
@@ -65,7 +68,8 @@ static int tasks(void) {
 }
 
 static int cpu(void) {
-    for (int i = 0; i < 2; i++) {
+    const int workers = 2;
+    for (int i = 0; i < workers; i++) {
         pid_t pid = fork();
         if (pid < 0)
             return 1;
@@ -75,7 +79,7 @@ static int cpu(void) {
             _exit(0);
         }
     }
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < workers; i++) {
         int status;
         if (wait(&status) < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
             return 1;
