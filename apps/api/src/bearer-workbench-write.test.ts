@@ -23,6 +23,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { encryptRepositoryCredential } from "@concord/git";
+import * as piDurable from "@concord/agents/pi-durable";
 import { recordCommandRequest } from "@concord/commands";
 import { commandLimits, commandRequestSchema } from "@concord/contracts";
 import {
@@ -557,6 +558,132 @@ describe.skipIf(!url)(
         await workbench.closeInteractiveSession(row!.id);
       }
       expect((await start(randomUUID())).statusCode).toBe(400);
+    });
+
+    test("writes a new pull request using the workspace prompt, conversation and branch changes", async () => {
+      const root = `/api/workspaces/${workspaceId}`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const instructions =
+        "Use a Why section followed by a Verification section.";
+      const savedPrompt = await app.inject({
+        method: "PUT",
+        url: `${root}/prompts/pull_request_description`,
+        headers: { ...headers, cookie: _ownerCookie },
+        payload: { content: instructions },
+      });
+      expect(savedPrompt.statusCode, savedPrompt.body).toBe(200);
+
+      const branch = `write-pr-${randomUUID()}`;
+      const started = await app.inject({
+        method: "POST",
+        url: `${root}/workbench/threads`,
+        headers,
+        payload: {
+          title: "Receipt history",
+          branch,
+          agentProfileId: _botProfileId,
+        },
+      });
+      expect(started.statusCode, started.body).toBe(201);
+      const threadId = started.json().id as string;
+      const [thread] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, threadId));
+      const handle = (await workbench.getCachedInteractiveSession(threadId))!;
+      await handle.submit("Receipts must remain available after reload.");
+      await vi.waitFor(async () => {
+        const { items, busy } = await handle.snapshot();
+        expect(busy).toBe(false);
+        expect(JSON.stringify(items)).toContain("Acknowledged.");
+      });
+      const git = (...args: string[]) =>
+        execFileAsync("git", ["-C", thread!.worktreePath, ...args]);
+      await writeFile(
+        join(thread!.worktreePath, "receipt.txt"),
+        "Persist receipts\n",
+      );
+      await git("add", "receipt.txt");
+      await git("commit", "-m", "Persist receipts");
+      await writeFile(
+        join(thread!.worktreePath, "reload.txt"),
+        "Restore on reload\n",
+      );
+
+      const title = "Keep receipts available after reload";
+      const body = "## Why\n\nKeep receipt history when the page reloads.";
+      const generate = vi
+        .spyOn(piDurable, "generateModelText")
+        .mockResolvedValueOnce("Invalid response")
+        .mockResolvedValue(JSON.stringify({ title, body }));
+      const forge = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (url, init) => {
+          expect(String(url)).toMatch(/\/repos\/acme\/app\/pulls$/);
+          expect(init?.method).toBe("POST");
+          expect(JSON.parse(String(init?.body))).toMatchObject({
+            title,
+            body: expect.stringContaining(body),
+            head: branch,
+            base: "main",
+          });
+          return Response.json({
+            number: 8,
+            html_url: "https://forge.example/acme/app/pulls/8",
+          });
+        });
+      const push = () =>
+        app.inject({
+          method: "POST",
+          url: `${root}/workbench/threads/${threadId}/push-pr`,
+          headers,
+          payload: {},
+        });
+      try {
+        const failed = await push();
+        expect(failed.statusCode, failed.body).toBe(502);
+        expect(failed.json().error.code).toBe("pull_request_generation_failed");
+        expect(forge).not.toHaveBeenCalled();
+        expect(
+          (
+            await git(
+              "ls-remote",
+              thread!.applicationRepositoryUrl!,
+              `refs/heads/${branch}`,
+            )
+          ).stdout,
+        ).toBe("");
+
+        const pushed = await push();
+        expect(pushed.statusCode, pushed.body).toBe(200);
+        expect(pushed.json()).toMatchObject({
+          pullRequestNumber: 8,
+          committed: false,
+        });
+        expect(forge).toHaveBeenCalledOnce();
+        const modelRequest = generate.mock.calls.at(-1)?.[0];
+        expect(modelRequest?.model).toBe("gpt-4o-mini");
+        expect(modelRequest?.prompt).toContain(instructions);
+        expect(modelRequest?.prompt).toContain(
+          "Receipts must remain available after reload.",
+        );
+        expect(modelRequest?.prompt).toContain("Acknowledged.");
+        expect(modelRequest?.prompt).toContain("+Persist receipts");
+        expect(modelRequest?.prompt).toContain("+Restore on reload");
+        expect(
+          (
+            await git(
+              "ls-remote",
+              thread!.applicationRepositoryUrl!,
+              `refs/heads/${branch}`,
+            )
+          ).stdout,
+        ).toContain(pushed.json().headSha);
+      } finally {
+        forge.mockRestore();
+        generate.mockRestore();
+        await workbench.closeInteractiveSession(threadId);
+      }
     });
 
     test("reconciles host merges by repository when another participant opens the thread", async () => {
@@ -1713,7 +1840,7 @@ describe.skipIf(!url)(
           const push = vi
             .spyOn(workbench, "commitAndPushWorktree")
             .mockImplementation(async ({ beforePush }) => {
-              await beforePush?.();
+              await beforePush?.(proposed);
               return { committed: true, headSha: proposed };
             });
           try {
@@ -1739,7 +1866,7 @@ describe.skipIf(!url)(
             expect(push).not.toHaveBeenCalled();
             push.mockImplementationOnce(async ({ beforePush }) => {
               reviewState = "closed";
-              await beforePush?.();
+              await beforePush?.(proposed);
               throw new Error("The push must stop when the review closes");
             });
             const closedBeforePush = await post(`${threadPath}/push-pr`, {});

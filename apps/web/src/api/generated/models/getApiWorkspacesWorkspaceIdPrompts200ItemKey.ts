@@ -12,5 +12,6 @@ export const GetApiWorkspacesWorkspaceIdPrompts200ItemKey = {
   implement_workbench: 'implement_workbench',
   story_review: 'story_review',
   code_review: 'code_review',
+  pull_request_description: 'pull_request_description',
   penpot_mockup: 'penpot_mockup',
 } as const;

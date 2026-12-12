@@ -2901,7 +2901,9 @@ export function InteractiveWorkbenchPanel({
                       <GitPullRequestIcon data-icon="inline-start" />
                     )}
                     {pushPr.isPending
-                      ? "Pushing..."
+                      ? thread.pullRequestNumber
+                        ? "Pushing..."
+                        : "Preparing PR..."
                       : thread.pullRequestNumber
                         ? "Push to PR"
                         : "Push PR"}

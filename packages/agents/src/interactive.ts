@@ -46,11 +46,12 @@ import {
   type ConversationView,
   type Extension,
 } from "@earendil-works/pi-durable";
-import type {
-  CacheRetention,
-  ImageContent,
-  TextContent,
-  ToolResultMessage,
+import {
+  contentText,
+  type CacheRetention,
+  type ImageContent,
+  type TextContent,
+  type ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
@@ -2404,6 +2405,18 @@ export const commandResultSignal = defineSignal({
 });
 
 type InteractiveModel = ConfiguredModel & { agentProfileId?: string };
+
+export async function readInteractiveModelContext(conversation: Conversation) {
+  const { messages } = await conversation.context(BACKGROUND_CONTEXT);
+  return messages
+    .filter((message) => message.role !== "system")
+    .map((message) => ({
+      role: message.role,
+      text: contentText(message.content),
+      ...(message.role === "toolResult" ? { tool: message.toolName } : {}),
+    }))
+    .filter((message) => message.text);
+}
 
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
