@@ -12011,39 +12011,41 @@ export function registerPlatformExtensionRoutes(
           await lockReviewSource(tx, ctx.workspaceId, repositoryPin);
         });
       };
-      const push = () =>
-        commitAndPushWorktree({
-          worktreePath: thread.worktreePath,
-          repositoryUrl,
-          branch: pushBranch,
-          expectedBranchHead,
-          ...(thread.reviewHandoff
-            ? {
-                beforePush: async () => {
-                  const latest = await provider.getPullRequest(
-                    codeRepo.fullName!,
-                    thread.pullRequestNumber!,
+      const push = async () => {
+        const guest = await openEditingGuest(thread);
+        try {
+          return await commitAndPushWorktree({
+            worktreePath: thread.worktreePath,
+            repositoryUrl,
+            branch: pushBranch,
+            expectedBranchHead,
+            beforePush: async (headSha) => {
+              if (thread.reviewHandoff) {
+                const latest = await provider.getPullRequest(
+                  codeRepo.fullName!,
+                  thread.pullRequestNumber!,
+                );
+                if (
+                  !latest ||
+                  latest.url !== thread.pullRequestUrl ||
+                  latest.number !== thread.pullRequestNumber ||
+                  reviewPushBranch(codeRepo, latest) !== pushBranch ||
+                  latest.headSha !== expectedBranchHead
+                )
+                  throw new ExtensionHttpError(
+                    409,
+                    "review_head_changed",
+                    "The review changed. Open the current review before pushing.",
                   );
-                  if (
-                    !latest ||
-                    latest.url !== thread.pullRequestUrl ||
-                    latest.number !== thread.pullRequestNumber ||
-                    reviewPushBranch(codeRepo, latest) !== pushBranch ||
-                    latest.headSha !== expectedBranchHead
-                  )
-                    throw new ExtensionHttpError(
-                      409,
-                      "review_head_changed",
-                      "The review changed. Open the current review before pushing.",
-                    );
-                },
-              }
-            : { beforePush: generateDraftBeforePush }),
-          commitMessage,
-          author: { name: ctx.user.name, email: ctx.user.email },
-          username,
-          token: forgejoToken,
-        }).catch((error: unknown) => {
+              } else await generateDraftBeforePush(headSha);
+              await guest?.checkGuest();
+            },
+            commitMessage,
+            author: { name: ctx.user.name, email: ctx.user.email },
+            username,
+            token: forgejoToken,
+          });
+        } catch (error) {
           if (error instanceof WorkbenchReviewHeadChangedError)
             throw new ExtensionHttpError(
               409,
@@ -12051,7 +12053,10 @@ export function registerPlatformExtensionRoutes(
               error.message,
             );
           throw error;
-        });
+        } finally {
+          guest?.closeEnvironment();
+        }
+      };
       const pushed = thread.reviewHandoff
         ? await db.transaction(async (tx) => {
             await requireCurrentThreadAccess(

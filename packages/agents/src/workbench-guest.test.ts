@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import {
   cp,
   mkdir,
@@ -60,7 +61,24 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", "0".repeat(128));
       await expect(openEditingGuest(thread)).rejects.toThrow(/digest/);
       vi.unstubAllEnvs();
-      const guest = (await openEditingGuest(thread))!;
+      const spawned = channel("tracing:child_process.spawn:end");
+      const children: ChildProcess[] = [];
+      const observe = (event: unknown) => {
+        if (
+          event &&
+          typeof event === "object" &&
+          "process" in event &&
+          event.process instanceof ChildProcess
+        )
+          children.push(event.process);
+      };
+      spawned.subscribe(observe);
+      const guest = (await openEditingGuest(thread).finally(() =>
+        spawned.unsubscribe(observe),
+      ))!;
+      const vm = children.find((child) =>
+        child.spawnargs.includes("qemu-system-x86_64"),
+      )!;
       try {
         const { env } = guest;
         expect(await env.readTextFile("/base/story", context)).toEqual({
@@ -103,13 +121,14 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           model: "fixture",
           provider: "fixture",
           env,
+          childEnvironment: guest.childEnvironment,
         };
         const models = await pi.createConfiguredModelsWithStore(config);
         const faux = fauxProvider({
           provider: "fixture",
           models: [{ id: "fixture" }],
         });
-        const call = (name: string, args: Record<string, string>) =>
+        const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
           fauxAssistantMessage(fauxToolCall(name, args), {
             stopReason: "toolUse",
           });
@@ -120,18 +139,17 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
         };
         faux.setResponses([
           call("write", { path: "direct", content: "first" }),
-          fauxAssistantMessage(fauxToolCall("request_command", command), {
-            stopReason: "toolUse",
+          call("codemode", {
+            code: 'await tools.write({path:"direct",content:"overwrite"})',
           }),
+          call("request_command", command),
           call("codemode", {
             code: `await tools.write({path:"code",content:"second"}); return await tools.request_command(${JSON.stringify(command)})`,
           }),
           call("subagent", { task: "Write the third file" }),
           call("write", { path: "child", content: "third" }),
           call("bash", { command: "touch bypass" }),
-          fauxAssistantMessage(fauxToolCall("request_command", command), {
-            stopReason: "toolUse",
-          }),
+          call("request_command", command),
           fauxAssistantMessage("Child finished"),
           fauxAssistantMessage("Done"),
         ]);
@@ -172,17 +190,21 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
         }
         const peer = (await openEditingGuest(thread))!;
         try {
+          expect((await peer.env.readTextFile("story", context)).ok).toBe(true);
           const [first, second] = await Promise.all([
             env.writeFile("story", "one", context),
             peer.env.writeFile("./story", "two", context),
           ]);
-          expect(first.ok).toBe(true);
-          expect(second.ok).toBe(false);
-          expect(await peer.env.readTextFile("story", context)).toEqual({
+          expect(first.ok).not.toBe(second.ok);
+          const loser = first.ok ? peer.env : env;
+          expect((await loser.writeFile("story", "stale", context)).ok).toBe(
+            false,
+          );
+          expect(await loser.readTextFile("story", context)).toEqual({
             ok: true,
-            value: "one",
+            value: first.ok ? "one" : "two",
           });
-          expect((await peer.env.writeFile("story", "two", context)).ok).toBe(
+          expect((await loser.writeFile("story", "two", context)).ok).toBe(
             true,
           );
           expect(await env.readTextFile("story", context)).toEqual({
@@ -213,6 +235,18 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           expect(await env.readTextFile("story", context)).toEqual({
             ok: true,
             value: "two",
+          });
+          expect(vm.kill("SIGKILL")).toBe(true);
+          await vi.waitFor(async () =>
+            expect((await env.readTextFile("story", context)).ok).toBe(false),
+          );
+          await expect(openEditingGuest(thread)).rejects.toThrow();
+          expect((await env.writeFile("story", "lost", context)).ok).toBe(
+            false,
+          );
+          expect(await other.env.readTextFile("story", context)).toEqual({
+            ok: true,
+            value: "fork",
           });
         } finally {
           other.closeEnvironment();

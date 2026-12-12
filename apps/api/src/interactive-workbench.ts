@@ -384,15 +384,7 @@ export async function readPullRequestChanges(input: {
   }
 }
 
-export async function commitAndPushWorktree(
-  input: Parameters<typeof pushStableWorktree>[0],
-) {
-  return withWorkbenchFiles(input.worktreePath, () =>
-    pushStableWorktree(input),
-  );
-}
-
-async function pushStableWorktree(input: {
+export async function commitAndPushWorktree(input: {
   worktreePath: string;
   repositoryUrl: string;
   branch: string;
@@ -403,21 +395,27 @@ async function pushStableWorktree(input: {
   expectedBranchHead?: string | undefined;
   beforePush?: (headSha: string) => Promise<void>;
 }): Promise<{ committed: boolean; headSha: string }> {
-  const statusOut = await runGit(["status", "--porcelain"], {
-    cwd: input.worktreePath,
-  });
-  let committed = false;
-  if (statusOut.trim().length > 0) {
-    await runGit(["add", "-A"], { cwd: input.worktreePath });
-    await runGit(["commit", "-m", input.commitMessage], {
-      cwd: input.worktreePath,
-      author: input.author,
-    });
-    committed = true;
-  }
-  const headSha = (
-    await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
-  ).trim();
+  const { committed, headSha } = await withWorkbenchFiles(
+    input.worktreePath,
+    async () => {
+      const statusOut = await runGit(["status", "--porcelain"], {
+        cwd: input.worktreePath,
+      });
+      let committed = false;
+      if (statusOut.trim().length > 0) {
+        await runGit(["add", "-A"], { cwd: input.worktreePath });
+        await runGit(["commit", "-m", input.commitMessage], {
+          cwd: input.worktreePath,
+          author: input.author,
+        });
+        committed = true;
+      }
+      const headSha = (
+        await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
+      ).trim();
+      return { committed, headSha };
+    },
+  );
   const destination = `refs/heads/${input.branch}`;
   if (
     input.expectedBranchHead &&
