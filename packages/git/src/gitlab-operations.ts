@@ -71,6 +71,7 @@ const job = z.object({
   commit: z.object({ id: commitShaSchema }),
 });
 const status = z.object({
+  id: z.int().positive().optional(),
   sha: commitShaSchema,
   name: z.string(),
   status: z.string(),
@@ -132,6 +133,11 @@ export function gitLabOperations(
     if (run.id !== id) throw new Error("Unexpected pipeline");
     return run;
   };
+  const getJob = async (jobId: number) => {
+    const row = job.parse(await read(`jobs/${jobId}`));
+    if (row.id !== jobId) throw new Error("Unexpected job");
+    return { url: row.web_url, sha: row.commit.id };
+  };
   return {
     actionsUrl: `${web}/-/pipelines`,
     retryScope: "failed_or_canceled_jobs",
@@ -174,11 +180,7 @@ export function gitLabOperations(
     async retry(runId) {
       await request(`pipelines/${runId}/retry`, "POST");
     },
-    async job(jobId) {
-      const row = job.parse(await read(`jobs/${jobId}`));
-      if (row.id !== jobId) throw new Error("Unexpected job");
-      return { url: row.web_url, sha: row.commit.id };
-    },
+    job: getJob,
     log: (jobId) => request(`jobs/${jobId}/trace`),
     async getPull(number) {
       const value = mergeRequest.parse(await read(`merge_requests/${number}`));
@@ -187,16 +189,29 @@ export function gitLabOperations(
     },
     async checks(sha) {
       const statuses: ForgeCheck[] = [];
+      let remainingLookups = 20;
       for await (const batch of pages(
         `repository/commits/${sha}/statuses`,
         status,
       )) {
         for (const row of batch) {
           if (row.sha !== sha) throw new Error("Stale check response");
+          const state = checkStatus(row);
+          let link = row.target_url;
+          if (
+            !link &&
+            row.id &&
+            remainingLookups > 0 &&
+            (state === "failure" || state === "error")
+          ) {
+            remainingLookups--;
+            const result = await getJob(row.id).catch(() => null);
+            if (result?.sha === sha) link = result.url;
+          }
           statuses.push({
             context: row.name,
-            status: checkStatus(row),
-            target_url: row.target_url,
+            status: state,
+            target_url: link,
             description: row.description,
           });
         }
