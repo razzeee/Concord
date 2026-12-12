@@ -16,6 +16,7 @@
     "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs scripts/oxlint-concord-plugin.test.mjs",
     "test:isolation": "vitest run tests/isolation/command-runtime.test.ts --maxWorkers=1 --no-file-parallelism",
     "test:guest": "node tests/guest/probe.mjs",
+    "test:guest:integrations": "node tests/guest/probe.mjs --integrations",
     "test:integration": "pnpm --filter @concord/api test && pnpm --filter @concord/worker test",
     "test:e2e": "playwright test",
     "test:acceptance": "bash scripts/acceptance.sh",

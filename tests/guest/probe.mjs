@@ -15,8 +15,12 @@ import { localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { guestConnection } from "../../packages/agents/dist/guest-transport.js";
 import { imageDigest } from "../../packages/agents/dist/workbench-guest.js";
 import { checkIsolation } from "./isolation.mjs";
+import { checkCaptureFailure } from "./capture.mjs";
 
 const kernel = `/boot/vmlinuz-${release()}`;
+const integrations = process.argv.includes("--integrations");
+if (integrations && !process.env.TEST_DATABASE_URL)
+  throw Error("Set TEST_DATABASE_URL to a disposable PostgreSQL database");
 
 function openGuest(cwd, signal) {
   let guest;
@@ -112,20 +116,24 @@ process.on("SIGINT", interrupt);
 process.on("SIGTERM", interrupt);
 const directory = mkdtempSync(join(homedir(), ".concord-guest-"));
 try {
-  execFileSync("bash", [join(import.meta.dirname, "build.sh"), localDaemon()], {
+  const configured =
+    process.env.CONCORD_WORKBENCH_GUEST_DIR ||
+    process.env.CONCORD_WORKBENCH_GUEST_SHA256;
+  const build = [join(import.meta.dirname, "build.sh"), localDaemon()];
+  if (integrations && !configured) build.push("--browser");
+  execFileSync("bash", build, {
     cwd: directory,
+    env: { ...process.env, TMPDIR: directory },
     stdio: "inherit",
-    timeout: 60000,
+    timeout: integrations ? 240000 : 60000,
   });
   copyFileSync(kernel, join(directory, "kernel"));
-  const image =
-    process.env.CONCORD_WORKBENCH_GUEST_DIR ||
-    process.env.CONCORD_WORKBENCH_GUEST_SHA256
-      ? {
-          directory: process.env.CONCORD_WORKBENCH_GUEST_DIR,
-          digest: process.env.CONCORD_WORKBENCH_GUEST_SHA256,
-        }
-      : { directory, digest: await imageDigest(directory) };
+  const image = configured
+    ? {
+        directory: process.env.CONCORD_WORKBENCH_GUEST_DIR,
+        digest: process.env.CONCORD_WORKBENCH_GUEST_SHA256,
+      }
+    : { directory, digest: await imageDigest(directory) };
   console.log(
     image.directory === directory
       ? "Testing local fixture"
@@ -157,6 +165,16 @@ try {
         { env, stdio: "inherit" },
       );
     test("agents", "src/workbench-guest.test.ts");
+    if (integrations) {
+      await checkCaptureFailure(directory, image);
+      env.TEST_GUEST_INTEGRATIONS = "1";
+      test("runner", "src/commands.test.ts", "-t", "a signed guest command");
+      test(
+        "api",
+        "src/story-browser-checks.test.ts",
+        "--disableConsoleIntercept",
+      );
+    }
     if (process.env.TEST_DATABASE_URL)
       test(
         "api",

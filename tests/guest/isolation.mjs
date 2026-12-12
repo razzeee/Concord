@@ -12,15 +12,19 @@ export async function checkIsolation(root, image) {
   const tree = join(root, "approved");
   mkdirSync(tree);
   writeFileSync(join(tree, "story"), "approved");
-  execFileSync("cc", [
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-O2",
-    join(import.meta.dirname, "limits.c"),
-    "-o",
-    join(tree, "limits"),
-  ]);
+  execFileSync(
+    "cc",
+    [
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-O2",
+      join(import.meta.dirname, "limits.c"),
+      "-o",
+      join(tree, "limits"),
+    ],
+    { env: { ...process.env, TMPDIR: root } },
+  );
   const archive = execFileSync("tar", ["-czf", "-", "-C", tree, "."]);
   const digest = createHash("sha256").update("(no diff)").digest("hex");
   await assert.rejects(
@@ -64,6 +68,8 @@ export async function checkIsolation(root, image) {
         for(const [file,value] of Object.entries({"cpu.max":"100000 100000","memory.max":"536870912","memory.swap.max":"0","pids.max":"128"}))
           assert.equal(read("/sys/fs/cgroup/concord/command/"+file),value);
         assert.equal(process.env.CONCORD_CREDENTIAL_CANARY,undefined);
+        assert.equal(process.env.CONCORD_DESTINATION_SOCKET,undefined);
+        assert.equal(process.env.CONCORD_SECRET_FILE,undefined);
         assert.equal(read("story"),"approved");
         for(const path of process.argv.slice(1)) assert(!fs.existsSync(path),path);
         assert.deepEqual(fs.readdirSync("/sys/class/net"),["lo"]);

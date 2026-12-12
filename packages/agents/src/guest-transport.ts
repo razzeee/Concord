@@ -34,7 +34,7 @@ export function guestConnection(
           "-smp",
           "2",
           "-m",
-          "896",
+          "1344",
           "-nodefaults",
           "-display",
           "none",

@@ -11,6 +11,75 @@ import {
 } from "./command-attestation.js";
 import type { SandboxSpec, PodmanContainer } from "./command-podman.js";
 import { createRunnerApp, type RunnerAppOptions } from "./app.js";
+import { createHash } from "node:crypto";
+import { openCommandGuest } from "@concord/agents/command-guest";
+import type { CommandArtifactStore } from "@concord/commands/artifact-store";
+import type { CommandRuntime } from "./commands.js";
+import { createSecretDelivery } from "./command-secret.js";
+import { createDestinationReader } from "./command-destination.js";
+import { collectGuestCommand } from "./workbench-runtime.js";
+
+export function guestRuntimeFixture(
+  root: string,
+  archive: Buffer,
+  store: CommandArtifactStore,
+  journal?: DatabaseSync,
+) {
+  const image = {
+    directory: process.env.CONCORD_WORKBENCH_GUEST_DIR!,
+    digest: process.env.CONCORD_WORKBENCH_GUEST_SHA256!,
+  };
+  const grants = journal && {
+    deliver: createSecretDelivery(journal, root),
+    read: createDestinationReader(journal),
+  };
+  let launches = 0;
+  const controller = new AbortController();
+  const runtime: CommandRuntime = {
+    available: async () => true,
+    reconcile: async () => ({ state: "safe_to_create" }),
+    recover: async () => null,
+    fenceStart: async () => ({ state: "unknown" }),
+    async cancel() {
+      controller.abort();
+      return { state: "started" };
+    },
+    async execute(body, verification, _, launch) {
+      const guest = await openCommandGuest(
+        root,
+        image,
+        { base: archive, worktree: archive },
+        createHash("sha256").update("(no diff)").digest("hex"),
+        controller.signal,
+      );
+      try {
+        const { receipt } = await launch(async () => {
+          launches++;
+          return {
+            receipt: collectGuestCommand(
+              guest,
+              image.digest,
+              body,
+              verification,
+              controller,
+              store,
+              grants,
+            ),
+          };
+        });
+        return await receipt;
+      } finally {
+        await guest.close();
+      }
+    },
+  };
+  return {
+    runtime,
+    get launches() {
+      return launches;
+    },
+  };
+}
 
 export function createRunnerAppWithStubAdmission(options: RunnerAppOptions) {
   const admission: CommandAdmission = {

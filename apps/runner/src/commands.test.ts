@@ -1,4 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:https";
+import { once } from "node:events";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
+import { readFileSync } from "node:fs";
+import { createDestinationReader } from "./command-destination.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -24,11 +31,14 @@ import {
 } from "./command-bootstrap.js";
 import {
   createRunnerAppWithStubAdmission,
+  guestRuntimeFixture,
   inventory,
   podmanContainerFixture,
 } from "./command-runtime-fixtures.js";
 import type { CommandPodman, PodmanContainer } from "./command-podman.js";
 import type { CommandRunnerOptions, CommandRuntime } from "./commands.js";
+import { createSecretDelivery } from "./command-secret.js";
+import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 
 function createRunnerAppWithRuntimeStub(
   options: Omit<RunnerAppOptions, "commands"> & {
@@ -278,6 +288,234 @@ async function signedExecutionFixture() {
     }),
   };
 }
+
+test
+  .runIf(process.env.TEST_GUEST_INTEGRATIONS)
+  .each(["secret", "destination", "cancelled destination"])(
+  "a signed guest command consumes one %s grant",
+  async (kind) => {
+    const root = await mkdtemp(join(tmpdir(), "grant-guest-"));
+    const fixture = await signedExecutionFixture();
+    const { input, token, key } = fixture;
+    const secret = randomUUID();
+    const hash = (value: string) =>
+      createHash("sha256").update(value).digest("hex");
+    const id = input.executionId;
+    await mkdir(join(root, id));
+    await writeFile(join(root, id, "PACKAGE_READ_TOKEN"), secret);
+    input.command.command = {
+      executable: "node",
+      arguments: ["grant.mjs", hash(secret)],
+      workingDirectory: ".",
+    };
+    input.commandDigest = await digestCommandRequest(input.command);
+    input.reviewId = id;
+    input.policy = {
+      outcome: "approval_required",
+      policyVersion: "command-policy-v1",
+      ruleId: "command.local-tool-review",
+      reason: "local_tool_requires_review",
+      limits: commandLimits,
+    };
+    const grant = {
+      commandDigest: input.commandDigest,
+      reviewId: id,
+      operationId: id,
+      expiresAt: new Date(Date.now() + 90000).toISOString(),
+    };
+    const requests: string[] = [];
+    const trusted = getCACertificates();
+    const server = createServer((req, res) => {
+      requests.push(req.url!);
+      if (kind !== "cancelled destination") res.end("approved");
+    });
+    if (kind === "secret")
+      input.secretGrant = {
+        name: "PACKAGE_READ_TOKEN",
+        executionId: id,
+        ...grant,
+      };
+    else {
+      execFileSync(
+        "openssl",
+        [
+          "req",
+          "-x509",
+          "-newkey",
+          "rsa:2048",
+          "-nodes",
+          "-days",
+          "1",
+          "-subj",
+          "/CN=localhost",
+          "-addext",
+          "subjectAltName=IP:127.0.0.1",
+          "-keyout",
+          "key",
+          "-out",
+          "cert",
+        ],
+        { cwd: root, stdio: "ignore" },
+      );
+      const cert = readFileSync(join(root, "cert"), "utf8");
+      server.setSecureContext({ key: readFileSync(join(root, "key")), cert });
+      setDefaultCACertificates([...trusted, cert]);
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string")
+        throw Error("missing listener");
+      input.destinationGrant = {
+        origin: `https://127.0.0.1:${address.port}`,
+        ...grant,
+      };
+    }
+    const payload = JSON.stringify(commandExecutionRequestSchema.parse(input));
+    const db = new DatabaseSync(join(root, "grants.sqlite"));
+    const deliver = createSecretDelivery(db, root);
+    const archive = execFileSync("tar", [
+      "-czf",
+      "-",
+      "-C",
+      "../../tests/guest",
+      "grant.mjs",
+    ]);
+    const guest = guestRuntimeFixture(
+      root,
+      archive,
+      createCommandArtifactStore({
+        CONCORD_ARTIFACT_DIR: join(root, "artifacts"),
+      })!,
+      db,
+    );
+    const app = await createRunnerAppWithRuntimeStub({
+      checkoutRoot: root,
+      token,
+      logger: false,
+      commands: {
+        signingKeys: { v1: key },
+        verifyDecision: async (_decision, _operation, digest) => ({
+          verified: digest === commandBodyDigest(payload),
+          verificationDigest: "b".repeat(64),
+        }),
+        runtime: guest.runtime,
+      },
+    });
+    try {
+      if (input.secretGrant) {
+        const changed = structuredClone(input);
+        changed.command.command.arguments = ["-e", "process.exit(0)"];
+        await expect(deliver(changed, async () => {})).rejects.toThrow(
+          "command_secret_unavailable",
+        );
+        const other = structuredClone(input);
+        other.command.workspaceId = randomUUID();
+        other.objectPrefix = other.objectPrefix.replace(
+          id,
+          other.command.workspaceId,
+        );
+        other.commandDigest = await digestCommandRequest(other.command);
+        other.secretGrant!.commandDigest = other.commandDigest;
+        await expect(deliver(other, async () => {})).rejects.toThrow(/ENOENT/);
+        expect(
+          (
+            await app.inject(
+              fixture.post(
+                JSON.stringify({ ...other, secretGrant: input.secretGrant }),
+              ),
+            )
+          ).statusCode,
+        ).toBe(400);
+      }
+      const pending = app
+        .inject(fixture.post(payload))
+        .then((response) => response);
+      if (kind === "cancelled destination") {
+        await once(server, "request", { signal: AbortSignal.timeout(45000) });
+        const cancellation = {
+          version: "command-cancellation-v1",
+          requestOperationId: randomUUID(),
+          executionOperationId: id,
+          policyDecisionId: id,
+          commandDigest: input.commandDigest,
+        };
+        const route = `/commands/executions/${id}/cancel`;
+        const body = JSON.stringify(cancellation);
+        const cancelled = await app.inject({
+          method: "POST",
+          url: route,
+          payload: body,
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            ...signCommandRequest(
+              { ...cancellation, body, method: "POST", route },
+              { keyId: "v1", key },
+            ),
+          },
+        });
+        expect(cancelled.json()).toEqual({ accepted: true, started: true });
+      }
+      const response = await pending;
+      expect(response.statusCode, response.body).toBe(200);
+      if (kind === "secret")
+        expect(response.json()).toMatchObject({
+          exitCode: 17,
+          outputWithheld: "secret",
+          cleanup: "completed",
+          stdout: { artifact: null },
+          stderr: { artifact: null },
+          diff: null,
+          changedFiles: { complete: false, files: [] },
+        });
+      else if (kind === "cancelled destination")
+        expect(response.json()).toMatchObject({
+          state: "cancelled",
+          cleanup: "completed",
+        });
+      else
+        expect(response.json(), response.json().stderr.head).toMatchObject({
+          exitCode: 0,
+          cleanup: "completed",
+        });
+      expect(response.body).not.toContain(secret);
+      expect((await app.inject(fixture.post(payload))).json()).toEqual(
+        response.json(),
+      );
+      expect(guest.launches).toBe(1);
+      expect(
+        (await readdir(root)).some((name) => name.startsWith("command-guest-")),
+      ).toBe(false);
+      const reopened = new DatabaseSync(join(root, "grants.sqlite"));
+      try {
+        if (kind === "secret") {
+          await expect(
+            createSecretDelivery(reopened, root)(input, async () => {}),
+          ).rejects.toThrow("command_secret_unavailable");
+          expect(await readdir(root)).not.toContain("artifacts");
+        } else {
+          expect(
+            await createDestinationReader(reopened)(
+              input,
+              input.destinationGrant!.origin + "/allowed",
+              new AbortController().signal,
+            ),
+          ).toEqual({ status: 403 });
+          expect(requests).toEqual(["/allowed"]);
+        }
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      server.close();
+      setDefaultCACertificates(trusted);
+      await app.close();
+      db.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  90000,
+);
 
 test.each(["claim", "denial", "cancellation", "cleanup"])(
   "interrupted Workbench %s fences redispatch across restart",

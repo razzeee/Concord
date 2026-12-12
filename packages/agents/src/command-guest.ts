@@ -129,6 +129,8 @@ export async function openCommandGuest(
     argv: string[],
     cwd = "/workspace",
     limit: number = commandLimits.stdoutBytes,
+    secret?: Uint8Array,
+    env?: Record<string, string>,
   ) {
     const stdout: Buffer[] = [],
       stderr: Buffer[] = [];
@@ -144,18 +146,22 @@ export async function openCommandGuest(
         LC_ALL: "C",
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_CONFIG_GLOBAL: "/dev/null",
+        ...env,
       },
       onStdout(bytes) {
+        if (secret) return;
         stdoutBytes += bytes.length;
         if (stdoutBytes > limit) connection.close();
         else stdout.push(Buffer.from(bytes));
       },
       onStderr(bytes) {
+        if (secret) return;
         stderrBytes += bytes.length;
         if (stderrBytes > commandLimits.stderrBytes) connection.close();
         else stderr.push(Buffer.from(bytes));
       },
     });
+    if (secret) child.write(secret);
     child.closeStdin();
     const exitCode = await child.exited;
     return {
@@ -218,11 +224,77 @@ export async function openCommandGuest(
     await git("/workspace/.git", "/workspace", "read-tree", "HEAD");
     return {
       close,
-      execute(command: Command) {
+      async executeWithDestination(
+        command: Command,
+        origin: string,
+        read: (url: string) => Promise<{ status: number; bytes?: number[] }>,
+      ) {
+        clearTimeout(setupTimeout);
+        const socket = `/tmp/${randomUUID()}`;
+        let listening!: () => void;
+        const ready = new Promise<void>((resolve) => {
+          listening = resolve;
+        });
+        let started = false;
+        let pending = Buffer.alloc(0);
+        const relay = await openProcess(connection, {
+          argv: [
+            "/bin/concord-command",
+            "/bin/node",
+            "/bin/concord-destination.mjs",
+            socket,
+          ],
+          cwd: "/tmp",
+          inheritEnv: false,
+          onStdout(bytes) {
+            pending = Buffer.concat([pending, bytes]);
+            if (pending.length > 4096) return connection.close();
+            if (pending.at(-1) !== 10) return;
+            const line = pending.subarray(0, -1).toString();
+            pending = Buffer.alloc(0);
+            if (!started) {
+              if (line !== "ready") return connection.close();
+              started = true;
+              return listening();
+            }
+            void read(line)
+              .then((reply) => relay.write(JSON.stringify(reply) + "\n"))
+              .catch(() => connection.close());
+          },
+        });
+        try {
+          await Promise.race([
+            ready,
+            relay.exited.then(() => {
+              throw Error("command_destination_unavailable");
+            }),
+          ]);
+          return await run(
+            ["/bin/concord-command", command.executable, ...command.arguments],
+            `/workspace/${command.workingDirectory}`,
+            commandLimits.stdoutBytes,
+            undefined,
+            {
+              CONCORD_DESTINATION_ORIGIN: origin,
+              CONCORD_DESTINATION_SOCKET: socket,
+            },
+          );
+        } finally {
+          relay.close();
+        }
+      },
+      execute(command: Command, secret?: Uint8Array) {
         clearTimeout(setupTimeout);
         return run(
-          ["/bin/concord-command", command.executable, ...command.arguments],
+          [
+            "/bin/concord-command",
+            ...(secret ? ["/bin/concord-secret"] : []),
+            command.executable,
+            ...command.arguments,
+          ],
           `/workspace/${command.workingDirectory}`,
+          commandLimits.stdoutBytes,
+          secret,
         );
       },
       async changes() {
