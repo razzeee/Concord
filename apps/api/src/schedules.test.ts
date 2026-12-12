@@ -49,6 +49,36 @@ import {
 
 const url = process.env.TEST_DATABASE_URL;
 
+function sweepInWorker(now: string, mode: "race" | "replay") {
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      `
+        import { createDatabase } from "@concord/database";
+        import { sweepDueSchedules } from "../worker/src/schedules.ts";
+        const database = createDatabase(process.env.TEST_DATABASE_URL);
+        const race = process.argv[2] === "race";
+        const sweep = () => sweepDueSchedules(database.db, {
+          now: new Date(process.argv[1]),
+          async dispatchRun() {
+            if (!race) throw new Error("Dispatcher unavailable");
+          },
+        });
+        if (race) await Promise.all([sweep(), sweep()]);
+        else await sweep();
+        await database.pool.end();
+      `,
+      now,
+      mode,
+    ],
+    { cwd: new URL("../", import.meta.url), timeout: 15_000 },
+  );
+}
+
 function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
   let view: InteractiveThreadView = {
     pendingQuestions: [],
@@ -515,6 +545,118 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(pastOnce.statusCode).toBe(200);
     expect(pastOnce.json().valid).toBe(false);
   });
+
+  test.each([
+    {
+      scenario: "skipped hour",
+      timezone: "America/New_York",
+      cronExpression: "30 2 * * *",
+      occurrences: [
+        "2026-03-07T02:30:00-05:00",
+        "2026-03-09T02:30:00-04:00",
+        "2026-03-10T02:30:00-04:00",
+      ],
+    },
+    {
+      scenario: "repeated hour",
+      timezone: "America/New_York",
+      cronExpression: "30 1 * * *",
+      occurrences: [
+        "2026-10-31T01:30:00-04:00",
+        "2026-11-01T01:30:00-04:00",
+        "2026-11-02T01:30:00-05:00",
+      ],
+    },
+    {
+      scenario: "no daylight saving",
+      timezone: "Asia/Kolkata",
+      cronExpression: "30 2 * * *",
+      occurrences: [
+        "2026-03-07T02:30:00+05:30",
+        "2026-03-08T02:30:00+05:30",
+        "2026-03-09T02:30:00+05:30",
+      ],
+    },
+  ])(
+    "Schedule history matches the $timezone preview: $scenario",
+    { timeout: 30_000 },
+    async ({ timezone, cronExpression, occurrences }) => {
+      const expected = occurrences.map((time) => new Date(time).toISOString());
+      const headers = { cookie: poCookie };
+      const schedules = `/api/workspaces/${workspaceId}/schedules`;
+      const timing = { triggerKind: "recurring", cronExpression, timezone };
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(Date.parse(expected[0]!) - 60_000);
+        const preview = await app.inject({
+          method: "POST",
+          url: `${schedules}/preview`,
+          headers,
+          payload: timing,
+        });
+        expect(preview.json().nextRuns).toEqual(expected);
+        const created = await app.inject({
+          method: "POST",
+          url: schedules,
+          headers,
+          payload: {
+            ...timing,
+            name: "Daily review",
+            prompt: "Review recent changes",
+            agentProfileId: botProfileId,
+            baseBranch: "main",
+          },
+        });
+        expect(created.statusCode).toBe(201);
+        const id = created.json().id;
+        try {
+          const reopen = async () => {
+            const response = await app.inject({
+              method: "GET",
+              url: `${schedules}/${id}`,
+              headers,
+            });
+            expect(response.statusCode).toBe(200);
+            return response.json();
+          };
+          const history: { id: string; scheduledFor: string }[] = [];
+          for (const scheduledFor of expected.slice(0, 2)) {
+            vi.setSystemTime(new Date(scheduledFor));
+            sweepInWorker(scheduledFor, "race");
+            const queued = await reopen();
+            expect(queued.schedule.latestRun).toMatchObject({
+              scheduledFor,
+              status: "queued",
+            });
+            sweepInWorker(scheduledFor, "replay");
+            history.unshift({ id: queued.schedule.latestRun.id, scheduledFor });
+            const reopened = await reopen();
+            expect(reopened).toMatchObject({
+              totalRuns: history.length,
+              runs: history.map((run) => ({
+                ...run,
+                triggerSource: "scheduled",
+                status: "failed",
+                statusReason: "Dispatcher unavailable",
+              })),
+              schedule: {
+                timezone,
+                nextRunAt: expected[history.length],
+                latestRun: { scheduledFor, status: "failed" },
+              },
+            });
+            expect(reopened.nextRuns[0]).toBe(expected[history.length]);
+          }
+        } finally {
+          await database.db
+            .delete(workspaceSchedules)
+            .where(eq(workspaceSchedules.id, id));
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   test("enforces 5-role RBAC, bot-only validation, CRUD, pause/resume, and audit logging", async () => {
     const personalRes = await app.inject({
