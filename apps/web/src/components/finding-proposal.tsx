@@ -1,0 +1,342 @@
+import { useState } from "react";
+import { useNavigate, Link } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  omitUndefined,
+  applicationRepositoryPathSchema,
+  type AnalysisSessionFinding,
+  type AnalysisSessionPinnedSource,
+  type ContextArtifact,
+  type ContextDraft,
+} from "@concord/contracts";
+import { editableArtifactFields } from "@concord/context/editable";
+import * as concord from "@/api/generated/concord";
+import { Button } from "@/components/ui/button";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import { createUuid } from "@/lib/uuid";
+import { useWorkspaceRoute } from "@/lib/workspace-route";
+
+export function FindingProposal({
+  story,
+  revision,
+  sessionId,
+  findings,
+  drafts,
+  stale,
+}: {
+  story: ContextArtifact;
+  revision: string;
+  sessionId: string;
+  findings: AnalysisSessionFinding[];
+  drafts: ContextDraft[] | undefined;
+  stale: boolean;
+}) {
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const create = concord.usePostApiWorkspacesWorkspaceIdDrafts();
+  const update = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+  const [target, setTarget] = useState<string>();
+  const [preview, setPreview] = useState<{
+    draft: ContextDraft | undefined;
+    requestId: string;
+  }>();
+  const options =
+    drafts?.filter(
+      (d) =>
+        d.existing &&
+        d.path === story.path &&
+        d.artifact.id === story.id &&
+        d.baseRevision === revision &&
+        d.status === "draft",
+    ) ?? [];
+  const selected = target ?? preview?.draft?.id ?? options[0]?.id ?? "";
+  const current = options.find((d) => d.id === selected);
+  const base = preview?.draft?.artifact ?? editableArtifactFields(story);
+  if (!base || !findings.length) return null;
+  const error = update.error ?? create.error;
+  const conflict =
+    preview &&
+    (preview.draft?.updatedAt !== current?.updatedAt ||
+      error?.code === "draft_changed");
+  const pending = create.isPending || update.isPending;
+  const markdown =
+    [
+      base.markdown.trimEnd(),
+      "## Validation findings",
+      ...findings.map((f) => `### ${f.title}\n\n${f.summary}`),
+    ].join("\n\n") + "\n";
+  function showPreview() {
+    update.reset();
+    create.reset();
+    setPreview({ draft: current, requestId: createUuid() });
+  }
+  function save() {
+    if (!base || !preview || conflict || stale) return;
+    const artifact = omitUndefined({ ...base, markdown });
+    const findingSelection = {
+      sessionId,
+      findingIds: findings.map((f) => f.id),
+    };
+    const handlers = {
+      onSuccess: (saved: ContextDraft) => {
+        void client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+        });
+        void client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+              workspaceId,
+            ),
+        });
+        void client.invalidateQueries({
+          queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+            workspaceId,
+            String(saved.number),
+          ),
+        });
+        void navigate({
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(saved.number) },
+        });
+      },
+      onError: () => {
+        void client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+        });
+        void client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
+              workspaceId,
+              sessionId,
+            ),
+        });
+      },
+    };
+    if (preview.draft)
+      update.mutate(
+        {
+          workspaceId,
+          draftId: preview.draft.id,
+          data: {
+            ...artifact,
+            expectedUpdatedAt: preview.draft.updatedAt,
+            findingSelection,
+          },
+        },
+        handlers,
+      );
+    else
+      create.mutate(
+        {
+          workspaceId,
+          data: {
+            requestId: preview.requestId,
+            path: story.path,
+            existing: true,
+            baseRevision: revision,
+            artifact,
+            findingSelection,
+          },
+        },
+        handlers,
+      );
+  }
+  return (
+    <section className="flex min-w-0 flex-col items-start gap-3 border-t pt-4 text-sm">
+      <label className="flex flex-wrap items-center gap-2 font-medium">
+        Add findings to
+        <NativeSelect
+          value={selected}
+          disabled={pending}
+          onChange={(event) => {
+            setTarget(event.target.value);
+            setPreview(undefined);
+            update.reset();
+            create.reset();
+          }}
+        >
+          {options.map((draft) => (
+            <NativeSelectOption key={draft.id} value={draft.id}>
+              Draft #{draft.number}
+            </NativeSelectOption>
+          ))}
+          <NativeSelectOption value="">New story draft</NativeSelectOption>
+        </NativeSelect>
+      </label>
+      {preview && (
+        <pre
+          aria-label="Proposed Markdown"
+          className="max-h-80 w-full overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-muted p-3 text-xs leading-5"
+        >
+          {markdown}
+        </pre>
+      )}
+      {conflict ? (
+        <p role="alert">
+          Another editor saved changes. Review the newer draft with your
+          findings before saving.
+        </p>
+      ) : (
+        error && <p role="alert">{error.message}</p>
+      )}
+      {preview && !conflict ? (
+        <Button disabled={pending || stale} onClick={save}>
+          Save draft
+        </Button>
+      ) : (
+        <Button
+          disabled={
+            pending || stale || !drafts || Boolean(selected && !current)
+          }
+          onClick={showPreview}
+        >
+          {conflict ? "Preview newer draft" : "Preview draft"}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+export function DraftFindings({ draft }: { draft: ContextDraft }) {
+  return (
+    <section
+      aria-label="Findings behind this draft"
+      className="my-4 flex flex-col gap-3 rounded-lg border p-4 text-sm"
+    >
+      <h2 className="font-semibold">Findings behind this draft</h2>
+      {draft.findingSources?.map((source) => (
+        <FindingSource
+          key={source.sessionId}
+          source={source}
+          artifactId={draft.artifact.id}
+        />
+      ))}
+    </section>
+  );
+}
+
+function FindingSource({
+  source,
+  artifactId,
+}: {
+  source: NonNullable<ContextDraft["findingSources"]>[number];
+  artifactId: string;
+}) {
+  const { workspaceId } = useWorkspaceRoute();
+  const detail =
+    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
+      workspaceId,
+      source.sessionId,
+      { artifactId },
+      { query: { staleTime: 0, retry: false } },
+    );
+  if (detail.error) return <p>Validation unavailable.</p>;
+  if (!detail.data) return <p>Loading findings...</p>;
+  const { session, findings } = detail.data;
+  return (
+    <div className="flex flex-col gap-2 wrap-anywhere">
+      <p>
+        Validation #{session.number} at <code>{source.revision}</code>
+      </p>
+      {findings
+        .filter((f) => source.findingIds.includes(f.id))
+        .map((f) => (
+          <div key={f.id}>
+            <h3 className="font-medium">
+              {f.title}
+              {session.stale ? " (stale)" : ""}
+            </h3>
+            <p>{f.summary}</p>
+            {f.evidenceReferences.map((ref, index) => {
+              const pin = session.sources.find(
+                (pin) =>
+                  pin.kind === ref.source && pin.revision === ref.revision,
+              );
+              return pin?.availability === "available" ? (
+                <Evidence key={index} pin={pin} path={ref.reference} />
+              ) : null;
+            })}
+          </div>
+        ))}
+    </div>
+  );
+}
+
+function Evidence({
+  pin,
+  path: reference,
+}: {
+  pin: Extract<AnalysisSessionPinnedSource, { availability: "available" }>;
+  path: string;
+}) {
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { connectionId, revision, sourceGeneration } = pin;
+  const range = pin.kind === "code" && /:(\d+):\d+-\d+:\d+$/.exec(reference);
+  const path = range ? reference.slice(0, range.index) : reference;
+  const search = { connectionId, revision, path };
+  const context = concord.useGetApiWorkspacesWorkspaceIdContextEvidence(
+    workspaceId,
+    search,
+    {
+      query: {
+        enabled: pin.kind === "context" && path.startsWith("context/"),
+        staleTime: 0,
+        retry: false,
+      },
+    },
+  );
+  const code = concord.useGetApiWorkspacesWorkspaceIdCodeFile(
+    workspaceId,
+    { ...search, sourceGeneration: String(sourceGeneration) },
+    {
+      query: {
+        enabled:
+          pin.kind === "code" &&
+          applicationRepositoryPathSchema.safeParse(path).success,
+        staleTime: 0,
+        retry: false,
+      },
+    },
+  );
+  if (
+    pin.kind === "context" &&
+    context.isSuccess &&
+    !context.isFetching &&
+    context.data.artifact
+  )
+    return (
+      <Link
+        className="block text-primary underline"
+        to="/$workspaceSlug/context-evidence"
+        params={{ workspaceSlug }}
+        search={search}
+      >
+        {path}
+      </Link>
+    );
+  if (
+    pin.kind === "code" &&
+    code.isSuccess &&
+    !code.isFetching &&
+    code.data.path === path &&
+    code.data.revision === revision
+  )
+    return (
+      <Link
+        className="block text-primary underline"
+        to="/$workspaceSlug/code/$"
+        params={{ workspaceSlug, _splat: path }}
+        hash={range ? `L${range[1]}` : ""}
+        search={{ connectionId, sourceGeneration, rev: revision }}
+      >
+        {reference}
+      </Link>
+    );
+  return null;
+}

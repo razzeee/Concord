@@ -1145,8 +1145,15 @@ const reviewUpdateSchema = z.object({
   draftId: idSchema,
   head: runnerCheckoutSchema.shape.revision,
 });
+const findingSelectionSchema = z
+  .object({
+    sessionId: idSchema,
+    findingIds: z.array(idSchema).min(1).max(100),
+  })
+  .strict();
 export const createContextDraftSchema = z
   .object({
+    findingSelection: findingSelectionSchema.optional(),
     requestId: idSchema.optional(),
     path: contextDraftPathSchema,
     baseRevision: runnerCheckoutSchema.shape.revision.optional(),
@@ -1162,6 +1169,7 @@ export const impactReportDraftSchema = draftArtifactInputSchema
   .pick({ title: true, owners: true, capabilities: true, markdown: true })
   .extend({ target: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) });
 export const updateContextDraftSchema = draftArtifactInputSchema.extend({
+  findingSelection: findingSelectionSchema.optional(),
   expectedUpdatedAt: z.string().datetime(),
 });
 export const contextChangeSchema = z
@@ -1297,6 +1305,13 @@ export const publicationFailureCodeSchema = z.enum([
 ]);
 export const contextDraftSchema = z
   .object({
+    findingSources: z
+      .array(
+        findingSelectionSchema.extend({
+          revision: runnerCheckoutSchema.shape.revision,
+        }),
+      )
+      .optional(),
     mergeReceipt: draftMergeReceiptSchema.optional(),
     savedBy: z.string().nullable().optional(),
     existing: z.boolean().optional(),
