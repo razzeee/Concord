@@ -1591,12 +1591,12 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBod
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItemMimeType';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Error';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Theme';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview200Viewport';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceBodyAction';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBody';
-export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBodyAction';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody';

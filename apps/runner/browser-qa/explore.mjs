@@ -31,7 +31,9 @@ const { playwright } = await loadBrowserRuntime();
 const browser = await playwright.chromium.launch();
 assert.equal(browser.version(), "151.0.7922.34");
 browser.once("disconnected", stop);
+let theme = "light";
 const page = await browser.newPage({
+  colorScheme: theme,
   serviceWorkers: "block",
   acceptDownloads: false,
 });
@@ -61,16 +63,76 @@ await context.route("**/*", async (route) => {
   }
 });
 assert.ok((await page.goto(origin))?.ok());
-async function frame() {
+const inspect = async () =>
+  (await page.locator("body").ariaSnapshot({ mode: "ai" })).slice(0, 65536);
+async function frame(error) {
   assert.ok(allowed(page.url()));
   const title = (await page.title()).slice(0, 256);
+  const body = await page.locator("body").elementHandle();
+  const snapshot = await inspect();
+  const snapshotId = crypto.randomUUID();
   const screenshot = (await page.screenshot()).toString("base64");
-  process.stdout.write(JSON.stringify({ title, screenshot }) + "\n");
+  process.stdout.write(
+    JSON.stringify({
+      title,
+      screenshot,
+      snapshot,
+      snapshotId,
+      error,
+      viewport: page.viewportSize(),
+      theme,
+    }) + "\n",
+  );
+  return { body, snapshotId, snapshot };
 }
-await frame();
+async function act(step, current) {
+  if (step.action === "appearance") {
+    await page.setViewportSize(step.viewport);
+    await page.emulateMedia({ colorScheme: step.theme });
+    theme = step.theme;
+  } else if (step.action === "reload") {
+    assert.ok((await page.reload())?.ok());
+  } else if (step.action === "wait") {
+    try {
+      await page
+        .getByRole(step.role, { name: step.name, exact: true })
+        .waitFor({ state: "visible" });
+    } catch (error) {
+      return error instanceof playwright.errors.TimeoutError
+        ? "timeout"
+        : "unavailable";
+    }
+  } else {
+    const marker = `[ref=${step.ref}]`;
+    if (
+      current.snapshotId !== step.snapshotId ||
+      !current.snapshot.includes(marker) ||
+      !(await inspect()).includes(marker)
+    )
+      return "stale";
+    const element = await current.body
+      .$(`aria-ref=${step.ref}`)
+      .catch(() => null);
+    if (!element) return "stale";
+    try {
+      if (step.action === "click") await element.click();
+      else if (step.action === "type") await element.fill(step.value);
+      else if (step.action === "select")
+        await element.selectOption({ label: step.value });
+      else return "unavailable";
+    } catch {
+      return (await element.isVisible().catch(() => false))
+        ? "unavailable"
+        : "stale";
+    } finally {
+      await element.dispose();
+    }
+  }
+}
+let current = await frame();
 for await (const line of createInterface({ input: process.stdin })) {
-  assert.equal(JSON.parse(line).action, "reload");
-  assert.ok((await page.reload())?.ok());
-  await frame();
+  const error = await act(JSON.parse(line), current);
+  await current.body.dispose();
+  current = await frame(error);
 }
 stop();

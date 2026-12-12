@@ -24907,21 +24907,17 @@
                         "pattern": "^[a-f0-9]{40}$"
                       },
                       "viewport": {
-                        "default": {
-                          "width": 1280,
-                          "height": 720
-                        },
                         "type": "object",
                         "properties": {
                           "width": {
                             "type": "integer",
-                            "exclusiveMinimum": 0,
-                            "maximum": 9007199254740991
+                            "minimum": 240,
+                            "maximum": 1920
                           },
                           "height": {
                             "type": "integer",
-                            "exclusiveMinimum": 0,
-                            "maximum": 9007199254740991
+                            "minimum": 240,
+                            "maximum": 1080
                           }
                         },
                         "required": [
@@ -24931,7 +24927,6 @@
                         "additionalProperties": false
                       },
                       "theme": {
-                        "default": "light",
                         "type": "string",
                         "enum": [
                           "light",
@@ -25261,21 +25256,17 @@
                         ]
                       },
                       "viewport": {
-                        "default": {
-                          "width": 1280,
-                          "height": 720
-                        },
                         "type": "object",
                         "properties": {
                           "width": {
                             "type": "integer",
-                            "exclusiveMinimum": 0,
-                            "maximum": 9007199254740991
+                            "minimum": 240,
+                            "maximum": 1920
                           },
                           "height": {
                             "type": "integer",
-                            "exclusiveMinimum": 0,
-                            "maximum": 9007199254740991
+                            "minimum": 240,
+                            "maximum": 1080
                           }
                         },
                         "required": [
@@ -25285,7 +25276,6 @@
                         "additionalProperties": false
                       },
                       "theme": {
-                        "default": "light",
                         "type": "string",
                         "enum": [
                           "light",
@@ -25427,21 +25417,17 @@
                   "type": "object",
                   "properties": {
                     "viewport": {
-                      "default": {
-                        "width": 1280,
-                        "height": 720
-                      },
                       "type": "object",
                       "properties": {
                         "width": {
                           "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
+                          "minimum": 240,
+                          "maximum": 1920
                         },
                         "height": {
                           "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
+                          "minimum": 240,
+                          "maximum": 1080
                         }
                       },
                       "required": [
@@ -25451,11 +25437,27 @@
                       "additionalProperties": false
                     },
                     "theme": {
-                      "default": "light",
                       "type": "string",
                       "enum": [
                         "light",
                         "dark"
+                      ]
+                    },
+                    "snapshot": {
+                      "type": "string",
+                      "maxLength": 65536
+                    },
+                    "snapshotId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "stale",
+                        "timeout",
+                        "unavailable"
                       ]
                     },
                     "title": {
@@ -25502,6 +25504,8 @@
                   "required": [
                     "viewport",
                     "theme",
+                    "snapshot",
+                    "snapshotId",
                     "title",
                     "screenshot",
                     "id",
@@ -25605,25 +25609,233 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "reload"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "action"
+                    ],
+                    "additionalProperties": false
                   },
-                  "action": {
-                    "type": "string",
-                    "enum": [
-                      "reload"
-                    ]
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "appearance"
+                        ]
+                      },
+                      "viewport": {
+                        "type": "object",
+                        "properties": {
+                          "width": {
+                            "type": "integer",
+                            "minimum": 240,
+                            "maximum": 1920
+                          },
+                          "height": {
+                            "type": "integer",
+                            "minimum": 240,
+                            "maximum": 1080
+                          }
+                        },
+                        "required": [
+                          "width",
+                          "height"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "theme": {
+                        "type": "string",
+                        "enum": [
+                          "light",
+                          "dark"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "action",
+                      "viewport",
+                      "theme"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "snapshotId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "ref": {
+                        "type": "string",
+                        "pattern": "^(?:f\\d{1,10})?e\\d{1,10}$"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "click"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "snapshotId",
+                      "ref",
+                      "action"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "snapshotId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "ref": {
+                        "type": "string",
+                        "pattern": "^(?:f\\d{1,10})?e\\d{1,10}$"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "type"
+                        ]
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 2000
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "snapshotId",
+                      "ref",
+                      "action",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "snapshotId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "ref": {
+                        "type": "string",
+                        "pattern": "^(?:f\\d{1,10})?e\\d{1,10}$"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "select"
+                        ]
+                      },
+                      "value": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "snapshotId",
+                      "ref",
+                      "action",
+                      "value"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "wait"
+                        ]
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "button",
+                          "link",
+                          "textbox",
+                          "searchbox",
+                          "checkbox",
+                          "radio",
+                          "combobox",
+                          "listbox",
+                          "option",
+                          "switch",
+                          "tab",
+                          "menuitem",
+                          "slider",
+                          "spinbutton"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "action",
+                      "role",
+                      "name"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "id",
-                  "action"
-                ],
-                "additionalProperties": false
+                ]
               }
             }
           }

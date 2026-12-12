@@ -35,16 +35,73 @@ for (const theme of ["light", "dark"] as const)
     );
     await fixture.goto("http://preview.test/");
     await expect(fixture.getByText("Disposable contributor")).toBeVisible();
-    const screenshot = (await fixture.screenshot()).toString("base64");
-    await fixture.close();
+    await fixture.evaluate(() => {
+      document.documentElement.style.colorScheme = "light dark";
+      document
+        .querySelector("form")!
+        .insertAdjacentHTML(
+          "beforeend",
+          `<select aria-label="Visibility"><option>Public</option><option>Private</option></select>`,
+        );
+      document.querySelector("form")!.onsubmit = (event) => {
+        event.preventDefault();
+        const button = document.createElement("button");
+        button.textContent = `Edit ${document.querySelector("input")!.value}`;
+        document.body.append(button);
+      };
+    });
+    const renderFrame = async () => ({
+      viewport: fixture.viewportSize()!,
+      theme: await fixture.evaluate(() =>
+        matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+      ),
+      snapshot: await fixture.locator("body").ariaSnapshot({ mode: "ai" }),
+      screenshot: (await fixture.screenshot({ scale: "css" })).toString(
+        "base64",
+      ),
+      snapshotId: crypto.randomUUID(),
+    });
+    await fixture.emulateMedia({ colorScheme: "light" });
+    let latest = await renderFrame();
+    let recording: (typeof latest)[] | undefined;
+    await page.exposeFunction("previewStep", async (body: string) => {
+      const step = JSON.parse(body);
+      if (step.action === "appearance") {
+        await fixture.setViewportSize(step.viewport);
+        await fixture.emulateMedia({ colorScheme: step.theme });
+      } else if (step.action === "wait") {
+        if (
+          !(await fixture
+            .getByRole(step.role, { name: step.name, exact: true })
+            .isVisible())
+        )
+          return { ...latest, error: "timeout" };
+      } else if (step.action !== "reload") {
+        expect(step.snapshotId).toBe(latest.snapshotId);
+        const control = fixture.locator(`aria-ref=${step.ref}`);
+        if (step.action === "click") await control.click();
+        if (step.action === "type") await control.fill(step.value);
+        if (step.action === "select")
+          await control.selectOption({ label: step.value });
+      }
+      latest = await renderFrame();
+      recording?.push(latest);
+      return latest;
+    });
     await page.addInitScript(
-      ({ id, screenshot }) => {
+      ({ id, initial }) => {
         const request = window.fetch;
         let capture = "a";
-        let reload: () => void;
+        let update: (next: typeof initial) => void;
         window.fetch = async (input, init) => {
           if (String(input).endsWith(`/threads/${id}/preview/step`)) {
-            reload();
+            update(
+              await (
+                window as Window & {
+                  previewStep: (body: string) => Promise<typeof initial>;
+                }
+              ).previewStep(String(init?.body)),
+            );
             return new Response(null, { status: 204 });
           }
           if (!String(input).endsWith(`/threads/${id}/preview`))
@@ -52,11 +109,11 @@ for (const theme of ["light", "dark"] as const)
           const frame = {
             id,
             title: "Contributor drafts",
-            revision: "c".repeat(40),
+            revision: (capture === "a" ? "c" : "d").repeat(40),
             capture: capture.repeat(64),
             expiresAt: new Date(Date.now() + 300000).toISOString(),
             remaining: 60,
-            screenshot,
+            ...initial,
           };
           capture = "b";
           return new Response(
@@ -67,7 +124,8 @@ for (const theme of ["light", "dark"] as const)
                     new TextEncoder().encode(JSON.stringify(frame) + "\n"),
                   );
                 send();
-                reload = () => {
+                update = (next) => {
+                  Object.assign(frame, { error: undefined }, next);
                   frame.remaining--;
                   send();
                 };
@@ -87,10 +145,10 @@ for (const theme of ["light", "dark"] as const)
           );
         };
       },
-      { id: thread.id, screenshot },
+      { id: thread.id, initial: latest },
     );
     const send = await issueStream(page, "/stream");
-    const shared: string[] = [];
+    const shared: { kind: string; frames: (typeof latest)[] }[] = [];
     let hasLink = true;
     await page.route("/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname.replace(
@@ -108,31 +166,38 @@ for (const theme of ["light", "dark"] as const)
       if (path.endsWith("/preview/evidence")) {
         if (route.request().method() === "POST") {
           const { action } = route.request().postDataJSON();
-          if (action === "finish") shared.push("recording");
-          if (action === "screenshot") shared.push(action);
+          if (action === "start") recording = [latest];
+          if (action === "finish" && recording)
+            shared.push({ kind: "recording", frames: recording });
+          if (action === "discard" || action === "finish")
+            recording = undefined;
+          if (action === "screenshot")
+            shared.push({ kind: action, frames: [latest] });
           return route.fulfill({ status: 204 });
         }
         return route.fulfill({
-          json: shared.map((kind, index) => ({
+          json: shared.map(({ kind, frames }, index) => ({
             kind,
             id: index ? workspaceId : thread.id,
             author: "Sam",
             createdAt: thread.updatedAt,
             capture: (index ? "b" : "a").repeat(64),
             revision: (index ? "d" : "c").repeat(40),
-            viewport: { width: 1280, height: 720 },
-            theme,
+            viewport: frames[0]!.viewport,
+            theme: frames[0]!.theme,
           })),
         });
       }
       if (path.includes("/preview/evidence/"))
         return route.fulfill({
-          json: [0, 300].map((offsetMs) => ({
-            screenshot,
-            offsetMs,
-            viewport: { width: 1280, height: 720 },
-            theme,
-          })),
+          json: shared[path.endsWith(thread.id) ? 0 : 1]!.frames.map(
+            ({ screenshot, viewport, theme }, index) => ({
+              screenshot,
+              offsetMs: index * 300,
+              viewport,
+              theme,
+            }),
+          ),
         });
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
@@ -282,6 +347,46 @@ for (const theme of ["light", "dark"] as const)
     await expect(dialog).toContainText("Screenshot shared");
     await dialog.getByRole("button", { name: "Reload" }).click();
     await expect(dialog).toContainText("59 steps left");
+    const snapshot = dialog.getByLabel("Accessibility snapshot");
+    await expect(snapshot).toContainText('textbox "Draft name"');
+    const action = dialog.getByRole("combobox", { name: "Action" });
+    const control = dialog.getByRole("combobox", { name: "Control" });
+    const run = dialog.getByRole("button", { name: "Run step" });
+    await action.selectOption("Type");
+    await control.selectOption({ label: 'textbox "Draft name"' });
+    await dialog.getByLabel("Text to type").fill("Release");
+    await run.click();
+    await expect(snapshot).toContainText("Release");
+    await action.selectOption("Select");
+    await control.selectOption({ label: 'combobox "Visibility"' });
+    await dialog.getByLabel("Option label").fill("Private");
+    await run.click();
+    await expect(snapshot).toContainText('option "Private" [selected]');
+    await dialog.getByLabel("Viewport").selectOption("narrow");
+    await expect(dialog.getByRole("img")).toHaveJSProperty(
+      "naturalHeight",
+      844,
+    );
+    await dialog.getByLabel("Preview theme").selectOption("dark");
+    await expect(dialog.getByLabel("Preview theme")).toHaveValue("dark");
+    await expect(snapshot).toContainText("Release");
+    await action.selectOption("Click");
+    await control.selectOption({ label: 'button "Submit draft"' });
+    await run.click();
+    await expect(snapshot).toContainText("Edit Release");
+    await action.selectOption("Wait");
+    await dialog.getByLabel("Accessible name").fill("Missing");
+    await run.click();
+    await expect(dialog.getByRole("alert")).toContainText("Timed out");
+    await dialog.getByLabel("Accessible name").fill("Edit Release");
+    await run.click();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await dialog.getByLabel("Viewport").selectOption("desktop");
+    await dialog.getByLabel("Preview theme").selectOption("light");
+    await expect(dialog.getByLabel("Preview theme")).toHaveValue("light");
+    await expect(dialog).toContainText("50 steps left");
+    await expect(snapshot).toContainText("Edit Release");
+    await expect(dialog).toContainText("aaaaaaaaaaaa");
     await page.evaluate(() =>
       window.dispatchEvent(new Event("revision-changed")),
     );
@@ -292,10 +397,14 @@ for (const theme of ["light", "dark"] as const)
     await dialog.getByRole("button", { name: "Record steps" }).click();
     await dialog.getByRole("button", { name: "Discard" }).click();
     await dialog.getByRole("button", { name: "Record steps" }).click();
-    await dialog.getByRole("button", { name: "Reload" }).click();
+    await dialog.getByLabel("Viewport").selectOption("narrow");
+    await expect(dialog.getByLabel("Viewport")).toHaveValue("narrow");
+    await dialog.getByLabel("Preview theme").selectOption("dark");
+    await expect(dialog.getByLabel("Preview theme")).toHaveValue("dark");
     await dialog.getByRole("button", { name: "Share recording" }).click();
     await expect(dialog).toContainText("Recording shared");
     await dialog.getByRole("button", { name: "Close preview" }).click();
+    await fixture.close();
     await expect(dialog).toHaveCount(0);
     await page.getByRole("button", { name: "Exploratory evidence" }).click();
     const history = page.getByRole("dialog", { name: "Exploratory evidence" });
@@ -305,7 +414,8 @@ for (const theme of ["light", "dark"] as const)
     await history.getByRole("button", { name: /Recording by Sam/ }).click();
     await expect(history.getByRole("img")).toBeVisible();
     await history.getByRole("button", { name: "Play", exact: true }).click();
-    await expect(history).toContainText("Step 2 of 2");
+    await expect(history).toContainText("Step 3 of 3");
+    await expect(history).toContainText("390 × 844, dark");
     await history.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByRole("cell", { name: "Cart" })).toBeVisible();
     await expect(

@@ -61,7 +61,6 @@ import {
   interactiveThreads,
   migrateDatabase,
   repositoryConnections,
-  storyBrowserChecks,
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
@@ -688,20 +687,95 @@ describe.skipIf(!url)(
         const edit = (title: string) =>
           writeFile(
             join(path, "draft-preview.html"),
-            html.replaceAll("Contributor drafts", title).replace(
-              "form.hidden = !contributor;",
-              `if (contributor !== "Disposable contributor") document.title = "Wrong account";
+            html
+              .replaceAll("Contributor drafts", title)
+              .replace(
+                "<button>Submit draft</button>",
+                `<select aria-label="Visibility"><option>Public</option><option>Private</option></select>
+               <button>Submit draft</button>`,
+              )
+              .replace(
+                "if (response.ok) list((await response.json()).name);",
+                `
+              if (response.ok) {
+                list((await response.json()).name);
+                const button = document.createElement("button");
+                button.textContent = "Edit " + document.querySelector("select").value;
+                setTimeout(() => document.body.append(button), 600);
+              }
+            `,
+              )
+              .replace(
+                "form.hidden = !contributor;",
+                `if (contributor !== "Disposable contributor") document.title = "Wrong account";
                form.hidden = ${title === "Before"} || !contributor;`,
-            ),
+              ),
           );
         const address = app.server.listening
           ? `http://127.0.0.1:${app.addresses()[0]!.port}`
           : await app.listen({ host: "127.0.0.1", port: 0 });
         const preview = `${address}${root}/${id}/preview`;
+        const db = database.db;
+        const [context] = await db
+          .insert(repositoryConnections)
+          .values({
+            workspaceId,
+            kind: "context",
+            status: "current",
+            currentRevision: baseRevision,
+          })
+          .returning();
+        const [run] = await db
+          .insert(contextIndexRuns)
+          .values({
+            workspaceId,
+            connectionId: context!.id,
+            revision: baseRevision,
+            jobId: randomUUID(),
+            status: "completed",
+            current: true,
+          })
+          .returning();
+        await db.insert(indexedContextArtifacts).values({
+          runId: run!.id,
+          path: "context/product/stories/submit.md",
+          stableId: "submit",
+          type: "story",
+          status: "approved",
+          markdown: "## Acceptance criteria\n- Submit a draft.",
+          authoritative: true,
+          searchDocument: "",
+          capabilities: ["product"],
+        });
+        const storyChecks = async () => {
+          const response = await app.inject({
+            url: `/api/workspaces/${workspaceId}/stories/submit/browser-checks`,
+            headers: { cookie: viewerCookie },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          return response.json();
+        };
+        const setRole = (role: "engineer" | "viewer") =>
+          db
+            .update(workspaceMemberships)
+            .set({ roles: [role] })
+            .where(
+              and(
+                eq(workspaceMemberships.workspaceId, workspaceId),
+                eq(workspaceMemberships.userId, engineerId),
+              ),
+            );
+        await db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
         vi.stubEnv("RUNNER_URL", await runner.listen({ port: 0 }));
         vi.stubEnv("RUNNER_TOKEN", token);
-        const shutdown = new AbortController();
+        const controller = new AbortController();
         try {
+          const before = await storyChecks();
+          expect(before.criteria).toHaveLength(1);
+          expect(before.attempts).toEqual([]);
           expect(
             (
               await fetch(preview, {
@@ -715,14 +789,14 @@ describe.skipIf(!url)(
           const read = (suffix = "") =>
             fetch(evidence + suffix, { headers: { cookie: teammateCookie } });
           const items = [];
-          await edit("Before");
-          for (const title of ["Before", "After"]) {
+          for (const title of ["Before", "Revoked", "After"]) {
+            await edit(title);
             const response = await fetch(preview, {
               method: "POST",
               headers,
               signal: AbortSignal.any([
-                shutdown.signal,
-                AbortSignal.timeout(45000),
+                controller.signal,
+                AbortSignal.timeout(75000),
               ]),
             });
             expect(response.status, title).toBe(200);
@@ -747,11 +821,10 @@ describe.skipIf(!url)(
             expect((await share("screenshot", teammateCookie)).status).toBe(
               410,
             );
-            expect(
-              (await share(title === "Before" ? "screenshot" : "start")).status,
-            ).toBe(204);
-            items.push(frame);
-            const step = (cookie: string) =>
+            const step = (
+              cookie: string,
+              action: object = { action: "reload" },
+            ) =>
               fetch(preview + "/step", {
                 method: "POST",
                 headers: {
@@ -759,15 +832,91 @@ describe.skipIf(!url)(
                   cookie,
                   "content-type": "application/json",
                 },
-                body: JSON.stringify({ id: frame.id, action: "reload" }),
+                body: JSON.stringify({ id: frame.id, ...action }),
               });
             expect((await step(teammateCookie)).status).toBe(410);
-            expect((await step(engineerCookie)).status).toBe(204);
-            expect(
-              workbenchPreviewSchema.parse((await frames.next()).value)
-                .remaining,
-            ).toBe(frame.remaining - 1);
+            expect((await step(viewerCookie)).status).toBe(403);
+            let current = frame;
+            async function advance(action: object) {
+              expect((await step(engineerCookie, action)).status).toBe(204);
+              const next = workbenchPreviewSchema.parse(
+                (await frames.next()).value,
+              );
+              expect(next).toMatchObject({
+                id: frame.id,
+                capture: frame.capture,
+                revision: frame.revision,
+                remaining: current.remaining - 1,
+              });
+              current = next;
+            }
+            await advance({ action: "reload" });
+            if (title === "Before") {
+              expect(current.snapshot).not.toContain('textbox "Draft name"');
+              expect((await share("screenshot")).status).toBe(204);
+              items.push(current);
+            }
             if (title === "After") {
+              expect(current.snapshot).toContain('textbox "Draft name"');
+              function control(name: string) {
+                const ref = current.snapshot
+                  .split("\n")
+                  .find((line) => line.includes('"' + name + '"'))
+                  ?.match(/\[ref=([^\]]+)\]/)?.[1];
+                expect(ref, current.snapshot).toBeDefined();
+                return { snapshotId: current.snapshotId, ref };
+              }
+              const original = control("Submit draft");
+              await advance({
+                action: "type",
+                ...control("Draft name"),
+                value: "Release",
+              });
+              await advance({
+                action: "select",
+                ...control("Visibility"),
+                value: "Private",
+              });
+              expect(current.theme).toBe("light");
+              await advance({
+                action: "appearance",
+                viewport: { width: 390, height: 844 },
+                theme: "dark",
+              });
+              expect(current).toMatchObject({
+                viewport: { width: 390, height: 844 },
+                theme: "dark",
+              });
+              expect(
+                Buffer.from(current.screenshot, "base64").readUInt32BE(16),
+              ).toBe(390);
+              expect(current.snapshot).toContain("Release");
+              expect(current.snapshot).toContain('option "Private" [selected]');
+              await advance({ action: "click", ...original });
+              expect(current.error).toBe("stale");
+              await advance({ action: "click", ...control("Submit draft") });
+              await advance({
+                action: "wait",
+                role: "button",
+                name: "Edit Private",
+              });
+              expect(current.error).toBeUndefined();
+              expect(current.snapshot).toContain('button "Edit Private"');
+              expect(current.snapshot.match(/listitem/g)).toHaveLength(1);
+              await advance({
+                action: "wait",
+                role: "button",
+                name: "Missing",
+              });
+              expect(current.error).toBe("timeout");
+              expect((await share("start")).status).toBe(204);
+              items.push(current);
+              await advance({
+                action: "appearance",
+                viewport: frame.viewport,
+                theme: frame.theme,
+              });
+              expect(current.snapshot).toContain('button "Edit Private"');
               expect((await share("finish")).status).toBe(204);
               expect((await share("start")).status).toBe(204);
               await execFileAsync(
@@ -775,6 +924,17 @@ describe.skipIf(!url)(
                 ["commit", "--allow-empty", "-m", "Change revision"],
                 { cwd: path },
               );
+            } else if (title === "Revoked") {
+              await setRole("viewer");
+              expect(
+                (
+                  await step(engineerCookie, {
+                    action: "wait",
+                    role: "button",
+                    name: "Submit draft",
+                  })
+                ).status,
+              ).toBe(403);
             } else {
               expect((await share("start")).status).toBe(204);
               expect((await share("discard")).status).toBe(204);
@@ -788,12 +948,18 @@ describe.skipIf(!url)(
               });
             }
             expect((await frames.next()).done).toBe(true);
+            if (title === "Revoked") await setRole("engineer");
             expect((await share("finish")).status).toBe(410);
             await expect
               .poll(async () => (await step(engineerCookie)).status)
               .toBe(410);
+            await expect
+              .poll(() => readdir(join(tempRoot, "runner", "preview-slot")), {
+                timeout: 10000,
+              })
+              .toEqual([]);
           }
-          expect(captures.size).toBe(2);
+          expect(captures.size).toBe(3);
           expect(items[0]!.screenshot).not.toBe(items[1]!.screenshot);
           const list = await (await read()).json();
           expect(list).toHaveLength(2);
@@ -803,18 +969,24 @@ describe.skipIf(!url)(
               author: "PAT Engineer",
               capture: frame.capture,
               revision: frame.revision,
-              viewport: { width: 1280, height: 720 },
-              theme: "light",
+              viewport: frame.viewport,
+              theme: frame.theme,
             });
             const result = await read("/" + list[index].id);
             expect(result.headers.get("cache-control")).toBe("no-store");
             const playback = await result.json();
             expect(playback[0]).toMatchObject({
+              viewport: frame.viewport,
+              theme: frame.theme,
               screenshot: frame.screenshot,
               offsetMs: 0,
             });
             expect(playback).toHaveLength(index === 0 ? 2 : 1);
             if (!index) {
+              expect(playback[1]).toMatchObject({
+                viewport: { width: 1280, height: 720 },
+                theme: "light",
+              });
               expect(playback[1].offsetMs).toBeGreaterThan(0);
               expect(playback[1].offsetMs).toBeLessThanOrEqual(15000);
             }
@@ -850,14 +1022,17 @@ describe.skipIf(!url)(
               })
             ).status,
           ).toBe(503);
-          expect(
-            await database.db
-              .select()
-              .from(storyBrowserChecks)
-              .where(eq(storyBrowserChecks.workspaceId, workspaceId)),
-          ).toEqual([]);
+          expect(await storyChecks()).toEqual(before);
         } finally {
-          shutdown.abort();
+          controller.abort();
+          await setRole("engineer");
+          await db
+            .update(workspaces)
+            .set({ capabilities: ["core"] })
+            .where(eq(workspaces.id, workspaceId));
+          await db
+            .delete(repositoryConnections)
+            .where(eq(repositoryConnections.id, context!.id));
           vi.unstubAllEnvs();
           runner.server.closeIdleConnections();
           await runner.close();
