@@ -68,14 +68,13 @@ import {
   startWorkbenchSearchIndex,
 } from "./workbench-search.js";
 import { Readable } from "node:stream";
-import { readFile } from "node:fs/promises";
-import { fileTools, prepareWorkbenchFile } from "./workbench-files.js";
 import {
-  reportFrame,
-  reportType,
-  storedReport,
-  reportPolicy,
-} from "./workbench-reports.js";
+  fileTools,
+  prepareWorkbenchFile,
+  readReportPage,
+  readStoredReport,
+} from "./workbench-files.js";
+import { reportFrame, reportPolicy } from "./workbench-reports.js";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
   citedPassage,
@@ -10445,6 +10444,38 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/reports/:attachmentId/text",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
+      if (!ctx) return;
+      const { threadId, attachmentId } = request.params as {
+        threadId: string;
+        attachmentId: string;
+      };
+      const { textOffset = 0 } = request.query as { textOffset?: number };
+      const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
+      const page = await withThreadMutation(thread.id, async () => {
+        const current = await requireReadableThreadProfile(ctx, thread);
+        return readReportPage(
+          current,
+          parseAttachmentIdParam(attachmentId),
+          textOffset,
+        );
+      });
+      if (!page)
+        throw new ExtensionHttpError(
+          404,
+          "attachment_not_found",
+          "Report unavailable",
+        );
+      return reply.header("Cache-Control", "private, no-store").send(page);
+    },
+  );
+
+  app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments/:attachmentId",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
@@ -10472,28 +10503,19 @@ export function registerPlatformExtensionRoutes(
           "Message attachment not found",
         );
       }
+      const report = await readStoredReport(attachment);
       if (
-        attachment.mimeType === reportType &&
-        attachment.sizeBytes <= 256000
-      ) {
-        const report = storedReport.safeParse(
-          await readFile(attachment.diskPath, "utf8")
-            .then((text) => JSON.parse(text))
-            .catch(() => null),
-        );
-        if (
-          report.success &&
-          (!preview ||
-            (report.data.authorId === ctx.user.id &&
-              report.data.threadId === thread.id))
-        )
-          return reply
-            .type("text/html; charset=utf-8")
-            .header("Content-Security-Policy", reportPolicy)
-            .header("X-Content-Type-Options", "nosniff")
-            .header("Cache-Control", "private, no-store")
-            .send(reportFrame(report.data));
-      }
+        report &&
+        (!preview ||
+          (report.data.authorId === ctx.user.id &&
+            report.data.threadId === thread.id))
+      )
+        return reply
+          .type("text/html; charset=utf-8")
+          .header("Content-Security-Policy", reportPolicy)
+          .header("X-Content-Type-Options", "nosniff")
+          .header("Cache-Control", "private, no-store")
+          .send(reportFrame(report.data));
       if (preview)
         throw new ExtensionHttpError(
           404,
