@@ -15,6 +15,8 @@
 
 ## Comments
 
-The KVM preview test shared a screenshot and a timed sequence of steps on different revisions. A teammate reopened both items and lost access to both after a role change. Discarding a recording or closing the session left no extra items. Neither preview created a Browser check. The separate Browser check API test reopened its own screenshot with a simulated runner. The live signed check still needs a runner retest.
+The KVM preview test shared a screenshot and a timed sequence of steps on different revisions. A teammate reopened both items and lost access to both after a role change. Discarding a recording or closing the session left no extra items. Neither preview created a Browser check.
+
+At `74c22e7b`, the separately confirmed Browser check ran in a signed KVM guest. It found the submitted draft after reload and reopened its own screenshot. The API denied access to the screenshot after revocation.
 
 Desktop and narrow browser tests covered sharing, discarding and playback in both themes with simulated frames. Recordings include preview steps up to 15 seconds or 12 MiB.
