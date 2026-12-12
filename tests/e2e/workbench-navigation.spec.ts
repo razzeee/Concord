@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { issueStream } from "./issue-stream";
 
 for (const theme of ["light", "dark"] as const)
   test(`open a thread from global search, read streaming Markdown and switch its diff layout in ${theme} mode`, async ({
@@ -19,7 +20,9 @@ for (const theme of ["light", "dark"] as const)
       "diff --git a/round.cpp b/round.cpp\n--- a/round.cpp\n+++ b/round.cpp\n@@ -1 +1 @@\n-const int amount = 1;\n+const int amount = 2;\n" +
       "diff --git a/tax.el b/tax.el\n--- a/tax.el\n+++ b/tax.el\n@@ -1 +1 @@\n-(defvar tax 1)\n+(defvar tax 2)\n";
     let waiting = true;
-    await page.route("**/api/**", async (route) => {
+    const send = await issueStream(page, "/stream");
+    let hasLink = true;
+    await page.route("/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname.replace(
         /\/workbench\/threads\/1$/,
         `/workbench/threads/${thread.id}`,
@@ -52,13 +55,15 @@ for (const theme of ["light", "dark"] as const)
           },
         ],
         [`/api/workspaces/${workspaceId}/forge-issues`]: {
-          issues: [
-            {
-              repository: "billing/web",
-              number: 42,
-              url: "https://forge.test/billing/web/issues/42",
-            },
-          ],
+          issues: hasLink
+            ? [
+                {
+                  repository: "billing/web",
+                  number: 42,
+                  url: "https://forge.test/billing/web/issues/42",
+                },
+              ]
+            : [],
         },
         [`/api/workspaces/${workspaceId}/artifacts`]: {
           artifacts: [],
@@ -72,8 +77,12 @@ for (const theme of ["light", "dark"] as const)
         [`/api/workspaces/${workspaceId}/code-reviews`]: [],
         [`/api/workspaces/${workspaceId}/schedules`]: { schedules: [] },
         [`/api/workspaces/${workspaceId}/agents`]: [],
-        [`/api/workspaces/${workspaceId}/pull-requests`]: { pullRequests: [] },
-        [`/api/workspaces/${workspaceId}/analysis-sessions`]: { sessions: [] },
+        [`/api/workspaces/${workspaceId}/pull-requests`]: {
+          pullRequests: [],
+        },
+        [`/api/workspaces/${workspaceId}/analysis-sessions`]: {
+          sessions: [],
+        },
         [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],
         [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]: {
           thread,
@@ -133,6 +142,12 @@ for (const theme of ["light", "dark"] as const)
       "href",
       "https://forge.test/billing/web/issues/42",
     );
+    await expect(linked).toBeVisible();
+    hasLink = false;
+    await send("thread_updated");
+    await expect(linked).toHaveCount(0);
+    hasLink = true;
+    await send("open");
     await expect(linked).toBeVisible();
     const child = page.getByRole("link", { name: "thread #2" });
     await expect(child).toHaveAttribute("href", "/billing/workbench/2");

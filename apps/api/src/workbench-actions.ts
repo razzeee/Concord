@@ -30,6 +30,7 @@ import {
   idSchema,
   previewScheduleTimingInputSchema,
   requestCommandSecretSchema,
+  requestPrivateValueSchema,
   updateContextDraftSchema,
   updateScheduleInputSchema,
   workbenchSearchQuerySchema,
@@ -37,11 +38,17 @@ import {
 } from "@concord/contracts";
 
 abstract class WorkbenchRequest extends IncomingMessage {
+  abstract get threadId(): string;
   abstract get pushPin(): PushPin | undefined;
   abstract get actor(): SessionUser;
   abstract get requestId(): string | undefined;
 }
 type PushPin = Awaited<ReturnType<typeof previewPush>>["pin"];
+export function workbenchRequestThread(request: FastifyRequest) {
+  return request.raw instanceof WorkbenchRequest
+    ? request.raw.threadId
+    : undefined;
+}
 export function workbenchPushPin(request: FastifyRequest) {
   return request.raw instanceof WorkbenchRequest
     ? request.raw.pushPin
@@ -221,6 +228,9 @@ function routeAction(
         method,
         url: `/api/workspaces/${idSchema.parse(workspaceId)}/${route}${query.size ? `?${query}` : ""}`,
         Request: class extends WorkbenchRequest {
+          get threadId() {
+            return threadId;
+          }
           get pushPin() {
             return pushPin;
           }
@@ -310,6 +320,16 @@ const actions = [
     "GET",
     "repositories/context/revisions",
     z.strictObject(readPage),
+  ),
+  routeAction(
+    "request_private_value",
+    "Ask another reviewer for one private value for a pending analysis command. Explain its purpose. Never include a value or ask for one in chat. Workbench captures cannot use private values. Check the analysis session for the outcome.",
+    "POST",
+    "analysis-sessions/:sessionId/commands/:commandId/private-request",
+    requestPrivateValueSchema.extend({
+      sessionId: idSchema,
+      commandId: idSchema,
+    }),
   ),
   routeAction(
     "request_secret",

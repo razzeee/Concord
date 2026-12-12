@@ -762,6 +762,7 @@ export async function processAnalysisSession(
         ![
           "policy_denied",
           "review_denied",
+          ...(command.privateRequest ? ["cancelled"] : []),
           "review_expired",
           "completed",
           "failed",
@@ -927,6 +928,9 @@ export async function processAnalysisSession(
             )
         : [];
       agentInput.commandOutcome = {
+        ...(command.privateRequest && command.status === "review_denied"
+          ? { privateRequestDeclined: true }
+          : {}),
         status: commandTerminalStatusSchema.parse(command.status),
         result: execution?.result
           ? commandResultSchema.parse(execution.result)

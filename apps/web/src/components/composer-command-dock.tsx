@@ -13,6 +13,7 @@ import {
 import type {
   WorkbenchCommandGrant,
   WorkbenchPermissionMode,
+  PrivateCommandDecision,
 } from "@concord/contracts";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { CommandReceiptCard } from "@/command-receipts";
@@ -260,6 +261,7 @@ export function ComposerCommandDock({
   cancelled = false,
   attached = true,
   onReview,
+  onPrivateDecision,
   onRevokeGrant,
   onApproveAndAllowThread,
   onAccessRequest,
@@ -282,6 +284,10 @@ export function ComposerCommandDock({
     options?: { alwaysAllow?: boolean },
   ) => Promise<unknown>;
   onRevokeGrant?: (grantId: string) => Promise<unknown>;
+  onPrivateDecision: (
+    cmd: CommandReceipt,
+    action: PrivateCommandDecision["action"],
+  ) => Promise<unknown>;
   onApproveAndAllowThread?: (() => Promise<unknown>) | undefined;
   onAccessRequest?: (
     cmd: CommandReceipt,
@@ -338,9 +344,11 @@ export function ComposerCommandDock({
     }
   }
 
-  const activeCanReview = activeApproval
-    ? canReviewCommand(activeApproval, permissions)
-    : false;
+  const privateRequest = activeApproval?.privateRequest;
+  const activeCanReview =
+    activeApproval && !privateRequest
+      ? canReviewCommand(activeApproval, permissions)
+      : false;
   const activeCanAlwaysAllow = Boolean(
     activeApproval &&
     activeCanReview &&
@@ -378,6 +386,11 @@ export function ComposerCommandDock({
   const hasGrantsStrip = commandGrants.length > 0;
   const hasTopStrip = backgroundCommands.length > 0;
   const hasApproval = activeApproval !== null;
+  const singleCommand =
+    backgroundCommands.length === 1 ? backgroundCommands[0] : null;
+  const privateStatus = singleCommand?.privateRequest
+    ? singleCommand.status
+    : null;
 
   return (
     <>
@@ -480,7 +493,11 @@ export function ComposerCommandDock({
                 )}
               </span>
               <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">
-                {summary.label}
+                {privateStatus === "review_denied"
+                  ? "Private request declined"
+                  : privateStatus === "cancelled"
+                    ? "Command cancelled"
+                    : summary.label}
               </span>
               <ChevronDownIcon
                 className={cn(
@@ -536,10 +553,12 @@ export function ComposerCommandDock({
                               isDone ? "text-success" : "text-muted-foreground",
                             )}
                           >
-                            {formatStatusLabel(
-                              status,
-                              cmd.execution?.result?.exitCode,
-                            )}
+                            {cmd.privateRequest && status === "review_denied"
+                              ? "Declined"
+                              : formatStatusLabel(
+                                  status,
+                                  cmd.execution?.result?.exitCode,
+                                )}
                           </span>
                           <Button
                             type="button"
@@ -582,7 +601,7 @@ export function ComposerCommandDock({
               >
                 <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
                   <span className="shrink-0 font-medium text-warning">
-                    Command approval
+                    {privateRequest ? "Private request" : "Command approval"}
                   </span>
                   {activeScopeLabel ? (
                     <span className="min-w-0 truncate font-mono">
@@ -639,10 +658,39 @@ export function ComposerCommandDock({
                   tabIndex={0}
                   className="block max-h-20 w-full min-w-0 overflow-auto whitespace-pre font-mono text-xs text-foreground [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
                 >
-                  {activeCommandLine}
+                  {privateRequest
+                    ? [
+                        activeApproval.request.command.executable,
+                        ...activeApproval.request.command.arguments,
+                      ]
+                        .map((part) =>
+                          /^[a-zA-Z0-9._/-]+$/.test(part)
+                            ? part
+                            : JSON.stringify(part),
+                        )
+                        .join(" ")
+                    : activeCommandLine}
                 </code>
 
-                {!activeCanReview ? (
+                {privateRequest ? (
+                  <div className="grid gap-1 text-xs wrap-anywhere">
+                    <span>
+                      {privateRequest.requester} requested a private value for
+                      this command.
+                    </span>
+                    <span>Purpose: {privateRequest.purpose}</span>
+                    <span className="text-muted-foreground">
+                      One use in the command above. No network access. Only
+                      another admin or engineer can respond.
+                    </span>
+                    {activeApproval.decision.expiresAt ? (
+                      <span>
+                        Expires{" "}
+                        {formatExactTime(activeApproval.decision.expiresAt)}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : !activeCanReview ? (
                   <span className="text-[11px] text-muted-foreground">
                     {userId !== "" &&
                     userId === activeApproval.requestedByUserId
@@ -653,6 +701,33 @@ export function ComposerCommandDock({
               </ItemContent>
 
               <ItemActions className="flex-wrap justify-end gap-1.5 self-center @max-[540px]:self-start @max-[540px]:justify-start">
+                {privateRequest?.canRespond
+                  ? (["decline", "cancel"] as const).map((action) => (
+                      <Button
+                        key={action}
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={activeIsBusy}
+                        onClick={() => {
+                          setBusyCommandId(activeApproval.id);
+                          void onPrivateDecision(activeApproval, action)
+                            .catch(() =>
+                              toast({
+                                type: "error",
+                                title:
+                                  "Could not record your decision. Review the current request.",
+                              }),
+                            )
+                            .finally(() => setBusyCommandId(null));
+                        }}
+                      >
+                        {action === "decline"
+                          ? "Decline request"
+                          : "Cancel command"}
+                      </Button>
+                    ))
+                  : null}
                 {activeCanReview ? (
                   <>
                     <Button

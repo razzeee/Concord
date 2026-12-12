@@ -1447,6 +1447,222 @@ integration("walking-skeleton API", () => {
     ]);
   });
 
+  test("editors can propose selected findings without publishing the story", async () => {
+    const cookie = await signIn();
+    const peer = await signIn("peer@example.com");
+    const headers = { cookie, origin };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Finding proposals",
+          slug: "finding-proposals",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    const root = `/api/workspaces/${workspaceId}`;
+    const path = "context/product/stories/checkout.md";
+    const [participant] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "peer@example.com"));
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId,
+      userId: participant!.id,
+      roles: ["product_owner", "engineer"],
+    });
+    repositoryFiles = [
+      {
+        path,
+        content:
+          "---\nid: story-checkout\ntype: story\ntitle: Checkout\nstatus: proposed\nowners: []\ncapabilities: [product]\nrelationships: []\n---\n## Description\nCheckout\n\n## Acceptance criteria\n- Paid\n",
+      },
+    ];
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    await database.db.insert(contextIndexRuns).values({
+      workspaceId,
+      connectionId: connection!.id,
+      revision: pinnedRevision,
+      status: "completed",
+      current: true,
+      jobId: "story-context",
+      completedAt: new Date(),
+    });
+    const validation = await app.inject({
+      method: "POST",
+      url: `${root}/analysis-sessions`,
+      headers,
+      payload: {
+        origin: { kind: "artifact", artifactId: "story-checkout" },
+        instruction: "Validate checkout",
+        capabilities: ["core", "product"],
+        expectedContextRevision: pinnedRevision,
+      },
+    });
+    const sessionId = validation.json().session.id;
+    await database.db
+      .update(analysisSessions)
+      .set({
+        status: "completed",
+        startedAt: new Date(),
+        completedAt: new Date(),
+      })
+      .where(eq(analysisSessions.id, sessionId));
+    const findingId = crypto.randomUUID();
+    await database.db.insert(analysisSessionFindings).values({
+      id: findingId,
+      workspaceId,
+      analysisSessionId: sessionId,
+      ordinal: 1,
+      title: "Missing receipt",
+      summary: "Show a receipt.",
+      evidenceReferences: [
+        { source: "context", revision: pinnedRevision, reference: path },
+      ],
+      evidenceCoverage: {
+        level: "partial",
+        availableSources: ["context"],
+        unavailableSources: [{ source: "code", reason: "Not configured" }],
+        evidenceCount: 1,
+      },
+      uncertainty: "medium",
+      relationships: [],
+      executionProvenance: fakeExecutionProvenance,
+    });
+    const selection = { sessionId, findingIds: [findingId] };
+    const artifact = {
+      id: "story-checkout",
+      type: "story",
+      title: "Checkout",
+      status: "proposed",
+      owners: [],
+      capabilities: ["product"],
+      relationships: [],
+      markdown:
+        "## Description\nCheckout\n\n## Acceptance criteria\n- Paid\n\n## Findings\nShow a receipt.",
+    };
+    const created = await app.inject({
+      method: "POST",
+      url: `${root}/drafts`,
+      headers,
+      payload: {
+        path,
+        existing: true,
+        baseRevision: pinnedRevision,
+        artifact,
+        findingSelection: selection,
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const url = `${root}/drafts/${created.json().id}`;
+    const reopened = await app.inject({ url, headers: { cookie: peer } });
+    expect(reopened.json()).toMatchObject({
+      status: "draft",
+      publishedRevision: null,
+      artifact,
+      findingSources: [{ ...selection, revision: pinnedRevision }],
+    });
+    const edit = (
+      editor: string,
+      expectedUpdatedAt: string,
+      markdown: string,
+      findingSelection?: typeof selection,
+    ) =>
+      app.inject({
+        method: "PATCH",
+        url,
+        headers: { cookie: editor, origin },
+        payload: { ...artifact, markdown, expectedUpdatedAt, findingSelection },
+      });
+    const invalid = await edit(
+      cookie,
+      reopened.json().updatedAt,
+      "Invalid reference",
+      { sessionId, findingIds: [crypto.randomUUID()] },
+    );
+    expect(invalid.json()).toMatchObject({
+      error: { code: "invalid_findings" },
+    });
+    const updated = await edit(
+      peer,
+      reopened.json().updatedAt,
+      "Another editor's note",
+    );
+    expect(updated.statusCode).toBe(200);
+    const conflict = await edit(
+      cookie,
+      reopened.json().updatedAt,
+      artifact.markdown,
+      selection,
+    );
+    expect(conflict.json()).toMatchObject({ error: { code: "draft_changed" } });
+    const merged = await edit(
+      cookie,
+      updated.json().updatedAt,
+      "Another editor's note\nShow a receipt.",
+      selection,
+    );
+    expect(merged.statusCode, merged.body).toBe(200);
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, connection!.id));
+    const stale = await edit(
+      peer,
+      merged.json().updatedAt,
+      "Outdated proposal",
+      selection,
+    );
+    expect(stale.json()).toMatchObject({ error: { code: "stale_findings" } });
+    expect(
+      (await app.inject({ url: `${root}/repositories`, headers })).json(),
+    ).toMatchObject([{ kind: "context", revision: pinnedRevision }]);
+    expect((await app.inject({ url, headers })).json()).toMatchObject({
+      artifact: { markdown: "Another editor's note\nShow a receipt." },
+      publishedRevision: null,
+      findingSources: [{ ...selection, revision: pinnedRevision }],
+    });
+    expect(
+      (
+        await app.inject({
+          url: `${root}/analysis-sessions/${sessionId}?artifactId=story-checkout`,
+          headers,
+        })
+      ).json().session.stale,
+    ).toBe(true);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ roles: ["product_owner"] })
+      .where(eq(workspaceMemberships.userId, participant!.id));
+    expect(
+      (await app.inject({ url, headers: { cookie: peer } })).json()
+        .findingSources,
+    ).toEqual([]);
+    expect(
+      (
+        await edit(
+          peer,
+          merged.json().updatedAt,
+          "Hidden validation",
+          selection,
+        )
+      ).statusCode,
+    ).toBe(404);
+  });
+
   test("Product contributors control only their own published validations and retry the original pins", async () => {
     const admin = await signIn();
     const cookie = await signIn("product@example.com");

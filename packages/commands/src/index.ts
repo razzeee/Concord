@@ -4,6 +4,7 @@ import {
   commandLimitsSchema,
   commandRequestSchema,
   workbenchCaptureSchema,
+  type PrivateCommandDecision,
   type WorkbenchCapture,
   type WorkbenchCommandGrant,
   type WorkbenchPermissionMode,
@@ -504,6 +505,10 @@ export async function reviewCommand(
     expectedSecretName?: string;
     note?: string;
     alwaysAllow?: boolean;
+    privateDecision?: {
+      threadId: string;
+      action: PrivateCommandDecision["action"];
+    };
     requestId: string;
   },
 ) {
@@ -551,6 +556,22 @@ export async function reviewCommand(
       )
       .for("update");
     if (!command) throw new CommandConflict("command_not_found");
+    const privateDecision = input.privateDecision;
+    if (command.privateRequest || privateDecision) {
+      if (
+        !privateDecision ||
+        !command.privateRequest ||
+        privateDecision.threadId !== command.privateRequest.threadId ||
+        command.privateRequest.expectedDigest !== command.digest ||
+        command.workbenchCapture ||
+        command.requestedDestination ||
+        command.requestedSecretName ||
+        input.outcome !== "denied"
+      )
+        throw new CommandConflict("command_state_changed");
+      if (command.requestedByUserId === input.reviewerUserId)
+        throw new CommandConflict("command_forbidden");
+    }
     const { session, attempt } = await lockSession(
       tx,
       input.workspaceId,
@@ -558,7 +579,9 @@ export async function reviewCommand(
       command.attemptId,
     );
     const requiresCrossUserReview = Boolean(
-      command.requestedDestination || command.requestedSecretName,
+      command.requestedDestination ||
+      command.requestedSecretName ||
+      command.privateRequest,
     );
     const canManageReviews =
       decideWorkspaceAction(
@@ -620,6 +643,7 @@ export async function reviewCommand(
     if (!code && priorReview) code = "command_already_reviewed";
     else if (
       (command.workbenchCapture ||
+        command.privateRequest ||
         command.requestedDestination ||
         command.requestedSecretName ||
         input.expectedDigest !== undefined) &&
@@ -711,6 +735,20 @@ export async function reviewCommand(
     }
     const operationId =
       input.outcome === "approved" ? crypto.randomUUID() : null;
+    const privateOutcomes = {
+      cancel: {
+        note: "Command cancelled.",
+        status: "cancelled",
+        transition: "cancelled",
+      },
+      decline: {
+        note: "Private request declined.",
+        status: "review_denied",
+        transition: "private_request_declined",
+      },
+    } as const;
+    const resolution =
+      privateDecision && privateOutcomes[privateDecision.action];
     const [review] = await tx
       .insert(commandReviews)
       .values({
@@ -719,7 +757,7 @@ export async function reviewCommand(
         commandDigest: command.digest,
         reviewerUserId: input.reviewerUserId,
         outcome: input.outcome,
-        note: input.note,
+        note: resolution?.note ?? input.note,
         decidedAt: now,
         consumingOperationId: operationId,
         consumedAt: operationId ? now : null,
@@ -729,7 +767,8 @@ export async function reviewCommand(
       .update(commandRequests)
       .set({
         status:
-          input.outcome === "approved" ? "execution_queued" : "review_denied",
+          resolution?.status ??
+          (operationId ? "execution_queued" : "review_denied"),
         completedAt: input.outcome === "denied" ? now : null,
         updatedAt: now,
       })
@@ -794,7 +833,8 @@ export async function reviewCommand(
     await recordTransition(
       tx,
       command,
-      input.outcome === "approved" ? "review_approved" : "review_denied",
+      resolution?.transition ??
+        (operationId ? "review_approved" : "review_denied"),
       input.reviewerUserId,
       input.requestId,
       {
@@ -944,6 +984,7 @@ export async function approvePendingWorkbenchCommands(
         eq(analysisSessions.status, "waiting_for_approval"),
         isNull(commandRequests.requestedDestination),
         isNull(commandRequests.requestedSecretName),
+        isNull(commandRequests.privateRequest),
         sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${input.threadId}`}`,
       ),
     );

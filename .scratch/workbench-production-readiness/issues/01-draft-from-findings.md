@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] An authorized editor can select findings, preview the proposed changes and save a draft without publishing or accepting a Story.
-- [ ] Reopening the draft shows the selected findings, their source revision and links to evidence the viewer can access.
-- [ ] If the source changes, the editor sees which findings are stale before saving. A concurrent draft edit prompts the editor to review the newer version without losing either proposal.
-- [ ] Two participants reproduce both conflicts and verify that the published revision stays unchanged.
+- [x] An authorized editor can select findings, preview the proposed changes and save a draft without publishing or accepting a Story.
+- [x] Reopening the draft shows the selected findings, their source revision and links to evidence the viewer can access.
+- [x] If the source changes, the editor sees which findings are stale before saving. A concurrent draft edit prompts the editor to review the newer version without losing either proposal.
+- [x] Two participants reproduce both conflicts and verify that the published revision stays unchanged.

@@ -13,6 +13,7 @@ import type {
   DraftAiReviewResponse,
   ContextDraft,
   NormalizedCommandRequest,
+  PrivateCommandRequest,
   ScheduleRunStatus,
   ScheduleRunTriggerSource,
   ScheduleStatus,
@@ -1273,6 +1274,10 @@ export const contextDrafts = pgTable(
       () => auditEvents.id,
     ),
     artifact: jsonb("artifact").$type<DraftArtifactInput>().notNull(),
+    findingSources: jsonb("finding_sources")
+      .$type<NonNullable<ContextDraft["findingSources"]>>()
+      .notNull()
+      .default([]),
     renderedMarkdown: text("rendered_markdown").notNull(),
     conflictRevision: text("conflict_revision"),
     conflictContent: text("conflict_content"),
@@ -1866,6 +1871,7 @@ export const commandRequests = pgTable(
     agentEventIdentity: text("agent_event_identity").notNull(),
     requestedDestination: text("requested_destination"),
     requestedSecretName: text("requested_secret_name"),
+    privateRequest: jsonb("private_request").$type<PrivateCommandRequest>(),
     workbenchCapture: jsonb("workbench_capture").$type<WorkbenchCapture>(),
     request: jsonb("request").$type<NormalizedCommandRequest>().notNull(),
     digest: text("digest").notNull(),

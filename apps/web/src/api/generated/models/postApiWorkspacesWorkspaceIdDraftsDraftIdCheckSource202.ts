@@ -6,6 +6,7 @@
  */
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Artifact } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Artifact';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ConflictsItem } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ConflictsItem';
+import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202FindingSourcesItem } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202FindingSourcesItem';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202MergeReceipt } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202MergeReceipt';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202PublicationError } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202PublicationError';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Review } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Review';
@@ -13,6 +14,7 @@ import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewUpdat
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Status } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Status';
 
 export type PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202 = {
+  findingSources?: PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202FindingSourcesItem[];
   mergeReceipt?: PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202MergeReceipt;
   /** @nullable */
   savedBy?: string | null;

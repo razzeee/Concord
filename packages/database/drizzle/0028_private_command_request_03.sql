@@ -1,0 +1,1 @@
+ALTER TABLE "command_requests" ADD COLUMN "private_request" jsonb;

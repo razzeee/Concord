@@ -4,9 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Two participants see each wait's owner, reason, deadline, status and authorized result link.
-- [ ] Finish children out of order and pause one for a Structured question. Verify that each result and question points to the correct child.
-- [ ] Cancel a wait from one participant's session. Both sessions show the cancellation, the child continues and a late result cannot resume the cancelled wait.
-- [ ] Reopen the parent thread and verify the outcomes and cancellation actor on desktop and narrow screens.
+- [x] Two participants see each wait's owner, reason, deadline, status and authorized result link.
+- [x] Finish children out of order and pause one for a Structured question. Verify that each result and question points to the correct child.
+- [x] Cancel a wait from one participant's session. Both sessions show the cancellation, the child continues and a late result cannot resume the cancelled wait.
+- [x] Reopen the parent thread and verify the outcomes and cancellation actor on desktop and narrow screens.
+
+## Comments
+
+Two authenticated sessions checked cancellation and late results against PostgreSQL. The desktop and narrow browser tests simulated events. Live delegation still needs release verification.

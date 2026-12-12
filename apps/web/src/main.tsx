@@ -412,6 +412,16 @@ const AnalysisFindingCard = lazy(() =>
     default: m.AnalysisFindingCard,
   })),
 );
+const FindingProposal = lazy(() =>
+  import("@/components/finding-proposal").then((m) => ({
+    default: m.FindingProposal,
+  })),
+);
+const DraftFindings = lazy(() =>
+  import("@/components/finding-proposal").then((m) => ({
+    default: m.DraftFindings,
+  })),
+);
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
 });
@@ -4137,6 +4147,9 @@ function ArtifactPage() {
       workspaceId={workspaceId}
       sessionId={displayedValidation.session.id}
       storyId={artifact.id}
+      story={artifact}
+      drafts={relatedDrafts.data?.drafts}
+      canEditDraft={canEditDraft}
       storyRevision={displayedValidation.pin}
       viewedRevision={detail.data?.indexedRevision}
       targetRepositoryId={
@@ -5284,6 +5297,9 @@ function StartImplementationPlan({
 }
 
 function StoryValidationReport({
+  canEditDraft,
+  story,
+  drafts,
   workspaceId,
   sessionId,
   storyId,
@@ -5297,6 +5313,9 @@ function StoryValidationReport({
   workspaceId: string;
   sessionId: string;
   storyId: string;
+  story: ArtifactDetail["artifact"];
+  drafts: ContextDraft[] | undefined;
+  canEditDraft: boolean;
   storyRevision: string | undefined;
   viewedRevision: string | undefined;
   targetRepositoryId?: string | undefined;
@@ -5322,6 +5341,13 @@ function StoryValidationReport({
         query: {
           refetchInterval: (query) => {
             const session = query.state.data?.session;
+            if (
+              canUseProduct &&
+              session?.status === "completed" &&
+              !session.stale &&
+              query.state.data?.findings.length
+            )
+              return 5000;
             return validationRefreshInterval(
               session ? [session] : [],
               query.state.error,
@@ -5392,6 +5418,13 @@ function StoryValidationReport({
       undefined,
   );
   const findings = detail.data?.findings ?? [];
+  const [selected, setSelected] = useState<string[]>([]);
+  const canPropose =
+    dedicated &&
+    canEditDraft &&
+    canUseProduct &&
+    session?.status === "completed";
+  const stale = session?.stale || storyRevision !== viewedRevision;
   const isActive = Boolean(
     session &&
     ["queued", "running", "waiting_for_approval"].includes(session.status),
@@ -5636,12 +5669,40 @@ function StoryValidationReport({
                   </h3>
                 )}
               {findings.map((finding) => (
-                <AnalysisFindingCard
-                  key={finding.id}
-                  finding={finding}
-                  compact={dedicated}
-                />
+                <div key={finding.id} className="flex flex-col gap-2">
+                  <AnalysisFindingCard finding={finding} compact={dedicated} />
+                  {canPropose && (
+                    <label className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        aria-label={`${stale ? "Stale finding" : "Include in draft"}: ${finding.title}`}
+                        checked={selected.includes(finding.id)}
+                        disabled={stale}
+                        onCheckedChange={(checked) =>
+                          setSelected((ids) =>
+                            checked
+                              ? [...ids, finding.id]
+                              : ids.filter((id) => id !== finding.id),
+                          )
+                        }
+                      />
+                      {stale
+                        ? "Stale finding. Run validation again."
+                        : "Include in draft"}
+                    </label>
+                  )}
+                </div>
               ))}
+              {canPropose && selected.length > 0 && storyRevision && (
+                <FindingProposal
+                  key={selected.join()}
+                  story={story}
+                  revision={storyRevision}
+                  sessionId={sessionId}
+                  drafts={drafts}
+                  stale={Boolean(stale)}
+                  findings={findings.filter((f) => selected.includes(f.id))}
+                />
+              )}
               {findings.length === 0 && session.status === "completed" && (
                 <p className="text-sm text-muted-foreground">
                   This validation returned no structured findings.
@@ -6975,6 +7036,9 @@ function DraftPage() {
           </PageHeading>
           {publicationNotice}
           {savedAttribution}
+          {draft.data?.findingSources?.length ? (
+            <DraftFindings draft={draft.data} />
+          ) : null}
           {current.mergeReceipt && (
             <DraftMergeReceipt receipt={current.mergeReceipt} />
           )}

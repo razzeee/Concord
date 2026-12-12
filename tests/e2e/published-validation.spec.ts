@@ -17,6 +17,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   const base = `/api/workspaces/${workspaceId}`;
   const path = "context/product/stories/notifications.md";
   const revision = "a".repeat(40);
+  let historical = false;
   const story = {
     id: "story-notifications",
     type: "story",
@@ -24,6 +25,8 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     title: "Notification preferences",
     status: "approved",
     authoritative: true,
+    owners: [],
+    capabilities: ["product"],
     markdown: "## Acceptance criteria\nSaved preferences apply immediately.",
     properties: {},
     relationships: [],
@@ -37,7 +40,21 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     requestedByUserId: userId,
     origin: { kind: "artifact", artifactId: story.id },
     executionProvenance: { model: "reviewer" },
-    sources: [{ kind: "context", availability: "available", revision }],
+    sources: [
+      {
+        kind: "context",
+        availability: "available",
+        revision,
+        connectionId: workspaceId,
+      },
+      {
+        kind: "code",
+        availability: "available",
+        revision,
+        connectionId: userId,
+        sourceGeneration: 1,
+      },
+    ],
   };
   const latest = {
     ...previous,
@@ -49,10 +66,37 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   const detail = `${list}/${latest.id}`;
   let canRetryValidation = false;
   let indexedRevision = revision;
+  const draft = {
+    id: "dddddddd-2222-4333-8444-555555555555",
+    number: 3,
+    path,
+    status: "draft",
+    existing: true,
+    baseRevision: revision,
+    artifact: story,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    findingSources: [] as unknown[],
+  };
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
       const url = new URL(route.request().url());
+      if (
+        url.pathname === `${base}/drafts/${draft.id}` &&
+        route.request().method() === "PATCH"
+      ) {
+        const { expectedUpdatedAt, findingSelection, ...artifact } = route
+          .request()
+          .postDataJSON();
+        expect(expectedUpdatedAt).toBe(draft.updatedAt);
+        expect(findingSelection).toEqual({
+          sessionId: previous.id,
+          findingIds: ["finding"],
+        });
+        draft.artifact = artifact;
+        draft.findingSources = [{ ...findingSelection, revision }];
+        return route.fulfill({ json: draft });
+      }
       if (
         url.pathname === `${detail}/retry` ||
         url.pathname === `${detail}/cancel`
@@ -67,14 +111,20 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
       if (url.pathname.startsWith(list))
         expect(url.searchParams.get("artifactId")).toBe(story.id);
       const responses: Record<string, unknown> = {
-        "/api/session": { user: { id: userId, name: "Product contributor" } },
+        "/api/session": {
+          user: {
+            id: userId,
+            name: "Product contributor",
+            email: "product@example.com",
+          },
+        },
         "/api/workspaces": [workspace],
         "/api/account/theme": { themePreference: "system" },
         [`${base}/artifact`]: {
           artifact: story,
           indexedRevision,
           sourceRevision: indexedRevision,
-          historical: false,
+          historical,
           indexStatus: "current",
           sourceStatus: "current",
           backlinks: [],
@@ -87,6 +137,11 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
           indexStatus: "current",
         },
         [`${base}/pull-requests`]: { pullRequests: [] },
+        [`${base}/drafts`]: { drafts: [draft] },
+        [`${base}/drafts/3`]: draft,
+        [`${base}/drafts/${draft.id}`]: draft,
+        [`${base}/context-evidence`]: { artifact: story },
+        [`${base}/code/file`]: { path: "src/notify.ts", revision },
         [list]: { sessions: [latest, previous] },
         [detail]: {
           session: {
@@ -115,6 +170,11 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
               evidenceCoverage: { level: "partial" },
               evidenceReferences: [
                 { source: "context", reference: path, revision },
+                {
+                  source: "code",
+                  reference: "src/notify.ts:12:0-15:1",
+                  revision,
+                },
               ],
               relationships: [],
             },
@@ -151,7 +211,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await expect(
     page.getByRole("heading", { name: "Pinned sources" }),
   ).toBeVisible();
-  const sources = page.getByRole("button", { name: "Used 1 source" });
+  const sources = page.getByRole("button", { name: "Used 2 sources" });
   await expect(sources).toHaveAttribute("aria-expanded", "false");
   await sources.click();
   await expect(
@@ -165,10 +225,55 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     path: testInfo.outputPath("validation-history.png"),
     animations: "disabled",
   });
+  await page.getByRole("checkbox", { name: "Include in draft" }).click();
+  await page.getByRole("button", { name: "Preview draft" }).click();
+  const preview = page.getByLabel("Proposed Markdown");
+  await expect(preview).toContainText(
+    "Specify whether saved preferences apply to email notifications.",
+  );
+  draft.updatedAt = "2026-01-01T01:00:00.000Z";
+  draft.artifact = { ...story, markdown: "Another editor's note" };
+  await page.clock.fastForward(6000);
+  await expect(
+    page.getByText("Another editor saved changes.", { exact: false }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Preview newer draft" }).click();
+  await expect(preview).toContainText("Another editor's note");
+  await preview.evaluate((element) =>
+    element.scrollIntoView({ block: "center" }),
+  );
+  await page.screenshot({
+    path: testInfo.outputPath("proposal.png"),
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page).toHaveURL(/\/drafts\/3/);
+  await page.reload();
+  const evidence = page.getByRole("region", {
+    name: "Findings behind this draft",
+  });
+  await expect(evidence).toContainText("Missing email acceptance criterion");
+  await expect(evidence).toContainText(revision);
+  await expect(evidence.getByRole("link", { name: path })).toHaveAttribute(
+    "href",
+    /context-evidence/,
+  );
+  await expect(
+    evidence.getByRole("link", { name: "src/notify.ts:12:0-15:1" }),
+  ).toHaveAttribute("href", /code\/blob\/src\/notify\.ts\?.*#L12/);
+  await page.screenshot({
+    path: testInfo.outputPath("draft.png"),
+    animations: "disabled",
+  });
+  await page.goBack();
   indexedRevision = "b".repeat(40);
   await page.reload();
   await expect(validationTab).toHaveAttribute("aria-current", "page");
   await expect(history).toHaveValue("");
+  await history.selectOption(previous.id);
+  await expect(
+    page.getByRole("checkbox", { name: /Stale finding/ }),
+  ).toBeDisabled();
   await history.selectOption(latest.id);
   await expect(history.locator("option:checked")).toContainText("at aaaaaaa");
   await expect(
@@ -177,6 +282,19 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await retry.click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
+  historical = true;
+  indexedRevision = revision;
+  await page.reload();
+  await history.selectOption(previous.id);
+  await expect(finding).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Include in draft" }),
+  ).toHaveCount(0);
+  await page.screenshot({
+    path: testInfo.outputPath("historical-findings.png"),
+    animations: "disabled",
+  });
+  historical = false;
   workspace.archivedAt = new Date().toISOString();
   workspace.actions = ["workspace.view"];
   await page.reload();
