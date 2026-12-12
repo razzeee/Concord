@@ -1,7 +1,6 @@
 import { ChildProcess, execFileSync } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
 import {
-  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -22,6 +21,14 @@ import {
 } from "@earendil-works/pi-ai";
 import * as pi from "./pi-durable.js";
 
+function pausedTurn() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((resume) => {
+    resolve = resume;
+  });
+  return { promise, resolve };
+}
+
 test.runIf(process.env.TEST_WORKBENCH_GUEST)(
   "a pinned guest shares edits, forks independently and refuses replacement",
   async () => {
@@ -36,6 +43,7 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       await writeFile(join(storage, "secret"), "private");
       git("init", "-q");
       await writeFile(join(tree, "story"), "base");
+      await writeFile(join(tree, ".gitignore"), "ignored/\n");
       await symlink(join(storage, "secret"), join(tree, "link"));
       await mkdir(join(tree, ".agents/skills/guest"), { recursive: true });
       await writeFile(
@@ -61,6 +69,31 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", "0".repeat(128));
       await expect(openEditingGuest(thread)).rejects.toThrow(/digest/);
       vi.unstubAllEnvs();
+      await mkdir(join(tree, "ignored"));
+      await writeFile(join(tree, "ignored", ".env"), "private");
+      await expect(openEditingGuest(thread)).rejects.toThrow(/ignored/);
+      await rm(join(tree, "ignored"), { recursive: true });
+      await mkdir(join(root, "config/git"), { recursive: true });
+      await writeFile(join(root, "config/git/ignore"), "private.env\n");
+      vi.stubEnv("XDG_CONFIG_HOME", join(root, "config"));
+      await writeFile(join(tree, "private.env"), "secret");
+      await expect(openEditingGuest(thread)).rejects.toThrow(/ignored/);
+      vi.unstubAllEnvs();
+      await rm(join(tree, "private.env"));
+      git(
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${thread.baseRevision},module`,
+      );
+      await mkdir(join(tree, "module"));
+      await writeFile(join(tree, "module", ".env"), "private");
+      await expect(openEditingGuest(thread)).rejects.toThrow(/submodule/);
+      git("update-index", "--force-remove", "module");
+      await rm(join(tree, "module"), { recursive: true });
+      await writeFile(join(tree, "existing"), "old");
+      await writeFile(join(tree, "untouched"), "original");
+      await writeFile(join(tree, "empty"), "");
       const spawned = channel("tracing:child_process.spawn:end");
       const children: ChildProcess[] = [];
       const observe = (event: unknown) => {
@@ -76,11 +109,44 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       const guest = (await openEditingGuest(thread).finally(() =>
         spawned.unsubscribe(observe),
       ))!;
+      const readFromAnotherProcess = () =>
+        execFileSync(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `
+          import {openEditingGuest} from "./dist/workbench-guest.js";
+          import {BACKGROUND_CONTEXT} from "@earendil-works/chord/context";
+          process.umask(0o077);
+          const guest=await openEditingGuest(JSON.parse(process.argv[1]));
+          try {
+            for(const path of ["/base/story","story"]){
+              const result=await guest.env.readTextFile(path,BACKGROUND_CONTEXT);
+              if(!result.ok)throw result.error;
+              process.stdout.write(result.value+"\\n");
+            }
+          } finally {
+            guest.closeEnvironment();
+          }
+        `,
+            JSON.stringify(thread),
+          ],
+          {
+            cwd: join(import.meta.dirname, ".."),
+            encoding: "utf8",
+            stdio: "pipe",
+            timeout: 40000,
+          },
+        );
       const vm = children.find((child) =>
         child.spawnargs.includes("qemu-system-x86_64"),
       )!;
       try {
         const { env } = guest;
+        expect(readFromAnotherProcess).toThrow(
+          /Workbench file lock unavailable/,
+        );
         expect(await env.readTextFile("/base/story", context)).toEqual({
           ok: true,
           value: "base",
@@ -121,7 +187,7 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           model: "fixture",
           provider: "fixture",
           env,
-          childEnvironment: guest.childEnvironment,
+          editorFor: guest.editorFor,
         };
         const models = await pi.createConfiguredModelsWithStore(config);
         const faux = fauxProvider({
@@ -137,8 +203,22 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           arguments: ["status"],
           workingDirectory: ".",
         };
+        const { promise: queued, resolve: resume } = pausedTurn();
+        const firstTurn = vi.fn(async () => {
+          await queued;
+          return call("write", { path: "direct", content: "first" });
+        });
+        const secondTurn = vi.fn(() => fauxAssistantMessage("Second turn"));
+        const { promise: steering, resolve: resumeSteering } = pausedTurn();
+        const turnAwaitingSteering = vi.fn(async () => {
+          await steering;
+          return call("read", { path: "direct" });
+        });
+        const mixedTurn = vi.fn(() =>
+          fauxAssistantMessage("Finished mixed turn"),
+        );
         faux.setResponses([
-          call("write", { path: "direct", content: "first" }),
+          firstTurn,
           call("codemode", {
             code: 'await tools.write({path:"direct",content:"overwrite"})',
           }),
@@ -148,10 +228,36 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           }),
           call("subagent", { task: "Write the third file" }),
           call("write", { path: "child", content: "third" }),
+          call("write", { path: "sections", content: "title\ncollaborator\n" }),
           call("bash", { command: "touch bypass" }),
           call("request_command", command),
           fauxAssistantMessage("Child finished"),
           fauxAssistantMessage("Done"),
+          call("edit", {
+            path: "direct",
+            edits: [{ oldText: "missing", newText: "replacement" }],
+          }),
+          call("write", { path: "direct", content: "stale collaborator" }),
+          call("read", { path: "direct", offset: 999 }),
+          call("write", { path: "direct", content: "after failed read" }),
+          call("grep", { pattern: "absent pattern", path: "direct" }),
+          call("write", { path: "direct", content: "after search" }),
+          call("read", { path: "direct", limit: 0 }),
+          call("write", { path: "direct", content: "after empty selection" }),
+          call("read", { path: "empty", limit: 0 }),
+          call("write", { path: "empty", content: "not read" }),
+          call("read", { path: "existing" }),
+          call("write", { path: "existing", content: "updated" }),
+          call("edit", {
+            path: "sections",
+            edits: [{ oldText: "title", newText: "heading" }],
+          }),
+          call("write", { path: "sections", content: "stale" }),
+          secondTurn,
+          turnAwaitingSteering,
+          call("write", { path: "unattributed", content: "mixed" }),
+          call("request_command", command),
+          mixedTurn,
         ]);
         models.models.setProvider(faux.provider);
         const provider = vi
@@ -165,12 +271,45 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           requestCommand,
         });
         try {
-          await session.submit("Edit in the shared guest");
+          await session.submit(
+            "Edit in the shared guest",
+            "follow-up",
+            crypto.randomUUID(),
+          );
+          await vi.waitFor(() => expect(firstTurn).toHaveBeenCalledOnce());
+          await session.submit(
+            "Write using the original version",
+            "follow-up",
+            crypto.randomUUID(),
+          );
+          resume();
           await session.conversation.waitForIdle(context);
+          expect(secondTurn).toHaveBeenCalledOnce();
+          await session.submit(
+            "Review the file",
+            "follow-up",
+            crypto.randomUUID(),
+          );
+          await vi.waitFor(() =>
+            expect(turnAwaitingSteering).toHaveBeenCalledOnce(),
+          );
+          await session.submit(
+            "Change the file too",
+            "steer",
+            crypto.randomUUID(),
+          );
+          resumeSteering();
+          await session.conversation.waitForIdle(context);
+          expect(mixedTurn).toHaveBeenCalledOnce();
+          expect((await env.readTextFile("unattributed", context)).ok).toBe(
+            false,
+          );
           for (const [path, value] of [
-            ["direct", "first"],
+            ["direct", "overwrite"],
+            ["empty", ""],
             ["code", "second"],
             ["child", "third"],
+            ["sections", "heading\ncollaborator\n"],
           ] as const)
             expect(await env.readTextFile(path, context)).toEqual({
               ok: true,
@@ -181,13 +320,21 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           expect(requestCommand).toHaveBeenCalledWith(
             command,
             expect.any(String),
-            undefined,
+            expect.any(String),
             expect.any(String),
           );
         } finally {
+          resume();
+          resumeSteering();
           await session.close();
           provider.mockRestore();
         }
+        expect(
+          (await env.writeFile("ignored/private", "ignored edit", context)).ok,
+        ).toBe(false);
+        expect((await env.readTextFile("ignored/private", context)).ok).toBe(
+          false,
+        );
         const peer = (await openEditingGuest(thread))!;
         try {
           expect((await peer.env.readTextFile("story", context)).ok).toBe(true);
@@ -197,12 +344,20 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           ]);
           expect(first.ok).not.toBe(second.ok);
           const loser = first.ok ? peer.env : env;
+          const opened = await loser.openBinaryReader(
+            "story",
+            undefined,
+            context,
+          );
+          if (!opened.ok) throw opened.error;
+          await opened.value.close(context);
+          await loser.readTextLines("story", { maxLines: 0 }, context);
           expect((await loser.writeFile("story", "stale", context)).ok).toBe(
             false,
           );
-          expect(await loser.readTextFile("story", context)).toEqual({
+          expect(await loser.readBinaryFile("story", context)).toEqual({
             ok: true,
-            value: first.ok ? "one" : "two",
+            value: Buffer.from(first.ok ? "one" : "two"),
           });
           expect((await loser.writeFile("story", "two", context)).ok).toBe(
             true,
@@ -215,8 +370,30 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
         } finally {
           peer.closeEnvironment();
         }
+        expect((await env.readTextFile(".gitignore", context)).ok).toBe(true);
+        expect(
+          (
+            await env.writeFile(
+              ".gitignore",
+              "ignored/\ndirect\nexisting\nuntouched\n",
+              context,
+            )
+          ).ok,
+        ).toBe(true);
+        for (const [file, expected] of [
+          ["direct", "overwrite"],
+          ["existing", "updated"],
+          ["untouched", "original"],
+        ] as const)
+          expect(git("diff", "HEAD", "--", file)).toContain(`+${expected}`);
         const fork = join(root, "fork");
-        await cp(tree, fork, { recursive: true, verbatimSymlinks: true });
+        git("worktree", "add", "--detach", fork, thread.baseRevision);
+        execFileSync("git", ["apply", "--index"], {
+          cwd: fork,
+          input: execFileSync("git", ["diff", "--binary", "HEAD"], {
+            cwd: tree,
+          }),
+        });
         const forkStorage = join(root, "fork-journal");
         await mkdir(forkStorage);
         const other = (await openEditingGuest({
@@ -225,6 +402,15 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
           storagePath: forkStorage,
         }))!;
         try {
+          expect(
+            (await other.env.writeFile("fork-only", "independent", context)).ok,
+          ).toBe(true);
+          expect(git("-C", fork, "ls-files", "fork-only")).toBe("fork-only");
+          expect(git("ls-files", "fork-only")).toBe("");
+          execFileSync("bash", [
+            join(import.meta.dirname, "../../../tests/guest/check-worktree.sh"),
+            tree,
+          ]);
           expect(await other.env.readTextFile("story", context)).toEqual({
             ok: true,
             value: "two",
@@ -257,8 +443,13 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       expect((await guest.env.writeFile("story", "lost", context)).ok).toBe(
         false,
       );
+      expect(readFromAnotherProcess()).toBe("base\ntwo\n");
       const reopened = (await openEditingGuest(thread))!;
       try {
+        expect(
+          (await reopened.env.writeFile("story", "stale after reload", context))
+            .ok,
+        ).toBe(false);
         expect(await reopened.env.readTextFile("story", context)).toEqual({
           ok: true,
           value: "two",

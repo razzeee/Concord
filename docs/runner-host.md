@@ -10,13 +10,26 @@ Dedicated-host acceptance is still pending. The development host has no verified
 
 ## Workbench editing guests
 
-Set `CONCORD_WORKBENCH_GUEST_DIR` and `CONCORD_WORKBENCH_GUEST_SHA256` on the API process to enroll Workbench threads when a session or skill list opens. Restart all API instances together. The directory must contain a trusted Linux `kernel` and a `boot.cpio` that starts Pi over virtio serial. Pin the two lowercase SHA-256 digests in that order, concatenated without whitespace. Supply the pin separately from the image. Concord checks private copies before boot.
+To enable editing guests, set both variables on every API instance and restart them together.
 
-The API must run as a non-root user on x86-64 Linux with KVM, QEMU, Git, util-linux and e2fsprogs. Allow two GiB per active guest plus staging space on the filesystem that holds `CONCORD_WORKTREE_ROOT`. Keep the journal and Git worktree on the same filesystem. The API locks the journal's `editing-guest` marker while it owns the guest. Keep this marker with the journal across restarts. An enrolled thread refuses local editing if the image settings disappear.
+| Variable                         | Value                                                                                                                |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `CONCORD_WORKBENCH_GUEST_DIR`    | Directory with a trusted Linux `kernel` and a `boot.cpio` that starts Pi over virtio serial.                         |
+| `CONCORD_WORKBENCH_GUEST_SHA256` | Lowercase SHA-256 digest of `kernel` followed by the lowercase digest of `boot.cpio`, with no spaces or line breaks. |
 
-Pi writes files in the guest. Before acknowledging a write, Concord replaces the corresponding file in the thread's Git worktree. If another edit has changed the file since a conversation read it, the conversation must read it again before writing. Diff, command review and publication use the Git copy. All API instances need the same storage with working `flock` locks. Reopening a thread restores those files alongside the original read-only revision. Commands still require the existing runner.
+Supply the digests separately from the image. Concord verifies private copies before boot. Opening a session, listing skills or pushing a branch enrolls the thread. After enrollment, removing the settings blocks those operations.
 
-Run `pnpm test:guest` on a [compatible development host](research/2026-12-12-workbench-sandboxes.md#run-the-probe) to check guest isolation and Pi tools. With `TEST_DATABASE_URL` set to a disposable PostgreSQL database, the same command also checks collaborator reload and publication. To build a development initramfs without test disks or the resource probe, run [build.sh](../tests/guest/build.sh) in an empty directory with the path to the pinned `pi-env` daemon followed by `--image-only`. The test image uses the local kernel and tools. It has not passed production isolation acceptance.
+Run the API as a non-root user on x86-64 Linux with KVM, QEMU, Git, util-linux and e2fsprogs. Reserve 2 GiB per active guest plus staging space under `CONCORD_WORKTREE_ROOT`. Keep the journal and Git worktree on the same filesystem. Preserve the journal's `editing-guest` marker when restoring a journal.
+
+Use one API process or route all requests for a thread to the same process, regardless of which collaborator sends them. All processes must share the worktree filesystem and its `flock` locks. Only the process that [holds the lock on `editing-guest`](../packages/agents/src/workbench-guest.ts) can serve the guest. Close its session before moving a thread to another process. A request to a second process fails while the first owns the guest.
+
+Before enrollment, move ignored files such as local credentials out of the thread's worktree. Concord refuses to start a guest if it finds ignored files or populated submodules. Pi cannot write new ignored files. Concord marks existing drafts and new files with Git's `--intent-to-add` so later ignore rules cannot hide them.
+
+Pi writes files in the guest. Concord replaces the matching file in the thread's Git worktree before it confirms the write. If the file changed since Pi read it, Pi must read it again before writing. Diff, command review and publication use the Git copy. Reopening a thread restores those files alongside the original read-only revision. Commands still require the existing runner. If two people steer the same turn, Concord blocks edits and commands until it can identify one requester.
+
+Run `pnpm test:guest` on a [compatible development host](research/2026-12-12-workbench-sandboxes.md#run-the-probe) to check guest isolation and Pi tools. Set `TEST_DATABASE_URL` to a disposable PostgreSQL database to include collaborator reload and publication.
+
+To build a development initramfs, run [build.sh](../tests/guest/build.sh) in an empty directory. Pass the path to the pinned `pi-env` daemon followed by `--image-only`. The test image uses the local kernel and tools. It has not passed production isolation acceptance.
 
 | Operator task                           | Start here                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |

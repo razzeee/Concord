@@ -206,7 +206,7 @@ describe.skipIf(!url)(
                           function: {
                             name: "write",
                             arguments: JSON.stringify({
-                              path: "guest.txt",
+                              path: "notes/guest file.txt",
                               content: "shared guest edit\n",
                             }),
                           },
@@ -590,9 +590,21 @@ describe.skipIf(!url)(
     test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       "publishes the shared guest edit after a collaborator reloads the thread",
       async () => {
+        function disableGuestConfiguration() {
+          vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", undefined);
+          vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", undefined);
+        }
         const root = `/api/workspaces/${workspaceId}/workbench/threads`;
         const headers = { cookie: engineerCookie, origin: "http://web.test" };
         const branch = `guest-${randomUUID()}`;
+        const remoteGit = async (...args: string[]) =>
+          (
+            await execFileAsync("git", [
+              "-C",
+              join(tempRoot, "forge/acme/app.git"),
+              ...args,
+            ])
+          ).stdout;
         const started = await app.inject({
           method: "POST",
           url: root,
@@ -609,7 +621,16 @@ describe.skipIf(!url)(
         try {
           const handle = (await workbench.getCachedInteractiveSession(id))!;
           guestWrite = true;
-          await handle.submit("Write the shared file");
+          const submitted = await app.inject({
+            method: "POST",
+            url: `${thread}/messages`,
+            headers,
+            payload: {
+              content: "Write the shared file",
+              requestId: randomUUID(),
+            },
+          });
+          expect(submitted.statusCode, submitted.body).toBeLessThan(300);
           await vi.waitFor(
             async () => {
               const view = await handle.snapshot();
@@ -619,6 +640,15 @@ describe.skipIf(!url)(
             { timeout: 5000 },
           );
           await workbench.closeInteractiveSession(id);
+          const [row] = await database.db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, id));
+          const largeSize = 9 * 1024 * 1024;
+          await writeFile(
+            join(row!.worktreePath, "z-large.txt"),
+            "x".repeat(largeSize),
+          );
           const reload = await app.inject({
             method: "GET",
             url: thread,
@@ -627,8 +657,7 @@ describe.skipIf(!url)(
           expect(reload.statusCode, reload.body).toBe(200);
           expect(reload.body).toContain("+shared guest edit");
           await workbench.closeInteractiveSession(id);
-          vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", undefined);
-          vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", undefined);
+          disableGuestConfiguration();
           const blocked = await app.inject({
             method: "POST",
             url: `${thread}/push-pr`,
@@ -637,17 +666,7 @@ describe.skipIf(!url)(
           });
           vi.unstubAllEnvs();
           expect(blocked.statusCode).toBeGreaterThanOrEqual(500);
-          expect(
-            (
-              await execFileAsync("git", [
-                "-C",
-                join(tempRoot, "forge/acme/app.git"),
-                "branch",
-                "--list",
-                branch,
-              ])
-            ).stdout,
-          ).toBe("");
+          expect(await remoteGit("branch", "--list", branch)).toBe("");
           const generate = vi
             .spyOn(piDurable, "generateModelText")
             .mockResolvedValue(
@@ -667,22 +686,22 @@ describe.skipIf(!url)(
               payload: {},
             });
             expect(push.statusCode, push.body).toBe(200);
+            expect(generate.mock.calls.at(-1)?.[0].prompt).toContain(
+              "Diff truncated",
+            );
             expect(
               (
-                await execFileAsync("git", [
-                  "-C",
-                  join(tempRoot, "forge/acme/app.git"),
-                  "show",
-                  `${branch}:guest.txt`,
-                ])
-              ).stdout,
+                await remoteGit("cat-file", "-s", `${branch}:z-large.txt`)
+              ).trim(),
+            ).toBe(String(largeSize));
+            expect(
+              await remoteGit("show", `${branch}:notes/guest file.txt`),
             ).toBe("shared guest edit\n");
           } finally {
             generate.mockRestore();
             forge.mockRestore();
           }
-          vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", undefined);
-          vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", undefined);
+          disableGuestConfiguration();
           const skills = await app.inject({
             method: "GET",
             url: `${thread}/skills`,

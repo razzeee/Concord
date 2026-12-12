@@ -12,4 +12,4 @@
 
 ## Verification
 
-`pnpm test:guest` passed with KVM and a disposable PostgreSQL database. The fork check starts an independent guest from a snapshot of the edited files. The API test publishes the edit to a local Git remote after another collaborator reloads the thread. See [editing guest setup](../../../docs/runner-host.md#workbench-editing-guests). [Issue #50](50-execute-reviewed-capture.md) covers command execution in a fresh guest.
+`pnpm test:guest` passed with KVM and a disposable PostgreSQL database. The fork check starts an independent guest from a snapshot of the edited files. A [Bash test on the host](../../../tests/guest/check-worktree.sh) checks the original worktree and Git diff while both guests run. The API test publishes the edit to a local Git remote after another collaborator reloads the thread. See [editing guest setup](../../../docs/runner-host.md#workbench-editing-guests). [Issue #50](50-execute-reviewed-capture.md) covers command execution in a fresh guest.

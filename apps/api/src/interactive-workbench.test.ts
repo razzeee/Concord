@@ -257,6 +257,19 @@ test("opens the pinned application commit, preserves existing threads and includ
     expect(captured.base.length).toBeGreaterThan(0);
     expect(captured.worktree.length).toBeGreaterThan(0);
     expect(captured.reviewDiff).toContain("+proposal");
+    const large = join(thread.worktreePath, "large.txt");
+    await writeFile(large, "x".repeat(9 * 1024 * 1024));
+    git(thread.worktreePath, "add", "--intent-to-add", "large.txt");
+    const preview = await captureWorktreeArchive(
+      thread.worktreePath,
+      "main",
+      pinnedRevision,
+    );
+    expect(preview.reviewDiff).toContain("large.txt");
+    expect(preview.reviewDiff).toMatch(/Diff truncated$/);
+    expect(preview.reviewDiff.length).toBeLessThanOrEqual(60000);
+    git(thread.worktreePath, "reset", "--", "large.txt");
+    await rm(large);
     const replacement = join(directory, "replacement.git");
     git(directory, "clone", "--bare", repo, replacement);
     await createSessionWorktree({
@@ -330,7 +343,7 @@ test("opens the pinned application commit, preserves existing threads and includ
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
   }
-});
+}, 15000);
 
 test("the session observer exports the latest journal revision and resumes across handles", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-agentsview-export-"));
