@@ -31,9 +31,6 @@ export function codeRevisionSearch(search: Record<string, unknown>) {
 export function codeSearch(search: Record<string, unknown>) {
   return {
     ...codeRevisionSearch(search),
-    ...(typeof search.directory === "string" && search.directory
-      ? { directory: search.directory }
-      : {}),
     q:
       typeof search.q === "string" && search.q.length <= 200
         ? search.q.trim()
@@ -44,10 +41,10 @@ export function codeSearch(search: Record<string, unknown>) {
 export type CodeRevision = ReturnType<typeof codeRevisionSearch>;
 export type CodeSearchParams = ReturnType<typeof codeSearch>;
 
-export function codeQueryParams(search: CodeSearchParams) {
+export function codeQueryParams(search: CodeSearchParams, directory = "") {
   return omitUndefined({
     q: search.q || undefined,
-    directory: search.q ? undefined : (search.directory ?? ""),
+    directory: search.q ? undefined : directory,
     connectionId: search.connectionId,
     sourceGeneration: search.sourceGeneration?.toString(),
     revision: search.rev,

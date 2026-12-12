@@ -666,9 +666,30 @@ const codeRoute = createRoute({
   },
   component: CodePage,
 });
+const codeFolderRoute = createRoute({
+  getParentRoute: () => codeLayoutRoute,
+  path: "tree/$",
+  params: {
+    parse: (params) => ({
+      _splat: applicationRepositoryPathSchema.parse(params._splat),
+    }),
+  },
+  validateSearch: codeSearch,
+  loaderDeps: ({ search }) => search,
+  loader: ({ context: { workspaceId }, deps, params }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(
+        workspaceId,
+        codeQueryParams(deps, params._splat),
+      ),
+    );
+  },
+  component: CodeFolderPage,
+});
 const codeFileRoute = createRoute({
   getParentRoute: () => codeLayoutRoute,
-  path: "$",
+  path: "blob/$",
   validateSearch: codeRevisionSearch,
   component: CodeFilePage,
 });
@@ -1059,7 +1080,7 @@ const routeTree = rootRoute.addChildren([
       importRoute,
       legacyImportRoute,
       artifactsLayoutRoute.addChildren([artifactsRoute, artifactRoute]),
-      codeLayoutRoute.addChildren([codeRoute, codeFileRoute]),
+      codeLayoutRoute.addChildren([codeRoute, codeFolderRoute, codeFileRoute]),
       contextEvidenceRoute,
       designEvidenceRoute,
       newDraftRoute,
@@ -3576,6 +3597,19 @@ function CodePage() {
   const { workspaceId } = useWorkspaceRoute();
   const search = codeRoute.useSearch();
   return <CodePageView workspaceId={workspaceId} search={search} />;
+}
+
+function CodeFolderPage() {
+  const { workspaceId } = useWorkspaceRoute();
+  const { _splat: directory } = codeFolderRoute.useParams();
+  const search = codeFolderRoute.useSearch();
+  return (
+    <CodePageView
+      workspaceId={workspaceId}
+      directory={directory}
+      search={search}
+    />
+  );
 }
 
 function CodeFilePage() {

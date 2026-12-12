@@ -232,7 +232,8 @@ test.describe("Workspace Import", () => {
       async (route) => {
         const url = new URL(route.request().url());
         const path = url.pathname;
-        const inSrc = url.searchParams.get("directory") === "src";
+        const directory = url.searchParams.get("directory");
+        const inSrc = directory === "src";
         if (route.request().method() === "POST") {
           posts.push(path);
           if (path === `${BASE}/repositories/primary_application/synchronize`) {
@@ -275,7 +276,7 @@ test.describe("Workspace Import", () => {
             coverage: { indexedFileCount: 2, excludedFileCount: 0 },
             sourceGeneration: 2,
             fileMatchCount: inSrc ? 1 : 0,
-            folders: inSrc ? ["src/components"] : ["src"],
+            folders: inSrc ? ["src/components"] : directory ? [] : ["src"],
             files: inSrc
               ? [
                   {
@@ -328,6 +329,9 @@ test.describe("Workspace Import", () => {
     await receipt.getByRole("link", { name: "Browse Code" }).click();
     await page.getByRole("link", { name: "src", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`rev=${newerRevision}`));
+    const srcUrl = new URL(page.url());
+    expect(srcUrl.pathname).toBe("/acme-product/code/tree/src");
+    expect(srcUrl.searchParams.has("directory")).toBe(false);
     const [folderRequest] = await Promise.all([
       page.waitForRequest(
         (request) => new URL(request.url()).pathname === `${BASE}/code`,
@@ -342,6 +346,14 @@ test.describe("Workspace Import", () => {
       sourceGeneration: "2",
       revision: newerRevision,
     });
+    await page.getByRole("link", { name: "components", exact: true }).click();
+    await expect(page).toHaveURL(/\/code\/tree\/src\/components\?/);
+    await page
+      .getByRole("navigation", { name: "Repository path" })
+      .getByRole("link", { name: "src" })
+      .click();
+    await expect(page).toHaveURL(srcUrl.href);
+
     const file = page.getByRole("link", { name: /main\.ts/ });
     await expect(file).toBeVisible();
     await expect(page.getByText("Viewing a pinned revision")).toBeVisible();
@@ -353,6 +365,7 @@ test.describe("Workspace Import", () => {
       new RegExp(`rev=${newerRevision}`),
     );
     await file.click();
+    await expect(page).toHaveURL(/\/code\/blob\/src\/main\.ts\?/);
     await expect(
       page.getByRole("heading", { name: "src/main.ts" }),
     ).toBeVisible();

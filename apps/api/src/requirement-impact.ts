@@ -537,7 +537,7 @@ export async function implementationPlanEvidence(
         rev: ref.revision,
       });
       const encodedPath = ref.path.split("/").map(encodeURIComponent).join("/");
-      const citation = `[${ref.path}:${ref.line}${ref.symbol ? ` · ${ref.symbol}` : ""} @ ${ref.revision}](${base}/code/${encodedPath}?${query}#L${ref.line})`;
+      const citation = `[${ref.path}:${ref.line}${ref.symbol ? ` · ${ref.symbol}` : ""} @ ${ref.revision}](${base}/code/blob/${encodedPath}?${query}#L${ref.line})`;
       if (!ref.testFile && ref.symbol && featurePaths.has(source.path)) {
         const usage = symbolUsage.get(citation) ?? {
           symbol: ref.symbol,
