@@ -13950,6 +13950,7 @@ export function registerPlatformExtensionRoutes(
         const base = origin.baseRevision;
         const slug = await loadWorkspaceSlug(ctx.workspaceId);
         const result = await lockedHandoff(
+          db,
           origin,
           target,
           base,
