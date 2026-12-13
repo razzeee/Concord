@@ -69,11 +69,21 @@ The non-root runner used Linux `7.3.8-300.fc45.x86_64`, the browser fixture from
 
 `pnpm test:acceptance` passed the editing guest test, runner preview test, nine signed-command tests and three Story Browser check tests. These included interrupted private delivery and replay of a timeout receipt. The final Workbench API suite failed on the temporary filesystem. Separate runs on native storage passed the isolated preview and shared edit scenarios. The reviewed capture still failed during guest disk allocation, including with separate runner and worktree storage.
 
+### Candidate `cb2254185620cddda1478db0a3ae4a5ac4cb8bc8`
+
+On 2026-12-13, a simulated GitLab response reproduced the old job result while the merge request still showed the previous commit. Workbench now reads the source project's branch for open merge requests. The regression tests returned `Head changed` when a fork advanced before or during the status read. An inaccessible branch blocked delivery.
+
+On Linux x86-64 with Node 24.22.0 and pnpm 10.33.2, `pnpm verify:local` passed formatting, lint, UI lint, build, type checks, tests and database migrations. `pnpm test` passed 721 Vitest tests and 8 Node tests. Vitest skipped 512 tests. Against disposable PostgreSQL 17.11, `pnpm test:integration` passed 363 API tests and 233 worker tests. Three guest tests skipped.
+
+`pnpm test:e2e workbench- schedules story-browser-checks integrated-findings delivery-revisions` passed all 80 desktop and narrow tests with the light Playwright default and all 80 with the dark default. The tests used the built web app and simulated API responses. Some tests set their own theme, including the Story Browser check.
+
+`pnpm test:isolation` and `pnpm test:acceptance` stopped before launching a guest. Neither the pinned image directory nor the trusted digest was configured.
+
 ### Release blockers
 
 Repeat isolation and the full acceptance suite on the dedicated runner with adequate native storage, a trusted guest image and an independently supplied digest.
 
-Resolve the stale result during GitLab's merge request update delay before relying on immediate post-push waits.
+Repeat live forge qualification on this candidate. On GitLab, push during a wait and verify that Workbench withholds the old job while the merge request API still reports the previous commit.
 
 Staging access and the independent assessment were unavailable. The release owner still needs the security review and a successful staging restore with the candidate images.
 
