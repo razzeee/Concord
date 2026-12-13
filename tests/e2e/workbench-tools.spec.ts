@@ -21,6 +21,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     const other = await context.newPage();
     let version = 0;
     let disabled = false;
+    let profileDisabled = false;
+    let profileVersion = 0;
+    let stale = false;
+    const skill = "skill:invoice-review";
+    const profileId = "120bc495-044e-446b-89a8-3040d27aae93";
     let changedBy: { name: string; id: string } | null = null;
     const tool = "workspace_overview";
     for (const [tab, name] of [
@@ -48,10 +53,33 @@ for (const colorScheme of ["light", "dark"] as const) {
         if (url.endsWith("/stream")) return route.fulfill({ status: 204 });
         if (url === `${path}/tools` && req.method() === "PATCH") {
           const change = req.postDataJSON();
-          expect(change).toEqual({ version, name: tool, disabled: !disabled });
-          disabled = change.disabled;
-          changedBy = { id: name, name };
-          version++;
+          if (stale) {
+            stale = false;
+            profileVersion++;
+            return route.fulfill({
+              status: 409,
+              json: { error: { message: "Settings changed" } },
+            });
+          }
+          if (change.profileId) {
+            expect(change).toEqual({
+              version: profileVersion,
+              profileId,
+              name: skill,
+              disabled: !profileDisabled,
+            });
+            profileDisabled = change.disabled;
+            profileVersion++;
+          } else {
+            expect(change).toEqual({
+              version,
+              name: tool,
+              disabled: !disabled,
+            });
+            disabled = change.disabled;
+            changedBy = { id: name, name };
+            version++;
+          }
           await (tab === page ? other : page).evaluate(() =>
             window.dispatchEvent(new Event("tools-updated")),
           );
@@ -95,7 +123,21 @@ for (const colorScheme of ["light", "dark"] as const) {
             version,
             changedBy,
             canEdit: true,
+            profile: {
+              id: profileId,
+              name: "Billing reviewer",
+              canEdit: name === "Ada",
+              version: profileVersion,
+              changedBy: profileVersion ? { id: "Ada", name: "Ada" } : null,
+            },
             tools: [
+              {
+                name: skill,
+                source: "Workspace skill",
+                disabled: false,
+                profileDisabled,
+                reason: profileDisabled ? "Disabled by profile" : null,
+              },
               {
                 name: tool,
                 source: "Concord",
@@ -136,5 +178,25 @@ for (const colorScheme of ["light", "dark"] as const) {
       page.getByRole("button", { name: `Disable ${tool}` }),
     ).toBeVisible();
     await expect(page.getByText("Disabled in this thread")).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Profile: Billing reviewer" })
+      .press("Enter");
+    await page.getByRole("button", { name: `Disable ${skill}` }).press("Space");
+    await expect(other.getByText("Disabled by profile")).toBeVisible();
+    await expect(
+      other.getByRole("button", { name: `Restore ${skill}` }),
+    ).toHaveCount(0);
+    await expect(page.getByText("Last changed by Ada")).toBeVisible();
+    await expect(other.getByText("Profile changed by Ada")).toBeVisible();
+    stale = true;
+    await page.getByRole("button", { name: `Restore ${skill}` }).press("Enter");
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+      "Check the latest settings",
+    );
+    await expect(other.getByText("Disabled by profile")).toBeVisible();
+    await page.getByRole("button", { name: `Restore ${skill}` }).press("Enter");
+    await expect(
+      other.getByRole("button", { name: `Disable ${skill}` }),
+    ).toBeVisible();
   });
 }

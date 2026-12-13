@@ -215,6 +215,7 @@ async function resolveWorkbenchGuidance(
   env: ExecutionEnv | undefined,
   context: Context,
   loadContextGuidance?: () => Promise<WorktreeSkillContext>,
+  restrictions?: () => Promise<(name: string) => string | null>,
 ): Promise<WorktreeSkillContext> {
   const [workspace, worktree, guidance] = await Promise.all([
     loadWorkspaceSkills
@@ -225,16 +226,18 @@ async function resolveWorkbenchGuidance(
       : Promise.resolve({ projectInstructions: [], skills: [] }),
     loadContextGuidance?.(),
   ]);
+  const skills = mergeAvailableSkills(
+    workspace,
+    [...(guidance?.skills ?? []), ...worktree.skills],
+    guidance?.adoptedSkillIds,
+  );
+  const reason = skills.length ? await restrictions?.() : undefined;
   return {
     projectInstructions: [
       ...(guidance?.projectInstructions ?? []),
       ...worktree.projectInstructions,
     ],
-    skills: mergeAvailableSkills(
-      workspace,
-      [...(guidance?.skills ?? []), ...worktree.skills],
-      guidance?.adoptedSkillIds,
-    ),
+    skills: skills.filter((skill) => !reason?.(`skill:${skill.id}`)),
   };
 }
 
@@ -592,6 +595,7 @@ export function createConcordSubagentExtension(): Extension {
 }
 
 export function createConcordSkillsExtension(input: {
+  restrictions?: () => Promise<(name: string) => string | null>;
   reviewedCommands?: boolean;
   systemContext?: string;
   loadSystemContext?: () => Promise<string | undefined>;
@@ -640,6 +644,7 @@ export function createConcordSkillsExtension(input: {
           env,
           context,
           input.loadContextGuidance,
+          input.restrictions,
         );
         return [
           formatProjectInstructionsSection(projectInstructions),
@@ -664,6 +669,7 @@ export function createConcordSkillsExtension(input: {
             api.env,
             context,
             input.loadContextGuidance,
+            input.restrictions,
           );
           const match = findSkillByReference(skills, args.name);
           if (!match) {
@@ -682,6 +688,7 @@ export function createConcordSkillsExtension(input: {
           }
           return {
             output: [{ type: "text", text: formatSkillContentBlock(match) }],
+            details: { skillId: match.id },
           };
         },
       }),
@@ -2591,6 +2598,7 @@ export function terminalChildOutcome(status: {
 export interface InteractiveMcpBridge {
   toolRestrictions?(
     actor: InteractiveMcpActor,
+    profileId?: string,
   ): Promise<(name: string) => string | null>;
   parkChild?(wait: {
     id: string;
@@ -3341,9 +3349,20 @@ export async function openInteractivePiSession(
       ),
     );
   }
+  const restrictions = config.mcp?.toolRestrictions;
+  const policy = async (actor?: InteractiveMcpActor, profileId?: string) => {
+    try {
+      return restrictions
+        ? await restrictions(actor ?? (await resolveActiveActor()), profileId)
+        : () => null;
+    } catch {
+      return () => "Workbench access unavailable";
+    }
+  };
   registry.install(
     createConcordSkillsExtension(
       omitUndefined({
+        restrictions: policy,
         reviewedCommands: Boolean(requestCommand),
         systemContext: config.systemContext,
         loadSystemContext: config.loadSystemContext,
@@ -3355,15 +3374,7 @@ export async function openInteractivePiSession(
     ),
   );
 
-  const restrictions = config.mcp?.toolRestrictions;
   if (restrictions) {
-    const policy = async () => {
-      try {
-        return await restrictions(await resolveActiveActor());
-      } catch {
-        return () => "Workbench access unavailable";
-      }
-    };
     const filterAgent = async (agent: Agent) => {
       const reason = await policy();
       const allowed = ({ name }: { name: string }) => !reason(name);
@@ -3429,8 +3440,14 @@ export async function openInteractivePiSession(
           hook(ToolTask, {
             afterTool: async (call, result) => {
               const reason = await policy();
+              const skillId =
+                call.name === "skill" &&
+                asUnknownRecord(result.details).skillId;
               const text =
                 reason(call.name) ??
+                (typeof skillId === "string"
+                  ? reason(`skill:${skillId}`)
+                  : null) ??
                 (result.control?.addTools?.some(reason)
                   ? "Tool access changed. Search again."
                   : null);
@@ -3740,6 +3757,7 @@ export async function openInteractivePiSession(
         : activeModel;
 
       const trimmedContent = content.trim();
+      const actorId = typeof actor === "string" ? actor : actor?.id;
       let expanded = "";
       if (trimmedContent) {
         const [{ skills: availableSkills }, mentionExpansion] =
@@ -3749,6 +3767,21 @@ export async function openInteractivePiSession(
               env,
               BACKGROUND_CONTEXT,
               config.loadContextGuidance,
+              () =>
+                policy(
+                  actorId
+                    ? {
+                        kind: "user",
+                        userId: actorId,
+                        ...(typeof actor === "object" &&
+                        "patId" in actor &&
+                        actor.patId
+                          ? { patId: actor.patId }
+                          : {}),
+                      }
+                    : { kind: "none" },
+                  nextModel?.agentProfileId,
+                ),
             ),
             expandMentionedContext(trimmedContent, env, BACKGROUND_CONTEXT),
           ]);
@@ -3776,7 +3809,6 @@ export async function openInteractivePiSession(
           ? `${expanded}\n\n${filePromptLines.join("\n")}`
           : filePromptLines.join("\n");
       }
-      const actorId = typeof actor === "string" ? actor : actor?.id;
       const author =
         typeof actor === "object" && actor !== null && "name" in actor
           ? { id: actor.id, name: actor.name, email: actor.email }

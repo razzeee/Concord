@@ -1776,6 +1776,277 @@ describe.skipIf(!url)(
       }
     });
 
+    test.each(["child", "Run"])(
+      "%s calls recheck the initiating thread even when another participant sends a message",
+      async (kind) => {
+        const base = `/api/workspaces/${workspaceId}`;
+        const root = `${base}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        const parent = started.json().id;
+        const title = `Check ${randomUUID()}`;
+        const send = async (
+          id: string,
+          name: string,
+          args: object,
+          cookie = engineerCookie,
+        ) => {
+          const handle = (await workbench.getCachedInteractiveSession(id))!;
+          const before = (await handle.snapshot()).items.length;
+          guestCalls.push({ name, arguments: args });
+          const sent = await app.inject({
+            method: "POST",
+            url: `${root}/${id}/messages`,
+            headers: { ...headers, cookie },
+            payload: {
+              content: "Inspect this workspace",
+              requestId: randomUUID(),
+            },
+          });
+          expect(sent.statusCode, sent.body).toBe(202);
+          return vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              expect(view.busy).toBe(false);
+              const result = view.items
+                .slice(before)
+                .find(
+                  (item) =>
+                    item.kind === "tool_result" && item.toolName === name,
+                );
+              if (result?.kind !== "tool_result")
+                throw new Error("Missing tool result");
+              return result;
+            },
+            { timeout: 5000 },
+          );
+        };
+        let id: string | undefined;
+        const requestId = randomUUID();
+        try {
+          await send(parent, "tool_search", {
+            query:
+              kind === "child" ? "start_workbench_thread" : "create_schedule",
+          });
+          if (kind === "child") {
+            const result = await send(parent, "start_workbench_thread", {
+              title,
+              prompt: "",
+              agentProfileId: secondBotProfileId,
+            });
+            expect(result.isError, result.text).toBe(false);
+            const threads = await app.inject({ url: root, headers });
+            id = threads
+              .json()
+              .find((item: { title: string }) => item.title === title)?.id;
+          } else {
+            const result = await send(parent, "create_schedule", {
+              requestId,
+              name: title,
+              prompt: "Check the repository",
+              triggerKind: "recurring",
+              cronExpression: "0 9 * * 1",
+              timezone: "UTC",
+              agentProfileId: secondBotProfileId,
+            });
+            expect(result.isError, result.text).toBe(false);
+            guestWrite = true;
+            const run = await app.inject({
+              method: "POST",
+              url: `${base}/schedules/${requestId}/run-now`,
+              headers,
+            });
+            expect(run.statusCode, run.body).toBe(201);
+            id = run.json().threadId;
+          }
+          expect(id).toBeTruthy();
+          const handle = (await workbench.getCachedInteractiveSession(id!))!;
+          await vi.waitFor(async () =>
+            expect((await handle.snapshot()).busy).toBe(false),
+          );
+          const name = "workspace_overview";
+          await send(id!, "tool_search", { query: name }, teammateCookie);
+          expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
+            false,
+          );
+          const change = await app.inject({
+            method: "PATCH",
+            url: `${root}/${parent}/tools`,
+            headers,
+            payload: { name, version: 0, disabled: true },
+          });
+          expect(change.statusCode, change.body).toBe(204);
+          expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
+            true,
+          );
+          const restore = await app.inject({
+            method: "PATCH",
+            url: `${root}/${parent}/tools`,
+            headers,
+            payload: { name, version: 1, disabled: false },
+          });
+          expect(restore.statusCode, restore.body).toBe(204);
+          await send(id!, "tool_search", { query: name }, teammateCookie);
+          expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
+            false,
+          );
+          const setRole = (role: "viewer" | "engineer") =>
+            database.db
+              .update(workspaceMemberships)
+              .set({ roles: [role] })
+              .where(
+                and(
+                  eq(workspaceMemberships.userId, engineerId),
+                  eq(workspaceMemberships.workspaceId, workspaceId),
+                ),
+              );
+          await setRole("viewer");
+          try {
+            expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
+              true,
+            );
+            if (kind === "Run") {
+              const denied = await app.inject({
+                method: "POST",
+                url: `${base}/schedules/${requestId}/run-now`,
+                headers: { ...headers, cookie: teammateCookie },
+              });
+              expect(denied.statusCode, denied.body).toBe(403);
+            }
+          } finally {
+            await setRole("engineer");
+          }
+        } finally {
+          guestCalls.length = 0;
+          if (id) await workbench.closeInteractiveSession(id);
+          await workbench.closeInteractiveSession(parent);
+        }
+      },
+      20000,
+    );
+
+    test("a shared skill restriction covers discovery, explicit mentions and cached skill calls", async () => {
+      const base = `/api/workspaces/${workspaceId}`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const created = await app.inject({
+        method: "POST",
+        url: `${base}/skills`,
+        headers: { ...headers, cookie: _ownerCookie },
+        payload: {
+          name: "Invoice review",
+          instructions: "Check the original invoice number.",
+          useCases: ["review"],
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const started = await app.inject({
+        method: "POST",
+        url: `${base}/workbench/threads`,
+        headers,
+        payload: { agentProfileId: secondBotProfileId },
+      });
+      const { id } = started.json();
+      const path = `${base}/workbench/threads/${id}`;
+      const handle = (await workbench.getCachedInteractiveSession(id))!;
+      const skills = async () =>
+        (await app.inject({ url: `${path}/skills`, headers })).json();
+      const change = (version: number, disabled: boolean, profileId?: string) =>
+        app.inject({
+          method: "PATCH",
+          url: `${path}/tools`,
+          headers: {
+            ...headers,
+            cookie: profileId ? _ownerCookie : teammateCookie,
+          },
+          payload: {
+            name: "skill:invoice-review",
+            version,
+            disabled,
+            profileId,
+          },
+        });
+      const skill = expect.objectContaining({ id: "invoice-review" });
+      try {
+        expect(await skills()).toContainEqual(skill);
+        expect((await change(0, true)).statusCode).toBe(204);
+        expect(await skills()).not.toContainEqual(skill);
+        expect((await change(0, false)).statusCode).toBe(409);
+        const address = app.server.listening
+          ? `http://127.0.0.1:${app.addresses()[0]!.port}`
+          : await app.listen({ host: "127.0.0.1", port: 0 });
+        const stream = await fetch(`${address}${path}/stream`, {
+          headers,
+          signal: AbortSignal.timeout(5000),
+        });
+        const reader = stream
+          .body!.pipeThrough(new TextDecoderStream())
+          .getReader();
+        try {
+          expect((await change(0, true, secondBotProfileId)).statusCode).toBe(
+            204,
+          );
+          let events = "";
+          while (!events.includes("event: thread_updated")) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            events += chunk.value;
+          }
+          expect(events).toContain("event: thread_updated");
+          const settings = await app.inject({ url: `${path}/tools`, headers });
+          expect(settings.json()).toMatchObject({
+            changedBy: { id: teammateId },
+            profile: { changedBy: { id: ownerId }, canEdit: false },
+          });
+        } finally {
+          await reader.cancel();
+        }
+        expect((await change(1, false)).statusCode).toBe(204);
+        expect(await skills()).not.toContainEqual(skill);
+        guestCalls.push({
+          name: "skill",
+          arguments: { name: "Invoice review" },
+        });
+        const sent = await app.inject({
+          method: "POST",
+          url: `${path}/messages`,
+          headers,
+          payload: { content: "Use $invoice-review", requestId: randomUUID() },
+        });
+        expect(sent.statusCode, sent.body).toBe(202);
+        await vi.waitFor(async () => {
+          const view = await handle.snapshot();
+          expect(view.busy).toBe(false);
+          expect(view.items).toContainEqual(
+            expect.objectContaining({
+              kind: "tool_result",
+              toolName: "skill",
+              isError: true,
+            }),
+          );
+        });
+        expect(lastModelInput).not.toContain(
+          "Check the original invoice number.",
+        );
+        expect((await change(1, false, secondBotProfileId)).statusCode).toBe(
+          204,
+        );
+        expect(await skills()).toContainEqual(skill);
+      } finally {
+        guestCalls.length = 0;
+        await workbench.closeInteractiveSession(id);
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/skills/${created.json().id}?expectedContentHash=${created.json().contentHash}`,
+          headers: { ...headers, cookie: _ownerCookie },
+        });
+      }
+    });
+
     test("participants restrict a shared thread without overwriting newer tool choices", async () => {
       const root = `/api/workspaces/${workspaceId}/workbench/threads`;
       const headers = { cookie: engineerCookie, origin: "http://web.test" };
@@ -1791,6 +2062,33 @@ describe.skipIf(!url)(
       };
       const thread = await start();
       const url = `${thread}/tools`;
+      const [other] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Isolated",
+          slug: `isolated-${randomUUID()}`,
+          capabilities: ["core"],
+        })
+        .returning();
+      try {
+        await database.db.insert(workspaceMemberships).values({
+          workspaceId: other!.id,
+          userId: engineerId,
+          roles: ["admin"],
+        });
+        for (const endpoint of ["tools", "skills"]) {
+          const denied = await app.inject({
+            url: `${thread.replace(workspaceId, other!.id)}/${endpoint}`,
+            headers,
+          });
+          expect(denied.statusCode).toBe(404);
+          expect(denied.body).not.toContain(_botProfileId);
+        }
+      } finally {
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, other!.id));
+      }
       const read = async (target = thread) => {
         const response = await app.inject({
           url: `${target}/tools`,
@@ -1939,6 +2237,35 @@ describe.skipIf(!url)(
           }
           await restrict(false, 1);
           expect((await call(name, {}, writeToken)).isError).toBe(false);
+          const profileChange = (
+            cookie: string,
+            version: number,
+            disabled: boolean,
+          ) =>
+            app.inject({
+              method: "PATCH",
+              url: `${root}/${id}/tools`,
+              headers: { ...headers, cookie },
+              payload: { name, version, disabled, profileId: _botProfileId },
+            });
+          expect(
+            (await profileChange(engineerCookie, 0, true)).statusCode,
+          ).toBe(403);
+          expect((await profileChange(_ownerCookie, 0, true)).statusCode).toBe(
+            204,
+          );
+          try {
+            expect(
+              (await profileChange(_ownerCookie, 0, false)).statusCode,
+            ).toBe(409);
+            await restrict(true, 2);
+            await restrict(false, 3);
+            expect((await call(name, {}, writeToken)).isError).toBe(true);
+          } finally {
+            expect(
+              (await profileChange(_ownerCookie, 1, false)).statusCode,
+            ).toBe(204);
+          }
         } finally {
           guestCalls.length = 0;
           await workbench.closeInteractiveSession(id);
@@ -2078,10 +2405,10 @@ describe.skipIf(!url)(
       }
     });
 
-    test(
-      "revoking a scoped token while a question waits suppresses its answer at delivery",
+    test.each(["token", "profile", "archive"])(
+      "revocation by %s while a question waits suppresses its answer at delivery",
       { timeout: 20000 },
-      async () => {
+      async (revocation) => {
         const base = `/api/workspaces/${workspaceId}`;
         const headers = { cookie: engineerCookie, origin: "http://web.test" };
         const issued = await app.inject({
@@ -2099,7 +2426,12 @@ describe.skipIf(!url)(
           method: "POST",
           url: root,
           headers,
-          payload: { agentProfileId: _botProfileId },
+          payload: {
+            agentProfileId:
+              revocation === "profile"
+                ? engineerPersonalProfileId
+                : _botProfileId,
+          },
         });
         const { id } = started.json();
         const handle = (await workbench.getCachedInteractiveSession(id))!;
@@ -2132,22 +2464,52 @@ describe.skipIf(!url)(
             },
             { timeout: 5000 },
           );
-          const revoke = await app.inject({
-            method: "DELETE",
-            url: `${base}/access-tokens/${token.id}`,
-            headers,
-          });
-          expect(revoke.statusCode, revoke.body).toBe(204);
-          const answer = await app.inject({
-            method: "POST",
-            url: `${root}/${id}/questions/${task}/respond`,
-            headers: { ...headers, cookie: teammateCookie },
-            payload: {
+          if (revocation === "archive") {
+            await database.db
+              .update(workspaces)
+              .set({ archivedAt: new Date() })
+              .where(eq(workspaces.id, workspaceId));
+            await handle.respond(task, {
               kind: "answered",
               answers: [{ id: "color", values: ["Blue"] }],
-            },
-          });
-          expect(answer.statusCode, answer.body).toBe(200);
+            });
+          } else {
+            if (revocation === "profile") {
+              const change = await app.inject({
+                method: "PATCH",
+                url: `${root}/${id}/tools`,
+                headers,
+                payload: {
+                  profileId: engineerPersonalProfileId,
+                  version: 0,
+                  name: "question",
+                  disabled: true,
+                },
+              });
+              expect(change.statusCode, change.body).toBe(204);
+            } else {
+              const revoke = await app.inject({
+                method: "DELETE",
+                url: `${base}/access-tokens/${token.id}`,
+                headers,
+              });
+              expect(revoke.statusCode, revoke.body).toBe(204);
+            }
+            const answer = await app.inject({
+              method: "POST",
+              url: `${root}/${id}/questions/${task}/respond`,
+              headers: {
+                ...headers,
+                cookie:
+                  revocation === "profile" ? engineerCookie : teammateCookie,
+              },
+              payload: {
+                kind: "answered",
+                answers: [{ id: "color", values: ["Blue"] }],
+              },
+            });
+            expect(answer.statusCode, answer.body).toBe(200);
+          }
           await vi.waitFor(
             async () => {
               const view = await handle.snapshot();
@@ -2157,14 +2519,37 @@ describe.skipIf(!url)(
                   kind: "tool_result",
                   toolName: "question",
                   isError: true,
-                  text: "Workbench write access required",
+                  text:
+                    revocation === "archive"
+                      ? "Workspace archived"
+                      : revocation === "profile"
+                        ? "Disabled by profile"
+                        : "Workbench write access required",
                 }),
               );
             },
             { timeout: 5000 },
           );
-          expect(JSON.parse(lastModelInput).tools ?? []).toEqual([]);
+          if (revocation !== "profile")
+            expect(JSON.parse(lastModelInput).tools ?? []).toEqual([]);
         } finally {
+          if (revocation === "archive")
+            await database.db
+              .update(workspaces)
+              .set({ archivedAt: null })
+              .where(eq(workspaces.id, workspaceId));
+          if (revocation === "profile")
+            await app.inject({
+              method: "PATCH",
+              url: `${root}/${id}/tools`,
+              headers,
+              payload: {
+                profileId: engineerPersonalProfileId,
+                version: 1,
+                name: "question",
+                disabled: false,
+              },
+            });
           guestCalls.length = 0;
           await workbench.closeInteractiveSession(id);
         }
