@@ -20,6 +20,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 - [What obligations come with each license option?](issues/03-license-options.md) AGPL-3.0 requires a source offer for modified network services. Apache-2.0 and MIT permit private changes.
 
+- [How do unlimited workspaces fit the pilot budget?](issues/04-usage.md) Measure costs, warn about storage and slow expensive jobs before interrupting collaboration.
+
 ## Not yet specified
 
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
