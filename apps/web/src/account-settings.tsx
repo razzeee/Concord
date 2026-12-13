@@ -385,8 +385,8 @@ export function AccountSettingsDialog({
                         <Button
                           type="button"
                           size="sm"
-                          variant="ghost"
-                          className="text-destructive hover:text-destructive"
+                          variant="ghost-destructive"
+
                           disabled={updateAvatar.isPending}
                           onClick={() =>
                             updateAvatar.mutate({
@@ -502,7 +502,7 @@ export function AccountSettingsDialog({
                     <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       Color presets
                     </h4>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-2xs text-muted-foreground">
                       Use Sun / Moon to pair separate light and dark themes
                     </span>
                   </div>
@@ -685,7 +685,7 @@ export function AccountSettingsDialog({
                                       )
                                     }
                                   >
-                                    <CopyIcon className="size-3.5" />
+                                    <CopyIcon />
                                   </Button>
                                   <Button
                                     type="button"
@@ -695,7 +695,7 @@ export function AccountSettingsDialog({
                                     title="Export JSON"
                                     onClick={() => downloadThemeJson(custom)}
                                   >
-                                    <DownloadIcon className="size-3.5" />
+                                    <DownloadIcon />
                                   </Button>
                                   <Button
                                     type="button"
@@ -708,7 +708,7 @@ export function AccountSettingsDialog({
                                       setConfirmDeleteId(custom.id)
                                     }
                                   >
-                                    <Trash2Icon className="size-3.5" />
+                                    <Trash2Icon />
                                   </Button>
                                 </>
                               )}

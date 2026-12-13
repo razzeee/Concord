@@ -785,8 +785,8 @@ export function SchedulesView({
         <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <div
             className={cn(
-              "space-y-5",
-              activeSelectedId ? "hidden md:block" : "block",
+              "flex-col gap-5",
+              activeSelectedId ? "hidden md:flex" : "flex",
             )}
           >
             {grouped.attention.length > 0 && (
@@ -859,7 +859,7 @@ export function SchedulesView({
           >
             {detailSchedule ? (
               <div className="divide-y">
-                <div className="space-y-3 p-4">
+                <div className="flex flex-col gap-3 p-4">
                   <button
                     type="button"
                     onClick={clearSelection}
@@ -870,7 +870,7 @@ export function SchedulesView({
                   </button>
 
                   <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-base font-semibold">
                           {detailSchedule.name}
@@ -937,7 +937,7 @@ export function SchedulesView({
                           !canRunSchedule(detailSchedule)
                         }
                       >
-                        <PlayIcon className="mr-1.5 size-3.5" />
+                        <PlayIcon data-icon="inline-start" />
                         Run now
                       </Button>
                       {detailSchedule.status === "active" ? (
@@ -947,7 +947,7 @@ export function SchedulesView({
                           onClick={() => handlePause(detailSchedule.id)}
                           disabled={pauseMutation.isPending}
                         >
-                          <PauseIcon className="mr-1.5 size-3.5" />
+                          <PauseIcon data-icon="inline-start" />
                           Pause
                         </Button>
                       ) : detailSchedule.status === "paused" ? (
@@ -957,7 +957,7 @@ export function SchedulesView({
                           onClick={() => handleResume(detailSchedule.id)}
                           disabled={resumeMutation.isPending}
                         >
-                          <PlayIcon className="mr-1.5 size-3.5" />
+                          <PlayIcon data-icon="inline-start" />
                           Resume
                         </Button>
                       ) : null}
@@ -966,26 +966,26 @@ export function SchedulesView({
                         variant="outline"
                         onClick={() => openEditDialog(detailSchedule)}
                       >
-                        <PencilIcon className="mr-1.5 size-3.5" />
+                        <PencilIcon data-icon="inline-start" />
                         Edit
                       </Button>
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="text-destructive hover:text-destructive"
+                        variant="ghost-destructive"
+
                         onClick={() => handleDelete(detailSchedule.id)}
                         disabled={deleteMutation.isPending}
                       >
-                        <Trash2Icon className="mr-1.5 size-3.5" />
+                        <Trash2Icon data-icon="inline-start" />
                         Delete
                       </Button>
                     </div>
                   )}
                 </div>
 
-                <div className="space-y-3 p-4">
-                  <div className="space-y-1">
-                    <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <div className="flex flex-col gap-3 p-4">
+                  <div className="flex flex-col gap-1">
+                    <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                       Prompt
                     </div>
                     <p className="whitespace-pre-wrap rounded-md border bg-muted/30 p-2.5 text-xs leading-relaxed">
@@ -996,7 +996,7 @@ export function SchedulesView({
                   <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
                     <div className="flex items-center gap-2 rounded-md border px-2.5 py-1.5">
                       <BotIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-mono text-[11px]">
+                      <span className="truncate font-mono text-2xs">
                         {detailSchedule.agentProfileName ?? "Missing bot"}
                         {detailSchedule.modelOverride
                           ? ` · ${detailSchedule.modelOverride}`
@@ -1007,7 +1007,7 @@ export function SchedulesView({
                     </div>
                     <div className="flex items-center gap-2 rounded-md border px-2.5 py-1.5">
                       <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-mono text-[11px]">
+                      <span className="truncate font-mono text-2xs">
                         base:{" "}
                         {detailSchedule.baseBranch || primaryDefaultBranch}
                       </span>
@@ -1034,11 +1034,11 @@ export function SchedulesView({
                       </>
                     )}
                   {detailNextRuns.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                         Next 3 runs
                       </div>
-                      <ul className="space-y-1 font-mono text-[11px] text-muted-foreground">
+                      <ul className="flex flex-col gap-1 font-mono text-2xs text-muted-foreground">
                         {detailNextRuns.map((iso) => (
                           <li
                             key={iso}
@@ -1057,13 +1057,13 @@ export function SchedulesView({
                   )}
                 </div>
 
-                <div className="space-y-3 p-4">
+                <div className="flex flex-col gap-3 p-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                       {selectedRunId ? "Selected run" : "Run history"}
                     </h3>
                     {detail && (
-                      <span className="font-mono text-[11px] text-muted-foreground">
+                      <span className="font-mono text-2xs text-muted-foreground">
                         {detail.totalRuns} run
                         {detail.totalRuns === 1 ? "" : "s"}
                       </span>
@@ -1096,7 +1096,7 @@ export function SchedulesView({
                     </p>
                   ) : (
                     <>
-                      <ol className="space-y-2.5">
+                      <ol className="flex flex-col gap-2.5">
                         {detailRuns.map((run) => {
                           const duration = formatDuration(
                             run.startedAt,
@@ -1117,7 +1117,7 @@ export function SchedulesView({
                           return (
                             <li
                               key={run.id}
-                              className="space-y-2 rounded-md border p-3 text-xs"
+                              className="flex flex-col gap-2 rounded-md border p-3 text-xs"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-2">
@@ -1133,12 +1133,12 @@ export function SchedulesView({
                                         ? "Webhook"
                                         : "Scheduled"}
                                   </span>
-                                  <span className="font-mono text-[11px] text-muted-foreground">
+                                  <span className="font-mono text-2xs text-muted-foreground">
                                     {formatRelativeTime(run.createdAt)}
                                   </span>
                                 </div>
                                 {duration && (
-                                  <span className="font-mono text-[11px] text-muted-foreground">
+                                  <span className="font-mono text-2xs text-muted-foreground">
                                     {duration}
                                   </span>
                                 )}
@@ -1150,7 +1150,7 @@ export function SchedulesView({
                                 </p>
                               )}
 
-                              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                              <div className="flex flex-wrap items-center gap-2 font-mono text-2xs text-muted-foreground">
                                 {run.worktreeCleaned && (
                                   <Badge variant="outline">
                                     No changes (cleaned)
@@ -1228,8 +1228,8 @@ export function SchedulesView({
                                   run.profileRestriction !== "private" && (
                                     <Button
                                       size="xs"
-                                      variant="ghost"
-                                      className="text-destructive hover:text-destructive"
+                                      variant="ghost-destructive"
+
                                       onClick={() =>
                                         handleCancelRun(
                                           detailSchedule.id,
@@ -1238,7 +1238,7 @@ export function SchedulesView({
                                       }
                                       disabled={cancelRunMutation.isPending}
                                     >
-                                      <SquareIcon className="mr-1 size-3" />
+                                      <SquareIcon data-icon="inline-start" />
                                       Cancel
                                     </Button>
                                   )}
@@ -1324,10 +1324,10 @@ function LedgerGroup({
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   return (
-    <section className="space-y-1.5">
+    <section className="flex flex-col gap-1.5">
       <h2
         className={cn(
-          "px-1 text-[11px] font-medium uppercase tracking-wider",
+          "px-1 text-2xs font-medium uppercase tracking-wider",
           tone === "attention" ? "text-warning" : "text-muted-foreground",
         )}
       >
@@ -1361,12 +1361,12 @@ function LedgerGroup({
                     dotColor,
                   )}
                 />
-                <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-sm font-medium">
                       {item.name}
                     </span>
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
                       {item.latestRun
                         ? `${runStatusLabel(item.latestRun.status)} · ${formatRelativeTime(item.latestRun.createdAt)}`
                         : item.status === "paused"
@@ -1377,13 +1377,13 @@ function LedgerGroup({
                   <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
                     <span className="truncate">{item.cadenceSummary}</span>
                     {item.nextRunAt && item.status === "active" && (
-                      <span className="font-mono text-[11px]">
+                      <span className="font-mono text-2xs">
                         · {formatRelativeTime(item.nextRunAt)}
                       </span>
                     )}
                     {item.status === "paused" &&
                       item.consecutiveFailures >= 3 && (
-                        <span className="font-mono text-[11px] text-destructive">
+                        <span className="font-mono text-2xs text-destructive">
                           · Paused (3 fails)
                         </span>
                       )}
@@ -1460,7 +1460,7 @@ function LedgerGroup({
                         onRunNow(item.id);
                       }}
                     >
-                      <PlayIcon className="size-3.5" />
+                      <PlayIcon />
                     </Button>
                     {item.status === "active" ? (
                       <Button
@@ -1473,7 +1473,7 @@ function LedgerGroup({
                           onPause(item.id);
                         }}
                       >
-                        <PauseIcon className="size-3.5" />
+                        <PauseIcon />
                       </Button>
                     ) : item.status === "paused" ? (
                       <Button
@@ -1486,7 +1486,7 @@ function LedgerGroup({
                           onResume(item.id);
                         }}
                       >
-                        <ClockIcon className="size-3.5" />
+                        <ClockIcon />
                       </Button>
                     ) : null}
                   </>
@@ -1766,7 +1766,7 @@ function ScheduleFormDialog({
             </Alert>
           )}
 
-          <div className="space-y-1.5">
+          <div className="flex flex-col gap-1.5">
             <Label htmlFor="schedule-name">Name</Label>
             <Input
               id="schedule-name"
@@ -1777,10 +1777,10 @@ function ScheduleFormDialog({
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <Label htmlFor="schedule-prompt">Prompt</Label>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-2xs text-muted-foreground">
                 Type <code className="font-mono">/</code> or{" "}
                 <code className="font-mono">$</code> for workspace skills
               </span>
@@ -1850,9 +1850,9 @@ function ScheduleFormDialog({
             </div>
           </div>
 
-          <div className="space-y-3 rounded-lg border p-3">
+          <div className="flex flex-col gap-3 rounded-lg border p-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div className="flex flex-col gap-1.5">
                 <Label htmlFor="schedule-cadence">Cadence</Label>
                 <NativeSelect
                   id="schedule-cadence"
@@ -1872,7 +1872,7 @@ function ScheduleFormDialog({
               </div>
 
               {preset !== "webhook" && (
-                <div className="space-y-1.5">
+                <div className="flex flex-col gap-1.5">
                   <Label htmlFor="schedule-timezone">Timezone (IANA)</Label>
                   <NativeSelect
                     id="schedule-timezone"
@@ -1890,7 +1890,7 @@ function ScheduleFormDialog({
             </div>
 
             {preset === "hourly" && (
-              <div className="space-y-1.5">
+              <div className="flex flex-col gap-1.5">
                 <Label htmlFor="schedule-minute">Minute of hour (0–59)</Label>
                 <Input
                   id="schedule-minute"
@@ -1906,7 +1906,7 @@ function ScheduleFormDialog({
             {(preset === "daily" || preset === "weekly") && (
               <div className="grid grid-cols-2 gap-3">
                 {preset === "weekly" && (
-                  <div className="col-span-2 space-y-1.5">
+                  <div className="col-span-2 flex flex-col gap-1.5">
                     <Label htmlFor="schedule-weekday">Day of week</Label>
                     <NativeSelect
                       id="schedule-weekday"
@@ -1921,7 +1921,7 @@ function ScheduleFormDialog({
                     </NativeSelect>
                   </div>
                 )}
-                <div className="space-y-1.5">
+                <div className="flex flex-col gap-1.5">
                   <Label htmlFor="schedule-hour">Hour (0–23)</Label>
                   <Input
                     id="schedule-hour"
@@ -1932,7 +1932,7 @@ function ScheduleFormDialog({
                     onChange={(e) => setHour(e.target.value)}
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="flex flex-col gap-1.5">
                   <Label htmlFor="schedule-minute-dw">Minute (0–59)</Label>
                   <Input
                     id="schedule-minute-dw"
@@ -1947,7 +1947,7 @@ function ScheduleFormDialog({
             )}
 
             {preset === "custom" && (
-              <div className="space-y-1.5">
+              <div className="flex flex-col gap-1.5">
                 <Label htmlFor="schedule-cron">
                   Cron expression (5 fields)
                 </Label>
@@ -1962,7 +1962,7 @@ function ScheduleFormDialog({
             )}
 
             {preset === "once" && (
-              <div className="space-y-1.5">
+              <div className="flex flex-col gap-1.5">
                 <Label htmlFor="schedule-run-at">Run date and time</Label>
                 <Input
                   id="schedule-run-at"
@@ -1975,7 +1975,7 @@ function ScheduleFormDialog({
 
             <div className="rounded-md bg-muted/40 p-2.5 text-xs">
               {preview?.valid ? (
-                <div className="space-y-1.5">
+                <div className="flex flex-col gap-1.5">
                   <div className="font-medium text-foreground">
                     {preview.cadenceSummary}
                   </div>
@@ -1985,7 +1985,7 @@ function ScheduleFormDialog({
                       activate the trigger.
                     </p>
                   )}
-                  <div className="space-y-0.5 font-mono text-[11px] text-muted-foreground">
+                  <div className="flex flex-col gap-0.5 font-mono text-2xs text-muted-foreground">
                     {preview.nextRuns.map((iso) => (
                       <div key={iso}>{formatInTimezone(iso, timezone)}</div>
                     ))}
@@ -1999,8 +1999,8 @@ function ScheduleFormDialog({
             </div>
           </div>
 
-          <div className="space-y-3">
-            <div className="space-y-1.5">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
               <Label htmlFor="schedule-bot">Workspace bot profile</Label>
               {botProfiles.length === 0 ? (
                 <WorkspaceSetupHint
@@ -2029,7 +2029,7 @@ function ScheduleFormDialog({
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div className="flex flex-col gap-1.5">
                 <Label htmlFor="schedule-model">
                   Model override (optional)
                 </Label>
@@ -2040,7 +2040,7 @@ function ScheduleFormDialog({
                   onChange={(e) => setModelOverride(e.target.value)}
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="flex flex-col gap-1.5">
                 <Label htmlFor="schedule-branch">Base branch (optional)</Label>
                 <Input
                   id="schedule-branch"

@@ -94,7 +94,7 @@ function WorkflowShowcase() {
                   <span className="text-muted-foreground">{step.stage} · </span>
                   {step.title}
                 </p>
-                <Badge variant="secondary" className="text-[.7rem]">
+                <Badge variant="secondary" className="text-2xs">
                   {step.status}
                 </Badge>
               </div>
@@ -173,7 +173,7 @@ export function LoginPage({
           >
             <CardHeader className="pb-6">
               <CardTitle>
-                <h2 className="font-heading text-[2rem] font-medium tracking-[-.02em]">
+                <h2 className="font-heading text-display font-medium tracking-[-.02em]">
                   Sign in
                 </h2>
               </CardTitle>

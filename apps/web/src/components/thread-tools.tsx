@@ -83,7 +83,7 @@ export function ThreadTools({
               : "Changes apply to everyone in this thread. Restore a setting to inherit the profile's limits."}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-2">
+        <div className="flex flex-col gap-2">
           {data?.profile?.canEdit && (
             <div className="flex items-center gap-1">
               <Button

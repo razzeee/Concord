@@ -417,7 +417,7 @@ export function StoryBrowserChecks({
                     <p>This capture does not test the acceptance criterion.</p>
                   ) : (
                     data?.previewDefaults && (
-                      <div className="space-y-2">
+                      <div className="flex flex-col gap-2">
                         <p>
                           This preview can submit a named draft, reload the
                           page, and check whether the draft is listed or the

@@ -303,7 +303,7 @@ function UserAvatar({
         identity={user.id}
         avatarUrl={avatarUrl}
       />
-      <AvatarFallback className="bg-primary/10 text-[9px] font-semibold text-primary">
+      <AvatarFallback className="bg-primary/10 text-4xs font-semibold text-primary">
         {initialsFor(user.name, user.email)}
       </AvatarFallback>
     </Avatar>
@@ -369,7 +369,7 @@ function CoViewerPresenceStack({
               <AvatarGroupCount>+{overflow}</AvatarGroupCount>
             ) : null}
           </AvatarGroup>
-          <span className="hidden pr-0.5 text-[11px] font-medium tabular-nums sm:inline">
+          <span className="hidden pr-0.5 text-2xs font-medium tabular-nums sm:inline">
             {coViewers.length} viewing
           </span>
         </TooltipTrigger>
@@ -2262,7 +2262,7 @@ export function InteractiveWorkbenchPanel({
     isBusy: boolean,
     compact = false,
   ) => {
-    const cls = compact ? "h-5 px-1.5 text-[.65rem]" : undefined;
+    const cls = compact ? "h-5 px-1.5 text-3xs" : undefined;
     if (status === "merged")
       return (
         <Badge variant="outline" className={cls}>
@@ -2386,7 +2386,7 @@ export function InteractiveWorkbenchPanel({
         <span
           className={cn(
             "min-w-0 flex-1 truncate",
-            !showTitle && "font-mono text-[11.5px]",
+            !showTitle && "font-mono text-2xs",
           )}
         >
           {label}
@@ -2418,7 +2418,7 @@ export function InteractiveWorkbenchPanel({
           </Tooltip>
         ) : null}
         {t.scheduleId || t.scheduleRunId ? (
-          <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px]">
+          <Badge variant="outline" className="h-4 shrink-0 px-1 text-3xs">
             Scheduled
           </Badge>
         ) : null}
@@ -2428,7 +2428,7 @@ export function InteractiveWorkbenchPanel({
               render={
                 <Badge
                   variant="outline"
-                  className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-[10px] font-medium text-warning tabular-nums"
+                  className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-3xs font-medium text-warning tabular-nums"
                   aria-label={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
                 />
               }
@@ -2448,7 +2448,7 @@ export function InteractiveWorkbenchPanel({
               render={
                 <Badge
                   variant="outline"
-                  className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-[10px] font-medium text-primary tabular-nums"
+                  className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-3xs font-medium text-primary tabular-nums"
                   aria-label={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
                 />
               }
@@ -2463,13 +2463,13 @@ export function InteractiveWorkbenchPanel({
           </Tooltip>
         ) : null}
         {t.pullRequestNumber ? (
-          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
             #{t.pullRequestNumber}
           </span>
         ) : null}
         <RelativeTime
           iso={t.updatedAt}
-          className="shrink-0 text-[11px] text-muted-foreground tabular-nums"
+          className="shrink-0 text-2xs text-muted-foreground tabular-nums"
         />
       </button>
     );
@@ -2483,7 +2483,7 @@ export function InteractiveWorkbenchPanel({
             <div className="flex min-w-0 items-center gap-1.5">
               <BookOpenIcon className="size-3 shrink-0 text-muted-foreground/80" />
               <span
-                className="truncate text-[11px] font-medium text-muted-foreground"
+                className="truncate text-2xs font-medium text-muted-foreground"
                 title={story.title ?? story.path}
               >
                 {story.title ?? story.path}
@@ -2491,12 +2491,12 @@ export function InteractiveWorkbenchPanel({
             </div>
             {canEdit && story.id && story.authoritative ? (
               <Button
-                size="sm"
-                variant="ghost"
-                className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                size="xxs"
+                variant="ghost-muted"
+
                 onClick={() => submitStartForStory(story)}
               >
-                <PlayIcon className="size-2.5" />
+                <PlayIcon data-icon="inline-start" />
                 Code
               </Button>
             ) : null}
@@ -2508,7 +2508,7 @@ export function InteractiveWorkbenchPanel({
       {bucket.otherThreads.length > 0 ? (
         <div className="flex flex-col gap-0.5">
           {bucket.groups.length > 0 ? (
-            <span className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground/80">
+            <span className="px-2 pt-1.5 pb-0.5 text-2xs font-medium text-muted-foreground/80">
               Other
             </span>
           ) : null}
@@ -2547,13 +2547,13 @@ export function InteractiveWorkbenchPanel({
               />
               <span>Workbench</span>
               {totalRailItems > 0 ? (
-                <span className="font-mono text-[11px] font-normal text-muted-foreground tabular-nums">
+                <span className="font-mono text-2xs font-normal text-muted-foreground tabular-nums">
                   ({totalRailItems})
                 </span>
               ) : null}
               {unreadThreadCount > 0 ? (
                 <span
-                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground tabular-nums"
+                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-3xs font-medium text-primary-foreground tabular-nums"
                   aria-label={`${unreadThreadCount} unread ${unreadThreadCount === 1 ? "thread" : "threads"}`}
                 >
                   {unreadThreadCount}
@@ -2565,7 +2565,7 @@ export function InteractiveWorkbenchPanel({
               aria-pressed={scheduledOnly}
               onClick={() => setScheduledOnly((v) => !v)}
               className={cn(
-                "rounded-full border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                "rounded-full border px-1.5 py-0.5 text-3xs font-medium transition-colors",
                 scheduledOnly
                   ? "border-primary bg-primary/10 text-primary"
                   : "border-transparent text-muted-foreground hover:border-border hover:text-foreground",
@@ -2586,8 +2586,8 @@ export function InteractiveWorkbenchPanel({
                             <Button
                               type="button"
                               size="icon-xs"
-                              variant="ghost"
-                              className="text-muted-foreground hover:text-foreground"
+                              variant="ghost-muted"
+
                               aria-label="New coding thread"
                             />
                           }
@@ -2630,8 +2630,8 @@ export function InteractiveWorkbenchPanel({
                       <Button
                         type="button"
                         size="icon-xs"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
+                        variant="ghost-muted"
+
                         aria-label="New coding thread"
                         onClick={() => openNewThreadDialog()}
                       />
@@ -2647,10 +2647,10 @@ export function InteractiveWorkbenchPanel({
               <TooltipTrigger
                 render={
                   <Button
-                    variant="ghost"
+                    variant="ghost-muted"
                     size="icon-xs"
                     aria-label="Configure agents"
-                    className="text-muted-foreground hover:text-foreground"
+
                     render={
                       <Link
                         to="/$workspaceSlug/agents"
@@ -2742,7 +2742,7 @@ export function InteractiveWorkbenchPanel({
                     )}
                   />
                   <span className="flex-1 text-left">Settled</span>
-                  <span className="font-mono text-[11px] tabular-nums">
+                  <span className="font-mono text-2xs tabular-nums">
                     {settledCount}
                   </span>
                 </CollapsibleTrigger>
@@ -2773,7 +2773,7 @@ export function InteractiveWorkbenchPanel({
                   />
                   <ArchiveIcon className="size-3 shrink-0" />
                   <span className="flex-1 text-left">Archived</span>
-                  <span className="font-mono text-[11px] tabular-nums">
+                  <span className="font-mono text-2xs tabular-nums">
                     {archivedCount}
                   </span>
                 </CollapsibleTrigger>
@@ -2861,7 +2861,7 @@ export function InteractiveWorkbenchPanel({
             archivedCount === 0 &&
             stories.length > 0 ? (
               <div className="flex flex-col gap-0.5 pt-1">
-                <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
+                <span className="px-2 pb-1 text-2xs font-medium text-muted-foreground">
                   Stories
                 </span>
                 {stories.map((story) => (
@@ -2880,12 +2880,12 @@ export function InteractiveWorkbenchPanel({
                     </div>
                     {canEdit && story.id && story.authoritative ? (
                       <Button
-                        size="sm"
+                        size="xxs"
                         variant="ghost"
-                        className="h-5 shrink-0 px-1.5 text-[11px]"
+
                         onClick={() => submitStartForStory(story)}
                       >
-                        <PlayIcon className="size-2.5" />
+                        <PlayIcon data-icon="inline-start" />
                         Code
                       </Button>
                     ) : null}
@@ -2936,7 +2936,7 @@ export function InteractiveWorkbenchPanel({
                   {thread.activeModel ? (
                     <Badge
                       variant="secondary"
-                      className="h-5 px-1.5 font-mono text-[.65rem]"
+                      className="h-5 px-1.5 font-mono text-3xs"
                     >
                       {thread.activeProvider
                         ? `${thread.activeProvider}/${thread.activeModel}`
@@ -2947,7 +2947,7 @@ export function InteractiveWorkbenchPanel({
                     <AiContextUsage usage={view.contextUsage} />
                   ) : null}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[.7rem] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
                   {thread.applicationRepositoryUrl &&
                     coding.applications.some(
                       (repo) => repo.kind === "application",
@@ -3009,7 +3009,7 @@ export function InteractiveWorkbenchPanel({
                           ? "secondary"
                           : "outline"
                       }
-                      className="h-4 px-1.5 text-[10px]"
+                      className="h-4 px-1.5 text-3xs"
                     >
                       {formatWorkbenchPermissionMode(thread.permissionMode)}
                     </Badge>
@@ -3025,9 +3025,9 @@ export function InteractiveWorkbenchPanel({
                   currentAvatarUrl={account.data?.user.avatarUrl ?? null}
                 />
                 <Button
-                  size="sm"
+                  size="compact"
                   variant={diffOpen ? "secondary" : "ghost"}
-                  className="h-7 px-2.5 text-xs"
+
                   onClick={() => setDiffOpen((open) => !open)}
                 >
                   <FileDiffIcon data-icon="inline-start" />
@@ -3057,9 +3057,9 @@ export function InteractiveWorkbenchPanel({
                   ? thread.reviewPushAvailable
                   : repositoryKind !== "context") ? (
                   <Button
-                    size="sm"
+                    size="compact"
                     variant="outline"
-                    className="h-7 px-2.5 text-xs"
+
                     disabled={pushPr.isPending}
                     onClick={() =>
                       pushPr.mutate({
@@ -3166,9 +3166,9 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {sourceAvailable && canPush && thread.pullRequestNumber ? (
                   <Button
-                    size="sm"
+                    size="compact"
                     variant="outline"
-                    className="h-7 px-2.5 text-xs"
+
                     disabled={reviewsQuery.isPending || reviewPr.isPending}
                     onClick={() => {
                       if (reviewsQuery.isError) {
@@ -3221,9 +3221,9 @@ export function InteractiveWorkbenchPanel({
                 {canManageRun && thread.status === "archived" ? (
                   <Button
                     type="button"
-                    size="sm"
+                    size="compact"
                     variant="outline"
-                    className="h-7 px-2.5 text-xs"
+
                     disabled={updateThread.isPending}
                     onClick={() => setThreadStatus(thread.id, "active")}
                   >
@@ -3240,9 +3240,8 @@ export function InteractiveWorkbenchPanel({
                             render={
                               <Button
                                 type="button"
-                                size="icon-xs"
-                                variant="ghost"
-                                className="size-7 text-muted-foreground hover:text-foreground"
+                                size="icon-sm"
+                                variant="ghost-muted"
                                 aria-label="Thread actions"
                               />
                             }
@@ -3922,7 +3921,7 @@ export function InteractiveWorkbenchPanel({
                                           {turn.item.timestamp ? (
                                             <RelativeTime
                                               iso={turn.item.timestamp}
-                                              className="text-[11px] font-normal text-muted-foreground/80"
+                                              className="text-2xs font-normal text-muted-foreground/80"
                                             />
                                           ) : null}
                                         </MessageHeader>
@@ -3987,7 +3986,7 @@ export function InteractiveWorkbenchPanel({
                                                   <span className="min-w-0 flex-1 truncate font-medium">
                                                     {att.name}
                                                   </span>
-                                                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                                                  <span className="shrink-0 font-mono text-3xs text-muted-foreground">
                                                     {formatWorkbenchAttachmentSize(
                                                       att.sizeBytes,
                                                     )}
@@ -4028,7 +4027,7 @@ export function InteractiveWorkbenchPanel({
                                                 <Badge
                                                   key={`skill:${sk.name}`}
                                                   variant="outline"
-                                                  className="h-5 gap-1 px-1.5 font-mono text-[11px]"
+                                                  className="h-5 gap-1 px-1.5 font-mono text-2xs"
                                                 >
                                                   <BookOpenIcon className="size-3" />
                                                   ${sk.name}
@@ -4043,7 +4042,7 @@ export function InteractiveWorkbenchPanel({
                                                       ? `${m.path} (lines ${m.lines})`
                                                       : m.path
                                                   }
-                                                  className="h-5 max-w-[260px] gap-1 px-1.5 font-mono text-[11px]"
+                                                  className="h-5 max-w-[260px] gap-1 px-1.5 font-mono text-2xs"
                                                 >
                                                   {m.kind === "symbol" ? (
                                                     <Code2Icon className="size-3 shrink-0" />
@@ -4696,9 +4695,9 @@ export function InteractiveWorkbenchPanel({
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button
-                  size="sm"
+                  size="compact"
                   variant="outline"
-                  className="h-7 px-2.5 text-xs"
+
                   aria-label="Side-by-side diff"
                   disabled={profileUnavailable}
                   aria-pressed={split}
@@ -4708,9 +4707,9 @@ export function InteractiveWorkbenchPanel({
                 </Button>
                 {selectedDiffFile ? (
                   <Button
-                    size="sm"
+                    size="compact"
                     variant="ghost"
-                    className="h-7 px-2 text-xs"
+
                     onClick={() => setSelectedDiffFile(null)}
                   >
                     All files
@@ -4718,9 +4717,9 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {canEdit && thread.pullRequestNumber ? (
                   <Button
-                    size="sm"
+                    size="compact"
                     variant="outline"
-                    className="h-7 px-2.5 text-xs"
+
                     disabled={!sourceAvailable || reviewPr.isPending}
                     title={
                       sourceAvailable
@@ -4741,9 +4740,9 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {activeId ? (
                   <Button
-                    size="sm"
+                    size="compact"
                     variant="outline"
-                    className="h-7 px-2.5 text-xs"
+
                     onClick={() => {
                       void detailQuery.refetch();
                       if (thread.pullRequestUrl && prReviews.length)
@@ -4850,9 +4849,8 @@ export function InteractiveWorkbenchPanel({
                 </span>
                 {canEdit ? (
                   <Button
-                    size="sm"
+                    size="xs"
                     variant="outline"
-                    className="h-6 px-2 text-[11px]"
                     disabled={!sourceAvailable || reviewPr.isPending}
                     title={
                       sourceAvailable

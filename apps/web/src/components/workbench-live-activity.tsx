@@ -143,7 +143,7 @@ export function WorkbenchActiveToolsTrace({
                 <TraceDescription>{description}</TraceDescription>
               </TraceLine>
             </TraceCollapsibleTrigger>
-            <TraceCollapsibleContent className="space-y-2">
+            <TraceCollapsibleContent className="flex flex-col gap-2">
               {tool.output ? (
                 <CodeBlock size="sm">
                   <CodeBlockContent wrap>{tool.output}</CodeBlockContent>
@@ -196,7 +196,7 @@ export function WorkbenchRetryBackoffBanner({
         aria-hidden="true"
         className="mt-0.5 size-3.5 shrink-0 text-warning"
       />
-      <div className="min-w-0 flex-1 space-y-0.5">
+      <div className="min-w-0 flex-1 flex flex-col gap-0.5">
         <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
           <span className="font-medium">Waiting to retry model request</span>
           <span

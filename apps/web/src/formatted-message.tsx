@@ -78,10 +78,12 @@ export function FormattedMessage({
   }
 
   return (
-    <div className={`space-y-3 wrap-anywhere leading-relaxed ${className}`}>
+    <div
+      className={`flex flex-col gap-3 wrap-anywhere leading-relaxed ${className}`}
+    >
       {blocks.map((block, idx) =>
         block.kind === "list" ? (
-          <ul key={idx} className="space-y-2.5">
+          <ul key={idx} className="flex flex-col gap-2.5">
             {block.items.map((item, itemIdx) => {
               const structured = parseFindingBullet(item);
               if (structured) {
@@ -93,7 +95,7 @@ export function FormattedMessage({
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge
                         variant={severityVariant(structured.severity)}
-                        className="text-[.65rem] uppercase"
+                        className="text-3xs uppercase"
                       >
                         {structured.severity}
                       </Badge>

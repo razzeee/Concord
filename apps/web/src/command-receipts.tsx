@@ -241,7 +241,7 @@ export function CommandReceiptCard({
         {requestedAccess ? (
           <section
             aria-label={scopeTitle}
-            className="space-y-2 wrap-anywhere text-sm"
+            className="flex flex-col gap-2 wrap-anywhere text-sm"
           >
             <h3 className="font-medium">{scopeTitle}</h3>
             <p>{requestedAccess}</p>
@@ -319,7 +319,7 @@ export function CommandReceiptCard({
           </form>
         ) : null}
         {receipt.capture ? (
-          <section className="min-w-0 space-y-2">
+          <section className="min-w-0 flex flex-col gap-2">
             <h3 className="font-medium">Frozen Workbench changes</h3>
             <p className="wrap-anywhere text-sm">
               Thread {receipt.capture.threadId} · base{" "}

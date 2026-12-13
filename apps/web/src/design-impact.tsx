@@ -113,7 +113,7 @@ export function DesignImpact({
     setReport({ changes, citations, evidence });
   }
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       <h4 className="font-medium">Compare linked design snapshots</h4>
       {(["Before", "After"] as const).map((label) => {
         const fieldId = `${idPrefix}-${label.toLowerCase()}-snapshot`;
@@ -153,7 +153,7 @@ export function DesignImpact({
       {report && (
         <section
           aria-label="Design impact report"
-          className="space-y-2 break-words border-t pt-3"
+          className="flex flex-col gap-2 break-words border-t pt-3"
         >
           <h4 className="font-medium">Design impact report</h4>
           {report.changes.map((change) => (

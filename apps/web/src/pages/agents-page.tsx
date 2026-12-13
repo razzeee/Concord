@@ -54,6 +54,7 @@ import {
   RichCombobox,
   type RichComboboxOption,
 } from "@/components/rich-combobox";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -140,7 +141,7 @@ function StatusDotPill({
 }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[0.7rem] font-medium whitespace-nowrap ${
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs font-medium whitespace-nowrap ${
         active
           ? "border-success/25 bg-success/10 text-success"
           : "border-border bg-muted/60 text-muted-foreground"
@@ -190,9 +191,9 @@ function CopyTextButton({
       aria-label={`Copy ${label}`}
     >
       {copied ? (
-        <CheckIcon className="size-3.5 text-success" />
+        <CheckIcon data-icon="inline-start" className="text-success" />
       ) : (
-        <CopyIcon className="size-3.5" />
+        <CopyIcon data-icon="inline-start" />
       )}
       {text ? (copied ? "Copied" : text) : null}
     </Button>
@@ -302,7 +303,7 @@ export function WorkspaceAgentsView({
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:pt-1">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 font-medium text-foreground">
+          <Badge variant="count">
             <span
               aria-hidden
               className={`size-1.5 rounded-full ${activeProvidersCount > 0 ? "bg-success" : "bg-muted-foreground/50"}`}
@@ -311,11 +312,11 @@ export function WorkspaceAgentsView({
               {activeProvidersCount} active provider
               {activeProvidersCount === 1 ? "" : "s"}
             </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-muted-foreground tabular-nums">
-            <SparklesIcon className="size-3.5" />
+          </Badge>
+          <Badge variant="count" className="font-normal text-muted-foreground">
+            <SparklesIcon />
             {totalSkillsCount} skill{totalSkillsCount === 1 ? "" : "s"}
-          </span>
+          </Badge>
         </div>
       </header>
 
@@ -339,7 +340,7 @@ export function WorkspaceAgentsView({
             >
               <BotIcon className="size-4" />
               <span>Providers</span>
-              <span className="rounded-full bg-muted px-1.5 py-0.25 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
+              <span className="rounded-full bg-muted px-1.5 py-0.25 text-2xs font-medium text-muted-foreground tabular-nums">
                 {totalProvidersCount}
               </span>
             </TabsTrigger>
@@ -356,7 +357,7 @@ export function WorkspaceAgentsView({
             >
               <SparklesIcon className="size-4" />
               <span>Skills</span>
-              <span className="rounded-full bg-muted px-1.5 py-0.25 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
+              <span className="rounded-full bg-muted px-1.5 py-0.25 text-2xs font-medium text-muted-foreground tabular-nums">
                 {totalSkillsCount}
               </span>
             </TabsTrigger>
@@ -367,11 +368,11 @@ export function WorkspaceAgentsView({
               <FileCode2Icon className="size-4" />
               <span>Workflow prompts</span>
               {customizedPromptsCount > 0 ? (
-                <span className="rounded-full bg-pin-surface px-1.5 py-0.25 text-[0.7rem] font-medium text-pin tabular-nums">
+                <span className="rounded-full bg-pin-surface px-1.5 py-0.25 text-2xs font-medium text-pin tabular-nums">
                   {customizedPromptsCount} edited
                 </span>
               ) : (
-                <span className="rounded-full bg-muted px-1.5 py-0.25 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
+                <span className="rounded-full bg-muted px-1.5 py-0.25 text-2xs font-medium text-muted-foreground tabular-nums">
                   {promptsQuery.data?.length ??
                     WORKSPACE_PROMPT_DEFINITIONS.length}
                 </span>
@@ -399,7 +400,7 @@ export function WorkspaceAgentsView({
           />
         </TabsContent>
 
-        <TabsContent value="usage" className="space-y-8">
+        <TabsContent value="usage" className="flex flex-col gap-8">
           <AiUsagePanel
             workspaceId={workspaceId}
             canViewWorkspace={workspace?.actions.includes("workspace.setup")}
@@ -431,7 +432,7 @@ export function WorkspaceAgentsView({
           />
         </TabsContent>
 
-        <TabsContent value="connections" className="space-y-8">
+        <TabsContent value="connections" className="flex flex-col gap-8">
           <WorkspaceAccessTokensSection
             key={workspaceId}
             workspaceId={workspaceId}
@@ -617,11 +618,11 @@ function ProvidersTab({
     canManageProviders && (composerOpen || (!loading && agents.length === 0));
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="text-body font-semibold tracking-tight text-foreground">
             AI model providers
           </h2>
           <p className="text-xs text-muted-foreground">
@@ -637,9 +638,9 @@ function ProvidersTab({
             onClick={() => setComposerOpen((open) => !open)}
           >
             {showForm ? (
-              <XIcon className="size-3.5" />
+              <XIcon data-icon="inline-start" />
             ) : (
-              <PlusIcon className="size-3.5" />
+              <PlusIcon data-icon="inline-start" />
             )}
             {showForm ? "Close form" : "Connect provider"}
           </Button>
@@ -674,7 +675,7 @@ function ProvidersTab({
                 aria-label="Close form"
                 onClick={() => setComposerOpen(false)}
               >
-                <XIcon className="size-4" />
+                <XIcon />
               </Button>
             ) : null}
           </div>
@@ -963,7 +964,7 @@ function ProviderConnectionFields({
                 key={label}
                 type="button"
                 onClick={() => setEndpointUrl(url)}
-                className={`rounded border px-2 py-0.5 text-[0.7rem] font-medium transition-colors ${
+                className={`rounded border px-2 py-0.5 text-2xs font-medium transition-colors ${
                   active
                     ? "border-primary/40 bg-primary/10 text-primary"
                     : "border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1084,7 +1085,7 @@ function ProviderConnectionFields({
           {discoverModels.isPending ? (
             <Spinner data-icon="inline-start" />
           ) : (
-            <PlugIcon className="size-3.5" />
+            <PlugIcon data-icon="inline-start" />
           )}
           {discoverModels.isPending
             ? "Discovering..."
@@ -1333,14 +1334,14 @@ function ProviderLedger({
               key={agent.id}
               className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
             >
-              <div className="min-w-0 space-y-1">
+              <div className="min-w-0 flex flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="truncate text-sm font-medium text-foreground">
                     {agent.name}
                   </span>
                   <StatusDotPill active={agent.enabled} />
                   {agent.hasCredential ? (
-                    <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[0.68rem] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-2xs text-muted-foreground">
                       <KeyRoundIcon className="size-2.5" />
                       Key set
                     </span>
@@ -1359,7 +1360,7 @@ function ProviderLedger({
                     aria-label={`Edit ${agent.name}`}
                     onClick={() => onEdit(agent)}
                   >
-                    <PencilIcon className="size-3.5" />
+                    <PencilIcon data-icon="inline-start" />
                     Edit
                   </Button>
                   <Button
@@ -1372,14 +1373,14 @@ function ProviderLedger({
                   </Button>
                   <Button
                     size="icon-sm"
-                    variant="ghost"
-                    className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    variant="ghost-destructive"
+                    className="text-muted-foreground"
                     aria-label={`Delete ${agent.name}`}
                     title={`Delete ${agent.name}`}
                     disabled={busy}
                     onClick={() => onDelete(agent)}
                   >
-                    <Trash2Icon className="size-3.5" />
+                    <Trash2Icon />
                   </Button>
                 </div>
               ) : null}
@@ -1658,11 +1659,11 @@ function SkillsTab({
     canManage && (addOpen || (!loading && skills.length === 0));
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       {/* Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="text-body font-semibold tracking-tight text-foreground">
             Workspace skills
           </h2>
           <p className="text-xs text-muted-foreground">
@@ -1686,7 +1687,7 @@ function SkillsTab({
               {syncSkillsLock.isPending ? (
                 <Spinner data-icon="inline-start" />
               ) : (
-                <RefreshCwIcon className="size-3.5" />
+                <RefreshCwIcon data-icon="inline-start" />
               )}
               Sync lockfile
             </Button>
@@ -1696,7 +1697,7 @@ function SkillsTab({
             variant="outline"
             onClick={() => void downloadSkillsLock()}
           >
-            <DownloadIcon className="size-3.5" />
+            <DownloadIcon data-icon="inline-start" />
             Export lockfile
           </Button>
           {canManage && skills.length > 0 ? (
@@ -1706,9 +1707,9 @@ function SkillsTab({
               onClick={() => setAddOpen((v) => !v)}
             >
               {showAddForm ? (
-                <XIcon className="size-3.5" />
+                <XIcon data-icon="inline-start" />
               ) : (
-                <PlusIcon className="size-3.5" />
+                <PlusIcon data-icon="inline-start" />
               )}
               {showAddForm ? "Close" : "Add skill"}
             </Button>
@@ -1772,7 +1773,7 @@ function SkillsTab({
           </Button>
         </Alert>
       ) : reviews.data?.reviews?.length || before || reviews.data?.next ? (
-        <section className="space-y-2 rounded-md border p-4 text-sm">
+        <section className="flex flex-col gap-2 rounded-md border p-4 text-sm">
           <div className="flex items-center justify-between">
             <h3 className="font-medium">Skill reviews</h3>
             <Button
@@ -1956,7 +1957,7 @@ function SkillsTab({
                 </div>
 
                 {discoveredRepo ? (
-                  <div className="space-y-2.5 rounded-md border border-border bg-muted/25 p-3.5">
+                  <div className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/25 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-foreground">
                         Found {discoveredRepo.skills.length} skill
@@ -2065,7 +2066,7 @@ function SkillsTab({
                                   </span>
                                 </span>
                                 {item.alreadyImported ? (
-                                  <span className="shrink-0 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[0.65rem] text-muted-foreground">
+                                  <span className="shrink-0 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-3xs text-muted-foreground">
                                     Added
                                   </span>
                                 ) : null}
@@ -2338,17 +2339,14 @@ function SkillsTab({
             />
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
+            <Button
               type="button"
               onClick={() => setUseCaseFilter("all")}
-              className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
-                useCaseFilter === "all"
-                  ? "bg-foreground text-background"
-                  : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
+              variant="filter"
+              aria-pressed={useCaseFilter === "all"}
             >
               All ({skills.length})
-            </button>
+            </Button>
             {USE_CASES.map(({ value, label }) => {
               const count = skills.filter((s) =>
                 s.useCases.includes(value),
@@ -2356,18 +2354,15 @@ function SkillsTab({
               if (count === 0) return null;
               const active = useCaseFilter === value;
               return (
-                <button
+                <Button
                   key={value}
                   type="button"
                   onClick={() => setUseCaseFilter(active ? "all" : value)}
-                  className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
-                    active
-                      ? "bg-foreground text-background"
-                      : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-                  }`}
+                  variant="filter"
+                  aria-pressed={active}
                 >
                   {label} ({count})
-                </button>
+                </Button>
               );
             })}
           </div>
@@ -2398,14 +2393,14 @@ function SkillsTab({
               return (
                 <li key={skill.id} className="px-5 py-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="min-w-0 flex-1 flex flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-semibold text-foreground">
                           {skill.name}
                         </h3>
                         <StatusDotPill active={skill.enabled} />
                         {skill.source ? (
-                          <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[0.68rem] text-muted-foreground">
+                          <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                             {skill.source}
                             {skill.computedHash ? (
                               <span className="text-pin">
@@ -2424,7 +2419,7 @@ function SkillsTab({
                         {skill.useCases.map((uc) => (
                           <span
                             key={uc}
-                            className="rounded bg-secondary px-2 py-0.5 text-[0.7rem] font-medium text-secondary-foreground"
+                            className="rounded bg-secondary px-2 py-0.5 text-2xs font-medium text-secondary-foreground"
                           >
                             {USE_CASE_LABEL[uc] ?? uc}
                           </span>
@@ -2465,7 +2460,7 @@ function SkillsTab({
                               })
                             }
                           >
-                            <RefreshCwIcon className="size-3.5" />
+                            <RefreshCwIcon data-icon="inline-start" />
                             Update
                           </Button>
                         ) : (
@@ -2475,7 +2470,7 @@ function SkillsTab({
                             disabled={updateSkill.isPending}
                             onClick={() => setEditingSkill(skill)}
                           >
-                            <PencilIcon className="size-3.5" />
+                            <PencilIcon data-icon="inline-start" />
                             Edit
                           </Button>
                         )}
@@ -2489,14 +2484,14 @@ function SkillsTab({
                         </Button>
                         <Button
                           size="icon-sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          variant="ghost-destructive"
+                          className="text-muted-foreground"
                           aria-label={`Delete ${skill.name}`}
                           title={`Delete ${skill.name}`}
                           disabled={deleteSkill.isPending}
                           onClick={() => setPendingDeleteSkill(skill)}
                         >
-                          <Trash2Icon className="size-3.5" />
+                          <Trash2Icon />
                         </Button>
                       </div>
                     ) : null}
@@ -2609,7 +2604,7 @@ function EditSkillDialog({
           </DialogDescription>
         </DialogHeader>
         <form
-          className="space-y-4"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
             onSave({
@@ -2799,9 +2794,9 @@ function WorkflowPromptsTab({
   const lineCount = currentValue.split("\n").length;
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       <div>
-        <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+        <h2 className="text-body font-semibold tracking-tight text-foreground">
           Workflow prompts
         </h2>
         <p className="text-xs text-muted-foreground">
@@ -2854,7 +2849,7 @@ function WorkflowPromptsTab({
                           />
                         ) : null}
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[0.65rem] font-medium ${
+                          className={`rounded px-1.5 py-0.5 text-3xs font-medium ${
                             item.isCustomized
                               ? "bg-pin-surface text-pin"
                               : "bg-muted text-muted-foreground"
@@ -2904,7 +2899,7 @@ function WorkflowPromptsTab({
                     disabled={isArchived}
                     onClick={() => insertVariable(v)}
                     title={`Insert {{${v}}} at cursor`}
-                    className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[0.7rem] text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:pointer-events-none disabled:opacity-50"
+                    className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-2xs text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:pointer-events-none disabled:opacity-50"
                   >
                     {`{{${v}}}`}
                   </button>
@@ -2932,7 +2927,7 @@ function WorkflowPromptsTab({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/80 bg-muted/20 px-5 py-3">
-            <span className="font-mono text-[0.7rem] text-muted-foreground tabular-nums">
+            <span className="font-mono text-2xs text-muted-foreground tabular-nums">
               {lineCount} {lineCount === 1 ? "line" : "lines"},{" "}
               {currentValue.length} chars
               {canManage && isDirty ? " (unsaved)" : ""}
@@ -2952,7 +2947,7 @@ function WorkflowPromptsTab({
                       })
                     }
                   >
-                    <RotateCcwIcon className="size-3.5" />
+                    <RotateCcwIcon data-icon="inline-start" />
                     Reset to default
                   </Button>
                 ) : null}
@@ -3117,7 +3112,7 @@ function McpServerSection({
         className="flex flex-col overflow-hidden rounded-lg border border-border bg-card"
       >
         <div className="border-b border-border/80 px-5 py-4">
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="text-body font-semibold tracking-tight text-foreground">
             MCP server
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -3127,9 +3122,9 @@ function McpServerSection({
           </p>
         </div>
 
-        <div className="flex-1 space-y-5 p-5">
+        <div className="flex-1 flex flex-col gap-5 p-5">
           {/* Endpoint URL */}
-          <div className="space-y-2">
+          <div className="flex flex-col gap-2">
             <p className="text-xs font-medium text-muted-foreground">
               Endpoint URL
             </p>
@@ -3162,7 +3157,7 @@ function McpServerSection({
               {mcpStatus.state === "testing" ? (
                 <Spinner data-icon="inline-start" />
               ) : (
-                <PlugIcon className="size-3.5" />
+                <PlugIcon data-icon="inline-start" />
               )}
               Test MCP handshake
             </Button>
@@ -3202,7 +3197,7 @@ function McpServerSection({
           ) : null}
 
           {/* Exposed Tools */}
-          <div className="space-y-2.5 border-t border-border/70 pt-4">
+          <div className="flex flex-col gap-2.5 border-t border-border/70 pt-4">
             <div className="flex items-baseline justify-between">
               <p className="text-xs font-medium text-muted-foreground">
                 Exposed tools
@@ -3215,7 +3210,7 @@ function McpServerSection({
               {MCP_TOOLS.map((tool) => (
                 <code
                   key={tool}
-                  className="rounded border border-border/80 bg-muted/40 px-2 py-0.5 font-mono text-[0.7rem] text-foreground"
+                  className="rounded border border-border/80 bg-muted/40 px-2 py-0.5 font-mono text-2xs text-foreground"
                 >
                   {tool}
                 </code>
@@ -3238,8 +3233,8 @@ function McpServerSection({
               Client configuration JSON
             </button>
             {showSnippet ? (
-              <div className="mt-2.5 space-y-2">
-                <pre className="overflow-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-[0.7rem] leading-5 text-foreground">
+              <div className="mt-2.5 flex flex-col gap-2">
+                <pre className="overflow-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-2xs leading-5 text-foreground">
                   {clientSnippet}
                 </pre>
                 <CopyTextButton
@@ -3256,7 +3251,7 @@ function McpServerSection({
       {/* Right: Personal Bearer Tokens */}
       <section className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
         <div className="border-b border-border/80 px-5 py-4">
-          <h2 className="flex items-center gap-2 text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="flex items-center gap-2 text-body font-semibold tracking-tight text-foreground">
             Personal Bearer tokens
             {tokens && (
               <span className="text-xs font-normal text-muted-foreground tabular-nums">
@@ -3270,7 +3265,7 @@ function McpServerSection({
           </p>
         </div>
 
-        <div className="flex-1 space-y-5 p-5">
+        <div className="flex-1 flex flex-col gap-5 p-5">
           {isArchived ? (
             <p className="text-xs text-muted-foreground">
               MCP tokens cannot be created or revoked while this workspace is
@@ -3324,7 +3319,7 @@ function McpServerSection({
           ) : null}
 
           {newTokenSecret ? (
-            <div className="space-y-2.5 rounded-md border border-pin/35 bg-pin-surface/60 p-3.5">
+            <div className="flex flex-col gap-2.5 rounded-md border border-pin/35 bg-pin-surface/60 p-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-semibold text-foreground">
@@ -3375,7 +3370,7 @@ function McpServerSection({
                   key={tok.id}
                   className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
                 >
-                  <div className="min-w-0 space-y-0.5">
+                  <div className="min-w-0 flex flex-col gap-0.5">
                     <div className="flex items-center gap-2">
                       <span className="truncate font-medium text-foreground">
                         {tok.name}
@@ -3386,15 +3381,15 @@ function McpServerSection({
                         inactiveLabel="Revoked"
                       />
                     </div>
-                    <p className="font-mono text-[0.7rem] text-muted-foreground">
+                    <p className="font-mono text-2xs text-muted-foreground">
                       {tok.tokenPrefix}…
                     </p>
                   </div>
                   {!isArchived && !tok.revokedAt && !isImpersonating ? (
                     <Button
                       size="sm"
-                      variant="ghost"
-                      className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      variant="ghost-destructive"
+                      className="text-muted-foreground"
                       disabled={revokeMcpToken.isPending}
                       onClick={() => setPendingRevokeToken(tok)}
                     >

@@ -26,6 +26,7 @@ import type {
 } from "@concord/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -146,12 +147,11 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   return (
     <Button
       type="button"
-      variant="ghost"
+      variant="ghost-muted"
       size="icon-xs"
       onClick={() => void handleCopy()}
       aria-label={`Copy ${label}`}
       title={`Copy ${label}`}
-      className="text-muted-foreground hover:text-foreground"
     >
       {copyFeedbackKey ? (
         <CheckIcon key={copyFeedbackKey} className="copy-check text-success" />
@@ -175,9 +175,9 @@ function SettingsSection({
 }) {
   return (
     <section className="grid grid-cols-1 gap-5 border-t border-border/80 py-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10">
-      <div className="min-w-0 space-y-1.5">
+      <div className="min-w-0 flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="text-body font-semibold tracking-tight text-foreground">
             {title}
           </h2>
           {badge}
@@ -376,7 +376,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-1">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground">
+            <Badge variant="count">
               <span
                 aria-hidden
                 className={`size-1.5 rounded-full ${syncedCount === entries.length ? "bg-success" : syncedCount > 0 ? "bg-warning" : "bg-muted-foreground/50"}`}
@@ -384,7 +384,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
               <span className="tabular-nums">
                 {syncedCount}/{entries.length} synced
               </span>
-            </span>
+            </Badge>
             {!isArchived && canImportWorkspace(workspace) && (
               <Link
                 to="/$workspaceSlug/repositories/import"
@@ -440,7 +440,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
 
         <section className="border-t border-border/80 py-8">
           <div className="mb-4 flex items-baseline justify-between gap-4">
-            <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+            <h2 className="text-body font-semibold tracking-tight text-foreground">
               Connected repositories
             </h2>
             <span className="text-xs text-muted-foreground">
@@ -464,7 +464,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
-                        <h3 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+                        <h3 className="text-body font-semibold tracking-tight text-foreground">
                           {title}
                         </h3>
                       </div>
@@ -499,10 +499,10 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                   {/* Pinned Revision Ledger */}
                   <div className="flex-1 px-5 py-4">
                     {connection ? (
-                      <div className="space-y-3">
+                      <div className="flex flex-col gap-3">
                         {/* Highlighted Pinned Commit Strip */}
                         <div className="rounded-md border border-border/80 bg-muted/35 px-3.5 py-2.5">
-                          <dl className="space-y-2">
+                          <dl className="flex flex-col gap-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <dt className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                                 <GitCommitHorizontalIcon className="size-3.5 text-pin" />
@@ -632,21 +632,21 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         {syncingThis ? (
                           <Spinner data-icon="inline-start" />
                         ) : (
-                          <RefreshCwIcon className="size-3.5" />
+                          <RefreshCwIcon data-icon="inline-start" />
                         )}
                         Synchronize
                       </Button>
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        variant="ghost-destructive"
+
                         disabled={remove.isPending}
                         onClick={() => setPendingRemoval(connection)}
                       >
                         {removingThis ? (
                           <Spinner data-icon="inline-start" />
                         ) : (
-                          <Trash2Icon className="size-3.5" />
+                          <Trash2Icon data-icon="inline-start" />
                         )}
                         Remove
                       </Button>
@@ -796,7 +796,7 @@ function RepositoryDescription({
     );
   return (
     <form
-      className="mt-3 space-y-2"
+      className="mt-3 flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate({
@@ -941,7 +941,7 @@ function GitForgeSection({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex min-w-0 items-start gap-3">
               <ServerIcon className="mt-0.5 size-4 shrink-0 text-success" />
-              <div className="min-w-0 space-y-1">
+              <div className="min-w-0 flex flex-col gap-1">
                 <p className="text-sm font-medium text-foreground">
                   Using built-in {managedProviderLabel ?? "git host"} for{" "}
                   {managedRepositories
@@ -968,7 +968,7 @@ function GitForgeSection({
             ) : null}
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="flex flex-col gap-5">
             {connection ? (
               <dl className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-md border border-border/70 bg-muted/30 px-4 py-3 text-xs sm:grid-cols-2">
                 {[

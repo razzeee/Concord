@@ -292,7 +292,7 @@ export function AccountIdentitiesSection({
       ) : error ? (
         <Alert variant="destructive">
           <AlertTitle>Could not load linked identities</AlertTitle>
-          <AlertDescription className="space-y-2">
+          <AlertDescription className="flex flex-col gap-2">
             <p>{error.message}</p>
             <Button type="button" size="xs" variant="outline" onClick={onRetry}>
               Retry
@@ -304,7 +304,7 @@ export function AccountIdentitiesSection({
           No single sign-on identities are linked to this account.
         </p>
       ) : (
-        <ul className="space-y-1.5">
+        <ul className="flex flex-col gap-1.5">
           {identities.map((identity) => (
             <li
               key={`${identity.issuer}::${identity.subject}`}
@@ -318,7 +318,7 @@ export function AccountIdentitiesSection({
                 {identity.subject}
               </div>
               <div
-                className="truncate text-[0.7rem] text-muted-foreground"
+                className="truncate text-2xs text-muted-foreground"
                 title={identity.issuer}
               >
                 <span>iss: </span>
@@ -445,7 +445,7 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
       ) : penpotQuery.isError ? (
         <Alert variant="destructive">
           <AlertTitle>Could not load Penpot account</AlertTitle>
-          <AlertDescription className="space-y-2">
+          <AlertDescription className="flex flex-col gap-2">
             <p>{penpotQuery.error.message}</p>
             <Button
               type="button"
@@ -458,7 +458,7 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
           </AlertDescription>
         </Alert>
       ) : account ? (
-        <div className="space-y-2.5">
+        <div className="flex flex-col gap-2.5">
           <p className="text-xs text-muted-foreground">
             Linked as{" "}
             <span className="font-medium text-foreground">
@@ -540,7 +540,7 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
           ) : null}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="flex flex-col gap-2.5">
           <p className="text-xs text-muted-foreground">
             {defaultBaseUrl
               ? "Create your personal Penpot counterpart account so your design edits and comments are attributed to you."

@@ -257,7 +257,7 @@ export function RequirementImpactCard({
           features, decisions, plans, and acceptance evidence.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4 pt-5">
+      <CardContent className="flex flex-col gap-4 pt-5">
         {revisions.isError ? (
           <p role="alert" className="text-sm text-destructive">
             {revisions.error.message}
@@ -324,9 +324,12 @@ export function RequirementImpactCard({
           links && (
             <section
               aria-label="Requirement impact report"
-              className="space-y-4"
+              className="flex flex-col gap-4"
             >
-              <section aria-label="Changed meaning" className="space-y-2">
+              <section
+                aria-label="Changed meaning"
+                className="flex flex-col gap-2"
+              >
                 <h3 className="font-semibold">Changed meaning</h3>
                 <p>{report.data.change.explanation}</p>
                 {(["Before", "After"] as const).map((label) => {
@@ -381,7 +384,7 @@ export function RequirementImpactCard({
               {report.data.features.map((feature) => (
                 <div
                   key={`${feature.path}:${feature.relationship}`}
-                  className="space-y-1"
+                  className="flex flex-col gap-1"
                 >
                   <p>
                     {feature.text} ·{" "}
@@ -419,7 +422,7 @@ export function RequirementImpactCard({
                 </h3>
               )}
               {report.data.relatedArtifacts.map((item) => (
-                <div key={item.path} className="space-y-1">
+                <div key={item.path} className="flex flex-col gap-1">
                   <p>
                     {item.text} ·{" "}
                     <Citation href={links.context(item.path, item.revision)}>
@@ -438,7 +441,7 @@ export function RequirementImpactCard({
                 <h3 className="font-semibold">Deleted artifacts</h3>
               )}
               {report.data.deletedArtifacts.map((item) => (
-                <div key={item.path} className="space-y-1 break-all">
+                <div key={item.path} className="flex flex-col gap-1 break-all">
                   <p>
                     Deleted: {item.stableId} · {item.path}
                   </p>
@@ -1044,7 +1047,7 @@ export function DraftAiReviewCard({
                 <p className="leading-relaxed text-foreground">
                   {item.question}
                 </p>
-                <small className="mt-1 block text-[11px] text-muted-foreground">
+                <small className="mt-1 block text-2xs text-muted-foreground">
                   {item.coverageNote}
                 </small>
               </div>
@@ -1266,7 +1269,7 @@ export function DraftAiReviewCard({
         result.suggestedPenpotObjects?.map((object) => (
           <section
             key={`${object.snapshotId}:${object.objectId}`}
-            className="space-y-2 rounded-sm border p-3 text-sm"
+            className="flex flex-col gap-2 rounded-sm border p-3 text-sm"
           >
             <h3 className="font-medium">
               Suggested Penpot {object.kind}: {object.name}
@@ -1290,7 +1293,7 @@ export function DraftAiReviewCard({
           </section>
         ))}
       {!inlineIntegrated && result.recommendations.length > 0 ? (
-        <div className="space-y-2">
+        <div className="flex flex-col gap-2">
           <p className={eyebrow}>
             Recommendations ({result.recommendations.length})
           </p>
@@ -1326,9 +1329,9 @@ export function DraftAiReviewCard({
       ) : null}
 
       {result.affectedFiles.length > 0 ? (
-        <div className="space-y-1.5">
+        <div className="flex flex-col gap-1.5">
           <p className={eyebrow}>Affected repo files</p>
-          <ul className="space-y-1 text-xs">
+          <ul className="flex flex-col gap-1 text-xs">
             {result.affectedFiles.map((f, i) => (
               <li key={i} className="rounded-sm bg-muted/50 px-2.5 py-1.5">
                 <code className="font-mono text-primary">{f.path}</code>:{" "}
@@ -1350,9 +1353,9 @@ export function DraftAiReviewCard({
       ) : null}
 
       {result.questions.length > 0 ? (
-        <div className="space-y-1">
+        <div className="flex flex-col gap-1">
           <p className={eyebrow}>Open questions</p>
-          <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+          <ul className="list-disc flex flex-col gap-1 pl-5 text-xs text-muted-foreground">
             {result.questions.map((q, i) => (
               <li key={i}>{q}</li>
             ))}
@@ -1361,7 +1364,7 @@ export function DraftAiReviewCard({
       ) : null}
 
       {!story && (
-        <p className="text-[.7rem] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           Advisory review only. Your draft is not modified automatically.
         </p>
       )}
@@ -1559,7 +1562,7 @@ export function ImplementStoryCard({
     <Card variant="surface">
       <CardHeader divided>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
+          <div className="min-w-0 flex flex-col gap-1">
             <CardTitle variant="subsection" className="flex items-center gap-2">
               <TerminalSquareIcon className="size-4 text-muted-foreground" />
               Implementation &amp; pull requests
@@ -1629,7 +1632,7 @@ export function ImplementStoryCard({
         ) : null}
 
         {relatedPrs.length > 0 ? (
-          <div className="space-y-2">
+          <div className="flex flex-col gap-2">
             <p className="text-xs font-medium text-muted-foreground">
               Linked pull requests
             </p>
@@ -1646,7 +1649,7 @@ export function ImplementStoryCard({
                     key={pr.url}
                     className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors hover:bg-muted/30"
                   >
-                    <div className="min-w-0 space-y-0.5">
+                    <div className="min-w-0 flex flex-col gap-0.5">
                       <a
                         href={browserForgeUrl(pr.url)}
                         target="_blank"
@@ -1662,7 +1665,7 @@ export function ImplementStoryCard({
                         </span>
                         <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
                       </a>
-                      <p className="truncate pl-3 font-mono text-[0.68rem] text-muted-foreground">
+                      <p className="truncate pl-3 font-mono text-2xs text-muted-foreground">
                         {pr.headRef} into {pr.baseRef}
                       </p>
                     </div>
@@ -1738,8 +1741,8 @@ function MappingHistory({
     <>
       <Button
         size="xs"
-        variant="ghost"
-        className="mt-1.5 -ml-2 text-muted-foreground hover:text-foreground"
+        variant="ghost-muted"
+        className="mt-1.5 -ml-2"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -1747,7 +1750,7 @@ function MappingHistory({
         Snapshot history
       </Button>
       {open && (
-        <div className="mt-2.5 space-y-2 rounded-md border border-border/60 bg-muted/30 p-3 text-xs">
+        <div className="mt-2.5 flex flex-col gap-2 rounded-md border border-border/60 bg-muted/30 p-3 text-xs">
           {history.isPending ? (
             <p className="text-muted-foreground">Loading snapshots...</p>
           ) : history.isError ? (
@@ -1762,7 +1765,7 @@ function MappingHistory({
               return (
                 <p
                   key={snapshot.id}
-                  className="break-all font-mono text-[0.7rem] text-muted-foreground"
+                  className="break-all font-mono text-2xs text-muted-foreground"
                 >
                   {snapshot.id === pinned ? "Pinned · " : ""}
                   {snapshot.id === current ? "Current · " : ""}
@@ -2060,12 +2063,12 @@ export function StoryDesignLinksCard({
     <Card variant="surface">
       <CardHeader divided>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 space-y-0.5">
+          <div className="min-w-0 flex flex-col gap-0.5">
             <CardTitle variant="subsection" className="flex items-center gap-2">
               <LayersIcon className="size-4 text-muted-foreground" />
               Linked Penpot designs
               {totalMapped > 0 ? (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
+                <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
                   {totalMapped}
                 </span>
               ) : null}
@@ -2092,7 +2095,7 @@ export function StoryDesignLinksCard({
           ) : null}
         </div>
       </CardHeader>
-      <CardContent className="space-y-4 pt-4">
+      <CardContent className="flex flex-col gap-4 pt-4">
         {reviewed.length > 0 ? (
           <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
             {reviewed.map((pin) => (
@@ -2102,7 +2105,7 @@ export function StoryDesignLinksCard({
                 className="flex flex-wrap items-start justify-between gap-3 p-3.5 text-sm"
                 key={pin.target}
               >
-                <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="min-w-0 flex-1 flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="capitalize">
                       {pin.kind}
@@ -2118,7 +2121,7 @@ export function StoryDesignLinksCard({
                       stale={pin.stale}
                     />
                   </div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-0.5 break-all font-mono text-[0.7rem] text-muted-foreground">
+                  <div className="flex flex-wrap gap-x-4 gap-y-0.5 break-all font-mono text-2xs text-muted-foreground">
                     <span>Object {pin.objectId}</span>
                     <span>revision {pin.revision}</span>
                     <span>snapshot {pin.snapshotId}</span>
@@ -2166,8 +2169,8 @@ export function StoryDesignLinksCard({
                     {artifactPath ? (
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
+                        variant="ghost-muted"
+
                         disabled={unlinkingTarget !== null}
                         onClick={() =>
                           void unlinkReviewedMapping(pin.target, pin.name)
@@ -2215,7 +2218,7 @@ export function StoryDesignLinksCard({
                       />
                     )}
                   </div>
-                  <p className="mt-1 break-all font-mono text-[0.7rem] text-muted-foreground">
+                  <p className="mt-1 break-all font-mono text-2xs text-muted-foreground">
                     {link.mockupWriteUnconfirmed
                       ? "Board write unconfirmed"
                       : link.mockupSnapshotPending
@@ -2290,8 +2293,8 @@ export function StoryDesignLinksCard({
                     ) : null}
                     <Button
                       size="sm"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
+                      variant="ghost-muted"
+
                       disabled={unlinkMutation.isPending}
                       onClick={() =>
                         unlinkMutation.mutate({
@@ -2345,8 +2348,8 @@ export function StoryDesignLinksCard({
           </Alert>
         )}
         {canEdit && mockupOpen ? (
-          <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4">
-            <div className="space-y-0.5">
+          <div className="flex flex-col gap-3 rounded-lg border border-border/70 bg-muted/30 p-4">
+            <div className="flex flex-col gap-0.5">
               <p className="text-xs font-semibold text-foreground">
                 Generate or iterate mockup in Penpot
               </p>
@@ -2657,9 +2660,9 @@ function DeliveryPrDiffPanel({
         <div className="flex items-center gap-1.5">
           <Button
             type="button"
-            size="sm"
+            size="xs"
             variant="outline"
-            className="h-6 px-2 text-xs"
+
             aria-label="Side-by-side diff"
             aria-pressed={split}
             onClick={() => setSplit((v) => !v)}
@@ -2669,9 +2672,9 @@ function DeliveryPrDiffPanel({
           {selectedFile ? (
             <Button
               type="button"
-              size="sm"
+              size="xs"
               variant="ghost"
-              className="h-6 px-2 text-xs"
+
               onClick={() => setSelectedFile(null)}
             >
               All files
@@ -2679,9 +2682,9 @@ function DeliveryPrDiffPanel({
           ) : null}
           <Button
             type="button"
-            size="sm"
+            size="xs"
             variant="ghost"
-            className="h-6 px-2 text-xs"
+
             onClick={() => void diffQuery.refetch()}
           >
             <RefreshCwIcon data-icon="inline-start" />
@@ -3106,9 +3109,9 @@ export function DeliveryHubView({
             review.findings.length > 0 ? (
               <Button
                 type="button"
-                size="sm"
+                size="xs"
                 variant="outline"
-                className="h-6 px-2 text-xs"
+
                 onClick={() =>
                   setExpandedDiffPrs((curr) => ({ ...curr, [prNumber]: true }))
                 }
@@ -3165,7 +3168,7 @@ export function DeliveryHubView({
                       />
                     </div>
                   </div>
-                  <code className="font-mono text-[.7rem] text-muted-foreground">
+                  <code className="font-mono text-2xs text-muted-foreground">
                     {finding.filePath}:{finding.startLine}
                     {finding.endLine !== finding.startLine
                       ? `-${finding.endLine}`

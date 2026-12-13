@@ -164,7 +164,7 @@ function OidcConfigForm({
         </Field>
       </div>
 
-      <div className="space-y-4 rounded-md border border-border/80 bg-muted/20 p-4">
+      <div className="flex flex-col gap-4 rounded-md border border-border/80 bg-muted/20 p-4">
         <label className="flex cursor-pointer items-start gap-2.5 text-sm">
           <Checkbox
             checked={autoProvisionUsers}
@@ -219,7 +219,7 @@ function OidcConfigForm({
               disabled={deleteOidc.isPending}
               onClick={() => setConfirmRemoveOidcOpen(true)}
             >
-              <Trash2Icon className="size-3.5" />
+              <Trash2Icon data-icon="inline-start" />
               {deleteOidc.isPending ? "Removing..." : "Remove configuration"}
             </Button>
           ) : null}
@@ -311,7 +311,7 @@ export function AdminAuthPage() {
 
       {isAdministrator ? (
         oidcQuery.isPending || !config ? (
-          <div className="space-y-4">
+          <div className="flex flex-col gap-4">
             <Skeleton className="h-24 w-full rounded-lg" />
             <Skeleton className="h-80 w-full rounded-lg" />
           </div>
@@ -363,9 +363,9 @@ export function AdminAuthPage() {
                   onClick={handleCopyCallback}
                 >
                   {copiedCallback ? (
-                    <CheckIcon className="size-3.5" />
+                    <CheckIcon data-icon="inline-start" />
                   ) : (
-                    <CopyIcon className="size-3.5" />
+                    <CopyIcon data-icon="inline-start" />
                   )}
                   {copiedCallback ? "Copied" : "Copy"}
                 </Button>
@@ -373,7 +373,7 @@ export function AdminAuthPage() {
             </div>
 
             {config.source === "environment" ? (
-              <div className="mt-5 space-y-4">
+              <div className="mt-5 flex flex-col gap-4">
                 <Alert>
                   <AlertTitle>Configured via environment variables</AlertTitle>
                   <AlertDescription>

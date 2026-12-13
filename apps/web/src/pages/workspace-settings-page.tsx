@@ -84,9 +84,9 @@ function SettingsSection({
 }) {
   return (
     <section className="grid grid-cols-1 gap-5 border-t border-border/80 py-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10">
-      <div className="min-w-0 space-y-1.5">
+      <div className="min-w-0 flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="text-body font-semibold tracking-tight text-foreground">
             {title}
           </h2>
           {badge}
@@ -796,7 +796,7 @@ function PublicationPolicySection({
                 },
               });
             }}
-            className="space-y-2.5"
+            className="flex flex-col gap-2.5"
           >
             <div className="flex flex-wrap items-end gap-3">
               <Field className="w-full sm:w-72">
@@ -903,7 +903,7 @@ function WorkbenchPermissionsSection({
                 data: { workbenchPermissionMode: parsed.data },
               });
             }}
-            className="space-y-2.5"
+            className="flex flex-col gap-2.5"
           >
             <div className="flex flex-wrap items-end gap-3">
               <Field className="w-full sm:w-72">
@@ -981,7 +981,7 @@ function CommandAccessPolicySection({
       description="Allow-list the HTTPS origins and secret names that commands may request. Listing an entry does not automatically grant access."
       badge={
         policy.data ? (
-          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
+          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
             <ShieldCheckIcon className="size-3" />
             {destCount + secretCount} rules
           </span>

@@ -248,9 +248,7 @@ export function PreviewDialog({
       }}
     >
       <DialogTrigger
-        render={
-          <Button size="sm" variant="ghost" className="h-7 px-2.5 text-xs" />
-        }
+        render={<Button size="compact" variant="ghost" />}
         aria-label="Open preview"
       >
         <MonitorIcon data-icon="inline-start" />

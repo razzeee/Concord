@@ -108,7 +108,7 @@ export function ArtifactMarkdown({
       if (link?.kind === "embed")
         return (
           <span className="my-2 inline-flex max-w-full flex-col gap-1 border-l-4 border-primary bg-card px-3 py-2 align-middle">
-            <span className="font-mono text-[.62rem] tracking-[.1em] text-primary uppercase">
+            <span className="font-mono text-3xs tracking-[.1em] text-primary uppercase">
               Embedded artifact
             </span>
             {link.resolvedTargetArtifactId && link.targetPath ? (
@@ -123,7 +123,7 @@ export function ArtifactMarkdown({
             ) : (
               <span>{children}</span>
             )}
-            <code className="wrap-anywhere font-mono text-[.65rem] text-muted-foreground">
+            <code className="wrap-anywhere font-mono text-3xs text-muted-foreground">
               {link.resolvedTargetArtifactId
                 ? link.targetPath
                 : `Unresolved: ${link.target}`}
@@ -145,7 +145,7 @@ export function ArtifactMarkdown({
         return (
           <span className="inline-flex max-w-full flex-col gap-1">
             <span>{children}</span>
-            <code className="wrap-anywhere font-mono text-[.65rem] text-destructive">
+            <code className="wrap-anywhere font-mono text-3xs text-destructive">
               Unresolved: {link.target}
             </code>
           </span>

@@ -229,7 +229,7 @@ export function ComposerMentionMenu({
                       {item.symbolKind.replaceAll("_", " ")}
                     </Badge>
                   </span>
-                  <span className="shrink-0 truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+                  <span className="shrink-0 truncate font-mono text-2xs text-muted-foreground tabular-nums">
                     {item.path}:{item.startLine}
                   </span>
                 </>

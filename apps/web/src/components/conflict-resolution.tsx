@@ -119,7 +119,7 @@ function formatReadableValue(field: string, value: unknown) {
             key={`${rel.type}:${rel.target}:${idx}`}
             className="flex flex-wrap items-center gap-1.5 font-mono text-xs"
           >
-            <Badge variant="outline" className="text-[0.68rem]">
+            <Badge variant="outline" className="text-2xs">
               {rel.type}
             </Badge>
             <span className="break-all text-foreground">{rel.target}</span>
@@ -414,7 +414,7 @@ export function ConflictComparisonCard({
                 ) : (
                   <dl className="grid grid-cols-1 gap-2.5 text-xs">
                     <div className="rounded-md border border-border/60 bg-background/50 p-2.5">
-                      <dt className="mb-1 text-[0.7rem] font-medium uppercase tracking-wide text-muted-foreground">
+                      <dt className="mb-1 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
                         Your draft
                       </dt>
                       <dd>
@@ -422,7 +422,7 @@ export function ConflictComparisonCard({
                       </dd>
                     </div>
                     <div className="rounded-md border border-border/60 bg-background/50 p-2.5">
-                      <dt className="mb-1 text-[0.7rem] font-medium uppercase tracking-wide text-muted-foreground">
+                      <dt className="mb-1 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
                         Current source
                       </dt>
                       <dd>

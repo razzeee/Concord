@@ -4,8 +4,203 @@
   "jsPlugins": ["@shadcn/lint"],
   "ignorePatterns": ["apps/web/src/api/generated/**"],
   "rules": {
+    "concord/ui-composition": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": [
+              "@ui-sdk/react",
+              "@ui-sdk/react/*",
+              "@shadcn/react",
+              "@shadcn/react/*"
+            ],
+            "message": "Import the shared component from @/components/ui instead."
+          }
+        ]
+      }
+    ],
+    "shadcn/no-restyle": [
+      "error",
+      {
+        "allow": ["layout"],
+        "contracts": [
+          {
+            "pattern": "^(Input|Textarea|NativeSelect)$",
+            "allow": [
+              "layout",
+              "font-mono",
+              "text-xs",
+              "text-sm",
+              "leading",
+              "pl-8",
+              "bg-background"
+            ]
+          },
+          { "pattern": "^Skeleton$", "allow": ["layout", "rounded"] },
+          { "pattern": "^Spinner$", "allow": ["layout", "text-primary"] },
+          {
+            "pattern": "^(Alert|Attachment|Bubble|Card.+|CodeBlock|Collapsible|Combobox|Dialog|DropdownMenu|Empty|Field|InputGroup.+|Item|Label|Marker|Message|Sheet|Tabs|Trace)",
+            "allow": [
+              "layout",
+              "spacing",
+              "typography",
+              "shape",
+              "bg-card",
+              "bg-transparent",
+              "bg-muted",
+              "text-muted-foreground",
+              "text-foreground",
+              "text-primary",
+              "border-border",
+              "divide-border",
+              "transition-none",
+              "transition-colors",
+              "animate-none",
+              "shimmer"
+            ]
+          },
+          {
+            "pattern": "^Card$",
+            "allow": [
+              "layout",
+              "bg-card",
+              "rounded-sm",
+              "transition-colors",
+              "border-primary",
+              "border-border",
+              "ring-destructive",
+              "opacity",
+              "backdrop-blur"
+            ]
+          },
+          {
+            "pattern": "^(InputGroup|PopoverTrigger|TooltipTrigger|ToggleGroupItem|TabsTrigger)$",
+            "allow": [
+              "layout",
+              "spacing",
+              "typography",
+              "color",
+              "shape",
+              "effects",
+              "transition-colors",
+              "transition-shadow"
+            ]
+          },
+          {
+            "pattern": "^(Badge|AvatarFallback)$",
+            "allow": ["layout", "gap", "px", "typography", "color"]
+          },
+          {
+            "pattern": "^(Button|InputGroupButton)$",
+            "allow": [
+              "layout",
+              "gap",
+              "px-2",
+              "px-2.5",
+              "px-3",
+              "py-1",
+              "py-1.5",
+              "text-xs",
+              "font-mono",
+              "font-medium",
+              "font-normal",
+              "capitalize",
+              "text-muted-foreground",
+              "text-foreground",
+              "text-warning",
+              "text-accent-foreground",
+              "border-warning",
+              "hover:bg-muted",
+              "bg-accent",
+              "bg-background",
+              "rounded-full",
+              "shadow-sm"
+            ]
+          }
+        ]
+      }
+    ],
+    "shadcn/no-inline-styles": "error",
+    "shadcn/no-arbitrary-values": [
+      "error",
+      {
+        "allow": [
+          "layout",
+          "leading",
+          "tracking",
+          "text-[0px]",
+          "text-[.8em]",
+          "text-[0.84em]",
+          "transition",
+          "px-[clamp(*)]",
+          "rounded-[2px]",
+          "rounded-[3px]",
+          "rounded-[5px]",
+          "backdrop-blur-[2px]",
+          "outline-offset-[-2px]",
+          "shadow-[inset_2px_0_0_var(--primary)]",
+          "bg-[color-mix(in_srgb,var(--warning)_7%,var(--card))]"
+        ]
+      }
+    ],
     "shadcn/no-raw-colors": "error",
     "shadcn/no-unknown-classes": "error",
     "shadcn/require-static-classes": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["apps/web/src/components/ui/**"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "concord/ui-composition": "off",
+        "shadcn/no-restyle": "off",
+        "shadcn/no-arbitrary-values": "off"
+      }
+    },
+    {
+      "files": [
+        "apps/web/src/components/theme-preview-card.tsx",
+        "apps/web/src/components/theme-editor-panel.tsx"
+      ],
+      "rules": {
+        "shadcn/no-inline-styles": [
+          "error",
+          { "allow": ["backgroundColor", "borderColor"] }
+        ]
+      }
+    },
+    {
+      "files": [
+        "apps/web/src/pages/ai-usage.tsx",
+        "apps/web/src/interactive-workbench-view.tsx"
+      ],
+      "rules": { "shadcn/no-inline-styles": ["error", { "allow": ["width"] }] }
+    },
+    {
+      "files": ["apps/web/src/pages/code-pages.tsx"],
+      "rules": {
+        "shadcn/no-inline-styles": [
+          "error",
+          { "allow": ["color", "fontStyle", "fontWeight", "textDecoration"] }
+        ]
+      }
+    },
+    {
+      "files": ["apps/web/src/lib/highlighter.tsx"],
+      "rules": {
+        "shadcn/no-inline-styles": [
+          "error",
+          { "allowDynamicIdentifiers": ["token.htmlStyle"] }
+        ]
+      }
+    },
+    {
+      "files": ["apps/web/src/components/ui/code-block.tsx"],
+      "rules": {
+        "shadcn/no-inline-styles": ["error", { "allow": ["counterReset"] }]
+      }
+    }
+  ]
 }

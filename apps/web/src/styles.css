@@ -122,6 +122,15 @@ diffs-container {
 }
 
 @theme inline {
+  --text-4xs: 0.5625rem;
+  --text-3xs: 0.625rem;
+  --text-2xs: 0.6875rem;
+  --text-compact: 0.8125rem;
+  --text-body: 0.9375rem;
+  --text-prose: 0.96875rem;
+  --text-subheading: 1.375rem;
+  --text-title: 1.625rem;
+  --text-display: 2rem;
   --font-sans: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-heading: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", monospace;

@@ -1679,7 +1679,7 @@ function WorkspaceForm({
       }}
     >
       <DialogHeader className="mb-6">
-        <DialogTitle className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">
+        <DialogTitle className="font-heading text-4xl font-medium tracking-[-.02em]">
           New workspace
         </DialogTitle>
         <DialogDescription>
@@ -2621,7 +2621,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                           </p>
                           <Badge
                             variant="outline"
-                            className="shrink-0 capitalize text-[0.65rem]"
+                            className="shrink-0 capitalize text-3xs"
                           >
                             {draftTypeLabel(d)}
                           </Badge>
@@ -2839,7 +2839,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                             Needs attention
                           </Badge>
                         ) : s.nextRunAt ? (
-                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                          <span className="shrink-0 font-mono text-2xs text-muted-foreground">
                             {new Date(s.nextRunAt).toLocaleString(undefined, {
                               month: "2-digit",
                               day: "2-digit",
@@ -2957,8 +2957,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                         <AvatarFallback
                           className={
                             item.actor.id === "system"
-                              ? "bg-muted text-[.68rem] font-medium text-muted-foreground"
-                              : "bg-primary/10 text-[.68rem] font-semibold text-primary"
+                              ? "bg-muted text-2xs font-medium text-muted-foreground"
+                              : "bg-primary/10 text-2xs font-semibold text-primary"
                           }
                         >
                           {initials}
@@ -2982,7 +2982,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                           {item.outcome !== "succeeded" ? (
                             <Badge
                               variant="destructive"
-                              className="h-4 px-1.5 text-[.62rem] capitalize"
+                              className="h-4 px-1.5 text-3xs capitalize"
                             >
                               {item.outcome}
                             </Badge>
@@ -3144,7 +3144,7 @@ function WorkspaceLayout() {
   if (!workspace) {
     return (
       <main className={pagePad}>
-        <div className="mx-auto max-w-lg space-y-4">
+        <div className="mx-auto max-w-lg flex flex-col gap-4">
           <ErrorAlert message="Workspace was not found." />
           <Link to="/" className={buttonVariants({ variant: "outline" })}>
             Back to workspaces
@@ -3207,9 +3207,9 @@ function WorkspaceLayout() {
                 ) : null}
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="hidden size-7 text-muted-foreground hover:text-foreground sm:inline-flex"
+                  variant="ghost-muted"
+                  size="icon-sm"
+                  className="hidden sm:inline-flex"
                   aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                   title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                   onClick={toggleCollapsed}
@@ -3364,7 +3364,7 @@ function WorkspaceLayout() {
                             {schedulesAttentionCount > 0 ? (
                               <span
                                 aria-label={`${schedulesAttentionCount} schedules need attention`}
-                                className="rounded-full bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-warning"
+                                className="rounded-full bg-warning/15 px-1.5 py-0.5 font-mono text-3xs font-medium text-warning"
                               >
                                 {schedulesAttentionCount}
                               </span>
@@ -4908,14 +4908,14 @@ function ArtifactPage() {
                       <dl className="mt-3 flex flex-col gap-2.5">
                         <div>
                           <dt className="text-muted-foreground">Source path</dt>
-                          <dd className="mt-0.5 wrap-anywhere font-mono text-[0.7rem] text-foreground/90">
+                          <dd className="mt-0.5 wrap-anywhere font-mono text-2xs text-foreground/90">
                             {artifact.path}
                           </dd>
                         </div>
                         {artifact.id ? (
                           <div>
                             <dt className="text-muted-foreground">Stable ID</dt>
-                            <dd className="mt-0.5 wrap-anywhere font-mono text-[0.7rem] text-foreground/90">
+                            <dd className="mt-0.5 wrap-anywhere font-mono text-2xs text-foreground/90">
                               {artifact.id}
                             </dd>
                           </div>
@@ -4924,7 +4924,7 @@ function ArtifactPage() {
                           <dt className="text-muted-foreground">
                             Indexed revision
                           </dt>
-                          <dd className="mt-0.5 font-mono text-[0.7rem] text-foreground/90">
+                          <dd className="mt-0.5 font-mono text-2xs text-foreground/90">
                             {detail.data.indexedRevision.slice(0, 7)}
                           </dd>
                         </div>
@@ -5050,10 +5050,10 @@ function TraceabilityList({
           >
             {link.label || link.sourcePath}
           </Link>
-          <code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">
+          <code className="wrap-anywhere font-mono text-3xs text-muted-foreground">
             {link.sourcePath}
           </code>
-          <code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">
+          <code className="wrap-anywhere font-mono text-3xs text-muted-foreground">
             revision {revision}
           </code>
         </li>
@@ -5094,7 +5094,7 @@ function TraceabilityList({
                 </Badge>
               </span>
             )}
-            <code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">
+            <code className="wrap-anywhere font-mono text-3xs text-muted-foreground">
               revision {revision}
             </code>
           </li>
@@ -5147,7 +5147,7 @@ function RelatedContext({
             Related context
           </h2>
           {neighborhood.data ? (
-            <p className="mt-1 wrap-anywhere font-mono text-[0.7rem] text-muted-foreground">
+            <p className="mt-1 wrap-anywhere font-mono text-2xs text-muted-foreground">
               Indexed revision {neighborhood.data.indexedRevision.slice(0, 7)}
             </p>
           ) : null}
@@ -5217,7 +5217,7 @@ function RelatedContext({
                       </Link>
                       <Badge
                         variant="outline"
-                        className="w-fit font-mono text-[0.65rem] sm:mx-auto"
+                        className="w-fit font-mono text-3xs sm:mx-auto"
                       >
                         {edge.type}
                       </Badge>
@@ -5241,7 +5241,7 @@ function RelatedContext({
                           </Badge>
                         </span>
                       )}
-                      <code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground sm:col-span-3">
+                      <code className="wrap-anywhere font-mono text-3xs text-muted-foreground sm:col-span-3">
                         revision {neighborhood.data.indexedRevision}
                       </code>
                     </li>
@@ -5926,8 +5926,8 @@ function ValidateArtifactButton({
         />
         <Button
           variant="ghost"
-          size="sm"
-          className="h-7 px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+          size="compact"
+          className="font-medium text-foreground hover:bg-muted"
           disabled={validate.isPending || !hasModels}
           onClick={submitValidate}
         >
@@ -6261,7 +6261,10 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         )}
       </div>
     ) : competing && latest.data && user ? (
-      <section className="w-full space-y-3" aria-label="Compare shared draft">
+      <section
+        className="w-full flex flex-col gap-3"
+        aria-label="Compare shared draft"
+      >
         <h2 className="font-semibold">The shared draft changed</h2>
         <ChangeComparison
           before={latest.data.artifact}
@@ -8108,7 +8111,7 @@ function AbandonedDraftView({
             {draft.path}
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-5 pt-5">
+        <CardContent className="flex flex-col gap-5 pt-5">
           <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
             <div>
               <dt className="text-muted-foreground">Type</dt>
@@ -8132,7 +8135,7 @@ function AbandonedDraftView({
             </div>
           </dl>
           {draft.artifact.relationships.length > 0 ? (
-            <div className="space-y-1.5 text-xs">
+            <div className="flex flex-col gap-1.5 text-xs">
               <p className="font-medium text-muted-foreground">Relationships</p>
               <ul className="flex flex-wrap gap-2">
                 {draft.artifact.relationships.map((rel, index) => (
@@ -8657,7 +8660,7 @@ function ProductStories({
               Published{" "}
               <Badge
                 variant="secondary"
-                className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums"
+                className="ml-1.5 h-4 px-1.5 text-3xs tabular-nums"
               >
                 {storyList.length}
               </Badge>
@@ -8668,7 +8671,7 @@ function ProductStories({
                 {activeDrafts.length > 0 ? (
                   <Badge
                     variant="default"
-                    className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums"
+                    className="ml-1.5 h-4 px-1.5 text-3xs tabular-nums"
                   >
                     {activeDrafts.length}
                   </Badge>
@@ -8930,7 +8933,7 @@ function ProductStories({
                                   : undefined
                               }
                             />
-                            <AvatarFallback className="bg-primary/10 text-[.55rem] font-semibold text-primary">
+                            <AvatarFallback className="bg-primary/10 text-4xs font-semibold text-primary">
                               {ownerInitials}
                             </AvatarFallback>
                           </Avatar>
@@ -8940,7 +8943,7 @@ function ProductStories({
                           <Badge
                             key={idx}
                             variant="outline"
-                            className="text-[.65rem]"
+                            className="text-3xs"
                           >
                             {p.target}
                           </Badge>
@@ -8966,7 +8969,7 @@ function ProductStories({
                                 workspaceSlug,
                                 threadNumber: String(activeThread.number),
                               }}
-                              className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                              className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
                             >
                               <TerminalSquareIcon className="size-3" />
                               Active thread
@@ -8979,7 +8982,7 @@ function ProductStories({
                                   to="/$workspaceSlug/delivery"
                                   params={{ workspaceSlug }}
                                   search={deliveryPullRequestSearch(openPr)}
-                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
                                 >
                                   <GitPullRequestIcon className="size-3" />
                                   PR #{openPr.number}
@@ -8989,7 +8992,7 @@ function ProductStories({
                                   href={browserForgeUrl(openPr.url)}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
                                 >
                                   <GitPullRequestIcon className="size-3" />
                                   PR #{openPr.number}
@@ -9000,7 +9003,7 @@ function ProductStories({
                                   href={browserForgeUrl(openPr.url)}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="text-[.7rem] text-muted-foreground hover:text-foreground hover:underline"
+                                  className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
                                 >
                                   {openInForgeLabel(openPr.provider)}
                                 </a>

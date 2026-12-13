@@ -670,18 +670,21 @@ export function AdminUsersPage() {
           <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-1">
             {usersQuery.isSuccess ? (
               <>
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground tabular-nums">
-                  <UsersIcon className="size-3.5 text-muted-foreground" />
+                <Badge variant="count">
+                  <UsersIcon />
                   {userList.length} {userList.length === 1 ? "user" : "users"}
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground tabular-nums">
-                  <ShieldIcon className="size-3.5" />
+                </Badge>
+                <Badge
+                  variant="count"
+                  className="font-normal text-muted-foreground"
+                >
+                  <ShieldIcon />
                   {adminCount} {adminCount === 1 ? "admin" : "admins"}
-                </span>
+                </Badge>
               </>
             ) : null}
             <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <PlusIcon className="size-4" />
+              <PlusIcon data-icon="inline-start" />
               New user
             </Button>
           </div>
@@ -701,7 +704,7 @@ export function AdminUsersPage() {
       {isAdministrator ? (
         <section
           aria-labelledby="users-directory-heading"
-          className="space-y-3.5"
+          className="flex flex-col gap-3.5"
         >
           <h2 id="users-directory-heading" className="sr-only">
             Local users
@@ -742,18 +745,15 @@ export function AdminUsersPage() {
                       : []),
                   ] as const
                 ).map((option) => (
-                  <button
+                  <Button
                     key={option.value}
                     type="button"
                     onClick={() => setRoleFilter(option.value)}
-                    className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
-                      activeRoleFilter === option.value
-                        ? "bg-foreground text-background"
-                        : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    }`}
+                    variant="filter"
+                    aria-pressed={activeRoleFilter === option.value}
                   >
                     {option.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
@@ -813,22 +813,19 @@ export function AdminUsersPage() {
                               {user.isAdministrator ? (
                                 <Badge
                                   variant="default"
-                                  className="gap-1 text-[0.68rem]"
+                                  className="gap-1 text-2xs"
                                 >
                                   <ShieldCheckIcon className="size-3" />
                                   Admin
                                 </Badge>
                               ) : null}
                               {isDeactivated ? (
-                                <Badge
-                                  variant="secondary"
-                                  className="text-[0.68rem]"
-                                >
+                                <Badge variant="secondary" className="text-2xs">
                                   Deactivated
                                 </Badge>
                               ) : null}
                               {isSelf ? (
-                                <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-[0.68rem] font-medium text-muted-foreground">
+                                <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-2xs font-medium text-muted-foreground">
                                   You
                                 </span>
                               ) : null}
@@ -836,7 +833,7 @@ export function AdminUsersPage() {
                             <p className="truncate text-xs text-muted-foreground">
                               {user.email}
                             </p>
-                            <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
+                            <p className="mt-0.5 text-2xs text-muted-foreground">
                               Created <RelativeTime iso={user.createdAt} />
                               {user.deactivatedAt ? (
                                 <>
@@ -858,7 +855,7 @@ export function AdminUsersPage() {
                               variant="outline"
                               onClick={() => setImpersonateTarget(user)}
                             >
-                              <UserCheckIcon className="size-3.5" />
+                              <UserCheckIcon data-icon="inline-start" />
                               Impersonate
                             </Button>
                           ) : null}
@@ -868,7 +865,7 @@ export function AdminUsersPage() {
                             variant="outline"
                             onClick={() => setEditTarget(user)}
                           >
-                            <PencilIcon className="size-3.5" />
+                            <PencilIcon data-icon="inline-start" />
                             Edit
                           </Button>
                           <Button
@@ -877,7 +874,7 @@ export function AdminUsersPage() {
                             variant="outline"
                             onClick={() => setResetTarget(user)}
                           >
-                            <KeyRoundIcon className="size-3.5" />
+                            <KeyRoundIcon data-icon="inline-start" />
                             Reset password
                           </Button>
                           {showOidcControls ? (
@@ -887,7 +884,7 @@ export function AdminUsersPage() {
                               variant="outline"
                               onClick={() => setOidcTarget(user)}
                             >
-                              <Link2Icon className="size-3.5" />
+                              <Link2Icon data-icon="inline-start" />
                               Link OIDC
                             </Button>
                           ) : null}
@@ -914,12 +911,12 @@ export function AdminUsersPage() {
                           >
                             {user.isAdministrator ? (
                               <>
-                                <ShieldOffIcon className="size-3.5" />
+                                <ShieldOffIcon data-icon="inline-start" />
                                 Remove admin
                               </>
                             ) : (
                               <>
-                                <ShieldIcon className="size-3.5" />
+                                <ShieldIcon data-icon="inline-start" />
                                 Make admin
                               </>
                             )}
@@ -937,7 +934,7 @@ export function AdminUsersPage() {
                                 })
                               }
                             >
-                              <UserCheckIcon className="size-3.5" />
+                              <UserCheckIcon data-icon="inline-start" />
                               {isReactivatingThisUser
                                 ? "Reactivating..."
                                 : "Reactivate"}
@@ -960,7 +957,7 @@ export function AdminUsersPage() {
                                 setDeactivateTarget(user);
                               }}
                             >
-                              <UserXIcon className="size-3.5" />
+                              <UserXIcon data-icon="inline-start" />
                               Deactivate
                             </Button>
                           )}
@@ -968,11 +965,11 @@ export function AdminUsersPage() {
                       </div>
 
                       {user.oidcIdentities.length > 0 ? (
-                        <div className="space-y-1.5 sm:pl-11">
-                          <div className="text-[0.7rem] font-medium uppercase tracking-wider text-muted-foreground">
+                        <div className="flex flex-col gap-1.5 sm:pl-11">
+                          <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                             Linked OIDC identities
                           </div>
-                          <ul className="space-y-1.5">
+                          <ul className="flex flex-col gap-1.5">
                             {user.oidcIdentities.map((identity) => {
                               const isUnlinking =
                                 unlinkOidc.isPending &&
@@ -986,7 +983,7 @@ export function AdminUsersPage() {
                                   key={`${identity.issuer}::${identity.subject}`}
                                   className="flex flex-col gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
                                 >
-                                  <div className="min-w-0 space-y-0.5 font-mono">
+                                  <div className="min-w-0 flex flex-col gap-0.5 font-mono">
                                     <div
                                       className="truncate text-foreground"
                                       title={identity.subject}
@@ -997,7 +994,7 @@ export function AdminUsersPage() {
                                       {identity.subject}
                                     </div>
                                     <div
-                                      className="truncate text-[0.7rem] text-muted-foreground"
+                                      className="truncate text-2xs text-muted-foreground"
                                       title={identity.issuer}
                                     >
                                       <span>iss: </span>
@@ -1014,7 +1011,7 @@ export function AdminUsersPage() {
                                       handleUnlinkOidc(user, identity)
                                     }
                                   >
-                                    <UnlinkIcon className="size-3.5" />
+                                    <UnlinkIcon data-icon="inline-start" />
                                     {isUnlinking ? "Unlinking..." : "Unlink"}
                                   </Button>
                                 </li>

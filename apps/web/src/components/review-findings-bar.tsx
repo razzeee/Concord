@@ -78,7 +78,7 @@ export function ReviewFindingsBar({
                   type="button"
                   onClick={() => onFilterChange(pill.key)}
                   className={cn(
-                    "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors tabular-nums",
+                    "rounded-md border px-2 py-0.5 text-2xs font-medium transition-colors tabular-nums",
                     filter === pill.key
                       ? "border-foreground/20 bg-foreground text-background"
                       : "border-border/80 bg-card text-muted-foreground hover:text-foreground",
@@ -96,56 +96,57 @@ export function ReviewFindingsBar({
             <div className="inline-flex items-center rounded-md border border-border/80 bg-card p-0.5">
               <Button
                 type="button"
-                size="sm"
+                size="icon-xs"
                 variant="ghost"
-                className="h-6 w-6 p-0"
+
                 onClick={() => onStep(-1)}
                 aria-label="Previous review finding"
               >
-                <ChevronLeftIcon className="size-3.5" />
+                <ChevronLeftIcon />
               </Button>
-              <span className="px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span className="px-1.5 font-mono text-2xs text-muted-foreground tabular-nums">
                 {activeIndex === -1 ? 1 : activeIndex + 1} / {filteredCount}
               </span>
               <Button
                 type="button"
-                size="sm"
+                size="icon-xs"
                 variant="ghost"
-                className="h-6 w-6 p-0"
+
                 onClick={() => onStep(1)}
                 aria-label="Next review finding"
               >
-                <ChevronRightIcon className="size-3.5" />
+                <ChevronRightIcon />
               </Button>
             </div>
           ) : null}
           <Button
             type="button"
-            size="sm"
-            variant="ghost"
-            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            size="compact"
+            variant="ghost-muted"
+
             aria-pressed={showInline}
             onClick={onToggleInline}
           >
             {showInline ? (
-              <EyeOffIcon className="size-3.5" />
+              <EyeOffIcon data-icon="inline-start" />
             ) : (
-              <EyeIcon className="size-3.5" />
+              <EyeIcon data-icon="inline-start" />
             )}
             {showInline ? "Hide inline" : "Show inline"}
           </Button>
           <Button
             type="button"
-            size="sm"
-            variant="ghost"
-            className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            size="compact"
+            variant="ghost-muted"
+
             aria-expanded={showSummary}
             onClick={onToggleSummary}
           >
             Summary
             <ChevronDownIcon
+              data-icon="inline-end"
               className={cn(
-                "size-3.5 transition-transform",
+                "transition-transform",
                 showSummary && "rotate-180",
               )}
             />
@@ -158,7 +159,7 @@ export function ReviewFindingsBar({
           <p className="max-w-[78ch] leading-relaxed text-foreground/85">
             {summary}
           </p>
-          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-3 font-mono text-2xs text-muted-foreground">
             <span>{model}</span>
             {verifierModel ? <span>verifier {verifierModel}</span> : null}
             <RelativeTime iso={createdAt} />

@@ -133,7 +133,7 @@ function InlineDiffFindingCard({
           <span className="truncate line-through decoration-muted-foreground/50">
             {finding.title}
           </span>
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+          <span className="shrink-0 font-mono text-2xs text-muted-foreground">
             {formatLineRange(finding.startLine, finding.endLine)}
           </span>
         </button>
@@ -170,7 +170,7 @@ function InlineDiffFindingCard({
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span
               className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-1.5 py-0.5 text-[11px] font-medium leading-none",
+                "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-1.5 py-0.5 text-2xs font-medium leading-none",
                 isResolved
                   ? "border-border bg-muted text-muted-foreground"
                   : style.badge,
@@ -185,17 +185,17 @@ function InlineDiffFindingCard({
               />
               {style.label}
             </span>
-            <span className="text-[13px] font-semibold leading-snug text-foreground">
+            <span className="text-compact font-semibold leading-snug text-foreground">
               {finding.title}
             </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            <span className="font-mono text-2xs text-muted-foreground tabular-nums">
               {formatLineRange(finding.startLine, finding.endLine)}
             </span>
             {outsideHunk ? (
-              <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+              <span className="rounded-sm bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
                 {!finding.citationVerified || !finding.citation
                   ? "Unverified location"
                   : "Outside diff hunk"}
@@ -204,22 +204,21 @@ function InlineDiffFindingCard({
             {isResolved ? (
               <Button
                 type="button"
-                size="sm"
-                variant="ghost"
-                className="h-6 px-1.5 text-[11px] text-muted-foreground"
+                size="icon-xs"
+                variant="ghost-muted"
                 onClick={(event) => {
                   event.stopPropagation();
                   setExpanded(false);
                 }}
                 aria-label="Collapse resolved finding"
               >
-                <ChevronDownIcon className="size-3.5" />
+                <ChevronDownIcon />
               </Button>
             ) : null}
           </div>
         </div>
 
-        <p className="max-w-[74ch] whitespace-pre-wrap text-[13px] leading-[1.55] text-foreground/85">
+        <p className="max-w-[74ch] whitespace-pre-wrap text-compact leading-[1.55] text-foreground/85">
           {finding.body}
         </p>
         <FindingEvidence
@@ -235,7 +234,7 @@ function InlineDiffFindingCard({
           className="mt-0.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/55 pt-2"
           onClick={(event) => event.stopPropagation()}
         >
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
             {finding.verifiersConfirmed && finding.verifiersConfirmed > 0 ? (
               <span className="inline-flex items-center gap-1">
                 <ShieldCheckIcon className="size-3 text-success" />
@@ -411,9 +410,9 @@ export default function UnifiedDiffViewer({
     <div ref={containerRef} className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 items-center justify-end gap-2">
         <Button
-          size="sm"
+          size="compact"
           variant="ghost"
-          className="h-7 px-2 text-xs"
+
           aria-pressed={wrap}
           onClick={() => setWrap(!wrap)}
         >
@@ -432,7 +431,7 @@ export default function UnifiedDiffViewer({
           <div className="flex flex-col gap-2">
             {unmatchedFindings.map((finding) => (
               <div key={finding.id} className="flex flex-col gap-1">
-                <code className="font-mono text-[11px] text-muted-foreground">
+                <code className="font-mono text-2xs text-muted-foreground">
                   {finding.filePath}
                 </code>
                 <InlineDiffFindingCard
@@ -507,7 +506,7 @@ export default function UnifiedDiffViewer({
                       {openCount > 0 && highestOpen ? (
                         <span
                           className={cn(
-                            "inline-flex items-center gap-1.5 rounded-sm border px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums",
+                            "inline-flex items-center gap-1.5 rounded-sm border px-1.5 py-0.5 text-2xs font-medium leading-none tabular-nums",
                             SEVERITY_STYLE[highestOpen].badge,
                           )}
                         >
@@ -521,7 +520,7 @@ export default function UnifiedDiffViewer({
                           {openCount} {openCount === 1 ? "finding" : "findings"}
                         </span>
                       ) : resolvedCount > 0 ? (
-                        <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[11px] font-medium leading-none text-muted-foreground tabular-nums">
+                        <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-muted px-1.5 py-0.5 text-2xs font-medium leading-none text-muted-foreground tabular-nums">
                           <CheckCircle2Icon className="size-3 text-success" />
                           {resolvedCount} resolved
                         </span>
