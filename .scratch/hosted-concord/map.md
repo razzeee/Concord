@@ -22,13 +22,15 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 - [How do unlimited workspaces fit the pilot budget?](issues/04-usage.md) Measure costs, warn about storage and slow expensive jobs before interrupting collaboration.
 
+- [What can a public visitor discover?](issues/05-visibility.md) Separate public access from Git publication, moderate external participation and require separate consent for federation.
+
 ## Not yet specified
 
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
-- Which forms of community contribution need moderation beyond the initial public workspace controls.
 
 ## Out of scope
 
 - Building the service, changing the license or opening registration during wayfinding.
 - Operating a public Git host, managed Penpot or subsidized inference for the pilot.
 - Cloud-specific editions and feature restrictions for self-hosters.
+- Implementing federation during the pilot. Preserve compatible identifiers and publication boundaries now.

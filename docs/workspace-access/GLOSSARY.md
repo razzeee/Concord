@@ -29,3 +29,15 @@ A person with a **Direct assignment** in a workspace whose **Concord organizatio
 
 **Workspace transfer**:
 A change of **Workspace owner** that preserves the workspace's identity. Ownership of linked repositories stays with their Git host accounts.
+
+**Public workspace**:
+A workspace where anonymous visitors can read content made public in Concord. Its visibility is independent of repository visibility.
+
+**Public revision**:
+A revision that anonymous visitors may read in a **Public workspace**. An authoritative revision can remain private.
+
+**Withdrawal**:
+The end of public access to previously visible content in Concord. It does not erase copies held elsewhere.
+
+**Remote participant**:
+A person who interacts with a **Public workspace** through an account on another instance.
