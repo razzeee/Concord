@@ -3,6 +3,7 @@ import {
   WORKSPACE_PROMPT_DEFINITIONS,
 } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
+import { browserForgeUrl } from "@/lib/git-forge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -1408,6 +1409,19 @@ function SkillsTab({
   const client = useQueryClient();
   const skillsKey =
     concord.getGetApiWorkspacesWorkspaceIdSkillsQueryKey(workspaceId);
+  const [reviewPages, setReviewPages] = useState<number[]>([]);
+  const before = reviewPages.at(-1);
+  const reviews = concord.useGetApiWorkspacesWorkspaceIdSkillsReviews(
+    workspaceId,
+    before ? { before } : undefined,
+  );
+  const reviewStates = {
+    open: "Awaiting review",
+    closed: "Closed without merging",
+    merged: "Merged on the Git host",
+    synchronized: "At the synchronized context revision",
+    unavailable: "Could not verify review status",
+  };
 
   const [addOpen, setAddOpen] = useState(false);
   const [skillMode, setSkillMode] = useState<"bulk" | "import" | "manual">(
@@ -1441,6 +1455,13 @@ function SkillsTab({
     )
       return false;
     setSkillReview({ url: result.reviewUrl, ...(bulk && { bulk }) });
+    setReviewPages([]);
+    void client.invalidateQueries({
+      queryKey:
+        concord.getGetApiWorkspacesWorkspaceIdSkillsReviewsQueryKey(
+          workspaceId,
+        ),
+    });
     toast({ title: "Skill changes submitted for review" });
     return true;
   }
@@ -1705,7 +1726,7 @@ function SkillsTab({
 
       {skillReview ? (
         <Alert>
-          <AlertTitle>Skill changes await review</AlertTitle>
+          <AlertTitle>Skill changes submitted for review</AlertTitle>
           <AlertDescription>
             {skillReview.bulk ? (
               <>
@@ -1732,12 +1753,69 @@ function SkillsTab({
                 ) : null}
               </>
             ) : null}
-            <a className="underline" href={skillReview.url}>
+            <a className="underline" href={browserForgeUrl(skillReview.url)}>
               Open the pull request
             </a>
-            . Runs use the changes after merge.
+            . Runs use the changes after merge and synchronization.
           </AlertDescription>
         </Alert>
+      ) : null}
+      {reviews.isError ? (
+        <Alert>
+          <AlertTitle>Could not load skill reviews</AlertTitle>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void reviews.refetch()}
+          >
+            Retry
+          </Button>
+        </Alert>
+      ) : reviews.data?.reviews?.length || before || reviews.data?.next ? (
+        <section className="space-y-2 rounded-md border p-4 text-sm">
+          <div className="flex items-center justify-between">
+            <h3 className="font-medium">Skill reviews</h3>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={reviews.isFetching}
+              onClick={() => {
+                void reviews.refetch();
+                void client.invalidateQueries({ queryKey: skillsKey });
+              }}
+            >
+              Refresh
+            </Button>
+          </div>
+          {reviews.data?.reviews.map((review) => (
+            <p key={review.url} className="flex flex-wrap gap-2">
+              <a className="underline" href={browserForgeUrl(review.url)}>
+                Review #{review.number}
+              </a>
+              {reviewStates[review.state]}
+            </p>
+          ))}
+          {before && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setReviewPages(reviewPages.slice(0, -1))}
+            >
+              Newer reviews
+            </Button>
+          )}
+          {reviews.data?.next && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setReviewPages([...reviewPages, reviews.data.next!])
+              }
+            >
+              Older reviews
+            </Button>
+          )}
+        </section>
       ) : null}
       {skillSyncMsg ? (
         <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/35 px-3.5 py-2 text-xs text-foreground">

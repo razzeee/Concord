@@ -347,6 +347,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               repositoryUrl: "https://forge.example/team/app",
             },
             [`${base}/pull-requests/7/diff`]: {
+              partial: scenario === "editor",
               headSha: head,
               changedFiles: [{ path: "src/checkout.ts", status: "M" }],
               diff: `diff --git a/src/checkout.ts b/src/checkout.ts\n@@ -1 +1 @@\n-total = subtotal\n+total = subtotal + tax`,
@@ -481,6 +482,13 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       const confirm = page.getByRole("button", {
         name: hostMerged ? "Record merge receipt" : "Confirm merge",
       });
+      const acknowledge = page.getByRole("checkbox", {
+        name: /I reviewed the full diff/,
+      });
+      if (scenario === "editor") {
+        await expect(confirm).toBeDisabled();
+        await acknowledge.check();
+      }
       await expect(confirm).toBeEnabled();
       if (scenario === "editor") {
         head = "d".repeat(40);
@@ -492,6 +500,8 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
           .getByRole("button", { name: "Inspect new revision" })
           .click();
         await expect(page.getByRole("dialog")).toContainText(head);
+        await expect(confirm).toBeDisabled();
+        await acknowledge.check();
       }
       await confirm.click();
       const receipt = page.locator('[data-slot="toast"]');

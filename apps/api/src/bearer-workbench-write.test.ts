@@ -582,18 +582,25 @@ describe.skipIf(!url)(
           currentRevision: revision,
         })
         .returning();
-      const start = (repositoryId?: string) =>
+      const start = (repositoryId?: string, expectedRevision?: string) =>
         app.inject({
           method: "POST",
           url: `/api/workspaces/${workspaceId}/workbench/threads`,
           headers: { authorization: `Bearer ${writeToken}` },
-          payload: { repositoryId, branch: "same-branch-in-two-repos" },
+          payload: {
+            repositoryId,
+            expectedRevision,
+            branch: "same-branch-in-two-repos",
+          },
         });
+      const stale = await start(client!.id, baseRevision);
+      expect(stale.statusCode, stale.body).toBe(409);
+      expect(stale.json().error.code).toBe("application_revision_changed");
       for (const [repositoryId, expectedRevision] of [
         [client!.id, revision],
         [undefined, baseRevision],
       ] as const) {
-        const result = await start(repositoryId);
+        const result = await start(repositoryId, expectedRevision);
         expect(result.statusCode, result.body).toBe(201);
         const [row] = await database.db
           .select()

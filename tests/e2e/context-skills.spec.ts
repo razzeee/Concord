@@ -4,12 +4,29 @@ test("a proposed skill change links to review without reporting it as active", a
   page,
 }) => {
   const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
+  let submitted = false;
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith("/events"))
         return route.fulfill({ contentType: "text/event-stream", body: "" });
+      if (path.endsWith("/skills/reviews"))
+        return route.fulfill({
+          json: {
+            reviews: submitted
+              ? [
+                  {
+                    number: 3,
+                    url: "https://git.example.test/team/context/pulls/3",
+                    state: "open",
+                  },
+                ]
+              : [],
+            next: null,
+          },
+        });
+      if (path.endsWith("/skills/sync-lock")) submitted = true;
       if (
         path.endsWith("/skills/sync-lock") ||
         path.endsWith("/skills/import-bulk")
@@ -76,4 +93,11 @@ test("a proposed skill change links to review without reporting it as active", a
   await expect(page.getByText("missing/SKILL.md: HTTP 404")).toBeVisible();
   await expect(counts).toBeVisible();
   await expect(page.getByText("Bulk import complete")).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("tab", { name: /^Skills/ }).click();
+  await expect(page.getByRole("link", { name: "Review #3" })).toHaveAttribute(
+    "href",
+    "https://git.example.test/team/context/pulls/3",
+  );
+  await expect(page.getByText("Awaiting review")).toBeVisible();
 });

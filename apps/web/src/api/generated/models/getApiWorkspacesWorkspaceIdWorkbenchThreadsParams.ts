@@ -4,9 +4,11 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsActive } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsActive';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams = {
+  active?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsActive;
   /**
    * Continuation from the previous page's x-concord-next-cursor response header. The final page omits this header.
    * @minLength 1

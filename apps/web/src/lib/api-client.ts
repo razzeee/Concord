@@ -36,7 +36,10 @@ export function isNotIndexedError(error: unknown) {
 
 export async function concordFetch<T>(
   path: string,
-  init?: RequestInit,
+  {
+    onHeaders,
+    ...init
+  }: RequestInit & { onHeaders?: (headers: Headers) => void } = {},
 ): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has("Content-Type")) {
@@ -58,6 +61,7 @@ export async function concordFetch<T>(
       body?.error?.requestId,
     );
   }
+  onHeaders?.(response.headers);
   if (response.status === 204) return undefined as T;
   const mediaType = response.headers.get("content-type")?.split(";")[0];
   if (mediaType === "application/x-ndjson") return response as T;

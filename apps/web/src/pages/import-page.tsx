@@ -1076,7 +1076,29 @@ export function ImportPageView({
                             )}
                           </>
                         ) : run.contextIndexStatus === "unavailable" ? (
-                          "The current context index does not contain all imported content."
+                          run.missingContextIds?.length ? (
+                            <>
+                              The current index no longer matches these imported
+                              IDs:{" "}
+                              <code className="break-all">
+                                {run.missingContextIds.join(", ")}
+                              </code>
+                              . Check the import revision for later edits or
+                              deletions.
+                            </>
+                          ) : (
+                            <>
+                              Concord could not verify this import.{" "}
+                              <Link
+                                to="/$workspaceSlug/repositories"
+                                params={{ workspaceSlug: workspace.slug }}
+                                hash="context"
+                                className="text-primary underline"
+                              >
+                                Check the context source
+                              </Link>
+                            </>
+                          )
                         ) : (
                           "The import was published and is waiting for context indexing."
                         )}
@@ -1084,7 +1106,8 @@ export function ImportPageView({
                     )}
 
                     {run.summary?.commitSha &&
-                      run.summary.publicationMode === "direct" && (
+                      (run.summary.publicationMode === "direct" ||
+                        run.contextIndexStatus === "unavailable") && (
                         <div className="text-xs text-muted-foreground">
                           Atomic commit:{" "}
                           {run.summary.commitUrl ? (

@@ -1573,6 +1573,8 @@ export function registerPlatformExtensionRoutes(
             operationId,
             paths: [...catalog.writes.keys(), ...catalog.removals],
             pullRequest: pr?.number ?? null,
+            pullRequestUrl: pr?.url ?? null,
+            sourceGeneration: repo.sourceGeneration,
           },
         });
         return pr?.url;
@@ -1606,6 +1608,63 @@ export function registerPlatformExtensionRoutes(
       (skill) => !useCase || skill.useCases.includes(useCase),
     );
   });
+
+  app.get(
+    "/api/workspaces/:workspaceId/skills/reviews",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const { before } = request.query as { before?: number };
+      const repo = await deliveryRepository(ctx.workspaceId, {
+        repositoryKind: "context",
+      });
+      if (!repo) return { reviews: [], next: null };
+      const rows = await db
+        .select({ id: auditEvents.id, metadata: auditEvents.metadata })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, ctx.workspaceId),
+            eq(auditEvents.targetId, repo.id),
+            eq(auditEvents.action, "agent_skill.review_requested"),
+            sql`coalesce(${auditEvents.metadata}->>'sourceGeneration', '1') = ${String(repo.pin.sourceGeneration)}`,
+            before ? sql`${auditEvents.id} < ${before}` : undefined,
+          ),
+        )
+        .orderBy(desc(auditEvents.id))
+        .limit(6);
+      const provider = forgeProviderFor(repo.forge, options.encryptionKey);
+      const reviews = await Promise.all(
+        rows.slice(0, 5).map(async ({ metadata }) => {
+          const number = metadata.pullRequest;
+          if (typeof number !== "number") return null;
+          const pr = await provider
+            .getPullRequest(repo.fullName, number)
+            .catch(() => null);
+          if (!pr || pr.headRef !== `concord/skills-${metadata.operationId}`) {
+            return typeof metadata.pullRequestUrl === "string"
+              ? { number, url: metadata.pullRequestUrl, state: "unavailable" }
+              : null;
+          }
+          return {
+            number,
+            url: pr.url,
+            state: pr.merged
+              ? pr.mergeRevision && pr.mergeRevision === repo.currentRevision
+                ? "synchronized"
+                : "merged"
+              : pr.state === "open"
+                ? "open"
+                : "closed",
+          };
+        }),
+      );
+      return {
+        reviews: reviews.filter((r) => r !== null),
+        next: rows.length > 5 ? rows[4]!.id : null,
+      };
+    },
+  );
 
   function canManageWorkspaceBots(access: WorkspaceAccess) {
     return (
@@ -5419,6 +5478,7 @@ export function registerPlatformExtensionRoutes(
     return {
       id: row.repo.id,
       createdAt: row.repo.createdAt,
+      currentRevision: row.repo.currentRevision,
       fullName: row.repo.fullName,
       forge: row.forge,
       pin: {
@@ -7212,6 +7272,12 @@ export function registerPlatformExtensionRoutes(
             message,
             "The Penpot connection changed. Unlink the old mapping, then link the board from the current file before retrying. You can also generate a new board.",
           );
+        if (message === "mockup_replacement_needs_model")
+          throw new ExtensionHttpError(
+            409,
+            message,
+            "No model produced a mockup. Your board is unchanged. Check the agent profile or create a new board for the starter wireframe.",
+          );
         if (message === "mockup_predecessor_unlinked")
           throw new ExtensionHttpError(
             409,
@@ -7330,6 +7396,19 @@ export function registerPlatformExtensionRoutes(
           "The pull request head changed. Inspect the new diff before merging.",
         );
       if (prDetail.headSha !== body.expectedHeadRevision) throw changedHead();
+      if (!prDetail.merged && !body.recordHostMerge && !body.reviewedFullDiff) {
+        const diff = await runForgeOp(
+          "git_forge_diff_failed",
+          () => "Could not verify the pull request diff.",
+          () => provider.getPullRequestDiff(codeRepo.fullName, prNumber),
+        );
+        if (diff.partial)
+          throw new ExtensionHttpError(
+            409,
+            "partial_diff",
+            "Review the full diff on the Git host before merging.",
+          );
+      }
       await db.transaction(async (tx) => {
         await lockReviewSource(tx, ctx.workspaceId, codeRepo.pin);
         if (prDetail.merged) return;
@@ -8762,6 +8841,9 @@ export function registerPlatformExtensionRoutes(
             .where(
               and(
                 eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                query.active
+                  ? eq(interactiveThreads.status, "active")
+                  : undefined,
                 cursorUpdatedAt
                   ? sql`(${interactiveThreads.updatedAt}, ${interactiveThreads.id}) < (${cursorUpdatedAt}::timestamptz, ${cursorThreadId}::uuid)`
                   : undefined,
@@ -9235,6 +9317,15 @@ export function registerPlatformExtensionRoutes(
         "The application repository changed. Select it again before starting a thread.",
       );
 
+    if (
+      body.expectedRevision &&
+      codeRepo.currentRevision !== body.expectedRevision
+    )
+      throw new ExtensionHttpError(
+        409,
+        "application_revision_changed",
+        "The application changed. Open the current file and review it before starting a thread.",
+      );
     const profiles = await loadEnabledAgentProfiles(
       db,
       ctx.workspaceId,

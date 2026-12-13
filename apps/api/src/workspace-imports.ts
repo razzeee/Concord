@@ -509,12 +509,30 @@ export function registerWorkspaceImportRoutes(
         .orderBy(desc(contextIndexRuns.attempts), desc(contextIndexRuns.id))
         .limit(1)
         .as("context_attempt");
+      const missingIds = sql<string[]>`array(
+          select imported."stableId"
+          from jsonb_to_recordset(${workspaceImports.summary}->'contextArtifacts')
+            as imported("stableId" text, "externalId" text, "externalUrl" text, kind text)
+          where not exists (
+            select 1 from ${indexedContextArtifacts}
+            where ${indexedContextArtifacts.runId} = ${contextIndexRuns.id}
+              and ${indexedContextArtifacts.stableId} = imported."stableId"
+              and ${indexedContextArtifacts.type} = imported.kind
+              and ${indexedContextArtifacts.properties}->>'external_source' = ${workspaceImports.provider}::text
+              and ${indexedContextArtifacts.properties}->>'external_id' = imported."externalId"
+              and ${indexedContextArtifacts.properties}->>'external_url' = imported."externalUrl"
+              and ${indexedContextArtifacts.authoritative}
+          )
+        )`;
       const contextStatuses = new Map(
         storyIds.length
           ? (
               await db
                 .select({
                   importId: repositoryRevisions.operationId,
+                  missingIds: sql<
+                    string[] | null
+                  >`case when ${contextIndexRuns.id} is not null and ${workspaceImports.summary}->'contextArtifacts' is not null then ${missingIds} end`,
                   status: sql<
                     "pending" | "completed" | "failed" | "unavailable"
                   >`
@@ -523,24 +541,6 @@ export function registerWorkspaceImportRoutes(
                     when (
                         ${contextIndexRuns.revision} = ${repositoryRevisions.revision}
                         and ${workspaceImports.summary}->'contextArtifacts' is null
-                      ) or (
-                        ${contextIndexRuns.id} is not null
-                        and ${workspaceImports.summary}->'contextArtifacts' is not null
-                        and not exists (
-                          select 1
-                          from jsonb_to_recordset(${workspaceImports.summary}->'contextArtifacts')
-                            as imported("stableId" text, "externalId" text, "externalUrl" text, kind text)
-                          where not exists (
-                            select 1 from ${indexedContextArtifacts}
-                            where ${indexedContextArtifacts.runId} = ${contextIndexRuns.id}
-                              and ${indexedContextArtifacts.stableId} = imported."stableId"
-                              and ${indexedContextArtifacts.type} = imported.kind
-                              and ${indexedContextArtifacts.properties}->>'external_source' = ${workspaceImports.provider}::text
-                              and ${indexedContextArtifacts.properties}->>'external_id' = imported."externalId"
-                              and ${indexedContextArtifacts.properties}->>'external_url' = imported."externalUrl"
-                              and ${indexedContextArtifacts.authoritative}
-                          )
-                        )
                       ) then 'completed'
                     when ${contextAttempt.status} = 'completed' then 'unavailable'
                     else coalesce(${contextAttempt.status}::text, 'pending')
@@ -579,12 +579,18 @@ export function registerWorkspaceImportRoutes(
                 )
                 .leftJoinLateral(contextAttempt, sql`true`)
                 .where(inArray(repositoryRevisions.operationId, storyIds))
-            ).map((run) => [run.importId, run.status] as const)
+            ).map((run) => [run.importId, run] as const)
           : [],
       );
 
       return {
         imports: rows.map((row) => {
+          const context = contextStatuses.get(row.id);
+          const status =
+            context?.missingIds?.length === 0
+              ? "completed"
+              : (context?.status ??
+                (storyIds.includes(row.id) ? "unavailable" : null));
           const indexInfo =
             row.kind === "code" &&
             row.summary?.revision &&
@@ -598,9 +604,9 @@ export function registerWorkspaceImportRoutes(
                 ? (indexInfo.latestErrorCode ?? "application_index_failed")
                 : null,
             browsableRevision: indexInfo?.browsableRevision ?? null,
-            contextIndexStatus:
-              contextStatuses.get(row.id) ??
-              (storyIds.includes(row.id) ? "unavailable" : null),
+            missingContextIds:
+              status === "unavailable" ? (context?.missingIds ?? null) : null,
+            contextIndexStatus: status,
           };
         }),
       };

@@ -277,6 +277,7 @@ export const workspaceImportListResponseSchema = z
       workspaceImportRunSchema.extend({
         currentIndexErrorCode: z.string().max(120).nullable(),
         browsableRevision: revisionSchema.nullable(),
+        missingContextIds: z.array(z.string()).nullable(),
         contextIndexStatus: z
           .enum(["pending", "completed", "failed", "unavailable"])
           .nullable(),

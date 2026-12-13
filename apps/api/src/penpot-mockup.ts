@@ -745,6 +745,9 @@ export async function createOrIterateStoryPenpotMockup(
     }
   }
 
+  if (input.replaceBoardId && generator.mode === "wireframe")
+    throw new Error("mockup_replacement_needs_model");
+
   const { prepared, resultId, connectionGeneration } = await db.transaction(
     async (tx) => {
       if (!(await pinnedArtifact(tx, input)).length)

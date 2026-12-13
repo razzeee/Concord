@@ -577,12 +577,23 @@ export function CodeFilePage({
   const readiness = useWorkbenchReadiness(
     workspaceId,
     canUseEngineering && threadDialogOpen,
+    true,
+    resolvedConnectionId,
   );
   const [threadTitle, setThreadTitle] = useState("");
   const [threadPrompt, setThreadPrompt] = useState("");
 
   const startThread = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
     mutation: {
+      onError: (error) => {
+        if (error.code === "application_revision_changed")
+          void client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(
+                workspaceId,
+              ),
+          });
+      },
       onSuccess: async (res) => {
         await client.invalidateQueries({
           queryKey:
@@ -684,9 +695,8 @@ export function CodeFilePage({
                   <DialogHeader>
                     <DialogTitle>Start Workbench thread</DialogTitle>
                     <DialogDescription>
-                      Open an interactive coding thread in a Git worktree
-                      pre-seeded with{" "}
-                      <code className="font-mono text-xs">{file.path}</code>.
+                      Start at <code>{file.indexedRevision.slice(0, 7)}</code>.
+                      The prompt suggests <code>{file.path}</code>.
                     </DialogDescription>
                   </DialogHeader>
                   <form
@@ -700,6 +710,9 @@ export function CodeFilePage({
                         data: {
                           title: threadTitle.trim() || `Work on ${file.path}`,
                           prompt,
+                          repositoryId: resolvedConnectionId,
+                          sourceGeneration: resolvedSourceGeneration,
+                          expectedRevision: file.indexedRevision,
                         },
                       });
                     }}
@@ -741,6 +754,24 @@ export function CodeFilePage({
                       {startThread.isError ? (
                         <RequestErrorAlert error={startThread.error} />
                       ) : null}
+                      {startThread.error?.code ===
+                        "application_revision_changed" &&
+                        readiness.application?.revision &&
+                        readiness.application.sourceGeneration ===
+                          resolvedSourceGeneration && (
+                          <Link
+                            to="/$workspaceSlug/code"
+                            params={{ workspaceSlug }}
+                            search={{
+                              connectionId: resolvedConnectionId,
+                              sourceGeneration: resolvedSourceGeneration,
+                              q: "",
+                            }}
+                            className="text-sm underline"
+                          >
+                            Browse the current revision
+                          </Link>
+                        )}
                       <DialogFooter className="mt-2">
                         <Button
                           type="button"

@@ -90,6 +90,7 @@ export const reviewRunRequestSchema = object({
 });
 
 export const mergePullRequestRequestSchema = object({
+  reviewedFullDiff: boolean.optional(),
   recordHostMerge: boolean.optional(),
   connectionId: c.idSchema,
   sourceGeneration: z.number().int().positive(),
@@ -116,6 +117,7 @@ export const pullRequestsQuerySchema = object({
 export const createWorkbenchRequestSchema = object({
   finding: c.findingRequestSchema.optional(),
   repositoryId: c.idSchema.optional(),
+  expectedRevision: c.commitShaSchema.optional(),
   sourceGeneration: z.number().int().positive().optional(),
   title: optionalString,
   prompt: optionalString,
@@ -136,6 +138,7 @@ export const continueAnalysisRequestSchema = createWorkbenchRequestSchema
   .extend({ requestId: c.idSchema.optional() });
 
 export const workbenchThreadListQuerySchema = object({
+  active: z.literal("true").optional(),
   cursor: z
     .string()
     .min(1)
@@ -760,6 +763,25 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /skills/sync-lock": skillPublication(
     response(200, syncLockResult, c.syncSkillsLockSchema.optional()),
     syncLockResult.extend(skillReview.shape),
+  ),
+  "GET /skills/reviews": read(
+    object({
+      reviews: z.array(
+        object({
+          number: z.number(),
+          url: z.url(),
+          state: z.enum([
+            "open",
+            "closed",
+            "merged",
+            "synchronized",
+            "unavailable",
+          ]),
+        }),
+      ),
+      next: z.number().nullable(),
+    }),
+    object({ before: z.coerce.number().int().positive().optional() }),
   ),
   "GET /skills/lockfile": read(c.skillsLockSchema),
   "GET /prompts": read(z.array(c.workspacePromptSchema)),

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 for (const start of [
+  "code file",
   "new thread",
   "targeted story",
   "published story",
@@ -198,6 +199,18 @@ for (const start of [
             number: 1,
           },
           [`${base}/pull-requests`]: { pullRequests: [] },
+          [`${base}/code/file`]: {
+            path: "src/notify.ts",
+            content: "export const notify = true;",
+            language: "typescript",
+            repository: { ref: "main", connectionId: apps[1]!.id },
+            sourceGeneration: 3,
+            indexedRevision: currentRevision,
+            sourceRevision: currentRevision,
+            indexStatus: "current",
+            sourceStatus: "current",
+            byteCount: 27,
+          },
           [`${base}/drafts`]: { drafts: [] },
         };
         if (
@@ -211,6 +224,27 @@ for (const start of [
         return route.fulfill({ json: responses[path] ?? [] });
       },
     );
+    if (start === "code file") {
+      await page.goto(
+        `/atlas/code/blob/src/notify.ts?connectionId=${apps[1]!.id}&sourceGeneration=3&rev=${currentRevision}`,
+      );
+      await page
+        .getByRole("button", { name: "Start Workbench thread" })
+        .click();
+      const request = page.waitForRequest(
+        (req) =>
+          req.method() === "POST" && req.url().endsWith("/workbench/threads"),
+      );
+      await page
+        .getByRole("button", { name: "Start thread", exact: true })
+        .click();
+      expect((await request).postDataJSON()).toMatchObject({
+        repositoryId: apps[1]!.id,
+        sourceGeneration: 3,
+        expectedRevision: currentRevision,
+      });
+      return;
+    }
     if (start === "new thread") {
       await page.addInitScript(() =>
         Object.defineProperty(crypto, "randomUUID", { value: undefined }),
