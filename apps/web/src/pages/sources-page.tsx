@@ -1046,15 +1046,26 @@ function GitForgeSection({
                         id="git-forge-provider"
                         value={provider}
                         onChange={(event) => {
-                          setProviderOverride(
-                            event.target.value as GitForgeProviderType,
+                          const next = event.target
+                            .value as GitForgeProviderType;
+                          setProviderOverride(next);
+                          setBaseUrlOverride(
+                            next === connection?.provider
+                              ? connection.baseUrl
+                              : next === "github"
+                                ? "https://github.com"
+                                : "",
                           );
+                          setToken("");
                           test.reset();
                         }}
                         className="w-full"
                       >
                         <NativeSelectOption value="forgejo">
                           Forgejo
+                        </NativeSelectOption>
+                        <NativeSelectOption value="github">
+                          GitHub
                         </NativeSelectOption>
                         <NativeSelectOption value="gitlab">
                           GitLab (self-hosted or gitlab.com)
@@ -1074,9 +1085,11 @@ function GitForgeSection({
                           test.reset();
                         }}
                         placeholder={
-                          provider === "gitlab"
-                            ? "https://gitlab.example.com"
-                            : "https://forgejo.example.com"
+                          provider === "github"
+                            ? "https://github.com"
+                            : provider === "gitlab"
+                              ? "https://gitlab.example.com"
+                              : "https://forgejo.example.com"
                         }
                         required
                       />
@@ -1098,7 +1111,13 @@ function GitForgeSection({
                       />
                     </Field>
                   </div>
-                  {provider === "gitlab" ? (
+                  {provider === "github" ? (
+                    <p className="text-xs leading-5 text-muted-foreground">
+                      Use the web URL for GitHub or GitHub Enterprise Server.
+                      Give your personal access token read and write access to
+                      webhooks on each repository you connect.
+                    </p>
+                  ) : provider === "gitlab" ? (
                     <p className="text-xs leading-5 text-muted-foreground">
                       Use a Personal, Group, or Project Access Token with{" "}
                       <span className="font-mono">api</span> scope (Maintainer

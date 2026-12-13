@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdGitForgeTestBodyProvider = typeof PostAp
 export const PostApiWorkspacesWorkspaceIdGitForgeTestBodyProvider = {
   forgejo: 'forgejo',
   gitlab: 'gitlab',
+  github: 'github',
 } as const;

@@ -46,7 +46,11 @@ test("publishes a valid public OpenAPI contract for every registered operation",
   ]);
   expect(
     document.paths["/api/webhooks/git-forge/{webhookId}"].post.security,
-  ).toEqual([{ forgejoSignature: [] }, { gitlabToken: [] }]);
+  ).toEqual([
+    { forgejoSignature: [] },
+    { gitlabToken: [] },
+    { githubSignature: [] },
+  ]);
   expect(
     document.paths["/api/workspaces/{workspaceId}/events"].get.responses["200"]
       .content,

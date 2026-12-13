@@ -21,6 +21,11 @@
         "in": "header",
         "name": "X-Gitlab-Token"
       },
+      "githubSignature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Hub-Signature-256"
+      },
       "runnerBearer": {
         "type": "http",
         "scheme": "bearer"
@@ -16547,7 +16552,8 @@
                           "type": "string",
                           "enum": [
                             "forgejo",
-                            "gitlab"
+                            "gitlab",
+                            "github"
                           ]
                         },
                         {
@@ -37871,6 +37877,30 @@
               "type": "string"
             },
             "in": "header",
+            "name": "x-github-delivery",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-github-event",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-hub-signature-256",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
             "name": "x-gitlab-event",
             "required": false
           },
@@ -37905,6 +37935,9 @@
           },
           {
             "gitlabToken": []
+          },
+          {
+            "githubSignature": []
           }
         ],
         "responses": {
@@ -46883,7 +46916,8 @@
                     "type": "string",
                     "enum": [
                       "forgejo",
-                      "gitlab"
+                      "gitlab",
+                      "github"
                     ]
                   },
                   "baseUrl": {
@@ -47147,7 +47181,8 @@
                     "type": "string",
                     "enum": [
                       "forgejo",
-                      "gitlab"
+                      "gitlab",
+                      "github"
                     ]
                   },
                   "baseUrl": {
@@ -47206,7 +47241,8 @@
                       "type": "string",
                       "enum": [
                         "forgejo",
-                        "gitlab"
+                        "gitlab",
+                        "github"
                       ]
                     },
                     "baseUrl": {},
@@ -47413,7 +47449,8 @@
                       "type": "string",
                       "enum": [
                         "forgejo",
-                        "gitlab"
+                        "gitlab",
+                        "github"
                       ]
                     },
                     "baseUrl": {},
@@ -47878,7 +47915,8 @@
                               "type": "string",
                               "enum": [
                                 "forgejo",
-                                "gitlab"
+                                "gitlab",
+                                "github"
                               ]
                             },
                             "connectionId": {
@@ -48193,7 +48231,8 @@
                                 "type": "string",
                                 "enum": [
                                   "forgejo",
-                                  "gitlab"
+                                  "gitlab",
+                                  "github"
                                 ]
                               },
                               "connectionId": {
@@ -65802,7 +65841,8 @@
                               "type": "string",
                               "enum": [
                                 "forgejo",
-                                "gitlab"
+                                "gitlab",
+                                "github"
                               ]
                             },
                             "connectionId": {
@@ -66417,7 +66457,8 @@
                               "type": "string",
                               "enum": [
                                 "forgejo",
-                                "gitlab"
+                                "gitlab",
+                                "github"
                               ]
                             },
                             "connectionId": {

@@ -22,26 +22,17 @@ export function forgejoOperations(
   fetchImplementation = fetch,
 ): GitForgeOperations {
   const { host, repo, web } = repositoryLocation(base, repository);
-  const { request, read, pages } = projectApi(
+  const api = projectApi(
     `${host}/api/v1/repos/${repo}`,
     { authorization: `token ${token}` },
     "limit",
     fetchImplementation,
   );
-  async function commentPath(number: number, target: CommentTarget) {
-    const item = issue.parse(await read(`issues/${number}`));
-    if (
-      item.number !== number ||
-      !!item.pull_request !== (target === "pull_request")
-    )
-      throw new GitForgePreflightError(
-        "The comment target does not match the issue or pull request.",
-      );
-    return `issues/${number}/comments`;
-  }
+  const { request, read, pages } = api;
   const runJob = (runId: number) =>
     jobSummary.extend({ run_id: z.literal(runId) });
   return {
+    ...issueAndReviewOperations(api, "limit"),
     actionsUrl: `${web}/actions`,
     retryScope: "run",
     async features() {
@@ -129,13 +120,6 @@ export function forgejoOperations(
       return { url: metadata.html_url, sha };
     },
     log: (jobId) => request(`actions/jobs/${jobId}/logs`),
-    async getPull(number) {
-      const response = await request(`pulls/${number}`);
-      return {
-        value: pull.parse(await response.json()),
-        etag: response.headers.get("etag"),
-      };
-    },
     async checks(sha) {
       const statusSchema = z.object({
         sha: commitShaSchema,
@@ -175,10 +159,6 @@ export function forgejoOperations(
       }
       return { statuses, partial };
     },
-    async *reviews(number) {
-      for await (const items of pages(`pulls/${number}/reviews`, review))
-        yield { items };
-    },
     async listIssues({ q, state, page }) {
       const query = new URLSearchParams({
         type: "issues",
@@ -193,6 +173,45 @@ export function forgejoOperations(
         .parse(await read(`issues?${query}`));
     },
     issues: () => pages("issues?type=issues&state=all", issue),
+  };
+}
+
+export function issueAndReviewOperations(
+  { request, read, pages }: ReturnType<typeof projectApi>,
+  pageSizeKey: "limit" | "per_page",
+): Pick<
+  GitForgeOperations,
+  | "getPull"
+  | "reviews"
+  | "getIssue"
+  | "createIssue"
+  | "comments"
+  | "allComments"
+  | "comment"
+> {
+  async function commentPath(number: number, target: CommentTarget) {
+    const item = issue.parse(await read(`issues/${number}`));
+    if (
+      item.number !== number ||
+      !!item.pull_request !== (target === "pull_request")
+    )
+      throw new GitForgePreflightError(
+        "The comment target does not match the issue or pull request.",
+      );
+    return `issues/${number}/comments`;
+  }
+  return {
+    async getPull(number) {
+      const response = await request(`pulls/${number}`);
+      return {
+        value: pull.parse(await response.json()),
+        etag: response.headers.get("etag"),
+      };
+    },
+    async *reviews(number) {
+      for await (const items of pages(`pulls/${number}/reviews`, review))
+        yield { items };
+    },
     async getIssue(number) {
       const response = await request(`issues/${number}`);
       return {
@@ -208,7 +227,11 @@ export function forgejoOperations(
     async comments(number, _target, page) {
       return comment
         .array()
-        .parse(await read(`issues/${number}/comments?limit=30&page=${page}`));
+        .parse(
+          await read(
+            `issues/${number}/comments?${pageSizeKey}=30&page=${page}`,
+          ),
+        );
     },
     async *allComments(number, target) {
       yield* pages(await commentPath(number, target), comment);

@@ -16,7 +16,11 @@ const structuredError = errorSchema.meta({ id: "ApiError" });
 function security(path: string, method?: string): Record<string, string[]>[] {
   if (path.startsWith("/health/") || path.startsWith("/api/auth/")) return [];
   if (path.startsWith("/api/webhooks/git-forge/"))
-    return [{ forgejoSignature: [] }, { gitlabToken: [] }];
+    return [
+      { forgejoSignature: [] },
+      { gitlabToken: [] },
+      { githubSignature: [] },
+    ];
   // Penpot's credential is the :secret path parameter, not a header.
   if (path.startsWith("/api/webhooks/penpot/")) return [];
   if (path.startsWith("/api/internal/")) return [{ runnerBearer: [] }];
@@ -55,6 +59,11 @@ export async function registerApiDocumentation(app: FastifyInstance) {
             name: "X-Forgejo-Signature",
           },
           gitlabToken: { type: "apiKey", in: "header", name: "X-Gitlab-Token" },
+          githubSignature: {
+            type: "apiKey",
+            in: "header",
+            name: "X-Hub-Signature-256",
+          },
           runnerBearer: { type: "http", scheme: "bearer" },
           mcpBearer: { type: "http", scheme: "bearer" },
           workspaceAccessToken: { type: "http", scheme: "bearer" },

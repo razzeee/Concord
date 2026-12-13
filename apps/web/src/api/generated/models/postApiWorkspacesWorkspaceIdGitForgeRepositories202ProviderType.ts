@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdGitForgeRepositories202ProviderType = ty
 export const PostApiWorkspacesWorkspaceIdGitForgeRepositories202ProviderType = {
   forgejo: 'forgejo',
   gitlab: 'gitlab',
+  github: 'github',
 } as const;

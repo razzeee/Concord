@@ -706,7 +706,7 @@ export function registerWorkspaceImportRoutes(
               options.encryptionKey,
             ).token;
             const provider = options.gitForgeProviderFactory(
-              fj.provider === "gitlab" ? "gitlab" : "forgejo",
+              parseGitForgeType(fj.provider),
               fj.baseUrl,
               token,
             );
