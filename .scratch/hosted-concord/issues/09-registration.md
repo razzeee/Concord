@@ -21,3 +21,9 @@ Only instance administrators invite new users during the pilot. Operators can la
 Require a verified email for public signup. Accept trusted provider verification or verify the address directly. Support passwords, GitHub, GitLab and configured OIDC. Link sign-in methods only through an explicit authenticated action. Matching addresses never merge accounts or grant repository access.
 
 Create no workspaces, repositories or memberships automatically. Apply only explicitly accepted invitation grants. Recheck registration policy before account creation, including pending verification links and identity callbacks. Closing public signup must not disable existing accounts. Self-hosters can use their own infrastructure throughout.
+
+Rate-limit sensitive operations and expensive requests. Avoid disclosing whether an email address has an account. Start without CAPTCHA or mandatory external services. Let operators stop registration and invitations independently, including pending requests.
+
+Limit automated enforcement to temporary restrictions. Administrators can suspend accounts, workspaces or organizations without deleting content. Invalidate suspended users' sessions. Keep abuse reports private to authorized moderators and audit each action with its reason.
+
+Allow self-service account deletion after ownership obligations are resolved. Keep [public contributions](https://github.com/razzeee/Concord-context/blob/main/context/product/decisions/public-workspaces.md#participation-and-moderation) visible under Ghost without linking back to the deleted account.
