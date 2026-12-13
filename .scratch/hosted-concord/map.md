@@ -44,9 +44,10 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 
 - [How can runner history sync without duplicate execution or usage?](issues/18-runner-journals.md) Retry event delivery independently of execution and count only the latest usage per provider attempt.
 
+- [Which architecture tests would protect Concord's existing boundaries?](issues/19-architecture-tests.md) Use Oxlint for direct imports and Vitest with TypeScript for indirect dependencies. Verify isolation and upgrade compatibility at runtime.
+
 ## Not yet specified
 
-- [Which architecture tests would protect Concord's existing boundaries?](issues/19-architecture-tests.md) Assess existing tooling before implementing the hosted architecture.
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
 
 ## Out of scope
