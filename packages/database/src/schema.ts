@@ -490,7 +490,7 @@ export const gitForgeConnections = pgTable(
     ),
     check(
       "git_forge_connection_provider_valid",
-      sql`${table.provider} in ('forgejo', 'gitlab')`,
+      sql`${table.provider} in ('forgejo', 'gitlab', 'github')`,
     ),
     check(
       "git_forge_connection_account_id_positive",

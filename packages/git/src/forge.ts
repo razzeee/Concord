@@ -305,6 +305,12 @@ export function rethrowForgeConnectionError(error: unknown): never {
 export function forgeWriteRejected(error: unknown) {
   return (
     error instanceof GitForgePreflightError ||
+    (error instanceof GitForgeError &&
+      [
+        "git_forge_credential_revoked",
+        "git_forge_permission_denied",
+        "git_forge_rate_limited",
+      ].includes(error.code)) ||
     (error instanceof GitForgeRequestError &&
       [400, 401, 403, 404, 409, 422].includes(error.status))
   );

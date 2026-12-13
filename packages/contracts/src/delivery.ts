@@ -11,7 +11,7 @@ export const connectedRepositoryKindSchema = z.enum([
   "application",
 ]);
 
-export const gitForgeProviderSchema = z.enum(["forgejo", "gitlab"]);
+export const gitForgeProviderSchema = z.enum(["forgejo", "gitlab", "github"]);
 export const commitShaSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);

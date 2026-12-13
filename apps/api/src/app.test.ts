@@ -4057,6 +4057,54 @@ integration("walking-skeleton API", () => {
     expect(oldCallback.statusCode).toBe(404);
   });
 
+  test("a saved GitHub connection accepts only signed GitHub deliveries", async () => {
+    const cookie = await signIn();
+    const workspace = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie, origin },
+      payload: { name: "GitHub", slug: "github", capabilities: ["core"] },
+    });
+    const saved = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspace.json().id}/git-forge`,
+      headers: { cookie, origin },
+      payload: {
+        provider: "github",
+        baseUrl: "https://github.com",
+        token: "github-token",
+      },
+    });
+    expect(saved.json()).toMatchObject({
+      provider: "github",
+      status: "current",
+    });
+    const [connection] = await database.db.select().from(gitForgeConnections);
+    const secret = decryptRepositoryCredential(
+      connection!.webhookSecretEncrypted,
+      Buffer.alloc(32, 7).toString("base64"),
+    ).token;
+    const payload = '{"zen": "Keep it simple."}';
+    const send = (body: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/webhooks/git-forge/${connection!.webhookId}`,
+        headers: {
+          "content-type": "application/json",
+          "x-github-delivery": "github-ping",
+          "x-github-event": "ping",
+          "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(payload).digest("hex")}`,
+        },
+        payload: body,
+      });
+    expect((await send(payload + " ")).statusCode).toBe(401);
+    expect((await send(payload)).statusCode).toBe(202);
+    expect((await send(payload)).statusCode).toBe(202);
+    expect(
+      await database.db.select().from(gitForgeWebhookDeliveries),
+    ).toMatchObject([{ deliveryId: "github-ping", eventKind: "ping" }]);
+  });
+
   test("refreshing a Forgejo token updates linked Git credentials without detaching the provider", async () => {
     const cookie = await signIn();
     const workspaceId = (

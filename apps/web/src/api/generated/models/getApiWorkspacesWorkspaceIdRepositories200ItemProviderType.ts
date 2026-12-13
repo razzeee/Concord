@@ -11,4 +11,5 @@ export type GetApiWorkspacesWorkspaceIdRepositories200ItemProviderType = typeof 
 export const GetApiWorkspacesWorkspaceIdRepositories200ItemProviderType = {
   forgejo: 'forgejo',
   gitlab: 'gitlab',
+  github: 'github',
 } as const;

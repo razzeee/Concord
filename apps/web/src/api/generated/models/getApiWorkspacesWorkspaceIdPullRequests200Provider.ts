@@ -11,4 +11,5 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200Provider = typeof GetApiWo
 export const GetApiWorkspacesWorkspaceIdPullRequests200Provider = {
   forgejo: 'forgejo',
   gitlab: 'gitlab',
+  github: 'github',
 } as const;

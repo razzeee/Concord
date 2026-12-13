@@ -287,7 +287,7 @@ const VALID_COMMIT_STATUSES = new Set<CommitStatus>([
   "pending",
   "warning",
 ]);
-const DIFF_FILE_STATUS_MAP: Record<string, string> = {
+export const DIFF_FILE_STATUS_MAP: Record<string, string> = {
   added: "A",
   deleted: "D",
   removed: "D",
@@ -297,7 +297,7 @@ const DIFF_FILE_STATUS_MAP: Record<string, string> = {
 };
 const DEFAULT_MAX_PR_DIFF_BYTES = 1_000_000;
 
-async function readBoundedText(res: Response, maxBytes: number) {
+export async function readBoundedDiff(res: Response, maxBytes: number) {
   if (!res.body) return { diff: "", partial: false };
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -839,7 +839,7 @@ export function createForgejoProvider(
           "Could not load pull request diff from Forgejo.",
         );
       }
-      const { diff, partial } = await readBoundedText(diffRes, maxBytes);
+      const { diff, partial } = await readBoundedDiff(diffRes, maxBytes);
       let rawFiles: unknown = null;
       if (filesRes.ok) {
         try {

@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202ProviderTy
 export const PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202ProviderType = {
   forgejo: 'forgejo',
   gitlab: 'gitlab',
+  github: 'github',
 } as const;

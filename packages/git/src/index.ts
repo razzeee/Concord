@@ -23,6 +23,8 @@ import {
 } from "@concord/contracts";
 
 import { createForgejoProvider, forgejoWebhookAdapter } from "./forgejo.js";
+import { createGitHubProvider, gitHubWebhookAdapter } from "./github.js";
+import { gitHubOperations } from "./github-operations.js";
 import { createGitLabProvider, gitLabWebhookAdapter } from "./gitlab.js";
 import { gitLabOperations } from "./gitlab-operations.js";
 import { forgejoOperations } from "./forgejo-operations.js";
@@ -41,6 +43,7 @@ import type {
 
 export * from "./forge.js";
 export * from "./forgejo.js";
+export * from "./github.js";
 export * from "./import-security.js";
 export * from "./gitlab.js";
 
@@ -58,6 +61,13 @@ const gitForgeRegistry: Record<
     pullRequestPath: string;
   }
 > = {
+  github: {
+    createProvider: createGitHubProvider,
+    operations: gitHubOperations,
+    issuePath: "issues",
+    pullRequestPath: "pull",
+    webhookAdapter: gitHubWebhookAdapter,
+  },
   forgejo: {
     createProvider: createForgejoProvider,
     operations: forgejoOperations,

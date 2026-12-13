@@ -11,4 +11,5 @@ export type PutApiWorkspacesWorkspaceIdGitForgeBodyProvider = typeof PutApiWorks
 export const PutApiWorkspacesWorkspaceIdGitForgeBodyProvider = {
   forgejo: 'forgejo',
   gitlab: 'gitlab',
+  github: 'github',
 } as const;

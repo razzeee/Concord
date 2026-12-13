@@ -423,7 +423,7 @@ async function runCodeImport(
         deps.encryptionKey,
       ).token;
       forgejoProvider = deps.gitForgeProviderFactory(
-        fj.provider === "gitlab" ? "gitlab" : "forgejo",
+        parseGitForgeType(fj.provider),
         fj.baseUrl,
         token,
       );
