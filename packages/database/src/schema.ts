@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   CodeReviewFinding,
+  RemoteConnection,
   BrowserCheckProposal,
   BrowserCheck,
   ConnectedRepositoryKind,
@@ -302,6 +303,27 @@ export const workspaces = pgTable(
     ),
   ],
 );
+
+export const remoteConnections = pgTable("remote_connections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull(),
+  version: integer("version").notNull().default(1),
+  status: text("status")
+    .$type<RemoteConnection["status"]>()
+    .notNull()
+    .default("disabled"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  encryptedCredential: text("encrypted_credential"),
+  credentialRef: uuid("credential_ref"),
+  rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+  operations: jsonb("operations")
+    .$type<RemoteConnection["operations"]>()
+    .notNull()
+    .default([]),
+});
 
 export const commandAccessPolicies = pgTable("command_access_policies", {
   workspaceId: uuid("workspace_id")

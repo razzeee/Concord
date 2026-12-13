@@ -16182,6 +16182,27 @@ export function registerPlatformExtensionRoutes(
       });
 
   return {
+    reservedToolNames: new Set([
+      ...[...mcpTools, ...localTools, ...followupTools, ...forgeTools].map(
+        (tool) => tool.name,
+      ),
+      ...workbenchActions.keys(),
+      "concord",
+      "codemode",
+      "tool_search",
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "find",
+      "ls",
+      "grep",
+      "question",
+      "skill",
+      "subagent",
+      "request_command",
+      "workspace_context",
+    ]),
     resolveInteractiveContext,
     withRunCancellationAccess,
     countPendingWorkbenchApprovals,

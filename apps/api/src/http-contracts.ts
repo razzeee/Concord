@@ -445,6 +445,17 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /git-forge": read(c.gitForgeConnectionSchema),
   "DELETE /git-forge": noContent,
   "GET /command-access-policy": read(c.commandAccessPolicySchema),
+  "GET /remote-connections": read(z.array(c.remoteConnectionSchema)),
+  "POST /remote-connections": response(
+    201,
+    c.remoteConnectionSchema,
+    c.createRemoteConnectionSchema,
+  ),
+  "PATCH /remote-connections/:connectionId": response(
+    200,
+    z.union([c.remoteConnectionSchema, deleted]),
+    c.changeRemoteConnectionSchema,
+  ),
   "PUT /command-access-policy": response(
     200,
     c.commandAccessPolicySchema,
