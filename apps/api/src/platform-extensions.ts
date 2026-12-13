@@ -26,6 +26,8 @@ import {
 } from "./workbench-handoff.js";
 import {
   forgeTools,
+  metadataApproval,
+  metadataPrefix,
   forgeInput,
   callForge,
   executeForgeTool,
@@ -11169,6 +11171,35 @@ export function registerPlatformExtensionRoutes(
       const { ctx, thread } = access;
 
       const body = postWorkbenchMessageSchema.parse(request.body ?? {});
+      const message = body.content?.trim();
+      let approve;
+      if (message?.startsWith(metadataPrefix)) {
+        if (
+          (ctx.patScopes && !ctx.patScopes.includes("workbench:approve")) ||
+          decideWorkspaceAction(
+            ctx.access.roles,
+            ctx.access.capabilities,
+            "delivery.use",
+            ctx.access.archived,
+          ).outcome !== "allow"
+        )
+          throw new ExtensionHttpError(
+            403,
+            "role_forbidden",
+            "You need Delivery and approval access to confirm this change.",
+          );
+        approve = await metadataApproval(
+          db,
+          { threadId: thread.id, actorId: ctx.user.id },
+          message,
+        );
+        if (!approve)
+          throw new ExtensionHttpError(
+            409,
+            "invalid_confirmation",
+            "This confirmation is invalid or already used. Request a new preview.",
+          );
+      }
       const result = await submitWorkbenchMessage(
         ctx,
         thread,
@@ -11176,6 +11207,7 @@ export function registerPlatformExtensionRoutes(
         request.id,
         request.cookies[sessionCookieName],
       );
+      await approve?.();
       return reply.code(202).send(result);
     }),
   );
