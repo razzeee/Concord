@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   CodeReviewFinding,
+  PrGuide,
   BrowserCheckProposal,
   BrowserCheck,
   ConnectedRepositoryKind,
@@ -2751,6 +2752,21 @@ export const workspaceSchedules = pgTable(
   ],
 );
 
+export const workbenchPrStacks = pgTable("workbench_pr_stacks", {
+  threadId: uuid("thread_id")
+    .primaryKey()
+    .references((): AnyPgColumn => interactiveThreads.id, {
+      onDelete: "cascade",
+    }),
+  version: integer("version").notNull(),
+  connectionId: uuid("connection_id").notNull(),
+  sourceGeneration: integer("source_generation").notNull(),
+  forgeId: uuid("forge_id").notNull(),
+  items: jsonb("items")
+    .$type<{ number: number; guide?: PrGuide }[]>()
+    .notNull(),
+});
+
 export const interactiveThreads = pgTable(
   "interactive_threads",
   {
@@ -2871,6 +2887,14 @@ export const workbenchIssueLinks = pgTable(
   ],
 );
 
+export type PullRequestCursor = {
+  head: string;
+  reviews: Record<string, string>;
+  comments: number[];
+  conflicts: boolean;
+  checks: "passed" | "failed" | null;
+};
+
 export const workbenchWatches = pgTable(
   "workbench_watches",
   {
@@ -2882,6 +2906,11 @@ export const workbenchWatches = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     target: jsonb("target").$type<WorkbenchWatchTarget>().notNull(),
+    lifecycle: jsonb("lifecycle").$type<{
+      sequence: number;
+      current: PullRequestCursor;
+      pending?: PullRequestCursor;
+    }>(),
     parkedTaskId: text("parked_task_id"),
     retrying: boolean("retrying").notNull().default(false),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

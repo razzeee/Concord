@@ -42,10 +42,11 @@ const branch = z.object({
   commit: z.object({ id: commitShaSchema }),
 });
 const mergeRequest = resource
-  .extend({ sha: commitShaSchema })
+  .extend({ sha: commitShaSchema, has_conflicts: z.boolean().optional() })
   .transform((row) => ({
     ...summary(row),
     merged: row.state === "merged",
+    mergeable: row.has_conflicts === undefined ? undefined : !row.has_conflicts,
     head: { sha: row.sha },
   }));
 const author = z.object({ username: z.string() });
@@ -150,6 +151,7 @@ export function gitLabOperations(
   };
   return {
     actionsUrl: `${web}/-/pipelines`,
+    pullRequestsUrl: `${web}/-/merge_requests`,
     retryScope: "failed_or_canceled_jobs",
     async features() {
       const info = project.parse(await read(""));
@@ -206,7 +208,15 @@ export function gitLabOperations(
         if (head.name !== source_branch) throw new Error("Unexpected branch");
         value.head.sha = head.commit.id;
       }
-      return { value };
+      const diff = z
+        .object({
+          diff_refs: z.object({
+            base_sha: commitShaSchema,
+            head_sha: z.literal(value.head.sha),
+          }),
+        })
+        .safeParse(row).data;
+      return diff ? { value, diffBaseSha: diff.diff_refs.base_sha } : { value };
     },
     async checks(sha) {
       const statuses: ForgeCheck[] = [];
@@ -239,6 +249,7 @@ export function gitLabOperations(
       }
       return { statuses, partial: false };
     },
+    reviewsIncludeComments: true,
     async *reviews(number) {
       const path = targetPath(number, "pull_request");
       const approvals = await read(`${path}/approvals`).catch((error) => {

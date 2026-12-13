@@ -211,6 +211,20 @@
       "when": 1797047175411,
       "tag": "0029_private_command_responses",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797047175414,
+      "tag": "0032_workbench_pr_stacks",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797047175415,
+      "tag": "0033_workbench_lifecycle",
+      "breakpoints": true
     }
   ]
 }

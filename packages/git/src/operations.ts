@@ -59,6 +59,7 @@ type PublishedReview = z.infer<typeof publishedReview>;
 export const pull = issue.extend({
   head: z.object({ sha: commitShaSchema }),
   merged: z.boolean(),
+  mergeable: z.boolean().nullish(),
 });
 export const check = z.object({
   context: z.string(),
@@ -109,9 +110,11 @@ type Comment = z.infer<typeof comment>;
 type Versioned<T> = { value: T; etag?: string | null };
 export type CommentTarget = "issue" | "pull_request";
 export interface GitForgeOperations {
+  readonly reviewsIncludeComments?: boolean;
   features(): Promise<{ issues: boolean; pullRequests: boolean; ci: boolean }>;
   retryScope: "run" | "failed_or_canceled_jobs";
   actionsUrl: string;
+  pullRequestsUrl: string;
   listRuns(
     sha: string,
     page: number,
@@ -121,7 +124,7 @@ export interface GitForgeOperations {
   retry(runId: number): Promise<void>;
   job(jobId: number): Promise<{ url: string; sha?: string | undefined }>;
   log(jobId: number): Promise<Response>;
-  getPull(number: number): Promise<Versioned<Pull>>;
+  getPull(number: number): Promise<Versioned<Pull> & { diffBaseSha?: string }>;
   publication?: {
     actions: PublishedReview["action"][];
     commentVersion(number: number, commentId: string): Promise<string | null>;
