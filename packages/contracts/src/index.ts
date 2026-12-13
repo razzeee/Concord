@@ -3039,6 +3039,7 @@ export type InteractiveTranscriptItem = z.infer<
 >;
 export const changeThreadToolSchema = z.strictObject({
   version: z.int().nonnegative(),
+  profileId: idSchema.optional(),
   name: z.string().min(1).max(128),
   disabled: z.boolean(),
 });
@@ -3046,9 +3047,22 @@ export const threadToolsSchema = z.object({
   version: changeThreadToolSchema.shape.version,
   changedBy: z.object({ id: idSchema, name: z.string() }).nullable(),
   canEdit: z.boolean(),
+  profile: z.object({
+    id: idSchema,
+    name: z.string(),
+    version: z.int().nonnegative(),
+    changedBy: z.object({ id: idSchema, name: z.string() }).nullable(),
+    canEdit: z.boolean(),
+  }),
   tools: z.array(
-    changeThreadToolSchema.omit({ version: true }).extend({
-      source: z.enum(["Workbench", "Concord"]),
+    changeThreadToolSchema.omit({ version: true, profileId: true }).extend({
+      profileDisabled: z.boolean(),
+      source: z.enum([
+        "Workbench",
+        "Concord",
+        "Repository skill",
+        "Workspace skill",
+      ]),
       reason: z.string().nullable(),
     }),
   ),

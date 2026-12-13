@@ -129,6 +129,13 @@ export function useWorkbenchTranscript({
       refreshIssues();
       void client.invalidateQueries({
         queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkillsQueryKey(
+            workspaceId,
+            threadId,
+          ),
+      });
+      void client.invalidateQueries({
+        queryKey:
           concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsQueryKey(
             workspaceId,
             threadId,

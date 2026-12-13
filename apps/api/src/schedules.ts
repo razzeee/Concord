@@ -1,9 +1,13 @@
-import { requestUser, workbenchRequestId } from "./workbench-actions.js";
+import {
+  requestUser,
+  workbenchRequestId,
+  workbenchAuthority,
+} from "./workbench-actions.js";
 import crypto, { timingSafeEqual } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { createDatabase } from "@concord/database";
+import type { createDatabase, ToolAuthority } from "@concord/database";
 import {
   applyScheduleRunOutcome,
   gitForgeConnections,
@@ -11,7 +15,6 @@ import {
   repositoryConnections,
   users,
   workspaceAgentProfiles,
-  workspaceMemberships,
   workspaceScheduleRuns,
   workspaceSchedules,
   auditEvents,
@@ -61,6 +64,10 @@ type Db = ReturnType<typeof createDatabase>["db"];
 
 export interface ScheduleRouteDependencies {
   encryptionKey: string;
+  canStartRun: (
+    workspaceId: string,
+    authority: ToolAuthority,
+  ) => Promise<boolean>;
   resolveInteractiveContext: (
     workspaceId: string,
     userId: string,
@@ -618,28 +625,6 @@ export function registerScheduleRoutes(
     return profile;
   }
 
-  async function resolveActorForScheduledThread(
-    workspaceId: string,
-    preferredUserIds: Array<string | null | undefined>,
-  ): Promise<string> {
-    for (const candidate of preferredUserIds) {
-      if (candidate) return candidate;
-    }
-    const [member] = await db
-      .select({ userId: workspaceMemberships.userId })
-      .from(workspaceMemberships)
-      .where(eq(workspaceMemberships.workspaceId, workspaceId))
-      .limit(1);
-    if (!member) {
-      throw new ScheduleHttpError(
-        400,
-        "workspace_has_no_members",
-        "Workspace has no members to attribute thread creation.",
-      );
-    }
-    return member.userId;
-  }
-
   function queryRunsWithThread() {
     return db
       .select({
@@ -996,14 +981,61 @@ export function registerScheduleRoutes(
       "main";
     const branch = buildScheduleBranchName(schedule.name, runId);
     const title = `${schedule.name} (Scheduled)`.slice(0, 120);
-    const actorUserId = await resolveActorForScheduledThread(
-      schedule.workspaceId,
-      [
-        runRow.triggeredByUserId,
-        schedule.updatedByUserId,
-        schedule.createdByUserId,
-      ],
-    );
+    const actorUserId =
+      runRow.triggerSource === "manual"
+        ? runRow.triggeredByUserId
+        : schedule.updatedByUserId;
+    const sources = [...schedule.toolAuthorities, ...runRow.toolAuthorities];
+    const initiators = new Set([schedule.createdByUserId, actorUserId]);
+    const authorized = await Promise.all([
+      ...sources.map((source) =>
+        deps.canStartRun(schedule.workspaceId, source),
+      ),
+      ...Array.from(initiators, async (userId) => {
+        if (!userId) return false;
+        const [user] = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.id, userId), isNull(users.deactivatedAt)));
+        const access = await loadWorkspaceAccess(
+          db,
+          userId,
+          schedule.workspaceId,
+        );
+        return Boolean(
+          user &&
+          access &&
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            "schedules.manage",
+            access.archived,
+          ).outcome === "allow",
+        );
+      }),
+    ]);
+    if (
+      !actorUserId ||
+      !schedule.createdByUserId ||
+      !authorized.every(Boolean)
+    ) {
+      await finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason: "Schedule owner or initiator unavailable.",
+      });
+      throw new ScheduleHttpError(
+        403,
+        "schedule_actor_missing",
+        "Schedule owner or initiator unavailable.",
+      );
+    }
+    const authorities = [
+      ...sources,
+      ...Array.from(
+        new Set([schedule.createdByUserId, actorUserId]),
+        (userId) => ({ userId, profileId: profile.id }),
+      ),
+    ];
 
     try {
       const forgejoToken = decryptRepositoryCredential(
@@ -1079,6 +1111,7 @@ export function registerScheduleRoutes(
             scheduleId: schedule.id,
             scheduleRunId: runId,
             startedBySchedule: true,
+            toolAuthorities: authorities,
             title,
             status: "active",
             createdAt: now,
@@ -1421,6 +1454,7 @@ export function registerScheduleRoutes(
           .insert(workspaceSchedules)
           .values({
             id: scheduleId,
+            toolAuthorities: workbenchAuthority(request),
             workspaceId: ctx.workspaceId,
             name: body.name,
             prompt: body.prompt,
@@ -1681,6 +1715,10 @@ export function registerScheduleRoutes(
             .update(workspaceSchedules)
             .set({
               name: body.name ?? existing.name,
+              toolAuthorities: [
+                ...existing.toolAuthorities,
+                ...workbenchAuthority(request),
+              ],
               prompt: body.prompt ?? existing.prompt,
               triggerKind: nextTriggerKind,
               cronExpression: nextCron,
@@ -1844,6 +1882,10 @@ export function registerScheduleRoutes(
               pauseReason: null,
               consecutiveFailures: 0,
               nextRunAt: timingResult.value.nextRunAt,
+              toolAuthorities: [
+                ...existing.toolAuthorities,
+                ...workbenchAuthority(request),
+              ],
               updatedByUserId: ctx.user.id,
               updatedAt: now,
             })
@@ -1988,6 +2030,7 @@ export function registerScheduleRoutes(
               workspaceId: ctx.workspaceId,
               scheduleId: schedule.id,
               triggerSource: "manual",
+              toolAuthorities: workbenchAuthority(request),
               triggeredByUserId: ctx.user.id,
               scheduledFor: now,
               status: "queued",

@@ -8436,8 +8436,8 @@ export function registerPlatformExtensionRoutes(
         defaultStoryPath: thread.storyPath,
       }),
       mcp: {
-        toolRestrictions: (actor: InteractiveMcpActor) =>
-          threadToolRestrictions(thread, actor),
+        toolRestrictions: (actor: InteractiveMcpActor, profileId?: string) =>
+          threadToolRestrictions(thread, actor, profileId),
         ...childWaitStore(db, thread.id, () => notifyThreadUpdated(thread.id)),
         async subscribeToThread(threadId: string, wake: () => void) {
           const child = await getCachedInteractiveSession(threadId);
@@ -9443,6 +9443,18 @@ export function registerPlatformExtensionRoutes(
             agentProfileId: profile.id,
             modelOverride,
             parentThreadId: body.parentThreadId ?? null,
+            toolAuthorities:
+              body.parentThreadId && body.inheritedAgentProfileId
+                ? [
+                    {
+                      userId: ctx.user.id,
+                      threadId: body.parentThreadId,
+                      profileId: body.inheritedAgentProfileId,
+                      operation: "start_workbench_thread",
+                      ...(ctx.patId ? { patId: ctx.patId } : {}),
+                    },
+                  ]
+                : [],
             clientRequestId,
             title,
             ...story?.pin,
@@ -10383,45 +10395,34 @@ export function registerPlatformExtensionRoutes(
       const threadId = idSchema.parse(
         (request.params as { threadId: string }).threadId,
       );
-      const [thread] = await db
-        .select({
-          id: interactiveThreads.id,
-          worktreePath: interactiveThreads.worktreePath,
-          storagePath: interactiveThreads.storagePath,
-          baseRevision: interactiveThreads.baseRevision,
-          storyRevision: interactiveThreads.storyRevision,
-        })
-        .from(interactiveThreads)
-        .where(
-          and(
-            eq(interactiveThreads.id, threadId),
-            eq(interactiveThreads.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!thread)
-        throw new ExtensionHttpError(
-          404,
-          "thread_not_found",
-          "Interactive thread not found",
-        );
-      const workspaceSkills = await loadEnabledWorkspaceSkills(
-        ctx.workspaceId,
-        thread.storyRevision,
-      );
-      return withEditingGuest(thread, async (guest) => {
-        const skills = await listWorktreeSkills(
-          guest?.env ?? thread.worktreePath,
-          workspaceSkills,
-          repositoryGuidance(
-            await readGuidanceFiles(ctx.workspaceId, thread.storyRevision),
-            "context",
-          ),
-        );
-        return skills.map((s) => workbenchSkillSummarySchema.parse(s));
+      const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
+      const skills = await threadSkills(thread);
+      const reason = await threadToolRestrictions(thread, {
+        kind: "user",
+        userId: ctx.user.id,
+        ...(ctx.patId ? { patId: ctx.patId } : {}),
       });
+      return skills.filter((skill) => !reason(`skill:${skill.id}`));
     },
   );
+
+  async function threadSkills(thread: typeof interactiveThreads.$inferSelect) {
+    const workspaceSkills = await loadEnabledWorkspaceSkills(
+      thread.workspaceId,
+      thread.storyRevision,
+    );
+    return withEditingGuest(thread, async (guest) => {
+      const skills = await listWorktreeSkills(
+        guest?.env ?? thread.worktreePath,
+        workspaceSkills,
+        repositoryGuidance(
+          await readGuidanceFiles(thread.workspaceId, thread.storyRevision),
+          "context",
+        ),
+      );
+      return skills.map((s) => workbenchSkillSummarySchema.parse(s));
+    });
+  }
 
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/stream",
@@ -10648,6 +10649,55 @@ export function registerPlatformExtensionRoutes(
   async function threadToolRestrictions(
     binding: typeof interactiveThreads.$inferSelect,
     actor: InteractiveMcpActor,
+    selectedProfileId?: string,
+  ) {
+    const current = await localToolRestrictions(
+      binding,
+      actor,
+      selectedProfileId,
+    );
+    const inherited: Array<(name: string) => string | null> = [];
+    const pending = [...binding.toolAuthorities];
+    const checked = new Set<string>();
+    for (const authority of pending) {
+      const key = JSON.stringify(authority);
+      if (checked.has(key)) continue;
+      checked.add(key);
+      const source = authority.threadId
+        ? await findWorkspaceThread(binding.workspaceId, authority.threadId)
+        : binding;
+      const reason = await localToolRestrictions(
+        source,
+        {
+          kind: "user",
+          userId: authority.userId,
+          ...(authority.patId ? { patId: authority.patId } : {}),
+        },
+        authority.profileId,
+        !authority.operation,
+      );
+      if (authority.operation && reason(authority.operation))
+        return () => "Initiating access unavailable";
+      inherited.push(reason);
+      if (authority.threadId) {
+        for (const parent of source.toolAuthorities)
+          pending.push(
+            parent.threadId ? parent : { ...parent, threadId: source.id },
+          );
+      }
+    }
+    return (name: string) =>
+      current(name) ??
+      (inherited.some((reason) => reason(name))
+        ? "Restricted by initiating access"
+        : null);
+  }
+
+  async function localToolRestrictions(
+    binding: typeof interactiveThreads.$inferSelect,
+    actor: InteractiveMcpActor,
+    selectedProfileId?: string,
+    requireScheduleAccess = false,
   ) {
     if (actor.kind !== "user")
       return () => "A single Workbench participant is required";
@@ -10728,6 +10778,8 @@ export function registerPlatformExtensionRoutes(
         access.archived,
       ).outcome === "allow";
     if (!allows("engineering.use")) return () => "Engineering access required";
+    if (requireScheduleAccess && !allows("schedules.manage"))
+      return () => "Schedule management access required";
     if (
       !repository ||
       repository.generation !== (binding.applicationSourceGeneration ?? 1) ||
@@ -10741,22 +10793,31 @@ export function registerPlatformExtensionRoutes(
           `${repository.baseUrl.replace(/\/+$/, "")}/${repository.fullName}.git`)
     )
       return () => "Repository access unavailable";
-    await resolveAuthorizedAgentProfile(
+    const profile = await resolveAuthorizedAgentProfile(
       workspaceId,
       userId,
       thread.agentProfileId,
       "Agent profile unavailable",
     );
-    const active = getActiveWorkbenchProfileId(thread.id);
-    if (active && active !== thread.agentProfileId)
-      await resolveAuthorizedAgentProfile(
+    const limits = new Set([...profile.disabledTools, ...thread.disabledTools]);
+    for (const id of new Set([
+      selectedProfileId,
+      getActiveWorkbenchProfileId(thread.id),
+    ])) {
+      if (!id || id === profile.id) continue;
+      const other = await resolveAuthorizedAgentProfile(
         workspaceId,
         userId,
-        active,
+        id,
         "Agent profile unavailable",
       );
+      for (const name of other.disabledTools) limits.add(name);
+    }
     return (name: string) => {
+      if (name.startsWith("skill:") && limits.has("skill"))
+        return "Skill tool disabled";
       if (thread.disabledTools.includes(name)) return "Disabled in this thread";
+      if (limits.has(name)) return "Disabled by profile";
       if (
         (forgeTools.some((tool) => tool.name === name) ||
           [
@@ -10830,12 +10891,20 @@ export function registerPlatformExtensionRoutes(
         userId: ctx.user.id,
         ...(ctx.patId ? { patId: ctx.patId } : {}),
       });
-      const [changedBy] = current.toolsChangedBy
-        ? await db
-            .select({ id: users.id, name: users.name })
-            .from(users)
-            .where(eq(users.id, current.toolsChangedBy))
-        : [];
+      const profile = await resolveAuthorizedAgentProfile(
+        ctx.workspaceId,
+        ctx.user.id,
+        current.agentProfileId,
+        "Agent profile unavailable",
+      );
+      const changedBy = async (id: string | null) =>
+        id
+          ? await db
+              .select({ id: users.id, name: users.name })
+              .from(users)
+              .where(eq(users.id, id))
+              .then((rows) => rows[0] ?? null)
+          : null;
       const canEdit =
         current.status === "active" &&
         (!ctx.patScopes || ctx.patScopes.includes("workbench:write")) &&
@@ -10847,13 +10916,35 @@ export function registerPlatformExtensionRoutes(
         ).outcome === "allow";
       return {
         version: current.toolVersion,
-        changedBy: changedBy ?? null,
+        changedBy: await changedBy(current.toolsChangedBy),
+        profile: {
+          id: profile.id,
+          name: profile.name,
+          version: profile.toolVersion,
+          changedBy: await changedBy(profile.toolsChangedBy),
+          canEdit:
+            canEdit &&
+            !ctx.patId &&
+            (profile.scope === "user_agent" ||
+              canManageWorkspaceBots(ctx.access)),
+        },
         canEdit,
-        tools:
-          handle.tools?.map((tool) => {
-            const disabled = current.disabledTools.includes(tool.name);
-            return { ...tool, disabled, reason: restriction(tool.name) };
-          }) ?? [],
+        tools: [
+          ...(handle.tools ?? []),
+          ...(await threadSkills(current)).map((skill) => ({
+            name: `skill:${skill.id}`,
+            source:
+              skill.source === "repo" ? "Repository skill" : "Workspace skill",
+          })),
+        ].map((tool) => {
+          const disabled = current.disabledTools.includes(tool.name);
+          return {
+            ...tool,
+            disabled,
+            profileDisabled: profile.disabledTools.includes(tool.name),
+            reason: restriction(tool.name),
+          };
+        }),
       };
     });
   });
@@ -10866,49 +10957,90 @@ export function registerPlatformExtensionRoutes(
     );
     if (!access) return;
     const { ctx, thread } = access;
-    const { version, name, disabled } = changeThreadToolSchema.parse(
+    const { version, name, disabled, profileId } = changeThreadToolSchema.parse(
       request.body,
     );
     await readThreadSession(ctx, thread, async (handle, current) => {
       assertThreadActive(current);
-      if (current.toolVersion !== version)
+      if (profileId && (ctx.patId || profileId !== current.agentProfileId))
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Choose the current profile in Workbench.",
+        );
+      const profile = profileId
+        ? await findManageableAgentProfile(ctx, profileId, "update")
+        : null;
+      const target = profile ?? current;
+      if (target.toolVersion !== version)
         throw new ExtensionHttpError(
           409,
           "thread_tools_changed",
           "Someone changed the tools. Review the current settings and try again.",
         );
-      if (!handle.tools?.some((tool) => tool.name === name))
+      if (
+        !target.disabledTools.includes(name) &&
+        !handle.tools?.some((tool) => tool.name === name) &&
+        !(
+          name.startsWith("skill:") &&
+          (await threadSkills(current)).some(
+            (skill) => `skill:${skill.id}` === name,
+          )
+        )
+      )
         throw new ExtensionHttpError(
           400,
           "unknown_tool",
           "Choose a tool from this thread.",
         );
-      const tools = new Set(current.disabledTools);
+      const tools = new Set(target.disabledTools);
       if (disabled) tools.add(name);
       else tools.delete(name);
       await db.transaction(async (tx) => {
-        await requireCurrentEngineeringAccess(
+        const access = await requireCurrentEngineeringAccess(
           tx,
           ctx,
           request.cookies[sessionCookieName],
         );
-        const [updated] = await tx
-          .update(interactiveThreads)
-          .set({
-            disabledTools: [...tools],
-            toolVersion: version + 1,
-            toolsChangedBy: ctx.user.id,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(interactiveThreads.id, current.id),
-              eq(interactiveThreads.workspaceId, ctx.workspaceId),
-              eq(interactiveThreads.status, "active"),
-              eq(interactiveThreads.toolVersion, version),
-            ),
-          )
-          .returning({ id: interactiveThreads.id });
+        if (
+          profile?.scope === "workspace_bot" &&
+          !canManageWorkspaceBots(access)
+        )
+          throw new ExtensionHttpError(
+            403,
+            "role_forbidden",
+            "Only workspace admins can update workspace bots.",
+          );
+        const changes = {
+          disabledTools: [...tools],
+          toolVersion: version + 1,
+          toolsChangedBy: ctx.user.id,
+          updatedAt: new Date(),
+        };
+        const [updated] = profile
+          ? await tx
+              .update(workspaceAgentProfiles)
+              .set(changes)
+              .where(
+                and(
+                  eq(workspaceAgentProfiles.id, profile.id),
+                  eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+                  eq(workspaceAgentProfiles.toolVersion, version),
+                ),
+              )
+              .returning({ id: workspaceAgentProfiles.id })
+          : await tx
+              .update(interactiveThreads)
+              .set(changes)
+              .where(
+                and(
+                  eq(interactiveThreads.id, current.id),
+                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                  eq(interactiveThreads.status, "active"),
+                  eq(interactiveThreads.toolVersion, version),
+                ),
+              )
+              .returning({ id: interactiveThreads.id });
         if (!updated)
           throw new ExtensionHttpError(
             409,
@@ -10918,16 +11050,32 @@ export function registerPlatformExtensionRoutes(
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
-          action: "workbench.tools_changed",
-          targetType: "interactive_thread",
-          targetId: current.id,
+          action: profile
+            ? "agent_profile.tools_changed"
+            : "workbench.tools_changed",
+          targetType: profile ? "agent_profile" : "interactive_thread",
+          targetId: target.id,
           requestId: request.id,
           outcome: "succeeded",
           metadata: { name, disabled, version: version + 1 },
         });
       });
     });
-    notifyThreadUpdated(thread.id);
+    if (threadUpdateListeners.size) {
+      const affected = await db.execute<{ id: string }>(sql`
+        with recursive affected(id) as (
+          select id from interactive_threads
+          where workspace_id = ${ctx.workspaceId} and (
+            ${profileId ? sql`agent_profile_id = ${profileId} or tool_authorities @> ${JSON.stringify([{ profileId }])}::jsonb` : sql`id = ${thread.id}`}
+          )
+          union
+          select t.id from interactive_threads t join affected a
+            on t.tool_authorities @> jsonb_build_array(jsonb_build_object('threadId', a.id))
+          where t.workspace_id = ${ctx.workspaceId}
+        ) select id from affected
+      `);
+      for (const { id } of affected.rows) notifyThreadUpdated(id);
+    }
     return reply.code(204).send();
   });
 
@@ -11583,6 +11731,7 @@ export function registerPlatformExtensionRoutes(
         "role_forbidden",
         "Your workspace role does not allow this action.",
       );
+    return access;
   }
 
   async function requireCurrentJournalAccess(
@@ -15200,6 +15349,18 @@ export function registerPlatformExtensionRoutes(
       source.threadId,
       source.actor,
       args,
+      undefined,
+      toolName.endsWith("_schedule") || toolName === "run_schedule_now"
+        ? {
+            userId: ctx.user.id,
+            threadId: source.threadId,
+            profileId: (
+              await findWorkspaceThread(ctx.workspaceId, source.threadId)
+            ).agentProfileId,
+            operation: toolName,
+            ...(ctx.patId ? { patId: ctx.patId } : {}),
+          }
+        : undefined,
     );
     if (!result.ok) return result;
     if (toolName === "search_workbench_threads") {
@@ -16829,6 +16990,29 @@ export function registerPlatformExtensionRoutes(
         return cancel(current.thread);
       });
 
+  const canStartRun: ScheduleRouteDependencies["canStartRun"] = async (
+    workspaceId,
+    source,
+  ) => {
+    if (!source.threadId || !source.operation) return false;
+    try {
+      const thread = await findWorkspaceThread(workspaceId, source.threadId);
+      const reason = await threadToolRestrictions(
+        thread,
+        {
+          kind: "user",
+          userId: source.userId,
+          ...(source.patId ? { patId: source.patId } : {}),
+        },
+        source.profileId,
+      );
+      return !reason(source.operation);
+    } catch (error) {
+      if (error instanceof ExtensionHttpError) return false;
+      throw error;
+    }
+  };
+
   return {
     reservedToolNames: new Set([
       ...[...mcpTools, ...localTools, ...followupTools, ...forgeTools].map(
@@ -16852,6 +17036,7 @@ export function registerPlatformExtensionRoutes(
       "workspace_context",
     ]),
     resolveInteractiveContext,
+    canStartRun,
     withRunCancellationAccess,
     countPendingWorkbenchApprovals,
     notifyWorkbenchCommandTerminal,

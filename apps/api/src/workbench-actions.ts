@@ -36,12 +36,19 @@ import {
   workbenchSearchQuerySchema,
   workbenchSearchPageSchema,
 } from "@concord/contracts";
+import type { ToolAuthority } from "@concord/database";
 
 abstract class WorkbenchRequest extends IncomingMessage {
+  abstract get toolAuthority(): ToolAuthority | undefined;
   abstract get threadId(): string;
   abstract get pushPin(): PushPin | undefined;
   abstract get actor(): SessionUser;
   abstract get requestId(): string | undefined;
+}
+export function workbenchAuthority(request: FastifyRequest) {
+  return request.raw instanceof WorkbenchRequest && request.raw.toolAuthority
+    ? [request.raw.toolAuthority]
+    : [];
 }
 type PushPin =
   Awaited<ReturnType<typeof previewPush>>["pin"] | { recover: true };
@@ -191,6 +198,7 @@ function routeAction(
       actor: SessionUser,
       args: Record<string, unknown>,
       pushPin?: PushPin,
+      authority?: ToolAuthority,
     ) {
       const input: Record<string, unknown> = schema.parse(args);
       delete input.textOffset;
@@ -229,6 +237,9 @@ function routeAction(
         method,
         url: `/api/workspaces/${idSchema.parse(workspaceId)}/${route}${query.size ? `?${query}` : ""}`,
         Request: class extends WorkbenchRequest {
+          get toolAuthority() {
+            return authority;
+          }
           get threadId() {
             return threadId;
           }

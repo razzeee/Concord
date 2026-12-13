@@ -2372,6 +2372,11 @@ export const workspaceAgentProfiles = pgTable(
     baseUrl: text("base_url"),
     encryptedCredential: text("encrypted_credential"),
     enabled: boolean("enabled").notNull().default(true),
+    disabledTools: text("disabled_tools").array().notNull().default([]),
+    toolVersion: integer("tool_version").notNull().default(0),
+    toolsChangedBy: uuid("tools_changed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
     allowedCapabilities: jsonb("allowed_capabilities")
       .$type<Capability[]>()
       .notNull()
@@ -2728,9 +2733,21 @@ export const storyDesignLinks = pgTable(
   ],
 );
 
+export type ToolAuthority = {
+  userId: string;
+  profileId: string;
+  threadId?: string;
+  patId?: string;
+  operation?: string;
+};
+
+const toolAuthorities = () =>
+  jsonb("tool_authorities").$type<ToolAuthority[]>().notNull().default([]);
+
 export const workspaceSchedules = pgTable(
   "workspace_schedules",
   {
+    toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
       .notNull()
@@ -2792,6 +2809,7 @@ export const workbenchPrStacks = pgTable("workbench_pr_stacks", {
 export const interactiveThreads = pgTable(
   "interactive_threads",
   {
+    toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     number: integer("number").notNull().default(0),
     workspaceId: uuid("workspace_id")
@@ -3075,6 +3093,7 @@ export const workbenchCommandGrants = pgTable(
 export const workspaceScheduleRuns = pgTable(
   "workspace_schedule_runs",
   {
+    toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
       .notNull()

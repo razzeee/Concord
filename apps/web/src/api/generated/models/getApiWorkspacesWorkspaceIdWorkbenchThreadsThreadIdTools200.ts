@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ChangedBy } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ChangedBy';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200Profile } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200Profile';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItem';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200 = {
@@ -15,5 +16,6 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200 = {
   version: number;
   changedBy: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ChangedBy;
   canEdit: boolean;
+  profile: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200Profile;
   tools: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItem[];
 };
