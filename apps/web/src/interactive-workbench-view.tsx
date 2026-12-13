@@ -47,6 +47,7 @@ import { RelativeTime } from "@/components/relative-time";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { ForgeIssueLinks } from "./forge-issue-links";
 import { WorkbenchPrStack } from "./workbench-pr-stack";
+import { WorkbenchImport } from "./workbench-import";
 import {
   formatFindingFixPrompt,
   findingForDiff,
@@ -3108,6 +3109,17 @@ export function InteractiveWorkbenchPanel({
                     </span>
                   </Link>
                 ) : null}
+                {canEditRun && thread.status === "active" && (
+                  <WorkbenchImport
+                    key={thread.id}
+                    workspaceId={workspaceId}
+                    threadId={thread.id}
+                    sources={threads.filter(
+                      (t) => t.id !== thread.id && !t.profileRestriction,
+                    )}
+                    onImported={() => void detailQuery.refetch()}
+                  />
+                )}
                 {canEditRun &&
                   connectionId &&
                   workspace?.actions.includes("delivery.use") && (
