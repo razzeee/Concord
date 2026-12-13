@@ -90,7 +90,6 @@ export const reviewRunRequestSchema = object({
 });
 
 export const mergePullRequestRequestSchema = object({
-  reviewedFullDiff: boolean.optional(),
   recordHostMerge: boolean.optional(),
   connectionId: c.idSchema,
   sourceGeneration: z.number().int().positive(),

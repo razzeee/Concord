@@ -7396,19 +7396,6 @@ export function registerPlatformExtensionRoutes(
           "The pull request head changed. Inspect the new diff before merging.",
         );
       if (prDetail.headSha !== body.expectedHeadRevision) throw changedHead();
-      if (!prDetail.merged && !body.recordHostMerge && !body.reviewedFullDiff) {
-        const diff = await runForgeOp(
-          "git_forge_diff_failed",
-          () => "Could not verify the pull request diff.",
-          () => provider.getPullRequestDiff(codeRepo.fullName, prNumber),
-        );
-        if (diff.partial)
-          throw new ExtensionHttpError(
-            409,
-            "partial_diff",
-            "Review the full diff on the Git host before merging.",
-          );
-      }
       await db.transaction(async (tx) => {
         await lockReviewSource(tx, ctx.workspaceId, codeRepo.pin);
         if (prDetail.merged) return;
