@@ -14,6 +14,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 ## Decisions so far
 
+- [What obligations come with each license option?](issues/03-license-options.md) AGPL-3.0 requires a source offer for modified network services. Apache-2.0 and MIT permit private changes.
+
 ## Not yet specified
 
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
