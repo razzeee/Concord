@@ -43,6 +43,10 @@ _Avoid_: Unsaved edits, submitted review, published artifact
 The context revision accepted through the workspace's publication policy. A pending review does not replace it.
 _Avoid_: Latest draft, review head
 
+**Contribution proposal**:
+A suggested change to a document or design that a contributor submits for review. Acceptance records the reviewer's decision but does not change the **authoritative revision**.
+_Avoid_: Pull request as a synonym
+
 **Story validation**:
 An evidence-backed analysis of a story's feasibility, affected areas, gaps, and risks, with source provenance and uncertainty. It does not constitute acceptance of the delivered outcome.
 _Avoid_: Schema validation, acceptance proof
