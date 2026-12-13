@@ -3103,6 +3103,25 @@ export const workbenchMessageLinkSchema = z
   .string()
   .regex(/^\d+\.[a-f0-9]{64}$/)
   .refine((value) => Number.isSafeInteger(Number(value.split(".")[0])));
+const threadImportDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const workbenchImportInputSchema = z.strictObject({
+  sourceThreadId: idSchema,
+  messages: z.array(workbenchMessageLinkSchema).max(10),
+  digest: threadImportDigest.optional(),
+});
+export const workbenchImportSchema = z.object({
+  items: z.array(
+    z.object({
+      linkId: workbenchMessageLinkSchema,
+      speaker: z.string(),
+      text: z.string(),
+      finding: z.boolean(),
+    }),
+  ),
+  summary: z.string(),
+  digest: threadImportDigest,
+  imported: z.boolean(),
+});
 export const findingWorkbenchSchema = z.object({
   review: codeReviewSchema,
   threads: z.array(
