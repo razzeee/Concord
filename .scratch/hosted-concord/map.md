@@ -34,6 +34,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 - [Which Dev Container settings can a runner honor?](issues/16-development-environments.md) Use repository metadata to select a verified guest profile. Keep repository setup off the host.
 
+- [How can outbound runners serve private previews?](issues/17-runner-connections.md) Relay guest browser screenshots and approved inputs over an outbound connection with per-participant grants.
+
 ## Not yet specified
 
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
