@@ -150,6 +150,7 @@ export function gitLabOperations(
   };
   return {
     actionsUrl: `${web}/-/pipelines`,
+    pullRequestsUrl: `${web}/-/merge_requests`,
     retryScope: "failed_or_canceled_jobs",
     async features() {
       const info = project.parse(await read(""));

@@ -38,6 +38,8 @@ import type {
 } from "@concord/agents/interactive";
 import {
   workbenchIssueSchema as issue,
+  orderPrStackSchema,
+  requestPrGuideSchema,
   workbenchWatchTargetSchema,
   childWaitOutcomeSchema,
   type ChildWaitOutcome,
@@ -81,6 +83,9 @@ const watch = z.strictObject({
   timeoutMinutes: z.int().min(1).max(1440).default(60),
 });
 const schemas = {
+  list_thread_pull_requests: z.strictObject({}),
+  edit_thread_pull_requests: orderPrStackSchema,
+  request_pull_request_guide: requestPrGuideSchema,
   watch_workbench_task: watch,
   cancel_workbench_watch: z.strictObject({ watchId: idSchema }),
   list_workbench_watches: z.strictObject({}),
@@ -89,6 +94,12 @@ const schemas = {
   list_thread_forge_issues: z.strictObject({}),
 };
 const descriptions = {
+  request_pull_request_guide:
+    "Generate a review guide for a linked PR at its current base and head. Does not perform a Recheck or resolve findings.",
+  list_thread_pull_requests:
+    "Read this thread's ordered pull requests and stack version.",
+  edit_thread_pull_requests:
+    "Link, reorder or unlink pull requests in the thread repository. Pass the current version and complete ordered list of up to 12 numbers. This does not edit the forge.",
   watch_workbench_task:
     "Notify this thread when a child or analysis session finishes or needs input, CI fails or finishes, the head changes or the deadline passes. To wait for a review change, pass reviewDigest from list_pull_request_reviews.",
   cancel_workbench_watch:

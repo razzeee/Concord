@@ -43,6 +43,7 @@ export function forgejoOperations(
     jobSummary.extend({ run_id: z.literal(runId) });
   return {
     actionsUrl: `${web}/actions`,
+    pullRequestsUrl: `${web}/pulls`,
     retryScope: "run",
     async features() {
       const info = z

@@ -63,6 +63,7 @@ export interface GitForgeOperations {
   features(): Promise<{ issues: boolean; pullRequests: boolean; ci: boolean }>;
   retryScope: "run" | "failed_or_canceled_jobs";
   actionsUrl: string;
+  pullRequestsUrl: string;
   listRuns(
     sha: string,
     page: number,

@@ -333,6 +333,12 @@ export async function callForge(
     const features = await provider.features();
     return {
       ...features,
+      orderedPullRequestLinks: features.pullRequests,
+      pullRequestGuides: features.pullRequests,
+      pullRequestsUrl: provider.pullRequestsUrl,
+      pullRequestsUnavailable: features.pullRequests
+        ? null
+        : "Pull requests are disabled for this repository.",
       retryScope: features.ci ? provider.retryScope : null,
       conditionalIssueEdits: features.issues && !!provider.editIssue,
       conditionalPullRequestEdits: features.pullRequests && !!provider.editPull,

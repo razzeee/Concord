@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   CodeReviewFinding,
+  PrGuide,
   BrowserCheckProposal,
   BrowserCheck,
   ConnectedRepositoryKind,
@@ -2750,6 +2751,21 @@ export const workspaceSchedules = pgTable(
     index("workspace_schedules_due_idx").on(table.status, table.nextRunAt),
   ],
 );
+
+export const workbenchPrStacks = pgTable("workbench_pr_stacks", {
+  threadId: uuid("thread_id")
+    .primaryKey()
+    .references((): AnyPgColumn => interactiveThreads.id, {
+      onDelete: "cascade",
+    }),
+  version: integer("version").notNull(),
+  connectionId: uuid("connection_id").notNull(),
+  sourceGeneration: integer("source_generation").notNull(),
+  forgeId: uuid("forge_id").notNull(),
+  items: jsonb("items")
+    .$type<{ number: number; guide?: PrGuide }[]>()
+    .notNull(),
+});
 
 export const interactiveThreads = pgTable(
   "interactive_threads",

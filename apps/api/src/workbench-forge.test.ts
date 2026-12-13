@@ -89,6 +89,16 @@ function gitlab(...responses: Response[]) {
   };
 }
 
+test("disabled GitLab merge requests explain why guides are unavailable and link to the project", async () => {
+  const { run } = gitlab(Response.json({ merge_requests_enabled: false }));
+  expect(await run("get_forge_capabilities", {})).toMatchObject({
+    orderedPullRequestLinks: false,
+    pullRequestGuides: false,
+    pullRequestsUnavailable: expect.stringMatching(/disabled/),
+    pullRequestsUrl: `${base}/${project}/-/merge_requests`,
+  });
+});
+
 test("GitLab repository capabilities and issue links respect subgroups and disabled features", async () => {
   const { run, send } = gitlab(
     Response.json({ builds_access_level: "disabled", issues_enabled: true }),
