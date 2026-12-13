@@ -32,6 +32,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 - [How can contributors propose document and design changes without Git access?](issues/14-proposal-support.md) Separate public suggestions from workspace drafts. Editable designs require more isolation than an in-place Penpot copy provides.
 
+- [Which Dev Container settings can a runner honor?](issues/16-development-environments.md) Use repository metadata to select a verified guest profile. Keep repository setup off the host.
+
 ## Not yet specified
 
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
