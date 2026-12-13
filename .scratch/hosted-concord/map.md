@@ -12,7 +12,7 @@ Use [the hosted service decision](https://github.com/razzeee/Concord-context/blo
 
 Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../docs/agents/issue-tracker.md) and [glossary map](../../GLOSSARY-MAP.md). Keep open questions here and publish settled product decisions and resulting Stories in Concord-context.
 
-Apply [production compatibility and on-premises feature parity](https://github.com/razzeee/Concord-context/blob/main/context/product/requirements/rollout-parity.md) to every decision and resulting delivery step, including intermediate migrations. Each implementation ticket identifies affected workflows, regression tests, on-premises checks, stop conditions and any migration or recovery work. Ordinary changes need no recovery rehearsal while production has one user. Reassess before inviting external users. No product feature may depend on a hosted entitlement.
+Apply [production compatibility and on-premises feature parity](https://github.com/razzeee/Concord-context/blob/main/context/product/requirements/rollout-parity.md) to every decision and resulting delivery step, including intermediate migrations. Each implementation ticket identifies affected workflows, regression tests, on-premises checks, stop conditions and any migration or recovery work. Ordinary changes need no recovery rehearsal. Verify a complete restore before inviting external users. No product feature may depend on a hosted entitlement.
 
 ## Decisions so far
 
@@ -29,6 +29,8 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 - [How does a team connect its Git account?](issues/06-connection.md) Check individual provider access for private content. Keep new application repositories blank and support proposals without Git accounts.
 
 - [What stays on a personal runner?](issues/07-private-execution.md) Keep execution journals and local credentials on runners. Synchronize collaboration history and usage. Preserve existing instance runners.
+
+- [What evidence permits public registration?](issues/09-registration.md) Verify recovery before external invitations. Qualify the hosted pilot before an operator opens registration. Self-hosters control their own registration.
 
 - [Which license and funding model support parity?](issues/10-funding.md) Target AGPL-3.0-or-later after review. The maintainers fund the pilot without accepting money.
 
@@ -52,7 +54,7 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 
 ## Not yet specified
 
-- Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
+- Implementation tickets, release sequencing and pilot support arrangements.
 
 ## Out of scope
 
