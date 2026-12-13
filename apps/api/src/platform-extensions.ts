@@ -1,3 +1,4 @@
+import { inspectLinkedPull } from "./workbench-pr-guide.js";
 import {
   followupTools,
   accessChanged,
@@ -126,6 +127,7 @@ import {
   agentProfileSchema,
   browserCheckProposalSchema,
   forgeIssueSelectionSchema,
+  editPrStackSchema,
   workbenchWaitLimits,
   workbenchWaitResultSchema,
   childWaitPurposeSchema,
@@ -236,6 +238,7 @@ import {
   indexedContextArtifacts,
   indexedContextRelationships,
   interactiveThreads,
+  workbenchPrStacks as stacks,
   workbenchMessageRequests,
   workbenchWatches,
   jobOutbox,
@@ -12036,6 +12039,246 @@ export function registerPlatformExtensionRoutes(
     }),
   );
 
+  function requireStackAccess(access: WorkspaceAccess | null) {
+    if (
+      !access ||
+      !(["engineering.use", "delivery.use"] as const).every(
+        (action) =>
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            action,
+            access.archived,
+          ).outcome === "allow",
+      )
+    )
+      throw new ExtensionHttpError(
+        403,
+        "delivery_required",
+        "Engineering and Delivery permissions required.",
+      );
+  }
+
+  async function threadStack(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+    requestId: string,
+    edit?: z.infer<typeof editPrStackSchema>,
+    request?: FastifyRequest,
+  ) {
+    requireStackAccess(ctx.access);
+    await checkJournalProfiles(ctx, thread);
+    if (edit) assertThreadActive(thread);
+    const {
+      applicationConnectionId: connectionId,
+      applicationSourceGeneration: sourceGeneration,
+      id: threadId,
+    } = thread;
+    const repository =
+      connectionId && sourceGeneration
+        ? await deliveryRepository(ctx.workspaceId, {
+            connectionId,
+            sourceGeneration,
+          })
+        : null;
+    if (!repository)
+      throw new ExtensionHttpError(
+        409,
+        "repository_required",
+        "This thread needs a connected application repository.",
+      );
+    const { forge, fullName, pin } = repository;
+    const [stored] = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.threadId, threadId));
+    const version = stored?.version ?? 0;
+    const conflict = () =>
+      new ExtensionHttpError(
+        409,
+        "stack_changed",
+        "The PR stack changed. Review the latest order and try again.",
+      );
+    if (edit && edit.version !== version) throw conflict();
+    if (
+      stored &&
+      (stored.connectionId !== pin.connectionId ||
+        stored.sourceGeneration !== pin.sourceGeneration ||
+        stored.forgeId !== pin.forgeId)
+    )
+      throw conflict();
+    const previous = stored?.items ?? [];
+    const next: typeof previous =
+      edit && "numbers" in edit
+        ? edit.numbers.map(
+            (number) =>
+              previous.find((item) => item.number === number) ?? { number },
+          )
+        : previous;
+    const guideNumber = edit && "guideNumber" in edit ? edit.guideNumber : null;
+    if (guideNumber && !next.some((item) => item.number === guideNumber))
+      throw conflict();
+    const { operations, token } = forgeOperations(repository);
+    const { pullRequestsUrl } = operations;
+    const features = await operations.features().catch(() => null);
+    const unavailable = !features
+      ? "Could not check pull request access."
+      : features.pullRequests
+        ? null
+        : "Pull requests are disabled for this repository.";
+    const provider = createGitForgeProvider(
+      parseGitForgeType(forge.provider),
+      forge.baseUrl,
+      token,
+    );
+    const items = await Promise.all(
+      next.map(async (item) => {
+        const { number } = item;
+        const url = `${pullRequestsUrl}/${number}`;
+        if (unavailable)
+          return {
+            number,
+            url,
+            title: null,
+            guide: item.guide ?? null,
+            stale: !!item.guide,
+            needsRecheck: [],
+            unavailable: null,
+          };
+        const result = await inspectLinkedPull(
+          db,
+          ctx.workspaceId,
+          pin,
+          provider,
+          fullName,
+          operations,
+          item,
+          number === guideNumber,
+        );
+        if (number === guideNumber && result.guide && !result.unavailable)
+          item.guide = result.guide;
+        return result;
+      }),
+    );
+    const save =
+      edit &&
+      !items.some(
+        (item) =>
+          item.number === guideNumber && (unavailable || item.unavailable),
+      );
+    await db.transaction(async (tx) => {
+      requireStackAccess(
+        request
+          ? await requireCurrentWorkspaceActor(
+              tx,
+              ctx,
+              request.cookies[sessionCookieName],
+              edit ? "workbench:write" : "workbench:read",
+            )
+          : await loadWorkspaceAccess(tx, ctx.user.id, ctx.workspaceId, {
+              forShare: true,
+            }),
+      );
+      const current = await requireCurrentJournalAccess(tx, ctx, threadId);
+      if (
+        current.applicationConnectionId !== connectionId ||
+        current.applicationSourceGeneration !== sourceGeneration
+      )
+        throw conflict();
+      await lockReviewSource(tx, ctx.workspaceId, pin);
+      const missing = items.find(
+        (item) =>
+          item.title === null &&
+          !previous.some((old) => old.number === item.number),
+      );
+      if (missing)
+        throw new ExtensionHttpError(
+          422,
+          "pr_unavailable",
+          `Cannot read PR #${missing.number}. Check ${missing.url}`,
+        );
+      if (!edit || !save) return;
+      assertThreadActive(current);
+      const values = {
+        threadId,
+        connectionId: pin.connectionId,
+        sourceGeneration: pin.sourceGeneration,
+        forgeId: pin.forgeId,
+        version: version + 1,
+        items: next,
+      };
+      const saved = stored
+        ? await tx
+            .update(stacks)
+            .set(values)
+            .where(
+              and(eq(stacks.threadId, threadId), eq(stacks.version, version)),
+            )
+            .returning()
+        : await tx
+            .insert(stacks)
+            .values(values)
+            .onConflictDoNothing()
+            .returning();
+      if (!saved.length) throw conflict();
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: guideNumber
+          ? "workbench.pr_guide_requested"
+          : "workbench.pr_stack_changed",
+        targetType: "interactive_thread",
+        targetId: threadId,
+        requestId,
+        outcome: "succeeded",
+        metadata: { ...edit, version: values.version },
+      });
+    });
+    if (save) notifyThreadUpdated(threadId);
+    return {
+      repository: fullName,
+      pullRequestsUrl,
+      unavailable,
+      version: save ? version + 1 : version,
+      items,
+    };
+  }
+
+  const stackPath =
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/pr-stack";
+  app.get(stackPath, async (request, reply) => {
+    const access = await requireEngineeringThread(
+      request,
+      reply,
+      "Engineering permission required.",
+      "workbench:read",
+    );
+    if (!access) return;
+    return threadStack(
+      access.ctx,
+      access.thread,
+      request.id,
+      undefined,
+      request,
+    );
+  });
+  app.post(stackPath, async (request, reply) => {
+    const access = await requireEngineeringThread(
+      request,
+      reply,
+      "Engineering permission required.",
+      "workbench:write",
+    );
+    if (!access) return;
+    return threadStack(
+      access.ctx,
+      access.thread,
+      request.id,
+      editPrStackSchema.parse(request.body),
+      request,
+    );
+  });
+
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/waits/:watchId/cancel",
     serializeThreadMutation(async (request, reply) => {
@@ -14708,6 +14951,23 @@ export function registerPlatformExtensionRoutes(
       return respond(created);
     }
     if (!delivery) return fail(-32001, "Delivery permission required");
+    if (
+      toolName === "list_thread_pull_requests" ||
+      toolName === "edit_thread_pull_requests" ||
+      toolName === "request_pull_request_guide"
+    ) {
+      const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
+      return respond(
+        await threadStack(
+          ctx,
+          thread,
+          requestId,
+          toolName === "list_thread_pull_requests"
+            ? undefined
+            : followupSchemas[toolName].parse(args),
+        ),
+      );
+    }
     const thread = await checkJournalProfiles(
       ctx,
       await findWorkspaceThread(ctx.workspaceId, threadId),

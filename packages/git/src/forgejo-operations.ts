@@ -43,6 +43,7 @@ export function forgejoOperations(
     jobSummary.extend({ run_id: z.literal(runId) });
   return {
     actionsUrl: `${web}/actions`,
+    pullRequestsUrl: `${web}/pulls`,
     retryScope: "run",
     async features() {
       const info = z
@@ -131,8 +132,13 @@ export function forgejoOperations(
     log: (jobId) => request(`actions/jobs/${jobId}/logs`),
     async getPull(number) {
       const response = await request(`pulls/${number}`);
+      const row: unknown = await response.json();
+      const base = z
+        .object({ base: z.object({ sha: commitShaSchema }) })
+        .safeParse(row).data;
       return {
-        value: pull.parse(await response.json()),
+        value: pull.parse(row),
+        ...(base ? { diffBaseSha: base.base.sha } : {}),
         etag: response.headers.get("etag"),
       };
     },

@@ -703,6 +703,11 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvide
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceEvidenceId200Item';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceEvidenceId200ItemTheme';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceEvidenceId200ItemViewport';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200ItemsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200ItemsItemGuide';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200ItemsItemGuideFilesItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200ItemsItemNeedsRecheckItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReportsAttachmentIdText200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReportsAttachmentIdTextParams';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item';
@@ -1608,6 +1613,12 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvid
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceBodyAction';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStepBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandIdBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200ItemsItem';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200ItemsItemGuide';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200ItemsItemGuideFilesItem';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200ItemsItemNeedsRecheckItem';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStackBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond200';

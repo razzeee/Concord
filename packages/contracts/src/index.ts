@@ -223,6 +223,49 @@ export const forgeIssueSelectionSchema = z.strictObject({
 });
 export type ForgeIssueSelection = z.infer<typeof forgeIssueSelectionSchema>;
 export type ForgeReceipt = z.infer<typeof forgeReceiptSchema>;
+const prNumber = z.int().positive().max(2147483647);
+export const orderPrStackSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  numbers: z
+    .array(prNumber)
+    .max(12)
+    .refine((values) => new Set(values).size === values.length),
+});
+export const requestPrGuideSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  guideNumber: prNumber,
+});
+export const editPrStackSchema = z.union([
+  orderPrStackSchema,
+  requestPrGuideSchema,
+]);
+const prGuideSchema = z.object({
+  base: commitShaSchema,
+  head: commitShaSchema,
+  files: z.array(
+    z.object({ path: z.string(), changes: z.int(), reason: z.string() }),
+  ),
+  partial: z.boolean(),
+});
+export type PrGuide = z.infer<typeof prGuideSchema>;
+export const prStackSchema = z.object({
+  version: z.int(),
+  repository: z.string(),
+  pullRequestsUrl: z.string(),
+  unavailable: z.string().nullable(),
+  items: z.array(
+    z.object({
+      number: prNumber,
+      url: z.string(),
+      title: z.string().nullable(),
+      unavailable: z.string().nullable(),
+      guide: prGuideSchema.nullable(),
+      stale: z.boolean(),
+      needsRecheck: z.array(z.object({ id: idSchema, title: z.string() })),
+    }),
+  ),
+});
+
 export const workbenchIssueSchema = z.strictObject({
   connectionId: idSchema,
   sourceGeneration: z.int().positive(),
