@@ -21,6 +21,20 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 
+export function commandRecoveryBlocker(command: {
+  status: CommandReceipt["status"];
+  audit?: readonly { action: string }[];
+}) {
+  if (command.status !== "running") return;
+  return command.audit?.findLast((event) =>
+    [
+      "command.operation_missing",
+      "command.journal_unavailable",
+      "command.dispatch_unconfirmed",
+    ].includes(event.action),
+  )?.action;
+}
+
 export function CommandReceiptCard({
   receipt,
   userId,
@@ -28,6 +42,7 @@ export function CommandReceiptCard({
   stale,
   cancelled,
   onReview,
+  onCancel,
   onAccessRequest,
 }: {
   receipt: CommandReceipt;
@@ -35,6 +50,7 @@ export function CommandReceiptCard({
   canReview: boolean;
   stale: boolean;
   cancelled: boolean;
+  onCancel?: ((target: "command" | "wait") => Promise<unknown>) | undefined;
   onReview: (
     commandId: string,
     action: "approve" | "deny",
@@ -82,6 +98,28 @@ export function CommandReceiptCard({
     !stale &&
     !cancelled;
   const result = receipt.execution?.result;
+  const active =
+    receipt.status === "running" || receipt.status === "execution_queued";
+  const uncertain = commandRecoveryBlocker(receipt);
+  const unavailable =
+    !result &&
+    receipt.audit.some(
+      (event) => event.action === "command.runner_unavailable",
+    );
+  const [cancelling, setCancelling] = useState(false);
+  async function cancel(target: "command" | "wait") {
+    setCancelling(true);
+    setError(null);
+    try {
+      await onCancel?.(target);
+    } catch {
+      setError(
+        "Could not confirm cancellation. Check the latest command status.",
+      );
+    } finally {
+      setCancelling(false);
+    }
+  }
   const preparation = receipt.execution?.preparation;
   const pending = pendingAction !== null;
   async function decide(action: "approve" | "deny") {
@@ -114,7 +152,11 @@ export function CommandReceiptCard({
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-5">
         <div className="flex flex-wrap gap-2">
-          <Badge variant="outline">{receipt.status.replaceAll("_", " ")}</Badge>
+          <Badge variant="outline">
+            {uncertain
+              ? "Outcome unknown"
+              : receipt.status.replaceAll("_", " ")}
+          </Badge>
           <Badge variant="secondary">
             {receipt.decision.policy.outcome.replaceAll("_", " ")}
           </Badge>
@@ -122,6 +164,70 @@ export function CommandReceiptCard({
             <Badge variant="destructive">Stale receipt</Badge>
           ) : null}
         </div>
+        {receipt.execution && receipt.capture ? (
+          <section
+            aria-label="Command progress"
+            className="flex flex-col gap-2 wrap-anywhere text-sm"
+          >
+            <h3 className="font-medium">Operation ID</h3>
+            <code className="text-xs">{receipt.execution.operationId}</code>
+            {uncertain || unavailable ? (
+              <Alert>
+                <AlertTitle>
+                  {unavailable ? "Runner unavailable" : "Launch unconfirmed"}
+                </AlertTitle>
+                <AlertDescription>
+                  {unavailable
+                    ? "The command did not run. Check the pinned guest image, QEMU/KVM access and both runner journals."
+                    : uncertain === "command.operation_missing" ||
+                        uncertain === "command.journal_unavailable"
+                      ? "The runner cannot verify this operation. Restore both runner journals before recovery. Do not run this command again."
+                      : "The runner has not confirmed the outcome. Check both runner journals with this operation ID. Do not run this command again."}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            <div role="status">
+              {receipt.waitCancelledBy ? (
+                <p>{receipt.waitCancelledBy} stopped waiting.</p>
+              ) : null}
+              {receipt.cancellationRequestedBy ? (
+                <p>{receipt.cancellationRequestedBy} requested cancellation.</p>
+              ) : null}
+              {receipt.waiting ? (
+                <p>
+                  Stopping the wait lets the agent continue without cancelling
+                  the command.
+                </p>
+              ) : null}
+            </div>
+            {onCancel &&
+            active &&
+            (receipt.waiting || !receipt.cancellationRequestedBy) ? (
+              <div className="flex flex-wrap gap-2">
+                {receipt.waiting ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={cancelling}
+                    onClick={() => void cancel("wait")}
+                  >
+                    Stop waiting
+                  </Button>
+                ) : null}
+                {!receipt.cancellationRequestedBy ? (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={cancelling}
+                    onClick={() => void cancel("command")}
+                  >
+                    Cancel command
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
         <pre className="max-w-full wrap-anywhere whitespace-pre-wrap font-mono text-sm">
           {JSON.stringify(
             [
@@ -458,7 +564,9 @@ export function CommandReceiptCard({
         ) : null}
         {error ? (
           <Alert variant="destructive">
-            <AlertTitle>Review not recorded</AlertTitle>
+            <AlertTitle>
+              {active ? "Cancellation not confirmed" : "Review not recorded"}
+            </AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}

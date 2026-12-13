@@ -564,6 +564,7 @@ export async function loadWorkbenchCommandResult(
       status: commandRequests.status,
       errorCode: analysisSessionAttempts.errorCode,
       errorMessage: analysisSessionAttempts.errorMessage,
+      waitCancelled: sql<boolean>`exists (select 1 from ${auditEvents} where ${auditEvents.targetType} = 'command' and ${auditEvents.targetId} = ${commandRequests.id}::text and ${auditEvents.action} = 'command.wait_cancelled')`,
     })
     .from(commandRequests)
     .innerJoin(
@@ -572,6 +573,12 @@ export async function loadWorkbenchCommandResult(
     )
     .where(eq(commandRequests.id, commandId))
     .limit(1);
+  if (command?.waitCancelled)
+    return {
+      commandId,
+      status: "wait_cancelled",
+      note: "The participant stopped waiting. The command was not cancelled. Inspect its receipt and do not request it again.",
+    };
   if (!command || !isTerminalWorkbenchCommandStatus(command.status)) {
     return null;
   }
@@ -8153,7 +8160,18 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
-      if (wait)
+      const [command] = await db
+        .select({ id: commandRequests.id })
+        .from(commandRequests)
+        .where(
+          and(
+            eq(commandRequests.workspaceId, workspaceId),
+            sql`${commandRequests.workbenchCapture}->>'threadId' = ${thread.id}`,
+            sql`${commandRequests.agentEventIdentity} ~ ${`^workbench:${thread.id}:[1-9][0-9]*$`}`,
+          ),
+        )
+        .limit(1);
+      if (wait || command)
         throw new ExtensionHttpError(
           409,
           "missing_wait_journal",
@@ -8755,6 +8773,7 @@ export function registerPlatformExtensionRoutes(
               tx,
               workspaceId,
               current.analysisSessionId,
+              actorUserId ?? userId,
             );
           }
         });
@@ -9797,7 +9816,9 @@ export function registerPlatformExtensionRoutes(
             ),
           )
           .orderBy(
-            desc(sql`${analysisSessions.status} = 'waiting_for_approval'`),
+            desc(
+              sql`${analysisSessions.status} in ('waiting_for_approval','queued','running')`,
+            ),
             desc(analysisSessions.createdAt),
           )
           .limit(10),
@@ -9818,6 +9839,9 @@ export function registerPlatformExtensionRoutes(
           !ctx.patScopes ||
           ctx.patScopes.includes("workbench:approve"));
       const commands: CommandReceipt[] = [];
+      const parked = linkedCommandSessions.length
+        ? await readWorkbenchCommandsToResume(thread.storagePath)
+        : [];
       let privateRunnerReady: boolean | undefined;
       for (const s of linkedCommandSessions) {
         const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
@@ -9853,6 +9877,12 @@ export function registerPlatformExtensionRoutes(
               receipt.privateRequest.canAnswer = privateRunnerReady;
             }
           }
+          if (receipt.capture?.threadId === thread.id && receipt.execution)
+            receipt.waiting =
+              !receipt.waitCancelledBy &&
+              (receipt.status === "running" ||
+                receipt.status === "execution_queued") &&
+              parked.some((item) => item.commandId === receipt.id);
           commands.push(receipt);
         }
       }
@@ -12858,6 +12888,89 @@ export function registerPlatformExtensionRoutes(
     );
   });
 
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/commands/:commandId/cancel-wait",
+    serializeThreadMutation(async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot cancel a wait",
+        "workbench:write",
+      );
+      if (!access) return;
+      const { ctx } = access;
+      const { thread } = await resolveMutationProfile(ctx, access.thread);
+      assertThreadActive(thread);
+      const commandId = idSchema.parse(
+        (request.params as { commandId: string }).commandId,
+      );
+      if (!hasWaitJournal(thread.storagePath))
+        throw new ExtensionHttpError(
+          409,
+          "missing_wait_journal",
+          missingJournal,
+        );
+      const parked = (
+        await readWorkbenchCommandsToResume(thread.storagePath)
+      ).find((item) => item.commandId === commandId);
+      if (!parked) return { cancelled: false };
+      const cancelled = await db.transaction(async (tx) => {
+        assertThreadActive(
+          await requireCurrentJournalAccess(tx, ctx, thread.id),
+        );
+        const [command] = await tx
+          .select({ id: commandRequests.id })
+          .from(commandRequests)
+          .innerJoin(
+            analysisSessions,
+            eq(analysisSessions.id, commandRequests.analysisSessionId),
+          )
+          .where(
+            and(
+              visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id),
+              eq(commandRequests.workspaceId, ctx.workspaceId),
+              eq(commandRequests.id, commandId),
+              eq(
+                commandRequests.agentEventIdentity,
+                `workbench:${thread.id}:${parked.taskId}`,
+              ),
+              sql`${commandRequests.workbenchCapture}->>'threadId' = ${thread.id}`,
+              inArray(commandRequests.status, ["running", "execution_queued"]),
+            ),
+          )
+          .for("update");
+        if (!command) return false;
+        const [previous] = await tx
+          .select({ id: auditEvents.id })
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.targetType, "command"),
+              eq(auditEvents.targetId, commandId),
+              eq(auditEvents.action, "command.wait_cancelled"),
+            ),
+          )
+          .limit(1);
+        if (previous) return false;
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "command.wait_cancelled",
+          targetType: "command",
+          targetId: commandId,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {},
+        });
+        return true;
+      });
+      if (cancelled) {
+        notifyThreadUpdated(thread.id);
+        await notifyWorkbenchCommandTerminal(commandId);
+      }
+      return { cancelled };
+    }),
+  );
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/waits/:watchId/cancel",
     serializeThreadMutation(async (request, reply) => {

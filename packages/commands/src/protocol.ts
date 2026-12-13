@@ -170,6 +170,7 @@ export function verifyCommandSignature(
   const routes = [
     "/commands/executions",
     "/commands/workbench-executions",
+    "/commands/workbench-executions/recover",
     ...["cancel", "prepare", "prepare/fail"].map(
       (action) =>
         `/commands/executions/${input.executionOperationId}/${action}`,

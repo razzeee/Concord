@@ -340,6 +340,7 @@ import type {
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort200,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments201,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsParams,
+  PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait200,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports200,
@@ -9159,6 +9160,78 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStackMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitUrl = (workspaceId: string,
+    threadId: string,
+    commandId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/commands/${commandId}/cancel-wait`
+}
+
+export const postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait = async (workspaceId: string,
+    threadId: string,
+    commandId: string, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait200>(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitUrl(workspaceId,threadId,commandId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationKey = () => ['postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait>>, PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationVariables> = (props) => {
+          const {workspaceId,threadId,commandId} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait(workspaceId,threadId,commandId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait>>>
+
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationVariables = {workspaceId: string;threadId: string;commandId: string}
+
+    export const usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWaitMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancelUrl = (workspaceId: string,

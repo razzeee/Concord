@@ -3273,7 +3273,7 @@ export const TERMINAL_WORKBENCH_COMMAND_STATUSES = [
 
 export const workbenchCommandResultSchema = z.object({
   commandId: z.string(),
-  status: z.enum(TERMINAL_WORKBENCH_COMMAND_STATUSES),
+  status: z.enum([...TERMINAL_WORKBENCH_COMMAND_STATUSES, "wait_cancelled"]),
   exitCode: z.number().int().nullable().optional(),
   signal: z.string().nullable().optional(),
   reason: z.string().optional(),
@@ -3291,7 +3291,7 @@ export type WorkbenchCommandResult = z.infer<
 
 export function isTerminalWorkbenchCommandStatus(
   status: string,
-): status is WorkbenchCommandResult["status"] {
+): status is (typeof TERMINAL_WORKBENCH_COMMAND_STATUSES)[number] {
   return (TERMINAL_WORKBENCH_COMMAND_STATUSES as readonly string[]).includes(
     status,
   );
