@@ -1132,6 +1132,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       viewers: z.array(c.workbenchThreadViewerSchema),
       activeWaits: z.array(c.workbenchWaitSchema).optional(),
       tasks: z.array(c.workbenchTaskSchema).optional(),
+      linkedPullRequests: c.linkedPullRequestsSchema,
       commandGrants: z.array(c.workbenchCommandGrantSchema),
       canApproveCommands: boolean,
     }),

@@ -88,14 +88,14 @@ test("preview a finding and refresh after the source changes", async ({
   });
   const sendUpdate = await issueStream(page, "/stream");
   await page.goto("/billing/workbench/1");
-  await expect(page.getByRole("button", { name: "PR stack" })).toBeVisible();
-  const importMessages = page.getByRole("button", {
-    name: "Import messages",
+  const addContext = page.getByRole("button", {
+    name: "Add context from another thread",
     exact: true,
   });
+  await expect(addContext).toBeVisible();
   await sendUpdate("thread_updated");
-  await expect(importMessages).toHaveCount(1);
-  await importMessages.click();
+  await expect(addContext).toHaveCount(1);
+  await addContext.click();
   await page.getByLabel("Source thread").selectOption(source.id);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("checkbox")).toBeVisible();
@@ -103,12 +103,12 @@ test("preview a finding and refresh after the source changes", async ({
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
     await dialog.getByRole("checkbox", { name: /Jo/ }).press("Space");
-    await dialog.getByRole("button", { name: "Preview summary" }).click();
+    await dialog.getByRole("button", { name: "Preview excerpts" }).click();
     await expect(
       dialog.getByRole("link", { name: "Open source message" }),
     ).toHaveAttribute("href", `/billing/workbench/2?message=${linkId}`);
     await page.screenshot({ path: info.outputPath(`import-${scheme}.png`) });
-    await dialog.getByRole("button", { name: "Import summary" }).click();
+    await dialog.getByRole("button", { name: "Add excerpts" }).click();
     if (scheme === "light") {
       await expect(dialog.getByRole("alert")).toContainText(
         "selection changed",

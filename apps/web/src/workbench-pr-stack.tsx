@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, ArrowDownIcon, GitPullRequestIcon } from "lucide-react";
 import * as concord from "@/api/generated/concord";
@@ -18,13 +18,24 @@ export function WorkbenchPrStack({
   workspaceId,
   threadId,
   active,
+  open,
+  onOpenChange,
+  triggerLabel,
+  primaryPullRequest,
+  finalFocus,
 }: {
   workspaceId: string;
   threadId: string;
   active: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  triggerLabel: string | undefined;
+  primaryPullRequest:
+    { number: number; url: string; status: string | null } | undefined;
+  finalFocus: () => HTMLElement | null;
 }) {
-  const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const client = useQueryClient();
   const stack =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack(
@@ -40,6 +51,13 @@ export function WorkbenchPrStack({
           client.setQueryData(stack.queryKey, (current) =>
             current && current.version > data.version ? current : data,
           );
+          void client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
+                workspaceId,
+                threadId,
+              ),
+          });
           if (
             "numbers" in variables.data &&
             variables.data.numbers.includes(Number(input))
@@ -67,22 +85,48 @@ export function WorkbenchPrStack({
   }
   const duplicate = numbers.includes(Number(input));
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm" variant="ghost" />}>
-        <GitPullRequestIcon data-icon="inline-start" />
-        PR stack
-      </DialogTrigger>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {triggerLabel && (
+        <DialogTrigger
+          render={<Button ref={triggerRef} size="compact" variant="ghost" />}
+        >
+          <GitPullRequestIcon data-icon="inline-start" />
+          {triggerLabel}
+        </DialogTrigger>
+      )}
+      <DialogContent
+        className="max-h-[85dvh] overflow-y-auto overscroll-contain sm:max-w-xl"
+        finalFocus={() => finalFocus() ?? triggerRef.current}
+      >
         <DialogHeader>
-          <DialogTitle>PR stack</DialogTitle>
+          <DialogTitle>Linked pull requests</DialogTitle>
           <DialogDescription>
             {data
               ? `Review ${data.repository} in order. Links only affect this thread.`
               : "Pull requests linked to this thread"}
           </DialogDescription>
         </DialogHeader>
-        {stack.isPending && <p role="status">Loading pull requests...</p>}
+        {stack.isPending && <p role="status">Loading pull requests…</p>}
         {stack.error && <p role="alert">{stack.error.message}</p>}
+        {(data || stack.isError) &&
+          primaryPullRequest &&
+          !numbers.includes(primaryPullRequest.number) && (
+            <p>
+              Thread PR:{" "}
+              <a
+                href={browserForgeUrl(primaryPullRequest.url)}
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary hover:underline"
+              >
+                #{primaryPullRequest.number}
+              </a>
+              {primaryPullRequest.status && ` · ${primaryPullRequest.status}`}
+            </p>
+          )}
+        {data && !numbers.length && !data.unavailable && (
+          <p>No pull requests are linked for ordered review.</p>
+        )}
         {data?.unavailable && (
           <p role="status">
             {data.unavailable}{" "}
@@ -160,7 +204,11 @@ export function WorkbenchPrStack({
                     className="grow font-medium text-primary hover:underline"
                     target="_blank"
                     rel="noreferrer"
-                    href={browserForgeUrl(url)}
+                    href={browserForgeUrl(
+                      primaryPullRequest?.number === number
+                        ? primaryPullRequest.url
+                        : url,
+                    )}
                   >
                     #{number} {title ?? "Open on forge"}
                   </a>
@@ -189,6 +237,13 @@ export function WorkbenchPrStack({
                     </>
                   )}
                 </div>
+                {primaryPullRequest?.number === number && (
+                  <span className="text-xs text-muted-foreground">
+                    Thread PR
+                    {primaryPullRequest.status &&
+                      ` · ${primaryPullRequest.status}`}
+                  </span>
+                )}
                 {unavailable && <p role="status">{unavailable}</p>}
                 {guide && (
                   <div className="flex flex-col gap-2 border-s-2 ps-3 text-xs">

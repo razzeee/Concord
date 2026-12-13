@@ -1745,6 +1745,20 @@ describe.skipIf(!url)(
           { number: 9 },
           { number: 8 },
         ]);
+        const getThread = (cookie: string) =>
+          app.inject({
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+            headers: { cookie },
+          });
+        const threadDetail = await getThread(engineerCookie);
+        expect(threadDetail.statusCode).toBe(200);
+        expect(threadDetail.json().linkedPullRequests).toEqual([
+          { number: 9, url: "https://forge.test/team/app/pulls/9" },
+          { number: 8, url: "https://forge.test/team/app/pulls/8" },
+        ]);
+        const viewerDetail = await getThread(viewerCookie);
+        expect(viewerDetail.statusCode).toBe(200);
+        expect(viewerDetail.json().linkedPullRequests).toEqual([]);
         expect(
           (await stack(ownerCookie, { version: 2, numbers: [8] })).statusCode,
         ).toBe(200);

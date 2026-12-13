@@ -675,6 +675,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsI
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemStatus';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Diff';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200DiffChangedFilesItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200LinkedPullRequestsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200TasksItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200TasksItemKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200TasksItemState';
