@@ -205,6 +205,18 @@ async function setupCommand(
       view: currentView,
       diff: { changedFiles: [], diff: "", headSha: null },
       commands: [commandState],
+      tasks: operationId
+        ? [
+            {
+              id: commandId,
+              title: "pnpm",
+              kind: "command",
+              state: blocker ? "Blocked" : "Running",
+              updatedAt: now,
+              owner: "Engineer",
+            },
+          ]
+        : [],
     };
 
     const responses: Record<string, unknown> = {
@@ -310,6 +322,12 @@ test("reconnects to one operation and stops waiting independently of the command
     page.getByRole("button", { name: /1 command.*running/ }),
   ).toBeVisible();
   await page.reload();
+  await page.getByText("Shared tasks", { exact: false }).press("Enter");
+  await page.getByRole("button", { name: "Command: pnpm" }).press("Enter");
+  await expect(page.getByText(operationId)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText(operationId)).toBeHidden();
+  await page.getByText("Shared tasks", { exact: false }).press("Space");
   await page.getByRole("button", { name: /1 command.*running/ }).click();
   await page.getByRole("button", { name: "Details", exact: true }).click();
   await expect(page.getByText(operationId)).toBeVisible();

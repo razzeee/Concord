@@ -136,9 +136,23 @@ export async function activeWaits(
   actorId: string,
   delivery: boolean,
   authorize: (target: Watch["target"]) => Promise<boolean>,
+  history = false,
 ) {
+  const inPanel = or(
+    isNotNull(interactiveThreads.id),
+    and(
+      isNotNull(watches.lifecycle),
+      sql`${watches.expiresAt} > now() - interval '1 day'`,
+    ),
+    and(
+      isNull(watches.deliveredAt),
+      sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
+    ),
+  );
   const rows = await db
     .select({
+      inPanel: sql<boolean>`${inPanel}`,
+      updatedAt: watches.updatedAt,
       id: watches.id,
       target: watches.target,
       childNumber: interactiveThreads.number,
@@ -146,6 +160,8 @@ export async function activeWaits(
       actorName: users.name,
       sessionNumber: analysisSessions.number,
       repository: repositoryConnections.fullName,
+      provider: gitForgeConnections.provider,
+      base: gitForgeConnections.baseUrl,
       actorId: watches.actorId,
       expiresAt: watches.expiresAt,
       outcome: watches.outcome,
@@ -185,20 +201,11 @@ export async function activeWaits(
         sql`${repositoryConnections.id}=(${watches.target}->>'connectionId')::uuid and ${repositoryConnections.sourceGeneration}::text=${watches.target}->>'sourceGeneration'`,
       ),
     )
+    .leftJoin(gitForgeConnections, currentIssueForge(workspaceId))
     .where(
       and(
         eq(watches.threadId, threadId),
-        or(
-          isNotNull(interactiveThreads.id),
-          and(
-            isNotNull(watches.lifecycle),
-            sql`${watches.expiresAt} > now() - interval '1 day'`,
-          ),
-          and(
-            isNull(watches.deliveredAt),
-            sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
-          ),
-        ),
+        history ? undefined : inPanel,
         sql`(${workspaceAgentProfiles.id} is not null or ${analysisSessions.id} is not null or (${delivery} and ${repositoryConnections.id} is not null))`,
       ),
     )
@@ -230,9 +237,13 @@ export async function activeWaits(
       target,
       childNumber,
       childTitle,
+      inPanel,
+      updatedAt,
       actorName,
       sessionNumber,
       repository,
+      provider,
+      base,
       actorId,
       expiresAt,
       outcome,
@@ -241,8 +252,21 @@ export async function activeWaits(
       nextCheckAt,
     }) => ({
       id,
+      inPanel,
+      updatedAt: updatedAt.toISOString(),
+      sessionId: target.kind === "analysis" ? target.sessionId : undefined,
+      pullRequestUrl:
+        target.kind === "pull_request" && base && provider && repository
+          ? gitForgePullRequestUrl(
+              parseGitForgeType(provider),
+              base,
+              repository,
+              target.number,
+            )
+          : undefined,
       actorName,
-      ...((target.kind === "thread" ||
+      ...((history ||
+        target.kind === "thread" ||
         (target.kind === "pull_request" &&
           target.endCondition === "lifecycle")) &&
       outcome &&
@@ -254,7 +278,9 @@ export async function activeWaits(
               .unwrap()
               .catch("Wait ended")
               .parse(outcome.split(": ")[0]),
-            cancelledBy: cancelledBy.get(id),
+            cancelledBy:
+              cancelledBy.get(id) ??
+              (outcome === cancelledOutcome ? actorName : undefined),
           }
         : outcome
           ? {
@@ -813,4 +839,8 @@ export async function checkWatches(
       "Workbench notifications failed. Check delivery status in the affected threads.",
     );
 }
-import { gitForgeIssueUrl, parseGitForgeType } from "@concord/git";
+import {
+  gitForgeIssueUrl,
+  gitForgePullRequestUrl,
+  parseGitForgeType,
+} from "@concord/git";

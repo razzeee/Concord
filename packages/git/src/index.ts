@@ -55,18 +55,21 @@ const gitForgeRegistry: Record<
     webhookAdapter: GitForgeWebhookAdapter;
     operations: typeof forgejoOperations;
     issuePath: string;
+    pullRequestPath: string;
   }
 > = {
   forgejo: {
     createProvider: createForgejoProvider,
     operations: forgejoOperations,
     issuePath: "issues",
+    pullRequestPath: "pulls",
     webhookAdapter: forgejoWebhookAdapter,
   },
   gitlab: {
     createProvider: createGitLabProvider,
     operations: gitLabOperations,
     issuePath: "-/issues",
+    pullRequestPath: "-/merge_requests",
     webhookAdapter: gitLabWebhookAdapter,
   },
 };
@@ -92,6 +95,14 @@ export function gitForgeIssueUrl(
   number: number,
 ) {
   return `${repositoryLocation(base, repository).web}/${gitForgeRegistry[type].issuePath}/${number}`;
+}
+export function gitForgePullRequestUrl(
+  type: GitForgeProviderType,
+  base: string,
+  repository: string,
+  number: number,
+) {
+  return `${repositoryLocation(base, repository).web}/${gitForgeRegistry[type].pullRequestPath}/${number}`;
 }
 export function parseGitForgeType(value: string): GitForgeProviderType {
   if (Object.hasOwn(gitForgeRegistry, value))

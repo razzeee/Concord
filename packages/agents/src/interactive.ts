@@ -2269,6 +2269,40 @@ export async function readInteractiveRunBusy(storageDir: string) {
   );
 }
 
+export async function readInteractiveTaskStatus(
+  storageDir: string,
+  attributeQuestion: LegacyQuestionAttribution,
+) {
+  const live = await readInteractiveLiveDocument(storageDir);
+  if (!live) return null;
+  const items = await withReadableInteractiveJournal(storageDir, (db) =>
+    db.transaction(async (tx) => {
+      const rows = await tx.all<JournalRow>(
+        `SELECT id, record FROM entries WHERE conversation_id = ? AND
+       (id = (SELECT max(id) FROM entries WHERE conversation_id = ?) OR
+        id = (SELECT id FROM entries WHERE conversation_id = ? AND json_extract(record,'$.model[0].toolName') = 'question'
+        AND json_extract(record,'$.kind') = 'pi.tool-result' ORDER BY id DESC LIMIT 1)) ORDER BY id`,
+        ROOT_CONVERSATION_ID,
+        ROOT_CONVERSATION_ID,
+        ROOT_CONVERSATION_ID,
+      );
+      return readJournalTranscript(tx, rows, false, attributeQuestion);
+    }),
+  );
+  if (!items) return null;
+  const failure = asUnknownRecord(live.runFailure);
+  return {
+    items,
+    busy: Boolean(live.run),
+    compacting: Array.isArray(live.compactions) && live.compactions.length > 0,
+    queuedInputs: 0,
+    pendingQuestions: extractPendingQuestions(live),
+    runFailure: live.runFailure
+      ? classifyRunFailure(String(failure.reason ?? "failed"))
+      : null,
+  };
+}
+
 export async function readWorkbenchCommandsToResume(storageDir: string) {
   const path = interactiveSqlitePath(storageDir);
   if (!existsSync(path)) return [];
@@ -2641,6 +2675,7 @@ export function terminalChildOutcome(status: {
 }
 
 export interface InteractiveMcpBridge {
+  unresolvedWork?(actor: InteractiveMcpActor): Promise<string | undefined>;
   scheduleApproval?(
     name: string,
     args: Record<string, unknown>,
@@ -3484,6 +3519,22 @@ export async function openInteractivePiSession(
         ],
         hooks: [
           hook(GenerationTask, {
+            onYield: async (answer) => {
+              if (config.mcp?.unresolvedWork) {
+                const report = await config.mcp
+                  .unresolvedWork(await resolveActiveActor())
+                  .catch(
+                    () =>
+                      "Task status unavailable. Check outstanding work before treating this reply as complete.",
+                  );
+                if (report)
+                  answer.content.unshift({
+                    type: "text",
+                    text: `${report}\n\n`,
+                  });
+              }
+              return undefined;
+            },
             beforeRequest: async ({ messages }) => {
               const reason = await policy();
               return {

@@ -459,6 +459,15 @@ describe.skipIf(!url)(
           headers,
         });
       const initial = await read();
+      const task = async () =>
+        (await app.inject({ url, headers }))
+          .json()
+          .tasks.find((item: { id: string }) => item.id === recorded.id);
+      expect(await task()).toMatchObject({
+        kind: "command",
+        state: "Running",
+        sessionId,
+      });
       expect(initial).toMatchObject({
         status: "execution_queued",
         execution: { operationId: expect.any(String) },
@@ -482,6 +491,10 @@ describe.skipIf(!url)(
       expect((await cancel()).json()).toEqual({ cancelled: true });
       expect((await cancel()).json()).toEqual({ cancelled: false });
       await workbench.closeInteractiveSession(threadId);
+      expect(await task()).toMatchObject({
+        state: "Running",
+        detail: expect.stringContaining("Grant Engineer"),
+      });
       expect(await read()).toMatchObject({
         status: "execution_queued",
         execution: initial.execution,
@@ -502,6 +515,10 @@ describe.skipIf(!url)(
         status: "cancelled",
         waitCancelledBy: "Grant Engineer",
         cancellationRequestedBy: "Administrator",
+      });
+      expect(await task()).toMatchObject({
+        state: "Cancelled",
+        detail: expect.stringContaining("Administrator"),
       });
     });
 
@@ -1214,7 +1231,25 @@ describe.skipIf(!url)(
       await store.finishChildWait(waits[2]!.id, "Needs input");
       await store.finishChildWait(waits[0]!.id, "Finished");
       expect(await store.finishChildWait(cancelled.id, "Finished")).toBe(true);
+      const tasks = async (cookie: string) =>
+        (await app.inject({ url, headers: { cookie } })).json().tasks;
       for (const cookie of [ownerCookie, engineerCookie]) {
+        expect(await tasks(cookie)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: cancelled.id,
+              kind: "watch",
+              state: "Cancelled",
+              detail: expect.stringContaining("Grant Engineer"),
+            }),
+            expect.objectContaining({
+              id: cancelled.childId,
+              kind: "child",
+              state: "Blocked",
+              detail: "Journal unavailable",
+            }),
+          ]),
+        );
         expect(await read(cookie)).toMatchObject([
           { childNumber: 2, outcome: "Finished" },
           {
@@ -1248,6 +1283,12 @@ describe.skipIf(!url)(
         { childNumber: 4 },
       ]);
       expect(await read(ownerCookie)).toHaveLength(3);
+      expect(JSON.stringify(await tasks(engineerCookie))).not.toContain(
+        cancelled.childId,
+      );
+      expect(JSON.stringify(await tasks(engineerCookie))).not.toContain(
+        cancelled.id,
+      );
     });
 
     test("opening a parked thread with a missing journal requires restoration", async () => {
@@ -1909,6 +1950,20 @@ describe.skipIf(!url)(
             );
           const result = await start();
           expect(result.isError, result.content[0]?.text).not.toBe(true);
+          const sharedWatch = async () =>
+            (
+              await app.inject({
+                url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+                headers: { cookie: ownerCookie },
+              })
+            )
+              .json()
+              .tasks.find((task: { id: string }) => task.id === requestId);
+          expect(await sharedWatch()).toMatchObject({
+            kind: "watch",
+            state: "Running",
+            pullRequestUrl: pull.html_url,
+          });
           const sweep = async () => {
             await database.db
               .update(workbenchWatches)

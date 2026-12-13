@@ -58,6 +58,13 @@ export const resultSchema = z
 
 const submission = z.strictObject({
   result: z.record(z.string(), z.unknown()),
+  unresolvedWork: z
+    .string()
+    .max(1024)
+    .optional()
+    .describe(
+      "If work remains, include the exact current report returned by the submission error.",
+    ),
 });
 export const resultRequest = z.strictObject({ threadId: idSchema });
 export const resultTools: InteractiveMcpTool[] = [
@@ -90,12 +97,13 @@ export function awaitingResult(thread: Thread) {
 export async function readResult(thread: Thread) {
   requireWaitJournal(thread.storagePath);
   try {
-    return submission
+    const { actorId: _, ...accepted } = submission
       .extend({ actorId: idSchema })
-      .parse(JSON.parse(await readFile(resultPath(thread), "utf8"))).result;
+      .parse(JSON.parse(await readFile(resultPath(thread), "utf8")));
+    return accepted;
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return null;
+      return { result: null };
     throw error;
   }
 }
@@ -104,8 +112,10 @@ export async function submitResult(
   thread: Thread,
   actorId: string,
   args: unknown,
+  report: string | undefined,
 ) {
-  const { result } = submission.parse(args);
+  const accepted = submission.parse(args);
+  const { result } = accepted;
   if (Buffer.byteLength(JSON.stringify(result)) > 8192)
     return { error: "The result exceeds 8192 bytes." };
   const validated = z
@@ -119,9 +129,15 @@ export async function submitResult(
         .join("\n"),
     };
   requireWaitJournal(thread.storagePath);
+  if (awaitingResult(thread) && report !== accepted.unresolvedWork)
+    return {
+      error: report
+        ? `Report outstanding tasks by setting unresolvedWork to: ${report}`
+        : "No unresolved work remains. Omit unresolvedWork.",
+    };
   const temp = join(thread.storagePath, `${randomUUID()}.tmp`);
   try {
-    await writeFile(temp, JSON.stringify({ result, actorId }), {
+    await writeFile(temp, JSON.stringify({ ...accepted, actorId }), {
       flag: "wx",
       mode: 0o600,
       flush: true,
@@ -130,10 +146,10 @@ export async function submitResult(
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST"))
       throw error;
-    if (!isDeepStrictEqual(await readResult(thread), result))
+    if (!isDeepStrictEqual(await readResult(thread), accepted))
       return { error: "A different final result was already accepted." };
   } finally {
     await rm(temp, { force: true });
   }
-  return { result };
+  return accepted;
 }
