@@ -38,6 +38,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 - [How can outbound runners serve private previews?](issues/17-runner-connections.md) Relay guest browser screenshots and approved inputs over an outbound connection with per-participant grants.
 
+- [How can runner history sync without duplicate execution or usage?](issues/18-runner-journals.md) Retry event delivery independently of execution and count only the latest usage per provider attempt.
+
 ## Not yet specified
 
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
