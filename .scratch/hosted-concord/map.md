@@ -14,6 +14,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 ## Decisions so far
 
+- [What access can each Git host delegate?](issues/02-forge-access.md) A repository picker cannot narrow the permissions a Git host grants to a credential.
+
 - [What obligations come with each license option?](issues/03-license-options.md) AGPL-3.0 requires a source offer for modified network services. Apache-2.0 and MIT permit private changes.
 
 ## Not yet specified
