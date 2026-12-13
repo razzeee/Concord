@@ -260,6 +260,13 @@
       "when": 1797047175418,
       "tag": "0036_approved_calls",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797047175420,
+      "tag": "0038_structured_results",
+      "breakpoints": true
     }
   ]
 }

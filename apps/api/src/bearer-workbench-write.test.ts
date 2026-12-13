@@ -1798,56 +1798,217 @@ describe.skipIf(!url)(
       }
     });
 
+    async function delegation() {
+      const base = `/api/workspaces/${workspaceId}`;
+      const root = `${base}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const started = await app.inject({
+        method: "POST",
+        url: root,
+        headers,
+        payload: { agentProfileId: _botProfileId },
+      });
+      const parent = started.json().id;
+      const title = `Check ${randomUUID()}`;
+      const send = async (
+        id: string,
+        name: string,
+        args: object,
+        cookie = engineerCookie,
+      ) => {
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        const before = (await handle.snapshot()).items.length;
+        guestCalls.push({ name, arguments: args });
+        const sent = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/messages`,
+          headers: { ...headers, cookie },
+          payload: {
+            content: "Inspect this workspace",
+            requestId: randomUUID(),
+          },
+        });
+        expect(sent.statusCode, sent.body).toBe(202);
+        return vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            expect(view.busy).toBe(false);
+            const result = view.items
+              .slice(before)
+              .find(
+                (item) => item.kind === "tool_result" && item.toolName === name,
+              );
+            if (result?.kind !== "tool_result")
+              throw new Error(`Missing ${name} result`);
+            return result;
+          },
+          { timeout: 5000 },
+        );
+      };
+      return { base, root, headers, parent, title, send };
+    }
+
+    test("a child without a result schema returns its text answer", async () => {
+      const { parent, send } = await delegation();
+      let id: string | undefined;
+      try {
+        await send(parent, "tool_search", { query: "start_workbench_thread" });
+        const started = await send(parent, "start_workbench_thread", {
+          prompt: "Check files",
+          agentProfileId: secondBotProfileId,
+        });
+        expect(started.isError, started.text).toBe(false);
+        id = JSON.parse(started.text).id;
+        await send(parent, "tool_search", {
+          query: "wait_for_workbench_thread",
+        });
+        const waited = await send(parent, "wait_for_workbench_thread", {
+          threadId: id,
+        });
+        expect(JSON.parse(waited.text)).toMatchObject({
+          lastAssistantMessage: "Acknowledged.",
+          timedOut: false,
+        });
+        expect(JSON.parse(waited.text)).not.toHaveProperty("result");
+      } finally {
+        guestCalls.length = 0;
+        if (id) await workbench.closeInteractiveSession(id);
+        await workbench.closeInteractiveSession(parent);
+      }
+    }, 15000);
+
+    test.each(["child", "Run"])(
+      "%s requires a valid structured result",
+      async (kind) => {
+        const { base, headers, parent, title, send } = await delegation();
+        const scheduleId = randomUUID();
+        let id: string | undefined;
+        try {
+          const name =
+            kind === "child" ? "start_workbench_thread" : "run_schedule_now";
+          if (kind === "Run") {
+            await send(parent, "tool_search", { query: "create_schedule" });
+            const created = await send(parent, "create_schedule", {
+              requestId: scheduleId,
+              name: title,
+              prompt: "Check files",
+              triggerKind: "recurring",
+              cronExpression: "0 9 * * 1",
+              timezone: "UTC",
+              agentProfileId: secondBotProfileId,
+            });
+            expect(created.isError, created.text).toBe(false);
+          }
+          await send(parent, "tool_search", { query: name });
+          const launch = (resultSchema: object) =>
+            send(parent, name, {
+              ...(kind === "child"
+                ? { title, prompt: "", agentProfileId: secondBotProfileId }
+                : { scheduleId }),
+              resultSchema,
+            });
+          for (const invalid of [
+            {
+              type: "object",
+              properties: { field: { $ref: "https://example.org/schema" } },
+            },
+            { type: "object", properties: {}, anyOf: [] },
+            {
+              type: "object",
+              properties: {
+                field: { type: "string", enum: ["x".repeat(9000)] },
+              },
+            },
+          ]) {
+            expect((await launch(invalid)).isError).toBe(true);
+          }
+          const started = await launch({
+            type: "object",
+            properties: {
+              count: { type: "integer" },
+              note: { type: "string" },
+            },
+            required: ["count"],
+            additionalProperties: false,
+          });
+          expect(started.isError, started.text).toBe(false);
+          const data = JSON.parse(started.text);
+          id = kind === "child" ? data.id : data.threadId;
+          expect(id).toBeTruthy();
+          const threadId = id!;
+          const runStatus = async () =>
+            (
+              await app.inject({
+                url: `${base}/schedules/${scheduleId}`,
+                headers,
+              })
+            ).json().runs[0].status;
+          if (kind === "Run") {
+            await vi.waitFor(async () =>
+              expect(await runStatus()).toBe("waiting_for_attention"),
+            );
+            guestWrite = true;
+          }
+          const submit = "submit_workbench_result";
+          await send(threadId, "tool_search", { query: submit });
+          const oversized = await send(threadId, submit, {
+            result: { count: 1, note: "x".repeat(8200) },
+          });
+          expect(oversized.isError).toBe(true);
+          expect(oversized.text).toContain("8192");
+          const rejected = await send(threadId, submit, {
+            result: { count: "two" },
+          });
+          expect(rejected.isError).toBe(true);
+          expect(rejected.text).toContain("count");
+          if (kind === "Run")
+            expect(await runStatus()).toBe("waiting_for_attention");
+          const wait = "wait_for_workbench_thread";
+          await send(parent, "tool_search", { query: wait });
+          const pending = await send(parent, wait, {
+            threadId,
+            timeoutMs: 1000,
+          });
+          expect(pending.isError, pending.text).toBe(false);
+          expect(JSON.parse(pending.text)).toMatchObject({ timedOut: true });
+          const race = await send(threadId, "codemode", {
+            code: `return await Promise.allSettled([2,3].map(count => tools.submit_workbench_result({result:{count}})))`,
+          });
+          expect(race.isError, race.text).toBe(false);
+          expect(race.text).toContain("already accepted");
+          if (kind === "Run")
+            await vi.waitFor(async () =>
+              expect(await runStatus()).toBe("completed"),
+            );
+          await workbench.closeInteractiveSession(threadId);
+          await send(parent, "tool_search", { query: "get_workbench_result" });
+          const read = await send(parent, "get_workbench_result", { threadId });
+          expect(read.isError, read.text).toBe(false);
+          const outcome = JSON.parse(read.text);
+          expect([2, 3]).toContain(outcome.result.count);
+          const waited = await send(parent, wait, { threadId });
+          expect(JSON.parse(waited.text)).toMatchObject(outcome);
+          await send(threadId, "tool_search", { query: submit });
+          const retry = await send(threadId, submit, outcome);
+          expect(JSON.parse(retry.text)).toEqual(outcome);
+          const conflict = await send(threadId, submit, {
+            result: { count: 4 },
+          });
+          expect(conflict.isError).toBe(true);
+          expect(conflict.text).toContain("already accepted");
+        } finally {
+          guestCalls.length = 0;
+          if (id) await workbench.closeInteractiveSession(id);
+          await workbench.closeInteractiveSession(parent);
+        }
+      },
+      30000,
+    );
+
     test.each(["child", "Run"])(
       "%s calls recheck the initiating thread even when another participant sends a message",
       async (kind) => {
-        const base = `/api/workspaces/${workspaceId}`;
-        const root = `${base}/workbench/threads`;
-        const headers = { cookie: engineerCookie, origin: "http://web.test" };
-        const started = await app.inject({
-          method: "POST",
-          url: root,
-          headers,
-          payload: { agentProfileId: _botProfileId },
-        });
-        const parent = started.json().id;
-        const title = `Check ${randomUUID()}`;
-        const send = async (
-          id: string,
-          name: string,
-          args: object,
-          cookie = engineerCookie,
-        ) => {
-          const handle = (await workbench.getCachedInteractiveSession(id))!;
-          const before = (await handle.snapshot()).items.length;
-          guestCalls.push({ name, arguments: args });
-          const sent = await app.inject({
-            method: "POST",
-            url: `${root}/${id}/messages`,
-            headers: { ...headers, cookie },
-            payload: {
-              content: "Inspect this workspace",
-              requestId: randomUUID(),
-            },
-          });
-          expect(sent.statusCode, sent.body).toBe(202);
-          return vi.waitFor(
-            async () => {
-              const view = await handle.snapshot();
-              expect(view.busy).toBe(false);
-              const result = view.items
-                .slice(before)
-                .find(
-                  (item) =>
-                    item.kind === "tool_result" && item.toolName === name,
-                );
-              if (result?.kind !== "tool_result")
-                throw new Error("Missing tool result");
-              return result;
-            },
-            { timeout: 5000 },
-          );
-        };
+        const { base, root, headers, parent, title, send } = await delegation();
         let id: string | undefined;
         const requestId = randomUUID();
         try {

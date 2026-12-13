@@ -2830,6 +2830,7 @@ export const workbenchPrStacks = pgTable("workbench_pr_stacks", {
 export const interactiveThreads = pgTable(
   "interactive_threads",
   {
+    resultSchema: jsonb("result_schema").$type<Record<string, unknown>>(),
     toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     number: integer("number").notNull().default(0),
@@ -3114,6 +3115,7 @@ export const workbenchCommandGrants = pgTable(
 export const workspaceScheduleRuns = pgTable(
   "workspace_schedule_runs",
   {
+    resultSchema: jsonb("result_schema").$type<Record<string, unknown>>(),
     toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")

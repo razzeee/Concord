@@ -1,9 +1,12 @@
 import {
   requestUser,
   workbenchRequestId,
+  workbenchResultSchema,
   workbenchAuthority,
 } from "./workbench-actions.js";
 import crypto, { timingSafeEqual } from "node:crypto";
+import { awaitingResult } from "./workbench-results.js";
+import { hasWaitJournal, missingJournal } from "./workbench-followups.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -381,6 +384,19 @@ export async function syncScheduledRunStatusForThread(
           snapshot.runFailure.reason ||
           "Scheduled run failed",
       });
+      return;
+    }
+    if (awaitingResult(thread)) {
+      await db
+        .update(workspaceScheduleRuns)
+        .set({
+          status: "waiting_for_attention",
+          statusReason: hasWaitJournal(thread.storagePath)
+            ? "Waiting for a valid structured result"
+            : missingJournal,
+          updatedAt: new Date(),
+        })
+        .where(activeRun);
       return;
     }
     await finalizeScheduleRun(db, run.id, { status: "completed" });
@@ -1110,6 +1126,7 @@ export function registerScheduleRoutes(
             modelOverride: schedule.modelOverride,
             scheduleId: schedule.id,
             scheduleRunId: runId,
+            resultSchema: runRow.resultSchema,
             startedBySchedule: true,
             toolAuthorities: authorities,
             title,
@@ -2032,6 +2049,7 @@ export function registerScheduleRoutes(
               workspaceId: ctx.workspaceId,
               scheduleId: schedule.id,
               triggerSource: "manual",
+              resultSchema: workbenchResultSchema(request),
               toolAuthorities: workbenchAuthority(request),
               triggeredByUserId: ctx.user.id,
               scheduledFor: now,
