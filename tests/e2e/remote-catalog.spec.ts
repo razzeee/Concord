@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("an administrator can review a read and enable or withdraw scoped access", async ({
   page,
+  context,
 }) => {
   const workspaceId = "10000000-0000-4000-8000-000000000042";
   const id = "20000000-0000-4000-8000-000000000042";
@@ -30,16 +31,19 @@ test("an administrator can review a read and enable or withdraw scoped access", 
   let created = false;
   let version = 0;
   let enabled = false;
-  await page.route("**/api/**", async (route) => {
+  const other = await context.newPage();
+  await other.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await context.route("**/api/**", async (route) => {
     const request = route.request();
+    const teammate = request.frame().page() === other;
     const path = new URL(request.url()).pathname;
     if (!path.startsWith("/api/")) return route.continue();
     if (path === "/api/session")
       return route.fulfill({
         json: {
           user: {
-            id,
-            name: "Ada",
+            id: teammate ? "30000000-0000-4000-8000-000000000042" : id,
+            name: teammate ? "Grace" : "Ada",
             email: "ada@example.test",
             themePreference: "system",
             isAdministrator: false,
@@ -117,6 +121,13 @@ test("an administrator can review a read and enable or withdraw scoped access", 
     }
     if (path.endsWith(`/remote-connections/${id}`)) {
       const body = request.postDataJSON();
+      if (body.version !== connection.version)
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "conflict", message: "Check the latest settings." },
+          },
+        });
       expect(body.version).toBe(connection.version++);
       if (body.action === "test") {
         connection.checkedAt = new Date().toISOString();
@@ -195,6 +206,35 @@ test("an administrator can review a read and enable or withdraw scoped access", 
       await expect(
         page.getByText("Profiles: Documentation reviewer"),
       ).toBeVisible();
+      await other.goto("/library/settings");
+      const stale = other.getByRole("button", { name: "Disable connection" });
+      await expect(stale).toBeVisible();
+      await page
+        .getByRole("button", { name: "Disable connection" })
+        .press("Enter");
+      await expect(enable).toBeDisabled();
+      const disabledVersion = connection.version;
+      const conflict = other.waitForResponse(
+        (response) => response.status() === 409,
+      );
+      await stale.press("Enter");
+      await conflict;
+      await expect(stale).toHaveCount(0);
+      expect(connection.version).toBe(disabledVersion);
+      await other
+        .getByRole("checkbox", { name: /git.example.test/ })
+        .press("Space");
+      await other
+        .getByRole("checkbox", { name: "Documentation reviewer" })
+        .press("Space");
+      await other
+        .getByRole("button", { name: "Enable connection" })
+        .press("Enter");
+      await expect(stale).toBeVisible();
+      await expect(
+        other.getByText("Profiles: Documentation reviewer"),
+      ).toBeVisible();
+      await page.reload();
       await page.getByRole("button", { name: "Disable connection" }).click();
       await expect(enable).toBeDisabled();
     }
