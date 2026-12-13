@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { copyFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import * as interactive from "@concord/agents/interactive";
 import { createSession, sessionCookieName } from "@concord/auth";
@@ -18,6 +19,11 @@ import {
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
+import {
+  claimPendingWorkbenchAttachments,
+  finalizeWorkbenchAttachments,
+  storePendingWorkbenchAttachment,
+} from "./workbench-attachments.js";
 import {
   closeInteractiveSession,
   getOrOpenInteractiveSession,
@@ -35,6 +41,8 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
   let otherWorkspaceId: string;
   let ownerId: string;
   let readerId: string;
+  let otherOwnerId: string;
+  let otherCookie: string;
   let ownerCookie: string;
   let readerCookie: string;
   let botId: string;
@@ -58,14 +66,16 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
     const members = await database.db
       .insert(users)
       .values(
-        ["Mira", "Sam"].map((name) => ({
+        ["Mira", "Sam", "Lee"].map((name) => ({
           name,
           email: `${randomUUID()}@example.test`,
           passwordHash: "unused",
         })),
       )
       .returning();
-    const [owner, reader] = members;
+    const [owner, reader, otherOwner] = members;
+    otherOwnerId = otherOwner!.id;
+    otherCookie = `${sessionCookieName}=${(await createSession(database.db, otherOwnerId)).token}`;
     ownerId = owner!.id;
     readerId = reader!.id;
     const spaces = await database.db
@@ -83,7 +93,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
     await database.db.insert(workspaceMemberships).values([
       { workspaceId, userId: ownerId, roles: ["engineer"] },
       { workspaceId, userId: readerId, roles: ["viewer"] },
-      { workspaceId: otherWorkspaceId, userId: ownerId, roles: ["engineer"] },
+      { workspaceId: otherWorkspaceId, userId: otherOwnerId, roles: ["admin"] },
     ]);
     const profiles = await database.db
       .insert(workspaceAgentProfiles)
@@ -111,7 +121,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           scope: "workspace_bot",
           provider: "fixture",
           model: "fixture",
-          createdByUserId: ownerId,
+          createdByUserId: otherOwnerId,
         },
       ])
       .returning();
@@ -135,7 +145,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         .where(inArray(workspaces.id, [workspaceId, otherWorkspaceId]));
       await database.db
         .delete(users)
-        .where(inArray(users.id, [ownerId, readerId]));
+        .where(inArray(users.id, [ownerId, readerId, otherOwnerId]));
     }
     await database.pool.end();
     if (directory) await rm(directory, { recursive: true, force: true });
@@ -165,7 +175,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       .values({
         workspaceId: spaceId,
         agentProfileId: profileId,
-        createdByUserId: ownerId,
+        createdByUserId: spaceId === workspaceId ? ownerId : otherOwnerId,
         title,
         branch: "main",
         worktreePath: storagePath,
@@ -225,6 +235,152 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       baseUrl,
     }));
   }
+
+  test("thread and attachment IDs grant neither reads nor edits across workspaces", async () => {
+    const thread = await createThread(
+      otherBotId,
+      otherWorkspaceId,
+      "Initial",
+      false,
+    );
+    const local = await createThread();
+    const file = await storePendingWorkbenchAttachment({
+      storagePath: thread.storagePath,
+      fileName: "budget.txt",
+      mimeType: "text/plain",
+      stream: Readable.from([Buffer.from("Confidential estimate")]),
+    });
+    await claimPendingWorkbenchAttachments(
+      thread.storagePath,
+      [file.id],
+      "first",
+    );
+    await finalizeWorkbenchAttachments(thread.storagePath, [file.id], "first");
+    const path = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread.id}`;
+    const attachment = `/attachments/${file.id}`;
+    const read = (cookie: string, url: string) =>
+      app.inject({ url, headers: { cookie } });
+    const edit = (cookie: string, url: string, title: string) =>
+      app.inject({
+        method: "PATCH",
+        url,
+        headers: { cookie, origin: "http://web.test" },
+        payload: { title },
+      });
+    try {
+      await openJournal(thread, "http://127.0.0.1");
+      expect((await edit(otherCookie, path, "Planning")).statusCode).toBe(200);
+      expect((await read(otherCookie, path)).json().thread.title).toBe(
+        "Planning",
+      );
+      expect((await read(otherCookie, path + attachment)).body).toBe(
+        "Confidential estimate",
+      );
+      const localPath = path.replace(otherWorkspaceId, workspaceId);
+      for (const response of [
+        await read(ownerCookie, path),
+        await read(ownerCookie, localPath),
+        await read(ownerCookie, path + attachment),
+        await read(ownerCookie, localPath + attachment),
+        await read(
+          ownerCookie,
+          localPath.replace(thread.id, local.id) + attachment,
+        ),
+        await edit(ownerCookie, path, "Unwanted"),
+        await edit(ownerCookie, localPath, "Unwanted"),
+      ]) {
+        expect(response.statusCode, response.body).toBe(404);
+        expect(response.headers["content-disposition"]).toBeUndefined();
+        for (const hidden of [
+          thread.id,
+          file.id,
+          otherOwnerId,
+          "Planning",
+          "budget.txt",
+          "Confidential estimate",
+        ])
+          expect(response.body).not.toContain(hidden);
+      }
+      expect((await read(otherCookie, path)).json().thread.title).toBe(
+        "Planning",
+      );
+    } finally {
+      await closeInteractiveSession(thread.id);
+    }
+  });
+
+  test("removing a member stops live Workbench updates before the next viewer joins", async () => {
+    const thread = await createThread(
+      otherBotId,
+      otherWorkspaceId,
+      "Sensitive",
+      false,
+    );
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId: otherWorkspaceId,
+      userId: readerId,
+      roles: ["viewer"],
+    });
+    const address = await app.listen({ host: "127.0.0.1", port: 0 });
+    const base = `/api/workspaces/${otherWorkspaceId}`;
+    const controller = new AbortController();
+    const joinStream = async (cookie: string) => {
+      const response = await fetch(
+        `${address}${base}/workbench/threads/${thread.id}/stream`,
+        {
+          headers: { cookie },
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(4000),
+          ]),
+        },
+      );
+      expect(response.status).toBe(200);
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      let events = "";
+      while (!events.includes("event: presence") || !events.endsWith("\n\n")) {
+        const chunk = await reader.read();
+        expect(chunk.done).toBe(false);
+        events += chunk.value;
+      }
+      expect(events).toContain("event: update");
+      return reader;
+    };
+    try {
+      await openJournal(thread, "http://127.0.0.1");
+      const removed = await joinStream(readerCookie);
+      const denied = await fetch(
+        `${address}${base}/workbench/threads/${thread.id}/stream`,
+        {
+          headers: { cookie: ownerCookie },
+          signal: AbortSignal.timeout(4000),
+        },
+      );
+      expect(denied.status).toBe(404);
+      expect(await denied.text()).not.toContain(readerId);
+      const response = await app.inject({
+        method: "DELETE",
+        url: `${base}/members/${readerId}`,
+        headers: { cookie: otherCookie, origin: "http://web.test" },
+      });
+      expect(response.statusCode, response.body).toBe(204);
+      await joinStream(otherCookie);
+      expect(await removed.read()).toMatchObject({ done: true });
+      expect(
+        (
+          await app.inject({
+            url: `${base}/workbench/threads`,
+            headers: { cookie: readerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
+    } finally {
+      controller.abort();
+      await closeInteractiveSession(thread.id);
+    }
+  });
 
   test("previews only shareable thread messages and rejects a stale import", async () => {
     const source = await createThread();
@@ -361,6 +517,29 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       ]);
       restricted.append(2, "pi.user", content("gearbox with personal profile"));
       outside.append(2, "pi.user", content("gearbox in a different workspace"));
+      const otherSearch = (cookie: string) =>
+        app.inject({
+          url: `/api/workspaces/${otherWorkspaceId}/workbench/search`,
+          query: { q: "gearbox" },
+          headers: { cookie },
+        });
+      await expect
+        .poll(async () => (await otherSearch(otherCookie)).json(), {
+          timeout: 10000,
+        })
+        .toMatchObject({
+          total: 1,
+          items: [
+            {
+              thread: { id: outside.id },
+              passage: "gearbox in a different workspace",
+            },
+          ],
+        });
+      const denied = await otherSearch(ownerCookie);
+      expect(denied.statusCode).toBe(404);
+      expect(denied.body).not.toContain(outside.id);
+      expect(denied.json()).not.toHaveProperty("total");
 
       const rail = await app.inject({
         url: `/api/workspaces/${workspaceId}/workbench/threads`,
@@ -382,6 +561,8 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         })
         .toMatchObject({ total: 3 });
       const readable = await search(readerCookie, "gearbox");
+      expect(readable.body).not.toContain(outside.id);
+      expect(readable.body).not.toContain("different workspace");
       expect(readable.statusCode, readable.body).toBe(200);
       expect(readable.json()).toMatchObject({
         total: 2,

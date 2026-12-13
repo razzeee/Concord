@@ -2188,6 +2188,7 @@ integration("walking-skeleton API", () => {
 
   test("analysis reads expose unavailable inputs and immutable stale findings only inside their workspace", async () => {
     const cookie = await signIn();
+    const otherCookie = await signIn("other@example.com");
     const workspaceId = (
       await app.inject({
         method: "POST",
@@ -2204,7 +2205,7 @@ integration("walking-skeleton API", () => {
       await app.inject({
         method: "POST",
         url: "/api/workspaces",
-        headers: { cookie, origin },
+        headers: { cookie: otherCookie, origin },
         payload: {
           name: "Other analysis",
           slug: "other-analysis",
@@ -2331,15 +2332,26 @@ integration("walking-skeleton API", () => {
       ],
       events: [{ sequence: 1, attemptNumber: 1, status: "queued" }],
     });
-    expect(
-      (
-        await app.inject({
-          method: "GET",
-          url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}`,
-          headers: { cookie },
-        })
-      ).statusCode,
-    ).toBe(404);
+    const otherSessions = await app.inject({
+      url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions`,
+      headers: { cookie: otherCookie },
+    });
+    expect(otherSessions.json()).toMatchObject({ sessions: [] });
+    for (const id of [workspaceId, otherWorkspaceId]) {
+      const denied = await app.inject({
+        url: `/api/workspaces/${id}/analysis-sessions/${sessionId}`,
+        headers: { cookie: otherCookie },
+      });
+      expect(denied.statusCode).toBe(404);
+      for (const hidden of [
+        sessionId,
+        findingId,
+        pinnedRevision,
+        "Checkout evidence",
+        contextRun!.id,
+      ])
+        expect(denied.body).not.toContain(hidden);
+    }
 
     await database.db
       .update(repositoryConnections)
@@ -2409,7 +2421,7 @@ integration("walking-skeleton API", () => {
     const disabled = await app.inject({
       method: "POST",
       url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions`,
-      headers: { cookie, origin },
+      headers: { cookie: otherCookie, origin },
       payload,
     });
     expect(disabled.statusCode).toBe(400);

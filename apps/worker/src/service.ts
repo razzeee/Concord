@@ -700,6 +700,92 @@ export async function processAnalysisSession(
   const provenanceResult = analysisExecutionProvenanceSchema.safeParse(
     adapter?.executionProvenance,
   );
+  async function checkAnalysisAccess(
+    tx: Transaction,
+    session: typeof analysisSessions.$inferSelect,
+    attempt: typeof analysisSessionAttempts.$inferSelect,
+  ) {
+    const access = await loadWorkspaceAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forShare: true },
+    );
+    const decision =
+      (data.action === "engineering.use" ||
+        (data.action === "product.use" && access?.aiValidationEnabled)) &&
+      session.capabilities.every((cap) => access?.capabilities.includes(cap))
+        ? decideWorkspaceAction(
+            access?.roles ?? null,
+            access?.capabilities ?? [],
+            data.action,
+            access?.archived ?? false,
+          )
+        : ({ outcome: "deny", reason: "role_forbidden" } as const);
+    if (decision.outcome === "allow") return true;
+    const now = new Date();
+    const sequence = await nextAnalysisSequence(tx, session.id);
+    const failure = {
+      status: "failed" as const,
+      errorCode: "analysis_access_denied",
+      errorMessage: "Analysis access denied",
+      errorRetryable: false,
+      completedAt: now,
+      updatedAt: now,
+    };
+    await tx
+      .update(analysisSessionAttempts)
+      .set({ ...failure, jobId })
+      .where(eq(analysisSessionAttempts.id, attempt.id));
+    await tx
+      .update(analysisSessions)
+      .set(failure)
+      .where(eq(analysisSessions.id, session.id));
+    await tx.insert(analysisSessionEvents).values([
+      {
+        workspaceId: session.workspaceId,
+        analysisSessionId: session.id,
+        attemptId: attempt.id,
+        sequence,
+        type: "failure",
+        idempotencyKey: `${attempt.operationId}:access`,
+        payload: {
+          type: "failure",
+          code: failure.errorCode,
+          message: failure.errorMessage,
+          retryable: false,
+        },
+      },
+      {
+        workspaceId: session.workspaceId,
+        analysisSessionId: session.id,
+        attemptId: attempt.id,
+        sequence: sequence + 1,
+        type: "lifecycle",
+        idempotencyKey: `${attempt.operationId}:failed`,
+        payload: {
+          type: "lifecycle",
+          status: "failed",
+          message: "Analysis failed",
+        },
+      },
+    ]);
+    await recordAudit(tx, {
+      workspaceId: session.workspaceId,
+      actorId: data.requestedByUserId,
+      action: data.action,
+      targetType: "analysis_session",
+      targetId: session.id,
+      requestId: jobId,
+      outcome: "denied",
+      metadata: {
+        operationId: attempt.operationId,
+        attemptNumber: attempt.attemptNumber,
+        reason: decision.reason,
+      },
+    });
+    return false;
+  }
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${data.analysisSessionId}`}))`,
@@ -822,97 +908,11 @@ export async function processAnalysisSession(
       }
     }
     const now = new Date();
-    let sequence = await nextAnalysisSequence(tx, session.id);
     if (session.cancellationRequestedAt) {
       await cancelAnalysisSession(tx, session, attempt, jobId);
       return null;
     }
-    const access = await loadWorkspaceAccess(
-      tx,
-      data.requestedByUserId,
-      data.workspaceId,
-      { forUpdate: true },
-    );
-    const decision =
-      (data.action === "engineering.use" ||
-        (data.action === "product.use" && access?.aiValidationEnabled)) &&
-      session.capabilities.every((cap) => access?.capabilities.includes(cap))
-        ? decideWorkspaceAction(
-            access?.roles ?? null,
-            access?.capabilities ?? [],
-            data.action,
-            access?.archived ?? false,
-          )
-        : ({ outcome: "deny", reason: "role_forbidden" } as const);
-    if (decision.outcome !== "allow") {
-      const failure = {
-        code: "analysis_access_denied",
-        message: "Analysis access denied",
-        retryable: false,
-      };
-      await tx
-        .update(analysisSessionAttempts)
-        .set({
-          status: "failed",
-          jobId,
-          errorCode: failure.code,
-          errorMessage: failure.message,
-          errorRetryable: failure.retryable,
-          completedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(analysisSessionAttempts.id, attempt.id));
-      await tx
-        .update(analysisSessions)
-        .set({
-          status: "failed",
-          errorCode: failure.code,
-          errorMessage: failure.message,
-          errorRetryable: failure.retryable,
-          completedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(analysisSessions.id, session.id));
-      await tx.insert(analysisSessionEvents).values([
-        {
-          workspaceId: session.workspaceId,
-          analysisSessionId: session.id,
-          attemptId: attempt.id,
-          sequence: sequence++,
-          type: "failure",
-          idempotencyKey: `${attempt.operationId}:access`,
-          payload: { type: "failure", ...failure },
-        },
-        {
-          workspaceId: session.workspaceId,
-          analysisSessionId: session.id,
-          attemptId: attempt.id,
-          sequence,
-          type: "lifecycle",
-          idempotencyKey: `${attempt.operationId}:failed`,
-          payload: {
-            type: "lifecycle",
-            status: "failed",
-            message: "Analysis failed",
-          },
-        },
-      ]);
-      await recordAudit(tx, {
-        workspaceId: session.workspaceId,
-        actorId: data.requestedByUserId,
-        action: data.action,
-        targetType: "analysis_session",
-        targetId: session.id,
-        requestId: jobId,
-        outcome: "denied",
-        metadata: {
-          operationId: attempt.operationId,
-          attemptNumber: attempt.attemptNumber,
-          reason: decision.reason,
-        },
-      });
-      return null;
-    }
+    if (!(await checkAnalysisAccess(tx, session, attempt))) return null;
     const agentInput = await loadAnalysisInput(tx, session);
     if (continuation && command) {
       const [execution] = await tx
@@ -975,7 +975,7 @@ export async function processAnalysisSession(
         workspaceId: session.workspaceId,
         analysisSessionId: session.id,
         attemptId: attempt.id,
-        sequence,
+        sequence: await nextAnalysisSequence(tx, session.id),
         type: "lifecycle",
         idempotencyKey: `${adapterOperationId}:running`,
         payload: {
@@ -1129,6 +1129,13 @@ export async function processAnalysisSession(
           outcome: "denied",
           metadata: { operationId: adapterOperationId },
         });
+        return undefined;
+      }
+      if (
+        !session.cancellationRequestedAt &&
+        !(await checkAnalysisAccess(tx, session, attempt))
+      ) {
+        abortController.abort();
         return undefined;
       }
       return callback(tx, session, attempt);
