@@ -1150,6 +1150,14 @@ export function InteractiveWorkbenchPanel({
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
+  const stopCommandWait =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait(
+      { mutation: { onSettled: refreshThreadDetail } },
+    );
+  const cancelCommand =
+    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
+      mutation: { onSettled: refreshThreadDetail },
+    });
   const approveCommand =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
@@ -4263,6 +4271,19 @@ export function InteractiveWorkbenchPanel({
                         permissionMode={thread.permissionMode}
                         attached={showComposer}
                         onReview={reviewCommandReceipt}
+                        onCancel={(cmd, target) =>
+                          target === "wait"
+                            ? stopCommandWait.mutateAsync({
+                                workspaceId,
+                                threadId: thread.id,
+                                commandId: cmd.id,
+                              })
+                            : cancelCommand.mutateAsync({
+                                workspaceId,
+                                sessionId: cmd.request.analysisSessionId,
+                                data: {},
+                              })
+                        }
                         onPrivateDecision={(cmd, decision) =>
                           concord
                             .postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId(

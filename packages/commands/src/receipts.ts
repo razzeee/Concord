@@ -6,6 +6,7 @@ import {
   commandRequests,
   commandReviews,
   commandSourceTargets,
+  users,
   type createDatabase,
 } from "@concord/database";
 import {
@@ -60,8 +61,9 @@ export async function readCommandReceipts(
           )
       : [];
     const audit = await tx
-      .select()
+      .select({ event: auditEvents, actor: users.name })
       .from(auditEvents)
+      .leftJoin(users, eq(users.id, auditEvents.actorId))
       .where(
         and(
           eq(auditEvents.workspaceId, workspaceId),
@@ -86,7 +88,18 @@ export async function readCommandReceipts(
         const target = preparations.find(
           (row) => row.executionOperationId === execution?.operationId,
         );
+        const events = audit.filter(
+          ({ event }) => event.targetId === command.id,
+        );
+        const actor = (action: string) => {
+          const entry = events.find(({ event }) => event.action === action);
+          return entry?.actor ?? entry?.event.actorId ?? undefined;
+        };
         return commandReceiptSchema.parse({
+          waitCancelledBy: actor("command.wait_cancelled"),
+          cancellationRequestedBy:
+            actor("command.cancellation_requested") ??
+            actor("command.cancelled"),
           id: command.id,
           requestedByUserId: command.requestedByUserId,
           generation: command.generation,
@@ -124,6 +137,7 @@ export async function readCommandReceipts(
           execution: execution
             ? {
                 id: execution.id,
+                operationId: execution.operationId,
                 state: execution.state,
                 stale: execution.stale,
                 result: execution.result,
@@ -137,16 +151,14 @@ export async function readCommandReceipts(
                   : null,
               }
             : null,
-          audit: audit
-            .filter((event) => event.targetId === command.id)
-            .map((event) => ({
-              id: event.id,
-              action: event.action,
-              actorId: event.actorId,
-              outcome: event.outcome,
-              createdAt: event.createdAt.toISOString(),
-              metadata: commandAuditMetadataSchema.parse(event.metadata),
-            })),
+          audit: events.map(({ event }) => ({
+            id: event.id,
+            action: event.action,
+            actorId: event.actorId,
+            outcome: event.outcome,
+            createdAt: event.createdAt.toISOString(),
+            metadata: commandAuditMetadataSchema.parse(event.metadata),
+          })),
         });
       }),
     );

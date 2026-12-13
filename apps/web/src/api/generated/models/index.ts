@@ -1625,6 +1625,7 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsBodyPermissionMode'
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments201';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsParams';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages202';
