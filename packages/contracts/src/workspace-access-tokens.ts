@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { scheduleRunStatusSchema } from "./schedules.js";
 
 const idSchema = z.string().uuid();
 
@@ -20,12 +21,31 @@ export const workspaceAccessTokenScopeSchema = z.enum([
   "workbench:read",
   "workbench:write",
   "workbench:approve",
+  "workbench:milestones",
 ]);
+
+export const milestoneResourceSchema = z.enum(["thread", "run"]);
+export const workbenchMilestoneSchema = z.strictObject({
+  id: idSchema,
+  resource: milestoneResourceSchema,
+  resourceId: idSchema,
+  state: z.union([
+    z.enum(["active", "merged", "archived"]),
+    scheduleRunStatusSchema,
+  ]),
+  time: z.iso.datetime(),
+});
 
 export const workspaceAccessTokenScopesSchema = z
   .array(workspaceAccessTokenScopeSchema)
   .min(1, "Select at least one scope")
   .max(3)
+  .refine(
+    (scopes) => !scopes.includes("workbench:milestones") || scopes.length === 1,
+    {
+      message: "Use a separate token for milestones",
+    },
+  )
   .refine((scopes) => new Set(scopes).size === scopes.length, {
     message: "Scopes must be unique",
   });

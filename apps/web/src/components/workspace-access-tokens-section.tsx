@@ -53,6 +53,11 @@ const SCOPE_OPTIONS: Array<{
     description:
       "Approve or deny sandboxed command requests from external ACP clients.",
   },
+  {
+    id: "workbench:milestones",
+    description:
+      "Subscribe to thread and Run status changes without conversation history. This scope replaces all other scopes.",
+  },
 ];
 
 type ExpiryPreset = "none" | "7d" | "30d" | "90d" | "custom";
@@ -155,7 +160,11 @@ export function WorkspaceAccessTokensSection({
   >(["workbench:read"]);
   const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>("none");
   const [customExpiryDate, setCustomExpiryDate] = useState("");
-  const [newTokenSecret, setNewTokenSecret] = useState<string | null>(null);
+  const [newToken, setNewToken] = useState<{
+    secret: string;
+    milestones: boolean;
+  } | null>(null);
+  const newTokenSecret = newToken?.secret;
   const [showSnippet, setShowSnippet] = useState(false);
   const [pendingRevoke, setPendingRevoke] =
     useState<WorkspaceAccessToken | null>(null);
@@ -163,7 +172,10 @@ export function WorkspaceAccessTokensSection({
   const createMutation = concord.usePostApiWorkspacesWorkspaceIdAccessTokens({
     mutation: {
       onSuccess: async (created) => {
-        setNewTokenSecret(created.secret);
+        setNewToken({
+          secret: created.secret,
+          milestones: created.token.scopes.includes("workbench:milestones"),
+        });
         setLabel("");
         setSelectedScopes(["workbench:read"]);
         setExpiryPreset("none");
@@ -186,11 +198,15 @@ export function WorkspaceAccessTokensSection({
     });
 
   const toggleScope = (scope: WorkspaceAccessTokenScope, checked: boolean) => {
-    setSelectedScopes((prev) =>
-      checked
-        ? [...new Set([...prev, scope])]
-        : prev.filter((item) => item !== scope),
-    );
+    setSelectedScopes((prev) => {
+      if (!checked) return prev.filter((item) => item !== scope);
+      if (
+        scope === "workbench:milestones" ||
+        prev.includes("workbench:milestones")
+      )
+        return [scope];
+      return [...new Set([...prev, scope])];
+    });
   };
 
   const transport = workbenchClientTransport(window.location);
@@ -481,7 +497,7 @@ export function WorkspaceAccessTokensSection({
                   type="button"
                   aria-label="Dismiss token secret"
                   className="text-muted-foreground hover:text-foreground"
-                  onClick={() => setNewTokenSecret(null)}
+                  onClick={() => setNewToken(null)}
                 >
                   <XIcon className="size-3.5" />
                 </button>
@@ -498,37 +514,49 @@ export function WorkspaceAccessTokensSection({
             </div>
           ) : null}
 
-          <div className="border-t border-border/70 pt-4">
-            <button
-              type="button"
-              onClick={() => setShowSnippet((prev) => !prev)}
-              aria-expanded={showSnippet}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
+          {newToken?.milestones ? (
+            <p className="text-xs text-muted-foreground">
+              Send this bearer token to{" "}
+              <code className="break-all">
+                GET /api/workspaces/{workspaceId}/workbench/milestones/
+                {"{thread|run}/{id}"}
+              </code>
+              . Resume with the last event ID in <code>Last-Event-ID</code>.
+              After HTTP 410, omit the header to get the current state.
+            </p>
+          ) : (
+            <div className="border-t border-border/70 pt-4">
+              <button
+                type="button"
+                onClick={() => setShowSnippet((prev) => !prev)}
+                aria-expanded={showSnippet}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {showSnippet ? (
+                  <ChevronDownIcon className="size-3.5" />
+                ) : (
+                  <ChevronRightIcon className="size-3.5" />
+                )}
+                JSON for clients that use acpAgents
+              </button>
               {showSnippet ? (
-                <ChevronDownIcon className="size-3.5" />
-              ) : (
-                <ChevronRightIcon className="size-3.5" />
-              )}
-              JSON for clients that use acpAgents
-            </button>
-            {showSnippet ? (
-              <div className="mt-2.5 space-y-2">
-                <p className="text-xs text-muted-foreground">
-                  If concord-acp is not on PATH, set <code>command</code> to the
-                  executable&apos;s full path.
-                </p>
-                <pre className="overflow-x-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-[0.7rem] leading-5 text-foreground">
-                  {acpSnippet}
-                </pre>
-                <CopyButton
-                  value={acpSnippet}
-                  label="ACP client config"
-                  text="Copy JSON"
-                />
-              </div>
-            ) : null}
-          </div>
+                <div className="mt-2.5 space-y-2">
+                  <p className="text-xs text-muted-foreground">
+                    If concord-acp is not on PATH, set <code>command</code> to
+                    the executable&apos;s full path.
+                  </p>
+                  <pre className="overflow-x-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-[0.7rem] leading-5 text-foreground">
+                    {acpSnippet}
+                  </pre>
+                  <CopyButton
+                    value={acpSnippet}
+                    label="ACP client config"
+                    text="Copy JSON"
+                  />
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
       </div>
 

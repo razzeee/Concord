@@ -571,6 +571,10 @@ export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200SourcesItem';
 export * from './getApiWorkspacesWorkspaceIdWebSearch200';
 export * from './getApiWorkspacesWorkspaceIdWebSearch200Provider';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchMilestonesResourceResourceId401';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchMilestonesResourceResourceId401Error';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchMilestonesResourceResourceId410';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchMilestonesResourceResourceId410Error';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemKind';

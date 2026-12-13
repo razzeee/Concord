@@ -23,6 +23,8 @@ function security(path: string, method?: string): Record<string, string[]>[] {
   if (path.startsWith("/api/webhooks/penpot/")) return [];
   if (path.startsWith("/api/internal/")) return [{ runnerBearer: [] }];
   if (path.endsWith("/mcp")) return [{ session: [] }, { mcpBearer: [] }];
+  if (path.includes("/workbench/milestones/"))
+    return [{ workspaceAccessToken: [] }];
   if (
     (method === "GET" &&
       (path.includes("/workbench/threads") || path.endsWith("/agents"))) ||
