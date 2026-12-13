@@ -1,6 +1,97 @@
 import { expect, test } from "@playwright/test";
 import { workspaceNavigation } from "./workspace-navigation";
 
+test("the overview retries missing decisions and shows a scheduled question only once", async ({
+  page,
+}) => {
+  const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
+  const base = `/api/workspaces/${id}`;
+  let outage = true;
+  await page.route("**/api/**", async (route) => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === `${base}/events`)
+      return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (
+      pathname === `${base}/workbench/threads` &&
+      searchParams.has("active")
+    ) {
+      if (!searchParams.has("cursor"))
+        return route.fulfill({
+          headers: { "x-concord-next-cursor": "older" },
+          json: [
+            {
+              id: "idle",
+              number: 9,
+              status: "active",
+              title: "Completed analysis",
+              pendingQuestionCount: 0,
+            },
+          ],
+        });
+      if (outage)
+        return route.fulfill({
+          status: 503,
+          json: { error: { message: "Unavailable" } },
+        });
+      return route.fulfill({
+        json: [
+          {
+            id,
+            number: 8,
+            status: "active",
+            title: "Confirm invoice schedule",
+            pendingQuestionCount: 1,
+          },
+        ],
+      });
+    }
+    const responses: Record<string, unknown> = {
+      "/api/session": {
+        user: { name: "Engineer", email: "engineer@example.com" },
+      },
+      "/api/account/theme": { themePreference: "system" },
+      "/api/workspaces": [
+        {
+          id,
+          slug: "billing",
+          name: "Billing",
+          roles: ["engineer"],
+          capabilities: ["core"],
+          actions: ["workspace.view", "engineering.use", "schedules.manage"],
+        },
+      ],
+      [`${base}/schedules`]: {
+        schedules: [
+          {
+            id,
+            name: "Invoice run",
+            needsAttention: true,
+            attentionKind: "question",
+            attentionThreadId: id,
+          },
+        ],
+      },
+      [`${base}/artifacts`]: { artifacts: [] },
+      [`${base}/penpot/sources`]: { sources: [] },
+      [`${base}/pull-requests`]: { pullRequests: [] },
+      [`${base}/analysis-sessions`]: { sessions: [] },
+    };
+    return route.fulfill({ json: responses[pathname] ?? [] });
+  });
+  await page.goto("/billing");
+  await expect(
+    page.getByRole("button", { name: "Retry threads" }),
+  ).toBeVisible();
+  await expect(page.getByText(/all caught up/)).toHaveCount(0);
+  outage = false;
+  await page.getByRole("button", { name: "Retry threads" }).click();
+  await expect(
+    page.getByRole("link", { name: /Confirm invoice schedule/ }),
+  ).toHaveAttribute("href", "/billing/workbench/8");
+  await expect(page.getByText("Invoice run")).toHaveCount(0);
+  await expect(page.getByText("Recent threads")).toBeVisible();
+});
+
 test("replayed setup failures can be retried after an earlier recovery", async ({
   page,
 }) => {

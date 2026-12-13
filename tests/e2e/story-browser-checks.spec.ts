@@ -49,6 +49,39 @@ test("review one criterion before each attempt and keep the original evidence af
         : reordered
           ? "d".repeat(40)
           : revision;
+      const thread = {
+        id: workspaceId,
+        number: 7,
+        status: "active",
+        title: "Fix drafts",
+        branch: "fix",
+        applicationConnectionId: application.connectionId,
+        applicationSourceGeneration: application.generation,
+        storyRevision,
+        storyPath: path,
+        storyArtifactId: "draft",
+        updatedAt: new Date().toISOString(),
+      };
+      if (url.endsWith("/stream")) return route.fulfill({ status: 204 });
+      if (url.endsWith("/workbench/threads"))
+        return route.fulfill({ json: legacyLink && reordered ? [thread] : [] });
+      if (
+        url.includes("/workbench/threads/") &&
+        (url.endsWith(workspaceId) || url.endsWith("/7"))
+      )
+        return route.fulfill({
+          json: {
+            thread,
+            view: {
+              busy: false,
+              items: [],
+              activeTools: [],
+              pendingQuestions: [],
+              queuedInputs: 0,
+            },
+            diff: { changedFiles: [], diff: "" },
+          },
+        });
       const criteria = archived
         ? []
         : reordered
@@ -417,6 +450,19 @@ test("review one criterion before each attempt and keep the original evidence af
         name: `${outcome} ${attempts[0]!.observation}`,
       }),
     ).toBeVisible();
+    if (outcome === "Failed") {
+      await card
+        .getByRole("button", { name: "Investigate in Workbench" })
+        .click();
+      if (legacyLink) await expect(page).toHaveURL(/\/drafts\/workbench\/7$/);
+      const prompt = legacyLink
+        ? page.getByRole("textbox").last()
+        : page.getByRole("dialog").locator("textarea");
+      await expect(prompt).toHaveValue(/The list is empty after reload/);
+      await expect(prompt).toHaveValue(new RegExp(application.revision));
+      if (legacyLink) await page.goBack();
+      else await page.keyboard.press("Escape");
+    }
   }
   if (legacyLink) {
     preUpgradeHistory = true;

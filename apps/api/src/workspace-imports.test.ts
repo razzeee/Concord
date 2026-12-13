@@ -533,6 +533,7 @@ describe.skipIf(!url)("Workspace Imports API", () => {
       .where(eq(indexedContextArtifacts.runId, recovered!.id));
     expect(await receipt()).toMatchObject({
       contextIndexStatus: "unavailable",
+      missingContextIds: ["imported"],
     });
 
     await database.db

@@ -548,6 +548,17 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         expect(rail.json()).not.toContainEqual(
           expect.objectContaining({ id: historical.id }),
         );
+        const overview = await app.inject({
+          url: `/api/workspaces/${workspaceId}/workbench/threads?active=true`,
+          headers: { cookie: readerCookie },
+        });
+        expect(overview.statusCode, overview.body).toBe(200);
+        expect(overview.json()).toContainEqual(
+          expect.objectContaining({ id: empty.id }),
+        );
+        expect(overview.json()).not.toContainEqual(
+          expect.objectContaining({ status: "archived" }),
+        );
 
         await expect
           .poll(

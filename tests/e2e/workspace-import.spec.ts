@@ -145,6 +145,17 @@ test.describe("Workspace Import", () => {
       reviewReceipt.getByRole("button", { name: "Cancel" }),
     ).toHaveCount(0);
     await expect(directReceipt).toContainText("waiting for context indexing");
+    Object.assign(direct, {
+      contextIndexStatus: "unavailable",
+      missingContextIds: ["story-receipt"],
+    });
+    await page.reload();
+    await expect(directReceipt).toContainText("story-receipt");
+    Object.assign(direct, { missingContextIds: null });
+    await page.reload();
+    await expect(
+      directReceipt.getByRole("link", { name: "Check the context source" }),
+    ).toHaveAttribute("href", "/acme-product/repositories#context");
 
     Object.assign(review, {
       status: "failed",

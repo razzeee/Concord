@@ -42,6 +42,7 @@ import {
 import {
   createRootRoute,
   createRoute,
+  useLocation,
   createRouter,
   Link,
   Navigate,
@@ -66,6 +67,7 @@ import {
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
   workbenchMessageLinkSchema,
+  workbenchThreadNextCursorHeader,
   findingRequestSchema,
   idSchema,
   workbenchSearchQuerySchema,
@@ -547,6 +549,39 @@ const workspaceLayoutRoute = createRoute({
   },
   component: WorkspaceLayout,
 });
+function overviewThreads(workspaceId: string) {
+  const params = { active: "true" } as const;
+  return concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+    workspaceId,
+    params,
+    {
+      query: {
+        refetchInterval: 15_000,
+        retry: false,
+        queryFn: async ({ signal }) => {
+          const threads = [];
+          let cursor: string | null = null;
+          do {
+            const page =
+              await concord.getApiWorkspacesWorkspaceIdWorkbenchThreads(
+                workspaceId,
+                cursor ? { ...params, cursor } : params,
+                {
+                  signal,
+                  onHeaders(headers) {
+                    cursor = headers.get(workbenchThreadNextCursorHeader);
+                  },
+                },
+              );
+            threads.push(...page);
+          } while (cursor);
+          return threads;
+        },
+      },
+    },
+  );
+}
+
 const workspaceRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/",
@@ -557,11 +592,7 @@ const workspaceRoute = createRoute({
         type: "story",
       }),
     );
-    void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
-        workspaceId,
-      ),
-    );
+    void queryClient.prefetchQuery(overviewThreads(workspaceId));
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
         workspaceId,
@@ -1138,6 +1169,9 @@ const router = createRouter({
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
+  }
+  interface HistoryState {
+    browserCheckDraft?: string;
   }
 }
 
@@ -1828,16 +1862,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       },
     },
   );
-  const threadsSummary = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
-    workspaceId,
-    undefined,
-    {
-      query: {
-        refetchInterval: 15_000,
-        retry: false,
-      },
-    },
-  );
+  const threadsSummary = useQuery(overviewThreads(workspaceId));
   const schedulesOverview = concord.useGetApiWorkspacesWorkspaceIdSchedules(
     workspaceId,
     {
@@ -1995,18 +2020,21 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   );
   const blockedThreads = activeThreads.filter(
     (t) =>
-      (canEngineer && t.pendingQuestionCount > 0) ||
-      ((canReview || canEngineer) && t.pendingApprovalCount > 0),
+      !t.profileRestriction &&
+      ((canEngineer && t.pendingQuestionCount > 0) ||
+        ((canReview || canEngineer) && t.pendingApprovalCount > 0)),
   );
   const blockedThreadIds = new Set(blockedThreads.map((t) => t.id));
   const unblockedActiveThreads = activeThreads.filter(
-    (t) => !blockedThreadIds.has(t.id),
+    (t) => !t.profileRestriction && !blockedThreadIds.has(t.id),
   );
   const visiblePendingApprovalSessions = pendingApprovalSessions.flatMap(
     (s) => {
       const threadId = workbenchThreadIdFromSession(s);
       const thread = threadsSummary.data?.find((item) => item.id === threadId);
-      return threadId && !blockedThreadIds.has(threadId)
+      return threadId &&
+        !thread?.profileRestriction &&
+        !blockedThreadIds.has(threadId)
         ? [{ session: s, threadId, threadNumber: thread?.number }]
         : [];
     },
@@ -2023,10 +2051,17 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   );
   const allSchedules = schedulesOverview.data?.schedules ?? [];
   const attentionSchedules = canManageSchedules
-    ? allSchedules.filter((s) => s.needsAttention)
+    ? allSchedules.filter(
+        (s) =>
+          s.needsAttention &&
+          !s.attentionProfileRestriction &&
+          !(s.attentionThreadId && blockedThreadIds.has(s.attentionThreadId)),
+      )
     : [];
   const overviewSchedules = canManageSchedules
-    ? allSchedules.filter((s) => !s.needsAttention)
+    ? allSchedules.filter(
+        (s) => !s.needsAttention || s.attentionProfileRestriction,
+      )
     : allSchedules;
 
   const hasAttentionItems =
@@ -2034,9 +2069,32 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     attentionSchedules.length > 0 ||
     (canReview && visiblePendingApprovalSessions.length > 0) ||
     (canEditDrafts && activeDrafts.length > 0) ||
-    (canEngineer && unblockedActiveThreads.length > 0) ||
     ((canDeliver || canReview) && openPrs.length > 0) ||
     (canDesign && staleDesigns.length > 0);
+
+  const failedChecks = [
+    {
+      name: "threads",
+      enabled: canEngineer || canReview,
+      query: threadsSummary,
+    },
+    { name: "approvals", enabled: canReview, query: sessionsSummary },
+    {
+      name: "schedules",
+      enabled: canManageSchedules,
+      query: schedulesOverview,
+    },
+    { name: "drafts", enabled: canEditDrafts, query: draftsSummary },
+    { name: "designs", enabled: canDesign, query: penpotSummary },
+    {
+      name: "pull requests",
+      enabled: canDeliver || canReview,
+      query: prsSummary,
+    },
+  ].filter(
+    ({ enabled, query }) =>
+      enabled && (query.isError || (query === prsSummary && prsUnavailable)),
+  );
 
   const onboardingPending =
     Boolean(workspace) &&
@@ -2584,23 +2642,6 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                       </Badge>
                     </Link>
                   ))}
-                {canEngineer &&
-                  unblockedActiveThreads.slice(0, 4).map((t) => (
-                    <Link
-                      key={t.id}
-                      to="/$workspaceSlug/workbench/$threadNumber"
-                      params={{ workspaceSlug, threadNumber: String(t.number) }}
-                      className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-medium">{t.title}</p>
-                        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                          {t.branch}
-                        </p>
-                      </div>
-                      <Badge variant="secondary">Thread</Badge>
-                    </Link>
-                  ))}
                 {(canDeliver || canReview) &&
                   openPrs.slice(0, 4).map((pr) => (
                     <div
@@ -2675,34 +2716,74 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                       </Badge>
                     </Link>
                   ))}
+                {failedChecks.map(({ name, query }) => (
+                  <div
+                    key={name}
+                    role="alert"
+                    className="flex items-center justify-between gap-2 text-sm"
+                  >
+                    Could not check {name}.
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={query.isFetching}
+                      onClick={() => void query.refetch()}
+                    >
+                      Retry {name}
+                    </Button>
+                  </div>
+                ))}
                 {!hasAttentionItems &&
                 (onboardingPending ||
                   (canManageSchedules && schedulesOverview.isPending) ||
                   (canReview && sessionsSummary.isPending) ||
                   (canEditDrafts && draftsSummary.isPending) ||
-                  (canEngineer && threadsSummary.isPending) ||
+                  ((canEngineer || canReview) && threadsSummary.isPending) ||
                   ((canDeliver || canReview) && prsSummary.isPending) ||
                   (canDesign && penpotSummary.isPending)) ? (
                   <div className="flex flex-col gap-3">
                     <Skeleton className="h-14 w-full rounded-md" />
                     <Skeleton className="h-14 w-full rounded-md" />
                   </div>
-                ) : !hasAttentionItems ? (
+                ) : !hasAttentionItems && !failedChecks.length ? (
                   <p className="py-4 text-sm text-muted-foreground">
-                    {(canDeliver || canReview) && prsUnavailable
-                      ? "Could not check pull requests for the primary application. Refresh to try again."
-                      : showOnboardingChecklist
-                        ? "Complete the workspace setup checklist above to get started."
-                        : onboardingError
-                          ? "Could not check workspace setup status. Refresh to try again."
-                          : (canDeliver || canReview) && noPullRequestRepository
-                            ? "Pull requests are unavailable because the primary application repository is not connected."
-                            : "You\u2019re all caught up. Nothing needs your attention right now."}
+                    {showOnboardingChecklist
+                      ? "Complete the workspace setup checklist above to get started."
+                      : onboardingError
+                        ? "Could not check workspace setup status. Refresh to try again."
+                        : (canDeliver || canReview) && noPullRequestRepository
+                          ? "Pull requests are unavailable because the primary application repository is not connected."
+                          : "You\u2019re all caught up. Nothing needs your attention right now."}
                   </p>
                 ) : null}
               </CardContent>
             </Card>
 
+            {canEngineer && unblockedActiveThreads.length > 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle variant="section">Recent threads</CardTitle>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3">
+                  {unblockedActiveThreads.slice(0, 4).map((t) => (
+                    <Link
+                      key={t.id}
+                      to="/$workspaceSlug/workbench/$threadNumber"
+                      params={{ workspaceSlug, threadNumber: String(t.number) }}
+                      className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{t.title}</p>
+                        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                          {t.branch}
+                        </p>
+                      </div>
+                      <Badge variant="secondary">Thread</Badge>
+                    </Link>
+                  ))}
+                </CardContent>
+              </Card>
+            )}
             {overviewSchedules.length > 0 && (
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
@@ -2753,7 +2834,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                             {s.cadenceSummary}
                           </p>
                         </div>
-                        {s.needsAttention ? (
+                        {s.needsAttention && !s.attentionProfileRestriction ? (
                           <Badge variant="outline" className="shrink-0">
                             Needs attention
                           </Badge>
@@ -3465,6 +3546,9 @@ function WorkbenchPage() {
 
 function WorkbenchThreadPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const checkDraft = useLocation({
+    select: (location) => location.state.browserCheckDraft,
+  });
   const { threadNumber } = workbenchThreadRoute.useParams();
   const { draft, findingDraft, findingRequest, message } =
     workbenchThreadRoute.useSearch();
@@ -3487,7 +3571,7 @@ function WorkbenchThreadPage() {
         workspaceId={workspaceId}
         search={{
           thread: threadNumber,
-          draft,
+          draft: checkDraft ?? draft,
           findingDraft,
           findingRequest,
           message,
@@ -4576,6 +4660,8 @@ function ArtifactPage() {
                       proposalFragment={hash}
                       workspaceId={workspaceId}
                       storyId={artifact.id}
+                      storyPath={artifact.path}
+                      threads={storyThreads}
                       revision={detail.data.indexedRevision}
                       canRun={
                         isSourceHealthy &&
@@ -5235,7 +5321,7 @@ function StartImplementationPlan({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             {hasDesign ? (
               <Field className="min-w-0 flex-1">
-                <FieldLabel htmlFor="plan-design">Design context</FieldLabel>
+                <FieldLabel htmlFor="plan-design">Design document</FieldLabel>
                 <RichCombobox
                   id="plan-design"
                   value={designPath}
@@ -5260,7 +5346,7 @@ function StartImplementationPlan({
                           }))
                       : []),
                   ]}
-                  popupLabel="Choose design context"
+                  popupLabel="Choose design document"
                   searchLabel="Search design documents"
                   listLabel="Design documents"
                   placeholder="No design selected"

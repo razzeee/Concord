@@ -42,5 +42,6 @@ export type GetApiWorkspacesWorkspaceIdImports200ImportsItem = {
   applicationIndexErrorCode: string | null;
   currentIndexErrorCode: string | null;
   browsableRevision: string | null;
+  missingContextIds: string[] | null;
   contextIndexStatus: GetApiWorkspacesWorkspaceIdImports200ImportsItemContextIndexStatus;
 };

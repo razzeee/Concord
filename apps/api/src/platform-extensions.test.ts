@@ -612,6 +612,7 @@ describe.skipIf(!url)(
       let mergeOnHost = false;
       const mergeTargets: string[] = [];
       let rejectMerge = true;
+      let partialDiff = true;
       let merged = false;
       let currentBlob = "changed";
       let rejectWrite = false;
@@ -631,6 +632,8 @@ describe.skipIf(!url)(
               },
             }),
           );
+        if (req.url?.endsWith("/pulls/7.diff"))
+          return void res.end(partialDiff ? "x".repeat(1_000_001) : "diff");
         if (req.url?.endsWith("/merge")) {
           mergeTargets.push(req.url);
           let payload = "";
@@ -795,6 +798,9 @@ describe.skipIf(!url)(
         expect((await merge(409, true)).error.code).toBe(
           "pull_request_not_merged",
         );
+        expect((await merge(409)).error.code).toBe("partial_diff");
+        expect(mergeTargets).toHaveLength(0);
+        partialDiff = false;
         expect((await merge(502)).error.code).toBe("git_forge_merge_failed");
         rejectMerge = false;
         head = "d".repeat(40);
@@ -1862,6 +1868,25 @@ describe.skipIf(!url)(
             mockupSnapshotPending: false,
           },
         ]);
+        expect(writes).toEqual([target.fileId]);
+        const modelFailure = vi
+          .spyOn(piDurable, "generateModelText")
+          .mockRejectedValueOnce(new Error("Provider unavailable"));
+        const fallback = await app.inject({
+          method: "POST",
+          url: `${pathRoot}/penpot-mockup`,
+          headers,
+          payload: {
+            sourceId: target.id,
+            artifactRevision,
+            replaceBoardId: boardId,
+          },
+        });
+        modelFailure.mockRestore();
+        expect(fallback.statusCode, fallback.body).toBe(409);
+        expect(fallback.json().error.code).toBe(
+          "mockup_replacement_needs_model",
+        );
         expect(writes).toEqual([target.fileId]);
         await database.db
           .update(storyDesignLinks)
@@ -3311,6 +3336,7 @@ describe.skipIf(!url)(
       let head = base;
       let publication = 0;
       const mainFiles = new Map<string, string>();
+      let reviewBranch = "";
       let mergeProposed: () => void = () => {
         throw new Error("No proposed skill changes");
       };
@@ -3393,7 +3419,10 @@ describe.skipIf(!url)(
             for (const path of input.removeSkills ?? []) mainFiles.delete(path);
           };
           if (input.advanceSource) apply();
-          else mergeProposed = apply;
+          else {
+            reviewBranch = input.branch;
+            mergeProposed = apply;
+          }
           return {
             revision,
             branch: input.branch,
@@ -3420,6 +3449,16 @@ describe.skipIf(!url)(
             `https://raw.githubusercontent.com/team/skills/${base}/skills/check/SKILL.md`
           )
             return new Response("---\nname: check\n---\nCheck the output.");
+          if (String(_url).endsWith("/merge_requests/3"))
+            return Response.json({
+              id: 3,
+              iid: 3,
+              state: "opened",
+              source_branch: reviewBranch,
+              target_branch: "main",
+              web_url:
+                "https://skills.example.test/team/context/merge_requests/3",
+            });
           if (init?.method !== "POST") return Response.json([]);
           const { source_branch, target_branch } = JSON.parse(
             String(init.body),
@@ -3581,6 +3620,14 @@ describe.skipIf(!url)(
           },
         });
         expect(bulk.statusCode, bulk.body).toBe(202);
+        const history = await skillApp.inject({
+          url: `${path}/reviews`,
+          headers,
+        });
+        expect(history.statusCode, history.body).toBe(200);
+        expect(history.json().reviews).toEqual([
+          { number: 3, url: reviewResult.reviewUrl, state: "open" },
+        ]);
         expect(bulk.json()).toEqual({
           ...reviewResult,
           source: "team/skills",

@@ -64,7 +64,7 @@ test("start an editable plan from an approved requirement and a selected design"
   });
   await page.goto(artifactUrl(root, approved));
   await selectComboboxOption(
-    page.getByLabel("Design context", { exact: true }),
+    page.getByLabel("Design document", { exact: true }),
     designPath,
   );
   const creating = page.waitForResponse(
@@ -198,7 +198,7 @@ test("a plan retains pinned implementation and tests when Design is disabled", a
   await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
   const start = page.getByRole("button", { name: "Start implementation plan" });
   await expect(start).toBeEnabled();
-  await expect(page.getByLabel("Design context", { exact: true })).toHaveCount(
+  await expect(page.getByLabel("Design document", { exact: true })).toHaveCount(
     0,
   );
   await start.click();
@@ -236,7 +236,7 @@ test("a stale plan preserves its citations and rejects the obsolete preview", as
   );
   await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
   await selectComboboxOption(
-    page.getByLabel("Design context", { exact: true }),
+    page.getByLabel("Design document", { exact: true }),
     "context/design/screens/refund-confirmation.md",
   );
   const created = page.waitForResponse(
@@ -527,7 +527,7 @@ test("publish the previewed implementation plan only after protected review and 
     ),
   );
   await selectComboboxOption(
-    page.getByLabel("Design context", { exact: true }),
+    page.getByLabel("Design document", { exact: true }),
     "context/design/screens/refund-confirmation.md",
   );
   const creating = page.waitForResponse(

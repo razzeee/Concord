@@ -1,4 +1,6 @@
 import { formatExactTime } from "@/lib/time";
+import { NewThreadDialog } from "@/components/new-thread-dialog";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { useState } from "react";
 import { z } from "zod";
 import { v5 as nameUuid } from "uuid";
@@ -16,6 +18,7 @@ import {
   matchesCheckProposal,
   type BrowserCheckProposal,
   type BrowserCheckConfirmation,
+  type WorkbenchThreadSummary,
 } from "@concord/contracts";
 import * as api from "@/api/generated/concord";
 import { ApiError } from "@/lib/api-client";
@@ -67,6 +70,8 @@ export function StoryBrowserChecks({
   userId,
   workspaceId,
   storyId,
+  storyPath,
+  threads,
   revision,
   canRun,
   proposalFragment,
@@ -74,6 +79,8 @@ export function StoryBrowserChecks({
   userId: string;
   workspaceId: string;
   storyId: string;
+  storyPath: string;
+  threads: WorkbenchThreadSummary[];
   revision: string;
   canRun: boolean;
   proposalFragment: string;
@@ -87,6 +94,8 @@ export function StoryBrowserChecks({
   const confirm =
     api.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks();
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const [fixPrompt, setFixPrompt] = useState("");
   const queryClient = useQueryClient();
   const pendingKey = JSON.stringify([
     "concord.browser-check",
@@ -247,6 +256,36 @@ export function StoryBrowserChecks({
         <CardTitle>Browser checks</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        {application && criteria.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            This preview checks whether a named draft remains listed after
+            submission and reload. Screenshots record what appeared without
+            testing the criterion.
+          </p>
+        )}
+        {fixPrompt && application && (
+          <NewThreadDialog
+            workspaceId={workspaceId}
+            open
+            onOpenChange={(open) => {
+              if (!open) setFixPrompt("");
+            }}
+            initialTitle={`Investigate failed check for ${storyId}`}
+            initialPrompt={fixPrompt}
+            story={{
+              storyArtifactId: storyId,
+              storyPath,
+              storyRevision: revision,
+              targetRepositoryId: application.connectionId,
+            }}
+            onCreated={(thread) =>
+              void navigate({
+                to: "/$workspaceSlug/workbench/$threadNumber",
+                params: { workspaceSlug, threadNumber: String(thread.number) },
+              })
+            }
+          />
+        )}
         {history.isError ? (
           <p role="alert">Browser check history is unavailable.</p>
         ) : (
@@ -594,6 +633,47 @@ export function StoryBrowserChecks({
                 ) : attempt.outcome !== "Pending" ? (
                   <p>Screenshot unavailable</p>
                 ) : null}
+                {application &&
+                  attempt.outcome === "Failed" &&
+                  !isPreviewScreenshot(attempt) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        const draft = [
+                          `Investigate failed browser check ${attempt.id} for ${storyPath} at ${attempt.storyRevision}.`,
+                          `Tested ${attempt.application.fullName ?? attempt.application.connectionId} at ${attempt.application.revision} (${attempt.width}x${attempt.height}).`,
+                          `Criterion: ${attempt.criterion.text}`,
+                          `Action: ${attempt.action}`,
+                          `Expected: ${attempt.expected}`,
+                          `Observed: ${attempt.observation}`,
+                          "Check the current revision before making changes.",
+                        ].join("\n");
+                        const thread = threads.find(
+                          (t) =>
+                            t.status === "active" &&
+                            !t.profileRestriction &&
+                            t.applicationConnectionId ===
+                              application.connectionId &&
+                            t.applicationSourceGeneration ===
+                              application.generation &&
+                            (t.storyMatchesCurrent ||
+                              t.storyRevision === revision),
+                        );
+                        if (!thread) return setFixPrompt(draft);
+                        void navigate({
+                          to: "/$workspaceSlug/workbench/$threadNumber",
+                          params: {
+                            workspaceSlug,
+                            threadNumber: String(thread.number),
+                          },
+                          state: { browserCheckDraft: draft },
+                        });
+                      }}
+                    >
+                      Investigate in Workbench
+                    </Button>
+                  )}
                 {application && criteria.length > 0 && (
                   <Button
                     variant="outline"

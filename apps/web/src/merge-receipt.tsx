@@ -2,6 +2,7 @@ import type { PostApiWorkspacesWorkspaceIdPullRequestsNumberMergeBody } from "@/
 import { useState } from "react";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, FormDialogContent } from "@/components/ui/dialog";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -245,6 +246,7 @@ export function ReviewMergeButton({
     },
   );
   const inspectedDiff = diff.data;
+  const needsHostReview = inspectedDiff?.partial && !reviewed?.recordHostMerge;
   const refresh = () =>
     client.invalidateQueries({
       queryKey:
@@ -335,6 +337,7 @@ export function ReviewMergeButton({
                 <Button
                   disabled={
                     !reviewed ||
+                    (needsHostReview && !reviewed.reviewedFullDiff) ||
                     !!sourceChanged ||
                     diff.isError ||
                     inspectedDiff?.headSha !== reviewed?.expectedHeadRevision ||
@@ -376,11 +379,25 @@ export function ReviewMergeButton({
           {(diff.error || merge.error) && (
             <p role="alert">{(diff.error ?? merge.error)?.message}</p>
           )}
-          {inspectedDiff?.partial && (
-            <p role="status">
-              This diff may omit changes. Open the pull request on the Git host
-              to review the full diff.
-            </p>
+          {needsHostReview && reviewed && (
+            <div className="space-y-2 rounded-md border p-3 text-sm">
+              <p>
+                This diff may omit changes. Open the pull request on the Git
+                host to review the full diff.
+              </p>
+              <label className="flex items-start gap-2">
+                <Checkbox
+                  checked={reviewed.reviewedFullDiff ?? false}
+                  onCheckedChange={(checked) =>
+                    setReviewed({
+                      ...reviewed,
+                      reviewedFullDiff: checked === true,
+                    })
+                  }
+                />
+                I reviewed the full diff on the Git host.
+              </label>
+            </div>
           )}
           {inspectedDiff &&
           inspectedDiff.headSha === reviewed?.expectedHeadRevision ? (
