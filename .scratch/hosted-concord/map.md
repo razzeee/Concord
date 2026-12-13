@@ -32,6 +32,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 - [How can contributors propose document and design changes without Git access?](issues/14-proposal-support.md) Separate public suggestions from workspace drafts. Editable designs require more isolation than an in-place Penpot copy provides.
 
+- [Which platforms can preserve runner isolation?](issues/15-runner-isolation.md) Require a qualified Linux QEMU/KVM runner for execution, regardless of the participant's operating system.
+
 - [Which Dev Container settings can a runner honor?](issues/16-development-environments.md) Use repository metadata to select a verified guest profile. Keep repository setup off the host.
 
 - [How can outbound runners serve private previews?](issues/17-runner-connections.md) Relay guest browser screenshots and approved inputs over an outbound connection with per-participant grants.
