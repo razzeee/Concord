@@ -17,6 +17,8 @@ function security(path: string, method?: string): Record<string, string[]>[] {
   if (path.startsWith("/health/") || path.startsWith("/api/auth/")) return [];
   if (path.startsWith("/api/webhooks/git-forge/"))
     return [{ forgejoSignature: [] }, { gitlabToken: [] }];
+  if (path.startsWith("/api/webhooks/schedules/"))
+    return [{ scheduleSignature: [] }];
   // Penpot's credential is the :secret path parameter, not a header.
   if (path.startsWith("/api/webhooks/penpot/")) return [];
   if (path.startsWith("/api/internal/")) return [{ runnerBearer: [] }];
@@ -51,6 +53,11 @@ export async function registerApiDocumentation(app: FastifyInstance) {
       components: {
         securitySchemes: {
           session: { type: "apiKey", in: "cookie", name: sessionCookieName },
+          scheduleSignature: {
+            type: "apiKey",
+            in: "header",
+            name: "X-Concord-Signature",
+          },
           forgejoSignature: {
             type: "apiKey",
             in: "header",

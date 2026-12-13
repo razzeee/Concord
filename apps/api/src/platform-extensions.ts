@@ -79,6 +79,11 @@ import {
 } from "./http-contracts.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  signingKey,
+  signedSample,
+  webhookPreview,
+} from "./schedule-webhook.js";
 import { createReadStream } from "node:fs";
 import { withThreadMutation } from "./workbench-thread-lock.js";
 import {
@@ -215,6 +220,7 @@ import {
   workbenchThreadEntriesQuerySchema,
   changeThreadToolSchema,
   scheduleDisclosureSchema,
+  scheduleWebhookChangeSchema,
   workbenchPermissionModeSchema,
   workbenchSkillSummarySchema,
   workspaceAccessTokenSchema,
@@ -15058,10 +15064,7 @@ export function registerPlatformExtensionRoutes(
   }
   const disclosuresPath =
     "/api/workspaces/:workspaceId/schedules/:scheduleId/disclosures";
-  async function disclosureSettings(
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ) {
+  async function ownedSchedule(request: FastifyRequest, reply: FastifyReply) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     const { workspaceId, access, user } = ctx;
@@ -15087,9 +15090,169 @@ export function registerPlatformExtensionRoutes(
       throw new ExtensionHttpError(
         403,
         "owner_required",
-        "Only the Schedule owner can approve external requests.",
+        "Only the Schedule owner can manage external requests.",
       );
     requireWritableWorkspace(access);
+    return { schedule, workspaceId, user, target, id };
+  }
+
+  const webhookPath =
+    "/api/workspaces/:workspaceId/schedules/:scheduleId/webhook";
+  async function webhookSettings(request: FastifyRequest, reply: FastifyReply) {
+    const owner = await ownedSchedule(request, reply);
+    if (!owner) return;
+    const { schedule, workspaceId, user, target, id } = owner;
+    reply.header("Cache-Control", "no-store");
+    if (request.method === "GET")
+      return {
+        configured: !!schedule.webhookSalt,
+        version: schedule.webhookVersion,
+        fields: schedule.webhookFields,
+        preview: schedule.webhookPreview,
+      };
+    const input = scheduleWebhookChangeSchema.parse(request.body);
+    const stale = new ExtensionHttpError(
+      409,
+      "webhook_changed",
+      "Review the current webhook settings.",
+    );
+    if (input.version !== schedule.webhookVersion) throw stale;
+    const version = input.version + 1;
+    const salt =
+      input.action === "rotate"
+        ? randomBytes(32).toString("hex")
+        : input.action === "revoke"
+          ? null
+          : schedule.webhookSalt;
+    const fields =
+      input.action === "select"
+        ? [...new Set(input.fields)]
+        : input.action === "revoke"
+          ? []
+          : schedule.webhookFields;
+    await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(workspaceSchedules)
+        .set({
+          webhookSalt: salt,
+          webhookVersion: version,
+          webhookFields: fields,
+          webhookPreview: null,
+        })
+        .where(
+          and(target, eq(workspaceSchedules.webhookVersion, input.version)),
+        )
+        .returning({ id: workspaceSchedules.id });
+      if (!updated) throw stale;
+      await recordAudit(tx, {
+        workspaceId,
+        actorId: user.id,
+        action: `schedule.webhook_${input.action}`,
+        targetType: "schedule",
+        targetId: id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { version },
+      });
+    });
+    return {
+      version,
+      configured: !!salt,
+      fields,
+      preview: null,
+      ...(salt && input.action === "rotate"
+        ? {
+            signingKey: signingKey(
+              options.encryptionKey,
+              schedule.workspaceId,
+              schedule.id,
+              salt,
+            ),
+          }
+        : {}),
+    };
+  }
+  app.get(webhookPath, webhookSettings);
+  app.post(webhookPath, webhookSettings);
+  app.post(
+    "/api/webhooks/schedules/:workspaceId/:scheduleId/preview",
+    { bodyLimit: 65536 },
+    async (request) => {
+      const { workspaceId, scheduleId } = z
+        .object({ workspaceId: idSchema, scheduleId: idSchema })
+        .parse(request.params);
+      const target = and(
+        eq(workspaceSchedules.workspaceId, workspaceId),
+        eq(workspaceSchedules.id, scheduleId),
+      );
+      const [schedule] = await db
+        .select()
+        .from(workspaceSchedules)
+        .where(target);
+      const denied = new ExtensionHttpError(
+        401,
+        "invalid_sample",
+        "Check the signing key, timestamp and delivery ID.",
+      );
+      if (
+        !schedule?.webhookSalt ||
+        !schedule.createdByUserId ||
+        !signedSample(
+          request,
+          signingKey(
+            options.encryptionKey,
+            schedule.workspaceId,
+            schedule.id,
+            schedule.webhookSalt,
+          ),
+        )
+      )
+        throw denied;
+      const access = await loadWorkspaceAccess(
+        db,
+        schedule.createdByUserId,
+        workspaceId,
+      );
+      if (
+        !access ||
+        access.archived ||
+        decideWorkspaceAction(
+          access.roles,
+          access.capabilities,
+          "schedules.manage",
+          access.archived,
+        ).outcome !== "allow"
+      )
+        throw denied;
+      const preview = webhookPreview(request.body, schedule.webhookFields);
+      if (!preview)
+        throw new ExtensionHttpError(
+          400,
+          "invalid_sample",
+          "Send a JSON object with up to 32 simple field names.",
+        );
+      const [updated] = await db
+        .update(workspaceSchedules)
+        .set({ webhookPreview: preview })
+        .where(
+          and(
+            target,
+            eq(workspaceSchedules.webhookVersion, schedule.webhookVersion),
+          ),
+        )
+        .returning({ id: workspaceSchedules.id });
+      if (!updated) throw denied;
+      return { accepted: true };
+    },
+  );
+
+  async function disclosureSettings(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) {
+    const owner = await ownedSchedule(request, reply);
+    if (!owner) return;
+    const { schedule, workspaceId, user, target, id } = owner;
     const [repo] = await db
       .select()
       .from(repositoryConnections)

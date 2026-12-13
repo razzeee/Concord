@@ -20,6 +20,7 @@ import type {
   ScheduleRunTriggerSource,
   ScheduleStatus,
   ScheduleTriggerKind,
+  ScheduleWebhookPreview,
   WorkbenchCapture,
   WorkbenchWatchTarget,
   ForgeReceipt,
@@ -2764,6 +2765,13 @@ const toolAuthorities = () =>
 export const workspaceSchedules = pgTable(
   "workspace_schedules",
   {
+    webhookVersion: integer("webhook_version").notNull().default(0),
+    webhookSalt: text("webhook_salt"),
+    webhookFields: jsonb("webhook_fields")
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    webhookPreview: jsonb("webhook_preview").$type<ScheduleWebhookPreview>(),
     disclosureVersion: integer("disclosure_version").notNull().default(0),
     disclosures: jsonb("disclosures")
       .$type<{ name: string; digest: string }[]>()

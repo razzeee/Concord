@@ -241,6 +241,14 @@ const internalVerification = {
 
 export const publicContracts: Record<string, HttpContract> = {
   "GET /health/live": read(c.healthSchema),
+  "POST /api/webhooks/schedules/:workspaceId/:scheduleId/preview": {
+    ...response(200, object({ accepted: z.literal(true) }), z.unknown()),
+    headers: z.looseObject({
+      "x-concord-timestamp": string,
+      "x-concord-delivery": string,
+      "x-concord-signature": string,
+    }),
+  },
   "GET /health/ready": {
     response: { 200: c.healthSchema, 503: c.healthSchema },
   },
@@ -1048,6 +1056,14 @@ export const workspaceContracts: Record<string, HttpContract> = {
     workbenchThreadListQuerySchema,
   ),
   "GET /schedules": read(c.scheduleListResponseSchema),
+  "GET /schedules/:scheduleId/webhook": read(c.scheduleWebhookSettingsSchema),
+  "POST /schedules/:scheduleId/webhook": response(
+    200,
+    c.scheduleWebhookSettingsSchema.extend({
+      signingKey: z.string().optional(),
+    }),
+    c.scheduleWebhookChangeSchema,
+  ),
   "GET /schedules/:scheduleId/disclosures": read(c.disclosureSettingsSchema),
   "POST /schedules/:scheduleId/disclosures": response(
     200,
