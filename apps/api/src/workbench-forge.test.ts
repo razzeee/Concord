@@ -140,6 +140,7 @@ test("GitLab repository capabilities and issue links respect subgroups and disab
     conditionalIssueEdits: false,
     conditionalPullRequestEdits: false,
     pullRequestMetadata: [],
+    pullRequestReviews: [],
   });
   expect(send).toHaveBeenCalledWith(
     root,
@@ -449,6 +450,7 @@ test("Forgejo cannot protect edits even when a proxy supplies a strong ETag", as
     conditionalIssueEdits: false,
     conditionalPullRequestEdits: false,
     pullRequestMetadata: [],
+    pullRequestReviews: [],
   });
   for (const change of [
     { field: "reviewers", name: "alice", action: "remove" },
@@ -480,6 +482,45 @@ test("Forgejo cannot protect edits even when a proxy supplies a strong ETag", as
     url: pull.html_url,
   });
   expect(send).toHaveBeenCalledTimes(5);
+});
+test("review publication offers a manual link without conditional writes", async () => {
+  const send = vi.fn(async () => Response.json(pull));
+  const client = createGitForgeOperations(
+    "forgejo",
+    "https://forge.test",
+    "org/repo",
+    "private",
+    send,
+  );
+  const review = { action: "reply", commentId: "7", body: "Thanks" };
+  expect(
+    await runForgeTool(
+      "preview_pull_request_review",
+      { ...args, review },
+      client,
+      "private",
+    ),
+  ).toMatchObject({
+    review,
+    url: pull.html_url,
+    unavailable: expect.any(String),
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+test("GitLab sends reviewers to the merge request for manual submission", async () => {
+  const { run, send } = gitlab(Response.json(mr), branch(sha));
+  const review = { action: "submit", decision: "approve", body: "Looks good" };
+  expect(
+    await run("preview_pull_request_review", { ...args, review }),
+  ).toMatchObject({
+    review,
+    url: mr.web_url,
+    unavailable: expect.any(String),
+  });
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual([
+    "GET",
+    "GET",
+  ]);
 });
 const run = (input = args) =>
   callForge(

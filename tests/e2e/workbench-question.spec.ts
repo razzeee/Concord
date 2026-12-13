@@ -39,14 +39,34 @@ for (const theme of ["light", "dark"] as const)
     let includeQuestion = true;
     let queuedInputs = 0;
     const view = () => ({
-      busy: task < 3,
+      busy: task < 4,
       items: [],
       activeTools: [],
       streamingText: "",
       queuedInputs,
       pendingQuestions:
-        includeQuestion && task < 3
-          ? [{ taskId: String(task), createdAt: thread.updatedAt, questions }]
+        includeQuestion && task < 4
+          ? [
+              {
+                taskId: String(task),
+                createdAt: thread.updatedAt,
+                questions:
+                  task === 3
+                    ? [
+                        {
+                          id: "disclosure",
+                          header: "External request",
+                          question:
+                            "Send only this URL to https://docs.example.org? https://docs.example.org/releases?version=5",
+                          options: [
+                            { label: "Decline", value: "deny" },
+                            { label: "Allow once", value: "allow" },
+                          ],
+                        },
+                      ]
+                    : questions,
+              },
+            ]
           : [],
     });
     await page.addInitScript(() => {
@@ -206,8 +226,17 @@ for (const theme of ["light", "dark"] as const)
       },
     ]);
     await dock.getByRole("button", { name: "Dismiss" }).click();
-    await expect(dock).toHaveCount(0);
+    await expect(dock).toContainText(
+      "https://docs.example.org/releases?version=5",
+    );
     expect(responses[1]).toEqual({ kind: "dismissed" });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await dock.getByRole("radio", { name: /Allow once/ }).press("Space");
+    await expect(dock).toHaveCount(0);
+    expect(responses[2]).toEqual({
+      kind: "answered",
+      answers: [{ id: "disclosure", values: ["allow"] }],
+    });
     await expect(
       page.getByPlaceholder(/Resolve this approval request/),
     ).toBeVisible();

@@ -1,4 +1,5 @@
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
+import { webFetch, runPublicFetch } from "./workbench-fetch.js";
 import {
   followupTools,
   accessChanged,
@@ -27,8 +28,8 @@ import {
 } from "./workbench-handoff.js";
 import {
   forgeTools,
-  metadataApproval,
-  metadataPrefix,
+  approveForgeChange,
+  forgeConfirmationPrefix,
   forgeInput,
   callForge,
   executeForgeTool,
@@ -8466,6 +8467,7 @@ export function registerPlatformExtensionRoutes(
           toolName: string,
           args: Record<string, unknown>,
           actor?: InteractiveMcpActor,
+          approvedBy?: string,
         ) => {
           const mcpError = (text: string) => ({
             content: [{ type: "text" as const, text }],
@@ -8526,7 +8528,22 @@ export function registerPlatformExtensionRoutes(
             toolName,
             args,
             `workbench:${thread.id}`,
-            { kind: "workbench", threadId: thread.id, actor: actorUser },
+            {
+              kind: "workbench",
+              threadId: thread.id,
+              actor: actorUser,
+              ...(approvedBy && actor?.kind === "user"
+                ? {
+                    approval: {
+                      approvedBy,
+                      allowed: async () =>
+                        !(await threadToolRestrictions(thread, actor))(
+                          toolName,
+                        ),
+                    },
+                  }
+                : {}),
+            },
           );
           if (!result.ok) {
             return mcpError(result.message);
@@ -11622,8 +11639,10 @@ export function registerPlatformExtensionRoutes(
 
       const body = postWorkbenchMessageSchema.parse(request.body ?? {});
       const message = body.content?.trim();
-      let approve;
-      if (message?.startsWith(metadataPrefix)) {
+      const confirmation = message?.startsWith(forgeConfirmationPrefix)
+        ? message
+        : undefined;
+      if (confirmation) {
         if (
           (ctx.patScopes && !ctx.patScopes.includes("workbench:approve")) ||
           decideWorkspaceAction(
@@ -11638,16 +11657,11 @@ export function registerPlatformExtensionRoutes(
             "role_forbidden",
             "You need Delivery and approval access to confirm this change.",
           );
-        approve = await metadataApproval(
-          db,
-          { threadId: thread.id, actorId: ctx.user.id },
-          message,
-        );
-        if (!approve)
+        if (body.finding || body.images?.length || body.attachmentIds?.length)
           throw new ExtensionHttpError(
             409,
             "invalid_confirmation",
-            "This confirmation is invalid or already used. Request a new preview.",
+            "Send the confirmation alone in a separate message.",
           );
       }
       const result = await submitWorkbenchMessage(
@@ -11656,8 +11670,8 @@ export function registerPlatformExtensionRoutes(
         body,
         request.id,
         request.cookies[sessionCookieName],
+        confirmation,
       );
-      await approve?.();
       return reply.code(202).send(result);
     }),
   );
@@ -11768,7 +11782,7 @@ export function registerPlatformExtensionRoutes(
     profileId: string,
     sessionToken?: string,
   ) {
-    await requireCurrentEngineeringAccess(tx, ctx, sessionToken);
+    const access = await requireCurrentEngineeringAccess(tx, ctx, sessionToken);
     const current = await findWorkspaceThread(ctx.workspaceId, thread.id, tx);
     assertThreadActive(current);
     if (
@@ -11805,6 +11819,7 @@ export function registerPlatformExtensionRoutes(
         true,
         tx,
       );
+    return access;
   }
 
   async function submitWorkbenchMessage(
@@ -11813,6 +11828,7 @@ export function registerPlatformExtensionRoutes(
     body: z.infer<typeof postWorkbenchMessageSchema>,
     auditRequestId: string,
     sessionToken?: string,
+    confirmation?: string,
   ) {
     const content = body.content?.trim() ?? "";
     const images = body.images ?? [];
@@ -12054,21 +12070,49 @@ export function registerPlatformExtensionRoutes(
           images,
           nextModel,
           claimedAttachments,
-          target && finding
+          confirmation || (target && finding)
             ? ({ prepareModel, submit }) =>
                 db.transaction(async (tx) => {
-                  await requireCurrentThreadAccess(
+                  const access = await requireCurrentThreadAccess(
                     tx,
                     ctx,
                     thread,
                     resolved.profile.id,
                     sessionToken,
                   );
-                  await resolveFindingRequest(ctx, target, finding, {
-                    tx,
-                    thread,
-                    prepareModel,
-                  });
+                  if (confirmation) {
+                    if (
+                      decideWorkspaceAction(
+                        access.roles,
+                        access.capabilities,
+                        "delivery.use",
+                        access.archived,
+                      ).outcome !== "allow"
+                    )
+                      throw new ExtensionHttpError(
+                        403,
+                        "role_forbidden",
+                        "You need Delivery access to confirm this change.",
+                      );
+                    if (
+                      !(await approveForgeChange(
+                        tx,
+                        { threadId: thread.id, actorId: ctx.user.id },
+                        confirmation,
+                      ))
+                    )
+                      throw new ExtensionHttpError(
+                        409,
+                        "invalid_confirmation",
+                        "This confirmation is invalid or already used. Request a new preview.",
+                      );
+                    await prepareModel();
+                  } else if (target && finding)
+                    await resolveFindingRequest(ctx, target, finding, {
+                      tx,
+                      thread,
+                      prepareModel,
+                    });
                   return submit();
                 })
             : undefined,
@@ -14264,6 +14308,7 @@ export function registerPlatformExtensionRoutes(
     ...readPage,
   });
   const localTools: InteractiveMcpTool[] = [
+    webFetch,
     {
       name: "list_handoff_sources",
       description:
@@ -14950,7 +14995,12 @@ export function registerPlatformExtensionRoutes(
 
   type McpExecutionSource =
     | { kind: "http" }
-    | { kind: "workbench"; threadId: string; actor: SessionUser };
+    | {
+        kind: "workbench";
+        threadId: string;
+        actor: SessionUser;
+        approval?: { approvedBy: string; allowed: () => Promise<boolean> };
+      };
 
   const listWorkbenchThreadsArgsSchema = z
     .object({
@@ -15503,6 +15553,23 @@ export function registerPlatformExtensionRoutes(
             ).outcome !== "allow"
           )
             return fail(-32001, "engineering.use permission required");
+        }
+        if (toolName === webFetch.name) {
+          if (!source.approval)
+            return fail(-32001, "Participant approval required");
+          return respond(
+            await runPublicFetch(
+              db,
+              args,
+              {
+                workspaceId: ctx.workspaceId,
+                threadId: source.threadId,
+                actorId: ctx.user.id,
+                approvedBy: source.approval.approvedBy,
+              },
+              source.approval.allowed,
+            ),
+          );
         }
         if (followupTools.some((tool) => tool.name === toolName))
           return await executeFollowup(ctx, source, toolName, args, requestId);
