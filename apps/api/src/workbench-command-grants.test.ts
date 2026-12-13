@@ -20,6 +20,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { openInteractivePiSession } from "@concord/agents/interactive";
+import * as interactive from "@concord/agents/interactive";
 import {
   createGitForgeOperations,
   encryptRepositoryCredential,
@@ -410,6 +411,99 @@ describe.skipIf(!url)(
       );
       return { sessionId, recorded };
     }
+
+    test("a participant stops a journalled command wait without cancelling the approved operation", async ({
+      onTestFinished,
+    }) => {
+      await mkdir(storagePath, { recursive: true });
+      const session = await openInteractivePiSession({
+        storageDir: storagePath,
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      await session.close();
+      const { sessionId, recorded } = await submitWorkbenchCommand("47", {
+        executable: "pnpm",
+        arguments: ["test"],
+        workingDirectory: ".",
+      });
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const url = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
+      const approval = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${recorded.id}/approve`,
+        headers,
+        payload: { expectedDigest: recorded.digest },
+      });
+      expect(approval.statusCode, approval.body).toBe(200);
+      const journal = vi
+        .spyOn(interactive, "readWorkbenchCommandsToResume")
+        .mockResolvedValue([{ taskId: "47", commandId: recorded.id }]);
+      onTestFinished(() => journal.mockRestore());
+      const read = async () => {
+        const response = await app.inject({
+          method: "GET",
+          url,
+          headers: { cookie: ownerCookie },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response
+          .json()
+          .commands.find((c: { id: string }) => c.id === recorded.id);
+      };
+      const cancel = () =>
+        app.inject({
+          method: "POST",
+          url: `${url}/commands/${recorded.id}/cancel-wait`,
+          headers,
+        });
+      const initial = await read();
+      expect(initial).toMatchObject({
+        status: "execution_queued",
+        execution: { operationId: expect.any(String) },
+        waiting: true,
+      });
+      await workbench.closeInteractiveSession(threadId);
+      const path = join(storagePath, "session.sqlite");
+      await rename(path, `${path}.backup`);
+      try {
+        expect((await cancel()).statusCode).toBe(409);
+        const blocked = await app.inject({
+          method: "GET",
+          url,
+          headers: { cookie: ownerCookie },
+        });
+        expect(blocked.statusCode).toBe(409);
+        expect(blocked.body).toContain("Restore the missing Workbench journal");
+      } finally {
+        await rename(`${path}.backup`, path);
+      }
+      expect((await cancel()).json()).toEqual({ cancelled: true });
+      expect((await cancel()).json()).toEqual({ cancelled: false });
+      await workbench.closeInteractiveSession(threadId);
+      expect(await read()).toMatchObject({
+        status: "execution_queued",
+        execution: initial.execution,
+        waiting: false,
+        waitCancelledBy: "Grant Engineer",
+      });
+      expect(
+        await loadWorkbenchCommandResult(database.db, recorded.id),
+      ).toMatchObject({ commandId: recorded.id, status: "wait_cancelled" });
+      const stop = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`,
+        headers: { ...headers, cookie: ownerCookie },
+        payload: {},
+      });
+      expect(stop.statusCode, stop.body).toBe(200);
+      expect(await read()).toMatchObject({
+        status: "cancelled",
+        waitCancelledBy: "Grant Engineer",
+        cancellationRequestedBy: "Administrator",
+      });
+    });
 
     test("only the worker can trigger the background watch sweep", async () => {
       const sweep = (headers: Record<string, string>) =>
