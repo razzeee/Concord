@@ -82,7 +82,7 @@ Ship each change through the existing self-hosted deployment as well as hosted s
 50. As an operator, I want existing configured runners to appear as Instance runners, so that upgrades do not require pairing or discard grants and journals.
 51. As an operator, I want to scope Runner pools and their allowances, so that compute limits cannot halt indexing or publication.
 52. As a participant, I want to see ownership, capability, availability and potential costs before selecting a Runner, so that work stays on an appropriate machine.
-53. As a Runner owner, I want limits, pause controls, signed updates and version pinning, so that Concord respects my machine's capacity and availability.
+53. As a Runner owner, I want limits, pause controls, signed releases and version pinning, so that I control resource use and when I upgrade.
 54. As a developer, I want an isolated worktree from a local repository, so that a Workbench thread preserves my uncommitted changes.
 55. As a model user, I want direct provider calls or local inference, so that my device credentials stay on my machine.
 56. As a self-hosted operator, I want my team to work offline after provisioning, so that local Git, models and execution need no hosted connection.
@@ -118,6 +118,15 @@ Ship each change through the existing self-hosted deployment as well as hosted s
 80. As a hosted user, I want advance notice of a voluntary shutdown, so that I have time to secure my work and arrange continued access.
 
 ## Implementation Decisions
+
+### Scope of implementation tickets
+
+Before proposing a new subsystem, identify the Concord workflow that needs it now, explain why existing components or standard protocols cannot cover it and show how self-hosters can supply any required service independently. Put operator-only work in operational checks. Defer proposals without a current need.
+
+- Keep administration focused on accounts, registration, organizations, workspaces, Runners and moderation. Concord enforces authorization, application rate limits and resource fairness and retains audit history.
+- Concord generates transactional mail for operator-provided SMTP and shows configurable links to operator-published legal information. Use configured identity providers for enterprise authentication policy and workforce provisioning. Keep account linking and Concord access decisions local.
+- Use Git host controls for repository administration, permissions, branch protection and advanced fork management. Concord checks those permissions and coordinates approved contributions and reviews.
+- Keep execution history and usage accounting in Concord. Send sanitized events to AgentsView for specialized session analytics. Leave host diagnostics and historical resource graphs to the Runner owner's tools.
 
 ### Delivery and state ownership
 
@@ -158,7 +167,7 @@ Ship each change through the existing self-hosted deployment as well as hosted s
 ### Runners and Workbench
 
 - The current deployment shares a configured command endpoint. Workbench and worker processes still host agent work. Move agent execution, file operations and direct model calls onto authorized Runners incrementally. Preserve bundled operation, existing journals and command approvals throughout. Do not treat endpoint discovery as proof that a thread can move.
-- Use one execution protocol for Personal, Organization and Instance runners. Preserve configured endpoints without re-registration. Support installation-wide or scoped grants, capability-based pools and explicit machine preferences. Check access, trust, architecture, resources and capacity before dispatch. Never silently downgrade trust. Show devices, versions, grants, usage, active work and failures. Support CPU, memory, disk, concurrency, hours, pause, signed idle updates and version pinning.
+- Use one execution protocol for Personal, Organization and Instance runners. Preserve configured endpoints without re-registration. Support installation-wide or scoped grants, capability-based pools and explicit machine preferences. Check access, trust, architecture, resources and capacity before dispatch. Never silently downgrade trust. Show connectivity, capabilities, versions, grants, limits, usage, active work and recent failures. Support CPU, memory, disk, concurrency, hours and pause controls. Publish signed releases for manual upgrades with compatibility checks and version pinning.
 - Start with signed Linux desktop and headless clients. Pair new devices by short-lived browser confirmation and device-bound credentials. Use authenticated outbound connections, prefer WebSockets with HTTPS fallback and reject superseded connections. Recheck grants on reconnect. Keep local credentials in operating-system storage where available. Support personal keys, provider-permitted subscription authentication and local models without proxying inference through Concord.
 - Use isolated worktrees, reviewed captures and fresh pinned x86-64 Linux QEMU/KVM guests. Disable unqualified command, editing, preview and sensitive grant capabilities. Never execute on the host as fallback. Retain eligible inference and collaboration. Restrict networking by default. Require scoped grants and sealed one-use secrets. Review environment declarations before use. Reject host hooks, arbitrary mounts and privilege overrides.
 - Enforce read-only, per-command, matching thread grants and administrator-approved policies without overriding denial. Schedules use existing grants. Preserve scoped ACP access through the Workbench API, never direct journal access or client-side execution. Keep Pi Durable review and Recheck runs separate. Relay isolated guest-browser frames and approved inputs with expiring participant grants. Revoke before sending another frame.
@@ -202,6 +211,8 @@ Record the candidate revision, image digests, environment, applicable profiles, 
 
 Operators use their own tools for database and volume backups, encryption, off-site storage, retention, monitoring, restoration and verification. Use existing infrastructure for TLS termination, reverse proxies and server monitoring where practical. Self-hosters choose their own policies. Record the following hosted requirements as operational checks rather than application features.
 
+Operators provision infrastructure, update hosts, maintain databases, protect against network attacks and configure storage alerts. Concord emits structured logs without secrets or private content. Operators manage log aggregation and retention, financial reporting and any public status page.
+
 - The hosted operator targets at most 24 hours of disaster data loss and 24 hours to restore on a best-effort basis. Back up daily, keep two independent off-host copies and protect recovery keys separately. Retain seven daily and four weekly backups plus the last verified pre-upgrade backup. Document maximum retention. Test restores monthly and before significant storage changes or migrations.
 - Monitor host and database health, capacity and cost. Validate provisional disk thresholds against measured headroom. At 70% investigate growth and reclaim reproducible caches, at 80% slow storage-intensive jobs, at 90% pause registration and large imports, and at 95% restrict nonessential writes. Pause enrollment earlier if reliability requires it. Restore capacity before reopening.
 
@@ -209,7 +220,7 @@ Operators use their own tools for database and volume backups, encryption, off-s
 
 1. **Release compatibility.** The release operator needs isolated Linux Compose environments, previous and candidate images, representative volumes, keys and hosted staging access. Verify image identities, capacity and prior-release health first. Run the same candidate on fresh and upgraded on-premises installations and hosted staging. Record sign-in, registration defaults and opt-in, permission comparisons, repository synchronization, publication, job completion, a question answered once and existing runner operation. Exercise supported intermediate combinations and any required recovery.
 2. **Identity and external services.** Integration maintainers need disposable accounts, verified mail delivery, configured identity callbacks, test organizations, protected repositories, forks and controlled webhook endpoints. Confirm access with a test delivery and capability reads for each supported provider. Record callback cancellation, revocation, actual scope, blank repository creation, conflict handling and single external writes. Verify configured Jira issue import separately. For Penpot use the disposable 2.19.5 environment, confirm webhook activation and record snapshot integrity, failed-write recovery and isolation from the original design.
-3. **Execution.** The runner operator needs non-root x86-64 Linux KVM access, trusted image digests, adequate disk, disposable PostgreSQL, two isolated workspaces, supported proxy paths and permitted model endpoints. Confirm hardware access, image identity, storage reservations and device pairing. Run pinned isolation and full Compose acceptance. Record denial without prerequisites, tenant separation, cleanup, secret redaction, preview revocation, disconnect recovery, handover and usage reconciliation. Check local inference with hosted services blocked. Qualify signed client updates and version pinning before distribution.
+3. **Execution.** The runner operator needs non-root x86-64 Linux KVM access, trusted image digests, adequate disk, disposable PostgreSQL, two isolated workspaces, supported proxy paths and permitted model endpoints. Confirm hardware access, image identity, storage reservations and device pairing. Run pinned isolation and full Compose acceptance. Record denial without prerequisites, tenant separation, cleanup, secret redaction, preview revocation, disconnect recovery, handover and usage reconciliation. Check local inference with hosted services blocked. Before distribution, verify the release signature and record a manual upgrade, rejection of an incompatible version and preservation of a pinned version.
 4. **Existing production.** The installation owner needs a protected disposable copy and authorized deployment access. Verify the baseline, backup availability and candidate identity. Rehearse on the copy first. After authorized deployment compare real accounts, workspace access, connections, existing Runners, pending work and core workflows. Preserve evidence without copying private data into the tracker.
 5. **Before external invitations.** The backup operator needs an independent restore host, matched images, backup bundles and separately held keys. Verify checksums and access before restoring with external writers disabled. Record elapsed time, recovery point, accounts, drafts, workspaces, attachments, conversations, pending work, deletion records and journal reconciliation. Verify uncertain actions cannot restart automatically.
 6. **Before public signup.** On intended hosting infrastructure, operators need approved test traffic, service metrics, invitation-only participants and control of admission. Verify telemetry excludes content, emergency controls work and the test can stop safely. Record real onboarding and collaboration feedback, load, queue delay, disk headroom, latency, failure rates, recovery and estimated costs. Exercise pending requests while closing registration and invitations independently.
@@ -224,6 +235,7 @@ Operators use their own tools for database and volume backups, encryption, off-s
 
 ## Out of Scope
 
+- Automatic Runner updates during the pilot. Evaluate existing distribution mechanisms before considering a dedicated updater.
 - In-app backup management, scheduling, storage configuration, retention controls, disaster recovery orchestration and infrastructure monitoring. Existing recovery tooling and application compatibility checks remain in scope.
 - Workspace export, import and cross-installation moves. Repository onboarding, issue import and same-installation Workspace transfer remain in scope.
 - Federation delivery, remote participation and anonymous MCP access during the pilot. Preserve compatible identities and publication boundaries. Existing installations stay disconnected.
@@ -234,7 +246,7 @@ Operators use their own tools for database and volume backups, encryption, off-s
 
 ## Further Notes
 
-The [Wayfinder map](../hosted-concord/map.md) records 18 resolved questions and one scope deferral. It links the nine research reports. Use the [reviewed Concord-context revision](https://github.com/razzeee/Concord-context/tree/95ce5b1a0fa57d4101eb1fab9aa7ea30882327b6) for product decisions, rollout requirements, the private upgrade Story and the error-page Story. Keep product intent, application candidate and deployed revision distinct.
+The [Wayfinder map](../hosted-concord/map.md) records 18 resolved questions and one scope deferral. It links the nine research reports. Use the [reviewed Concord-context revision](https://github.com/razzeee/Concord-context/tree/449e8a101d98bd3684c43442f84c30d36978dd2a) for product decisions, rollout requirements, the private upgrade Story and the error-page Story. Keep product intent, application candidate and deployed revision distinct.
 
 The licensing target is AGPL-3.0-or-later for one edition, with independently licensed Apache-2.0 integration materials where appropriate. Contributors retain copyright under the project license with a Developer Certificate of Origin. Permit commercial forks, address branding separately and preserve users' rights in their content. Future funding remains undecided.
 
