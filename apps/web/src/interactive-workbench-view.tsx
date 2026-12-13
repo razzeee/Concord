@@ -3041,7 +3041,7 @@ export function InteractiveWorkbenchPanel({
                   repositoryKind !== "context" && (
                     <>
                       <PreviewDialog
-                        key={thread.id}
+                        key={`preview-${thread.id}`}
                         workspaceId={workspaceId}
                         threadId={thread.id}
                       />
@@ -3122,7 +3122,7 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {canEditRun && thread.status === "active" && (
                   <WorkbenchImport
-                    key={thread.id}
+                    key={`import-${thread.id}`}
                     workspaceId={workspaceId}
                     threadId={thread.id}
                     sources={threads.filter(
@@ -3135,7 +3135,7 @@ export function InteractiveWorkbenchPanel({
                   connectionId &&
                   workspace?.actions.includes("delivery.use") && (
                     <WorkbenchPrStack
-                      key={thread.id}
+                      key={`pr-stack-${thread.id}`}
                       workspaceId={workspaceId}
                       threadId={thread.id}
                       active={thread.status === "active"}
@@ -3208,7 +3208,7 @@ export function InteractiveWorkbenchPanel({
                   (canPush || (canEditRun && remotePr?.state === "merged")) && (
                     <ReviewMergeButton
                       recordHostMerge={remotePr?.state === "merged"}
-                      key={thread.id}
+                      key={`merge-${thread.id}`}
                       threadId={thread.id}
                       workspaceId={workspaceId}
                       number={thread.pullRequestNumber}
