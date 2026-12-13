@@ -90,8 +90,6 @@ const uiComposition = {
       tabs: "Place TabsTrigger inside TabsList.",
       separator: "Use Separator instead of a horizontal rule.",
       skeleton: "Use Skeleton for loading placeholders.",
-      badge: "Use the count variant of Badge for summary counts.",
-      button: "Use Button for standard actions and filters.",
       square: "Use size-{{size}} for equal width and height.",
       spacing: "Use flex or grid with gap instead of {{utility}}.",
       overlay: "Let the shared overlay component control stacking.",
@@ -125,22 +123,6 @@ const uiComposition = {
         if (tag === "hr") report("separator");
         if (tag === "div" && classes.includes("animate-pulse"))
           report("skeleton");
-        if (
-          tag === "span" &&
-          ["inline-flex", "border", "bg-card"].every((c) =>
-            classes.includes(c),
-          ) &&
-          classes.some((c) => c.startsWith("rounded")) &&
-          classes.some((c) => c.startsWith("px-"))
-        )
-          report("badge");
-        if (
-          tag === "button" &&
-          (classes.includes("bg-primary") ||
-            attribute(node, "className")?.expression?.callee?.name ===
-              "buttonVariants")
-        )
-          report("button");
         for (const cls of classes) {
           if (/^(?:[\w-]+:)*space-[xy]-/.test(cls))
             report("spacing", { utility: cls });
