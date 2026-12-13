@@ -218,6 +218,13 @@
       "when": 1797047175412,
       "tag": "0030_thread_tools",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797047175415,
+      "tag": "0033_workbench_lifecycle",
+      "breakpoints": true
     }
   ]
 }
