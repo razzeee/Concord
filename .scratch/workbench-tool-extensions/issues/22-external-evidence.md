@@ -11,3 +11,7 @@
 - [ ] Record approved outbound fields, a cited answer, a denied destination, credential rotation and a disabled operation. Inspect redacted service and Concord logs.
 - [ ] If code intelligence is available, check a known revision and a mismatched index.
 - [ ] Record the candidate revision, environment, enabled capabilities, sanitized evidence and outcome. Leave missing access or approvals open with the reason. Use live observations for each claim.
+
+## Comments
+
+Live qualification remains blocked at `1bebeb5c`. We lack workspace administrator approval, access to a live read-only MCP service and code index, a search provider with confirmed quota, a controlled public HTTPS page, deployment egress and access to service and Concord logs. We ran only controlled checks.
