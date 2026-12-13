@@ -13,6 +13,7 @@ test("preview a finding and refresh after the source changes", async ({
     status: "active",
     branch: "main",
     baseBranch: "main",
+    applicationConnectionId: crypto.randomUUID(),
     updatedAt: new Date().toISOString(),
   };
   const source = {
@@ -75,8 +76,8 @@ test("preview a finding and refresh after the source changes", async ({
           slug: "billing",
           name: "Billing",
           roles: ["engineer"],
-          actions: ["engineering.use"],
-          capabilities: ["core"],
+          actions: ["engineering.use", "delivery.use"],
+          capabilities: ["core", "delivery"],
         },
       ],
       [root]: [thread, source],
@@ -85,9 +86,16 @@ test("preview a finding and refresh after the source changes", async ({
     };
     return route.fulfill({ json: data[path] ?? [] });
   });
-  await issueStream(page, "/stream");
+  const sendUpdate = await issueStream(page, "/stream");
   await page.goto("/billing/workbench/1");
-  await page.getByRole("button", { name: "Import messages" }).click();
+  await expect(page.getByRole("button", { name: "PR stack" })).toBeVisible();
+  const importMessages = page.getByRole("button", {
+    name: "Import messages",
+    exact: true,
+  });
+  await sendUpdate("thread_updated");
+  await expect(importMessages).toHaveCount(1);
+  await importMessages.click();
   await page.getByLabel("Source thread").selectOption(source.id);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("checkbox")).toBeVisible();
