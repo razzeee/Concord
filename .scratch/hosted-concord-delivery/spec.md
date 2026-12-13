@@ -112,9 +112,9 @@ Ship each change through the existing self-hosted deployment as well as hosted s
 
 75. As a Workspace owner, I want to see storage use and warnings without a hard cutoff, so that I can act before capacity becomes a problem.
 76. As a participant, I want ordinary collaboration to take priority over heavy background work, so that another owner's workload does not crowd me out.
-77. As an operator, I want to monitor service health and cost without collecting private content, so that I can decide when to pause enrollment.
+77. As an operator, I want application health and usage signals without private content, so that I can monitor Concord with my existing tools.
 78. As an owner, I want time to restore a deleted workspace, so that a mistake does not permanently erase the team's work.
-79. As an operator, I want evidence from an independent restore, so that I know which data and pending work can actually be recovered.
+79. As an operator, I want to know what state to preserve and how to resume after a restore, so that I can recover pending work without repeating external actions.
 80. As a hosted user, I want advance notice of a voluntary shutdown, so that I have time to secure my work and arrange continued access.
 
 ## Implementation Decisions
@@ -175,11 +175,11 @@ Ship each change through the existing self-hosted deployment as well as hosted s
 ### Operations and moderation
 
 - The maintainers fund the pilot. Use EUR 50 per month as an internal planning target excluding user resources. Show per-workspace artifact usage excluding Git. Warn near and above 1 GB without disabling uploads. Review excess manually. Neither threshold is a hard cutoff. Keep ordinary operations independent of optional compute allowances.
-- Schedule fairly by owner. Prioritize interactive work, publication and recovery. Slow expensive jobs first. At provisional hosted disk usage of 70% investigate growth and reclaim reproducible caches, at 80% slow storage-intensive jobs, at 90% pause registration and large imports, and at 95% restrict nonessential writes. Validate against measured headroom. Pause enrollment earlier if reliability requires it. Restore capacity before reopening. Preserve drafts and show dependency failures without bypassing authorization.
-- Measure availability, latency, errors, database health, CPU, memory, storage, queues and estimated cost without recording content or secrets. Product analytics are optional. Self-hosted telemetry defaults off. Keep routine hosted administration separate from content access. Require explicit, audited, time-limited exceptions and disclose infrastructure operators' control of storage.
+- Schedule fairly by owner. Prioritize interactive work, publication and recovery. Slow expensive jobs first. Preserve drafts and show dependency failures without bypassing authorization.
+- Expose application health, latency, error, queue and usage signals without recording content or secrets. Product analytics are optional. Self-hosted telemetry defaults off. Keep routine hosted administration separate from content access. Require explicit, audited, time-limited exceptions and disclose infrastructure operators' control of storage.
 - Rate-limit signup, authentication, verification, invitations and expensive operations. Avoid account enumeration. Restrict reports to authorized moderators. Record actor, reason, time and effect. Automate only temporary restrictions. Suspend at the narrowest applicable scope. Revoke suspended users' sessions and block activity without deleting data or changing display names. Only account deletion substitutes Ghost. Keep public links and discussions intact without the former profile, name, avatar or handle. Never expose private or withdrawn material.
-- Retain authored work, conversations and evidence indefinitely until explicit deletion. Reclaim only reproducible caches, rebuildable indexes and temporary environments. Preserve recovery journals. Revoke ordinary access and stop execution on workspace deletion. Show the deletion date and allow owner recovery for 30 days. Rotate backups with documented maximum retention and apply deletion records before reopening a restore. Give at least 90 days' notice before voluntary shutdown and preserve access and existing exit options.
-- Keep the hosted service best effort. Target at most 24 hours of disaster data loss and 24 hours to restore. Take coordinated daily backups, keep two independent off-host copies and protect recovery keys separately. Retain seven daily and four weekly backups plus the last verified pre-upgrade backup. Test restores monthly and before significant storage changes or migrations. Explain backup responsibilities for external Git, Penpot and local runner state. Self-hosted operators control their own operational policies.
+- Retain authored work, conversations and evidence indefinitely until explicit deletion. Reclaim only reproducible caches, rebuildable indexes and temporary environments. Preserve recovery journals. Revoke ordinary access and stop execution on workspace deletion. Show the deletion date and allow owner recovery for 30 days. Apply deletion records before reopening a restored installation. Give at least 90 days' notice before voluntary shutdown and preserve access and existing exit options.
+- Document which databases, volumes, keys and journals must agree at the recovery point, including separately operated Git, Penpot and Runner state. Preserve the existing procedure for stopping writes. After restoration, reconcile pending jobs and both command journals before resuming execution. Never retry an uncertain external action as a new operation.
 - Give missing pages and server failures distinct illustrated scenes. A goose steals the zero from 404 and reappears tangled in server cables on 500. Keep plain explanations, complete codes and safe navigation usable without an API response. Never disclose a private resource, expose internal errors or retry a write. Preserve API error behavior.
 
 ## Testing Decisions
@@ -197,6 +197,13 @@ Assert what an actor can observe or change, including the absence of forbidden e
 ## Qualification and approval
 
 Record the candidate revision, image digests, environment, applicable profiles, baseline, observations, redacted evidence and responsible operator for each check. Missing access, fixtures, hardware, approval or results block the affected promotion. The following are requirements, not completed checks. Simulations and historical results cannot substitute for candidate evidence.
+
+### Operator responsibilities
+
+Operators use their own tools for database and volume backups, encryption, off-site storage, retention, monitoring, restoration and verification. Use existing infrastructure for TLS termination, reverse proxies and server monitoring where practical. Self-hosters choose their own policies. Record the following hosted requirements as operational checks rather than application features.
+
+- The hosted operator targets at most 24 hours of disaster data loss and 24 hours to restore on a best-effort basis. Back up daily, keep two independent off-host copies and protect recovery keys separately. Retain seven daily and four weekly backups plus the last verified pre-upgrade backup. Document maximum retention. Test restores monthly and before significant storage changes or migrations.
+- Monitor host and database health, capacity and cost. Validate provisional disk thresholds against measured headroom. At 70% investigate growth and reclaim reproducible caches, at 80% slow storage-intensive jobs, at 90% pause registration and large imports, and at 95% restrict nonessential writes. Pause enrollment earlier if reliability requires it. Restore capacity before reopening.
 
 ### Live checks
 
@@ -217,7 +224,8 @@ Record the candidate revision, image digests, environment, applicable profiles, 
 
 ## Out of Scope
 
-- Workspace export, import and cross-installation moves. Existing installation backup and restore, repository onboarding, issue import and same-installation Workspace transfer remain in scope.
+- In-app backup management, scheduling, storage configuration, retention controls, disaster recovery orchestration and infrastructure monitoring. Existing recovery tooling and application compatibility checks remain in scope.
+- Workspace export, import and cross-installation moves. Repository onboarding, issue import and same-installation Workspace transfer remain in scope.
 - Federation delivery, remote participation and anonymous MCP access during the pilot. Preserve compatible identities and publication boundaries. Existing installations stay disconnected.
 - Managed user compute, subsidized inference, public Git or Penpot hosting, donations, sponsorships, billing, advertising, data sales and commercial plans. No product entitlement checks. Never train on private content without explicit consent.
 - Private execution mode, encrypted private multiplayer, unqualified native command execution on other platforms and general Dev Container support.
@@ -226,7 +234,7 @@ Record the candidate revision, image digests, environment, applicable profiles, 
 
 ## Further Notes
 
-The [Wayfinder map](../hosted-concord/map.md) records 18 resolved questions and one scope deferral. It links the nine research reports. Use the [reviewed Concord-context revision](https://github.com/razzeee/Concord-context/tree/679ea9af7f2ff975b536adb31a95d8f49a604a95) for product decisions, rollout requirements, the private upgrade Story and the error-page Story. Keep product intent, application candidate and deployed revision distinct.
+The [Wayfinder map](../hosted-concord/map.md) records 18 resolved questions and one scope deferral. It links the nine research reports. Use the [reviewed Concord-context revision](https://github.com/razzeee/Concord-context/tree/95ce5b1a0fa57d4101eb1fab9aa7ea30882327b6) for product decisions, rollout requirements, the private upgrade Story and the error-page Story. Keep product intent, application candidate and deployed revision distinct.
 
 The licensing target is AGPL-3.0-or-later for one edition, with independently licensed Apache-2.0 integration materials where appropriate. Contributors retain copyright under the project license with a Developer Certificate of Origin. Permit commercial forks, address branding separately and preserve users' rights in their content. Future funding remains undecided.
 
