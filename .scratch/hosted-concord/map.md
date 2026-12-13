@@ -34,6 +34,8 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 
 - [What can the shared installation retain and operate?](issues/11-shared-service.md) Isolate workspaces on one Compose host. Protect interactive work, verify backups and match recovery checks to data risk.
 
+- [How does an interrupted workspace transfer recover?](issues/12-transfer-recovery.md) Keep the original owner until the atomic change. Reconcile uncertain work without replaying it and reauthorize resources before use.
+
 - [Which federation choices must the pilot preserve?](issues/13-federation.md) Reserve stable identities and links, and keep public revision and withdrawal records separate from Git history.
 
 - [How can contributors propose document and design changes without Git access?](issues/14-proposal-support.md) Separate public suggestions from workspace drafts. Editable designs require more isolation than an in-place Penpot copy provides.
