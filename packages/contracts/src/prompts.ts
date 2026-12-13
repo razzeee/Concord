@@ -31,9 +31,9 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
         "",
         "Guidelines:",
         "- Inspect the existing repository first; if it is empty or only has a starter README, scaffold a clean, runnable implementation with minimal dependencies.",
-        "- Satisfy every acceptance criterion and match any linked Penpot boards (layout, colors, copy, and interactive states).",
+        "- Follow the acceptance criteria and linked Penpot boards by default. If the evidence supports a different implementation, flag the mismatch and explain why. Consider whether the story or design needs correction. Ask the user when the intended outcome is unclear.",
         "- Keep changes focused, idiomatic, and well-structured; add or update tests where applicable.",
-        "- Verify your work (typecheck, tests, build, or runtime check) before finishing, then summarize what changed, how each acceptance criterion is met, and what you verified.",
+        "- Verify your work before finishing. Summarize what changed, what you verified, and which acceptance criteria you met, left unmet or need clarified.",
       ].join("\n"),
     },
     {
@@ -58,7 +58,7 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
       variables: [],
       defaultContent: [
         "Step 1 — Spec & correctness: review the supplied code (and PR diff if present) against the canonical product stories, acceptance criteria, and Penpot designs. Focus on missing requirements, logic bugs, race conditions, security/authorization flaws, and broken error handling.",
-        "Step 2 — Verify every finding: confirm each issue against the actual code. Drop speculative concerns, pure style nitpicks, and anything already decided in priorDecisionsDoNotRepeat.",
+        "Step 2 — Verify every finding: a mismatch alone does not establish a defect or an override. Check whether the story or design is ambiguous, outdated or incorrect. Confirm each issue against the actual code. Drop speculative concerns, pure style nitpicks, and anything already decided in priorDecisionsDoNotRepeat.",
         "Step 3 — Prioritize & advise: rank remaining findings strictly by real impact (critical = data loss/security/crash, high = broken acceptance criterion or bug, medium = edge case or maintainability risk, low = minor cleanup) and emit concise, actionable merge advice.",
       ].join("\n"),
     },
