@@ -11,3 +11,7 @@
 - [ ] Compare allowed operations and denials. Capture conflicting settings edits, child results and revocation during a call.
 - [ ] Verify that the second workspace cannot read the thread, imported evidence or results.
 - [ ] Record the candidate revision, environment, enabled capabilities, sanitized evidence and outcome. Leave missing access or approvals open with the reason. Use live observations for each claim.
+
+## Comments
+
+At `b84b1b7f`, we lacked access to both staging workspaces, an administrator account, two participant accounts with different permissions and a scoped ACP client. We could not compare web and ACP access or verify workspace isolation in staging.
