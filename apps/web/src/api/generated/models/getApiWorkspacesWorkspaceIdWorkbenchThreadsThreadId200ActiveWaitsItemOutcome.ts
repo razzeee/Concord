@@ -15,4 +15,7 @@ export const GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsIt
   Failed: 'Failed',
   Timed_out: 'Timed out',
   Wait_ended: 'Wait ended',
+  Merged: 'Merged',
+  Closed: 'Closed',
+  Access_changed: 'Access changed',
 } as const;
