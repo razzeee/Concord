@@ -1020,6 +1020,7 @@ export function SchedulesView({
                         {!session.data?.impersonation && (
                           <ScheduleWebhook
                             key={`webhook-${detailSchedule.id}`}
+                            scheduleActive={detailSchedule.status === "active"}
                             workspaceId={workspaceId}
                             scheduleId={detailSchedule.id}
                           />
@@ -1122,7 +1123,9 @@ export function SchedulesView({
                                   <span className="text-muted-foreground">
                                     {run.triggerSource === "manual"
                                       ? `Manual${run.triggeredByName ? ` · ${run.triggeredByName}` : ""}`
-                                      : "Scheduled"}
+                                      : run.triggerSource === "webhook"
+                                        ? "Webhook"
+                                        : "Scheduled"}
                                   </span>
                                   <span className="font-mono text-[11px] text-muted-foreground">
                                     {formatRelativeTime(run.createdAt)}

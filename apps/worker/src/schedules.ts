@@ -394,7 +394,8 @@ export async function sweepDueSchedules(
           })
           .where(eq(workspaceScheduleRuns.id, run.id));
 
-        await applyScheduleRunOutcome(tx, run.scheduleId, "failed", now);
+        if (run.triggerSource !== "webhook")
+          await applyScheduleRunOutcome(tx, run.scheduleId, "failed", now);
       });
       failed += 1;
     }

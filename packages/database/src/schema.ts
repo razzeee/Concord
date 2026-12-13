@@ -21,6 +21,7 @@ import type {
   ScheduleStatus,
   ScheduleTriggerKind,
   ScheduleWebhookPreview,
+  ScheduleWebhookReceipt,
   WorkbenchCapture,
   WorkbenchWatchTarget,
   ForgeReceipt,
@@ -2766,6 +2767,8 @@ export const workspaceSchedules = pgTable(
   "workspace_schedules",
   {
     webhookVersion: integer("webhook_version").notNull().default(0),
+    webhookApproval: text("webhook_approval"),
+    webhookRejectedAt: timestamp("webhook_rejected_at", { withTimezone: true }),
     webhookSalt: text("webhook_salt"),
     webhookFields: jsonb("webhook_fields")
       .$type<string[]>()
@@ -3125,6 +3128,28 @@ export const workbenchCommandGrants = pgTable(
   ],
 );
 
+export const webhookReceipts = pgTable(
+  "webhook_receipts",
+  {
+    scheduleId: uuid("schedule_id")
+      .notNull()
+      .references(() => workspaceSchedules.id, { onDelete: "cascade" }),
+    deliveryId: text("delivery_id").notNull(),
+    digest: text("digest").notNull(),
+    outcome: text("outcome")
+      .$type<ScheduleWebhookReceipt["outcome"]>()
+      .notNull(),
+    reason: text("reason"),
+    receivedAt: timestamp("received_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scheduleId, table.deliveryId] }),
+    index("webhook_receipts_recent").on(table.scheduleId, table.receivedAt),
+  ],
+);
+
 export const workspaceScheduleRuns = pgTable(
   "workspace_schedule_runs",
   {
@@ -3143,6 +3168,8 @@ export const workspaceScheduleRuns = pgTable(
     triggerSource: text("trigger_source")
       .$type<ScheduleRunTriggerSource>()
       .notNull(),
+    webhookInput: text("webhook_input"),
+    webhookVersion: integer("webhook_version"),
     triggeredByUserId: uuid("triggered_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),

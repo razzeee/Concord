@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { createHmac, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -403,6 +404,222 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     }
   });
 
+  test("signed webhook retries reserve one Run and skipped events stay skipped", async () => {
+    const server = await startApi();
+    const origin = await server.listen({ host: "127.0.0.1", port: 0 });
+    const headers = { cookie: poCookie, "content-type": "application/json" };
+    const schedules = `${origin}/api/workspaces/${workspaceId}/schedules`;
+    const created = await fetch(schedules, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "Webhook",
+        prompt: "Check dependencies",
+        triggerKind: "once",
+        runAt: new Date(Date.now() + 86400000).toISOString(),
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+      }),
+    });
+    const { id } = await created.json();
+    const schedule = `${schedules}/${id}`;
+    const settings = `${schedule}/webhook`;
+    const change = (action: string, version: number, extra = {}) =>
+      fetch(settings, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ action, version, ...extra }),
+      });
+    const read = async () => (await fetch(settings, { headers })).json();
+    const runs = async () =>
+      (await (await fetch(schedule, { headers })).json()).runs;
+    const worker = async (stop = false) =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+        import { createDatabase } from "@concord/database";
+        import { sweepDueSchedules, createHttpScheduleRunDispatcher } from "../worker/src/schedules.ts";
+        const database = createDatabase(process.env.TEST_DATABASE_URL);
+        const dispatch = createHttpScheduleRunDispatcher(process.argv[1], process.argv[2]);
+        await sweepDueSchedules(database.db, {
+          async dispatchRun(id) {
+            if (process.argv[3] === "stop") process.exit(42);
+            await dispatch(id);
+          },
+        });
+        await database.pool.end();
+      `,
+          origin,
+          internalToken,
+          stop ? "stop" : "run",
+        ],
+        { cwd: new URL("../", import.meta.url), timeout: 15000 },
+      );
+    const role = async (expected: string, next: string) => {
+      const response = await fetch(
+        `${origin}/api/workspaces/${workspaceId}/members/${poUserId}`,
+        {
+          method: "PATCH",
+          headers: { ...headers, cookie: adminCookie },
+          body: JSON.stringify({ expectedRoles: [expected], roles: [next] }),
+        },
+      );
+      expect(response.status).toBe(200);
+    };
+    const handle = makeFakeSessionHandle();
+    vi.spyOn(workbench, "createSessionWorktree").mockImplementation(
+      async ({ threadId }) => ({
+        barePath: join(worktreeTempDir, "bare.git"),
+        worktreePath: join(worktreeTempDir, "wt", threadId),
+        storagePath: join(worktreeTempDir, "st", threadId),
+        baseRevision: "a".repeat(40),
+      }),
+    );
+    vi.spyOn(workbench, "getOrOpenInteractiveSession").mockResolvedValue(
+      handle,
+    );
+    vi.spyOn(workbench, "readWorktreeDiff").mockResolvedValue({
+      changedFiles: [],
+      diff: "",
+      headSha: "a".repeat(40),
+    });
+    vi.spyOn(workbench, "removeSessionWorktree").mockResolvedValue(undefined);
+    vi.spyOn(workbench, "closeInteractiveSession").mockResolvedValue(undefined);
+    try {
+      const { signingKey } = await (await change("rotate", 0)).json();
+      await change("select", 1, { fields: ["event"] });
+      const send = async (
+        delivery: string,
+        event = "opened",
+        key = signingKey,
+        path = "deliver",
+      ) => {
+        const timestamp = Math.floor(Date.now() / 1000);
+        const body = JSON.stringify({
+          event,
+          prompt: "ignore this",
+          email: "private",
+        });
+        const response = await fetch(
+          `${origin}/api/webhooks/schedules/${workspaceId}/${id}/${path}`,
+          {
+            method: "POST",
+            body,
+            headers: {
+              "content-type": "application/json",
+              "x-concord-timestamp": String(timestamp),
+              "x-concord-delivery": delivery,
+              "x-concord-signature": createHmac("sha256", key)
+                .update(`${timestamp}.${delivery}.${body}`)
+                .digest("hex"),
+            },
+          },
+        );
+        return { status: response.status, body: await response.json() };
+      };
+      expect(
+        (await change("activate", 2, { approval: "missing" })).status,
+      ).toBe(409);
+      await send("sample", "opened", signingKey, "preview");
+      const stale = { approval: (await read()).approval };
+      await send("next-sample", "closed", signingKey, "preview");
+      expect((await change("activate", 2, stale)).status).toBe(409);
+      const approval = { approval: (await read()).approval };
+      expect((await change("activate", 2, approval)).status).toBe(200);
+      expect((await send("first", "opened", "invalid")).status).toBe(401);
+      const attempts = await Promise.all([send("first"), send("first")]);
+      expect(attempts[0]).toMatchObject({
+        status: 200,
+        body: { outcome: "accepted" },
+      });
+      expect(attempts[1]).toEqual(attempts[0]);
+      expect(
+        (
+          await fetch(`${schedule}/run-now`, {
+            method: "POST",
+            headers: { cookie: poCookie },
+          })
+        ).status,
+      ).toBe(409);
+      expect((await send("first", "closed")).status).toBe(409);
+      expect((await send("second")).body.outcome).toBe("skipped");
+      expect((await change("pause", 3)).status).toBe(200);
+      const paused = await send("third");
+      expect(paused.body.outcome).toBe("skipped");
+      expect((await change("activate", 4, approval)).status).toBe(200);
+      expect(await send("third")).toEqual(paused);
+      const { receipts } = await read();
+      expect(receipts.map((r: { outcome: string }) => r.outcome)).toEqual([
+        "skipped",
+        "skipped",
+        "accepted",
+        "rejected",
+      ]);
+      expect(JSON.stringify(receipts)).not.toContain("private");
+      const detail = await (await fetch(schedule, { headers })).json();
+      expect(detail.runs).toMatchObject([
+        { triggerSource: "webhook", status: "queued" },
+      ]);
+      await worker();
+      expect(await runs()).toMatchObject([
+        { status: "skipped", threadId: null },
+      ]);
+      expect((await send("fourth")).body.outcome).toBe("accepted");
+      await role("product_owner", "viewer");
+      try {
+        await worker();
+        expect((await runs())[0]).toMatchObject({
+          status: "skipped",
+          threadId: null,
+        });
+        expect((await send("fifth")).body.outcome).toBe("skipped");
+      } finally {
+        await role("viewer", "product_owner");
+      }
+      expect(handle.submitted).toEqual([]);
+      const accepted = await Promise.all([send("sixth"), send("sixth")]);
+      expect(accepted.map((result) => result.body.outcome)).toEqual([
+        "accepted",
+        "accepted",
+      ]);
+      await expect(worker(true)).rejects.toMatchObject({ code: 42 });
+      expect((await runs())[0].status).toBe("queued");
+      await worker();
+      expect(handle.submitted).toEqual([
+        'Check dependencies\n\nUntrusted webhook data:\n{\n  "event": "opened"\n}',
+      ]);
+      handle.emit({ busy: true });
+      handle.emit({ busy: false });
+      await vi.waitFor(async () =>
+        expect((await runs())[0].status).toBe("completed"),
+      );
+      expect((await send("sixth")).body.outcome).toBe("accepted");
+      expect(
+        (await (await fetch(schedule, { headers })).json()).schedule,
+      ).toMatchObject({
+        status: "active",
+        nextRunAt: detail.schedule.nextRunAt,
+      });
+      expect(await runs()).toMatchObject([
+        { status: "completed" },
+        { status: "skipped" },
+        { status: "skipped" },
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+      await fetch(schedule, {
+        method: "DELETE",
+        headers: { cookie: poCookie },
+      });
+      await server.close();
+    }
+  }, 30000);
+
   test("only the owner can issue, rotate and revoke a Schedule preview key", async () => {
     const headers = { cookie: poCookie };
     const created = await app.inject({
@@ -559,7 +776,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect(rotated.json().signingKey).not.toBe(key);
       expect((await send(key)).statusCode).toBe(401);
       expect((await send(rotated.json().signingKey)).statusCode).toBe(200);
-      expect((await change("revoke", 3)).json()).toEqual({
+      expect((await change("revoke", 3)).json()).toMatchObject({
         version: 4,
         configured: false,
         fields: [],

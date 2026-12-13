@@ -588,7 +588,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await expect(page.getByText("Later run completed")).toBeVisible();
 });
 
-test("owner previews selected webhook fields and can rotate or revoke the key", async ({
+test("owner approves webhook delivery, inspects receipts, pauses and rotates or revokes the key", async ({
   page,
 }) => {
   const schedule = await mockSchedules(page, true);
@@ -598,6 +598,7 @@ test("owner previews selected webhook fields and can rotate or revoke the key", 
   );
   let version = 0;
   let configured = false;
+  let active = false;
   let fields: string[] = [];
   await page.route(`**/schedules/${scheduleId}/webhook`, (route) => {
     const request = route.request();
@@ -605,6 +606,8 @@ test("owner previews selected webhook fields and can rotate or revoke the key", 
       const input = request.postDataJSON();
       expect(input.version).toBe(version++);
       configured = input.action !== "revoke";
+      if (input.action === "activate") expect(input.approval).toBe("reviewed");
+      active = input.action === "activate";
       if (input.action === "select") fields = input.fields;
       if (!configured) fields = [];
       return route.fulfill({
@@ -623,6 +626,32 @@ test("owner previews selected webhook fields and can rotate or revoke the key", 
         version,
         configured,
         fields,
+        active,
+        disabledTools: ["write"],
+        approval: "reviewed",
+        receipts:
+          version >= 3
+            ? [
+                {
+                  deliveryId: "event-3",
+                  outcome: "skipped",
+                  reason: "Another Run is active",
+                  receivedAt: "2026-12-10T10:03:00Z",
+                },
+                {
+                  deliveryId: "event-2",
+                  outcome: "accepted",
+                  reason: null,
+                  receivedAt: "2026-12-10T10:02:00Z",
+                },
+                {
+                  deliveryId: null,
+                  outcome: "rejected",
+                  reason: "Invalid signature or timestamp",
+                  receivedAt: "2026-12-10T10:01:00Z",
+                },
+              ]
+            : [],
         preview: fields.includes("event")
           ? {
               sample: '{\n  "event": "opened",\n  "email": "[REDACTED]"\n}',
@@ -634,7 +663,7 @@ test("owner previews selected webhook fields and can rotate or revoke the key", 
     });
   });
   await page.goto(`/acme/schedules?scheduleId=${scheduleId}`);
-  await page.getByText("Webhook preview", { exact: true }).click();
+  await page.getByText("Webhook delivery", { exact: true }).click();
   await page.getByRole("button", { name: "Create signing key" }).click();
   await expect(page.getByText("single-use-1")).toBeVisible();
   await page.getByRole("button", { name: "Hide key" }).click();
@@ -652,13 +681,24 @@ test("owner previews selected webhook fields and can rotate or revoke the key", 
     ),
   ).toBeVisible();
   await expect(page.getByText("single-use-1")).toHaveCount(0);
+  await page.getByText("How to send a signed sample").click();
+  await expect(page.getByText("Disabled tools: write")).toBeVisible();
+  await page.getByRole("button", { name: "Approve and activate" }).click();
+  await expect(page.getByText(/\/deliver$/)).toBeVisible();
+  await expect(page.getByText("Another Run is active")).toBeVisible();
+  await expect(page.getByText("Invalid signature or timestamp")).toBeVisible();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Pause delivery" }).click();
+  await expect(
+    page.getByRole("button", { name: "Approve and activate" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Rotate key" }).click();
-  await expect(page.getByText("single-use-3")).toBeVisible();
+  await expect(page.getByText("single-use-5")).toBeVisible();
   await page.getByRole("button", { name: "Revoke key" }).click();
   await expect(
     page.getByRole("button", { name: "Create signing key" }),
   ).toBeVisible();
-  await expect(page.getByText("single-use-3")).toHaveCount(0);
+  await expect(page.getByText("single-use-5")).toHaveCount(0);
 });
 
 async function mockSchedules(page: Page, canManage = false) {

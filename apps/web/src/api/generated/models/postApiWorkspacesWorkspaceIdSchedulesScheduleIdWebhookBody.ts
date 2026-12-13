@@ -6,12 +6,20 @@
  */
 
 export type PostApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhookBody = {
-  action: 'rotate' | 'revoke';
+  action: 'rotate' | 'revoke' | 'pause';
   /**
      * @minimum -9007199254740991
      * @maximum 9007199254740991
      */
   version: number;
+} | {
+  action: 'activate';
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  version: number;
+  approval: string;
 } | {
   action: 'select';
   /**
