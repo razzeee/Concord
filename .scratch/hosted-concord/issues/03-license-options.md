@@ -1,4 +1,4 @@
-# What obligations come with each license option?
+# 03: What obligations come with each license option?
 
 Type: research
 Status: resolved

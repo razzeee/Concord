@@ -1,4 +1,4 @@
-# Which federation choices must the pilot preserve?
+# 13: Which federation choices must the pilot preserve?
 
 Type: research
 Status: resolved

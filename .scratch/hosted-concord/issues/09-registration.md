@@ -1,4 +1,4 @@
-# What evidence permits public registration?
+# 09: What evidence permits public registration?
 
 Type: grilling
 Status: resolved

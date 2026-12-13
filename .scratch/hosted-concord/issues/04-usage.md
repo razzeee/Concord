@@ -1,4 +1,4 @@
-# How do unlimited workspaces fit the pilot budget?
+# 04: How do unlimited workspaces fit the pilot budget?
 
 Type: grilling
 Status: resolved

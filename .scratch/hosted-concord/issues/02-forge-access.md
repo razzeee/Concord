@@ -1,4 +1,4 @@
-# What access can each Git host delegate?
+# 02: What access can each Git host delegate?
 
 Type: research
 Status: resolved

@@ -1,4 +1,4 @@
-# What can a public visitor discover?
+# 05: What can a public visitor discover?
 
 Type: grilling
 Status: resolved

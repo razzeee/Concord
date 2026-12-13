@@ -1,4 +1,4 @@
-# How does a team connect its Git account?
+# 06: How does a team connect its Git account?
 
 Type: grilling
 Status: resolved

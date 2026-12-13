@@ -1,8 +1,7 @@
-# Who controls a workspace after transfer?
+# 01: Who controls a workspace after transfer?
 
 Type: grilling
 Status: resolved
-Status: claimed
 
 ## Question
 

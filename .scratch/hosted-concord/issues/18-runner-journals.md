@@ -1,4 +1,4 @@
-# How can runner history sync without duplicate execution or usage?
+# 18: How can runner history sync without duplicate execution or usage?
 
 Type: research
 Status: resolved
