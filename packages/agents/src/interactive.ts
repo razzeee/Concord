@@ -107,6 +107,10 @@ import {
   idSchema,
   isTerminalWorkbenchCommandStatus,
   matchesQuestions,
+  isFactualQuestion,
+  factualQuestionInstructions,
+  questionDelegationSchema,
+  type QuestionDelegation,
   pendingQuestionSchema,
   questionParametersSchema,
   questionOptionValue,
@@ -876,6 +880,7 @@ export function workbenchSearchEntry(
     text,
     prompt,
     speaker:
+      item.delegation?.parentProfileName ??
       item.author?.name.replaceAll("\0", "") ??
       (item.kind === "assistant"
         ? "Assistant"
@@ -1121,11 +1126,14 @@ function questionTranscriptItem(
   const answers = workbenchQuestionAnswersSchema.safeParse(details.answers);
   if (!answers.success) return null;
   const author = actorSchema.safeParse(details.author);
+  const delegation = questionDelegationSchema.safeParse(details.delegation);
   return {
     id,
     kind: "question",
     text: rawResponse,
     questionAnswers: answers.data,
+    ...(details.factual === true ? { factual: true } : {}),
+    ...(delegation.success ? { delegation: delegation.data } : {}),
     toolName: "question",
     toolCallId,
     timestamp:
@@ -1572,7 +1580,14 @@ function extractPendingQuestions(
           asUnknownRecord(t.details).disclosure === true)
       ) {
         const pending = pendingQuestionSchema.safeParse(t.details);
-        if (pending.success) pendingQuestions.push(pending.data);
+        if (pending.success)
+          pendingQuestions.push({
+            ...pending.data,
+            factual:
+              t.name === "question" &&
+              asUnknownRecord(t.details).disclosure !== true &&
+              isFactualQuestion(pending.data.questions),
+          });
       }
     }
   }
@@ -1877,7 +1892,8 @@ async function readJournalTranscript(
         );
         if (recorded) {
           const attribution =
-            !recorded.author || typeof details.respondedAt !== "string"
+            (!recorded.author && !recorded.delegation) ||
+            typeof details.respondedAt !== "string"
               ? await attributeQuestion(String(entry.byTaskId))
               : undefined;
           append(
@@ -2450,6 +2466,7 @@ export interface InteractiveSessionHandle {
     taskId: string,
     response: QuestionResponse,
     author?: Actor,
+    delegation?: QuestionDelegation,
   ): Promise<SignalResult>;
   signalChild?(taskId: string, key: string): Promise<SignalResult>;
   signalCommandResult(
@@ -2513,8 +2530,7 @@ const questionExtension = defineExtension({
     defineTool({
       name: "question",
       callers: ["model"],
-      description:
-        "Pause and ask the user to choose options or provide a custom answer before continuing.",
+      description: `Pause and ask the user to choose options or provide a custom answer before continuing. For a factual clarification ask one question using an exact template: ${factualQuestionInstructions}.`,
       parameters: questionParametersSchema.toJSONSchema(),
       replay: "safe",
       async execute(args, api, context) {
@@ -2539,8 +2555,12 @@ const questionExtension = defineExtension({
                   details: {
                     concordQuestion: {
                       answers,
+                      ...(isFactualQuestion(questions)
+                        ? { factual: true }
+                        : {}),
                       ...omitUndefined({
                         author: recorded.author,
+                        delegation: recorded.delegation,
                         respondedAt: recorded.respondedAt,
                       }),
                     },
@@ -3719,7 +3739,7 @@ export async function openInteractivePiSession(
       );
       return submission ? String(submission.id) : null;
     },
-    async respond(taskId, response, author) {
+    async respond(taskId, response, author, delegation) {
       const owned = await resolveOwnedTaskId(taskId);
       if (!owned) return "not_found";
       const pending = (await snapshot()).pendingQuestions.find(
@@ -3744,6 +3764,8 @@ export async function openInteractivePiSession(
           );
         return isQuestion ? "closed" : "not_found";
       }
+      if (delegation && (!pending.factual || response.kind !== "answered"))
+        return "invalid";
       if (!matchesQuestions(pending.questions, response)) return "invalid";
       return harness.signal(
         owned.id,
@@ -3752,7 +3774,7 @@ export async function openInteractivePiSession(
         response.kind === "answered"
           ? {
               ...response,
-              ...omitUndefined({ author }),
+              ...omitUndefined({ author, delegation }),
               respondedAt: new Date().toISOString(),
             }
           : response,

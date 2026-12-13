@@ -1163,7 +1163,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /workbench/threads/:threadId/questions/:taskId/respond": response(
     200,
     object({ responded: boolean }),
-    c.questionResponseSchema,
+    c.questionActionSchema,
   ),
   "GET /workbench/threads/:threadId/entries": read(
     c.workbenchThreadEntriesPageSchema,

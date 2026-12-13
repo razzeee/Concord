@@ -3430,6 +3430,195 @@ describe.skipIf(!url)(
       }
     });
 
+    test(
+      "a child uses one cited parent clarification only when the initiator authorizes it",
+      { timeout: 30000 },
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const post = (path: string, payload: object, cookie = engineerCookie) =>
+          app.inject({
+            method: "POST",
+            url: root + path,
+            headers: { cookie, origin: "http://web.test" },
+            payload,
+          });
+        const read = (id: string, cookie = engineerCookie) =>
+          app.inject({ url: `${root}/${id}`, headers: { cookie } });
+        const { id: parent } = (
+          await post("", { agentProfileId: _botProfileId })
+        ).json();
+        const fact = {
+          id: "package-manager",
+          header: "Package manager",
+          question: "Which package manager does this project use?",
+          options: [{ label: "npm" }, { label: "pnpm" }],
+        };
+        const ask = async (id: string, question = fact) => {
+          guestCalls.push({
+            name: "question",
+            arguments: { questions: [question] },
+          });
+          const prompt = await post(`/${id}/messages`, {
+            content: "Check dependencies",
+            requestId: randomUUID(),
+          });
+          expect(prompt.statusCode, prompt.body).toBe(202);
+          const handle = (await workbench.getCachedInteractiveSession(id))!;
+          return vi.waitFor(
+            async () => {
+              const [pending] = (await handle.snapshot()).pendingQuestions;
+              expect(pending).toBeDefined();
+              return `/${id}/questions/${pending!.taskId}/respond`;
+            },
+            { timeout: 5000 },
+          );
+        };
+        const answer = (value: string) => ({
+          kind: "answered",
+          answers: [{ id: fact.id, values: [value] }],
+        });
+        const delegate = { kind: "delegate" };
+        let child: string | undefined;
+        try {
+          const first = await ask(parent);
+          expect((await post(first, delegate)).statusCode).toBe(403);
+          expect((await post(first, answer("pnpm"))).statusCode).toBe(200);
+          const source = await vi.waitFor(
+            async () => {
+              const page = await app.inject({
+                url: `/api/workspaces/${workspaceId}/workbench/search?q=pnpm`,
+                headers: { cookie: engineerCookie },
+              });
+              const hit = page
+                .json()
+                .items.find(
+                  (item: { thread: { id: string } }) =>
+                    item.thread.id === parent,
+                );
+              expect(hit).toBeDefined();
+              return hit.linkId;
+            },
+            { timeout: 8000 },
+          );
+          const call = threadCall(parent);
+          await call("tool_search", { query: "start_workbench_thread" });
+          const title = `Dependencies ${randomUUID()}`;
+          const started = await call("start_workbench_thread", {
+            title,
+            prompt: "",
+            clarificationSource: source,
+          });
+          expect(started.isError, started.text).toBe(false);
+          const threads = await app.inject({
+            url: root,
+            headers: { cookie: engineerCookie },
+          });
+          const id: string = threads
+            .json()
+            .find((t: { title: string }) => t.title === title).id;
+          child = id;
+          const task = await ask(id);
+          expect((await post(task, delegate, teammateCookie)).statusCode).toBe(
+            403,
+          );
+          await workbench.closeInteractiveSession(id);
+          const [row] = await database.db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, id));
+          const journal = join(row!.storagePath, "session.sqlite");
+          await renameFile(journal, `${journal}.backup`);
+          try {
+            expect((await read(id)).body).toContain(
+              "Restore the missing Workbench journal",
+            );
+            expect((await post(task, delegate)).statusCode).toBe(409);
+            expect(existsSync(journal)).toBe(false);
+          } finally {
+            await renameFile(`${journal}.backup`, journal);
+          }
+          expect((await read(id)).json().view.pendingQuestions).toHaveLength(1);
+          const replies = await Promise.all([
+            post(task, delegate),
+            post(task, delegate),
+          ]);
+          expect(
+            replies.map((r) => r.statusCode).sort(),
+            replies.map((r) => r.body).join(),
+          ).toEqual([200, 409]);
+          await expect
+            .poll(async () => (await read(id)).json().view.busy, {
+              timeout: 5000,
+            })
+            .toBe(false);
+          await workbench.closeInteractiveSession(id);
+          const reopened = (await read(id, teammateCookie)).json().view;
+          expect(
+            reopened.items.filter(
+              (item: { kind: string }) => item.kind === "question",
+            ),
+          ).toMatchObject([
+            {
+              questionAnswers: [{ answer: "pnpm" }],
+              delegation: {
+                parentProfileId: _botProfileId,
+                parentThreadId: parent,
+                initiator: { id: engineerId },
+                source,
+              },
+            },
+          ]);
+          const unmatched = await ask(id, {
+            id: "operating-system",
+            header: "Operating system",
+            question: "Which operating system reproduced the problem?",
+            options: [{ label: "Linux" }, { label: "Windows" }],
+          });
+          expect((await post(unmatched, delegate)).json()).toMatchObject({
+            error: { code: "insufficient_evidence" },
+          });
+          expect(
+            (await post(unmatched, { kind: "dismissed" })).statusCode,
+          ).toBe(200);
+          await expect
+            .poll(async () => (await read(id)).json().view.busy, {
+              timeout: 5000,
+            })
+            .toBe(false);
+          const decision = await ask(id, {
+            ...fact,
+            question: "Merge this pull request?",
+          });
+          expect((await post(decision, delegate)).statusCode).toBe(409);
+          const race = await Promise.all([
+            post(decision, answer("npm")),
+            post(decision, answer("pnpm"), teammateCookie),
+          ]);
+          expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+          const winner = race[0]!.statusCode === 200 ? engineerId : teammateId;
+          for (const cookie of [engineerCookie, teammateCookie]) {
+            await expect
+              .poll(
+                async () =>
+                  (await read(id, cookie))
+                    .json()
+                    .view.items.filter(
+                      (i: { kind: string }) => i.kind === "question",
+                    ),
+                { timeout: 5000 },
+              )
+              .toMatchObject([
+                { delegation: { source } },
+                { author: { id: winner } },
+              ]);
+          }
+        } finally {
+          if (child) await workbench.closeInteractiveSession(child);
+          await workbench.closeInteractiveSession(parent);
+        }
+      },
+    );
+
     function disclosureRequest(
       id: string,
       name: string,
@@ -3478,6 +3667,30 @@ describe.skipIf(!url)(
           },
           { timeout: 5000 },
         );
+        expect(requestCount()).toBe(count);
+        expect(pending.factual).toBe(false);
+        expect(
+          await handle.respond(
+            pending.taskId,
+            {
+              kind: "answered",
+              answers: [{ id: "disclosure", values: ["allow"] }],
+            },
+            undefined,
+            {
+              parentProfileId: _botProfileId,
+              parentProfileName: "Researcher",
+              parentThreadId: randomUUID(),
+              parentNumber: 1,
+              source: `1.${"a".repeat(64)}`,
+              initiator: {
+                id: engineerId,
+                name: "Engineer",
+                email: "engineer@example.test",
+              },
+            },
+          ),
+        ).toBe("invalid");
         expect(requestCount()).toBe(count);
         const answer = await app.inject({
           method: "POST",

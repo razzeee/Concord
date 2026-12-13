@@ -20726,6 +20726,9 @@
                           }
                         ]
                       },
+                      "hasClarificationSource": {
+                        "type": "boolean"
+                      },
                       "createdBy": {
                         "type": "object",
                         "properties": {
@@ -21672,6 +21675,9 @@
                             }
                           ]
                         },
+                        "hasClarificationSource": {
+                          "type": "boolean"
+                        },
                         "createdBy": {
                           "type": "object",
                           "properties": {
@@ -21856,6 +21862,9 @@
                                   ],
                                   "additionalProperties": false
                                 }
+                              },
+                              "factual": {
+                                "type": "boolean"
                               },
                               "taskId": {
                                 "type": "string"
@@ -22150,6 +22159,64 @@
                                   ],
                                   "additionalProperties": false
                                 }
+                              },
+                              "factual": {
+                                "type": "boolean"
+                              },
+                              "delegation": {
+                                "type": "object",
+                                "properties": {
+                                  "parentProfileId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "parentProfileName": {
+                                    "type": "string"
+                                  },
+                                  "parentThreadId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "parentNumber": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "initiator": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "email": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "email"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "source": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "parentProfileId",
+                                  "parentProfileName",
+                                  "parentThreadId",
+                                  "parentNumber",
+                                  "initiator",
+                                  "source"
+                                ],
+                                "additionalProperties": false
                               },
                               "images": {
                                 "type": "array",
@@ -27189,6 +27256,64 @@
                               "additionalProperties": false
                             }
                           },
+                          "factual": {
+                            "type": "boolean"
+                          },
+                          "delegation": {
+                            "type": "object",
+                            "properties": {
+                              "parentProfileId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "parentProfileName": {
+                                "type": "string"
+                              },
+                              "parentThreadId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "parentNumber": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "initiator": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "email": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "email"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "parentProfileId",
+                              "parentProfileName",
+                              "parentThreadId",
+                              "parentNumber",
+                              "initiator",
+                              "source"
+                            ],
+                            "additionalProperties": false
+                          },
                           "images": {
                             "type": "array",
                             "items": {
@@ -27484,6 +27609,64 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "factual": {
+                            "type": "boolean"
+                          },
+                          "delegation": {
+                            "type": "object",
+                            "properties": {
+                              "parentProfileId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "parentProfileName": {
+                                "type": "string"
+                              },
+                              "parentThreadId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "parentNumber": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "initiator": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "email": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "email"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "parentProfileId",
+                              "parentProfileName",
+                              "parentThreadId",
+                              "parentNumber",
+                              "initiator",
+                              "source"
+                            ],
+                            "additionalProperties": false
                           },
                           "images": {
                             "type": "array",
@@ -28742,6 +28925,21 @@
                       "kind",
                       "answers"
                     ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "delegate"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
                   }
                 ]
               }

@@ -50,6 +50,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread = {
   scheduleName?: string | null;
   scheduleRunId?: string | null;
   parentThreadId?: string | null;
+  hasClarificationSource?: boolean;
   createdBy?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadCreatedBy;
   /** @nullable */
   pullRequestNumber: number | null;

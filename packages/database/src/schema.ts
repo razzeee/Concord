@@ -2750,6 +2750,7 @@ export const storyDesignLinks = pgTable(
 );
 
 export type ToolAuthority = {
+  clarificationSource?: string;
   userId: string;
   profileId: string;
   threadId?: string;

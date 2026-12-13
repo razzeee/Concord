@@ -679,6 +679,8 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewersIt
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAttachmentsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemDelegation';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemDelegationInitiator';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemQuestionAnswersItem';
@@ -696,6 +698,8 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAttachmentsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAuthor';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemDelegation';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemDelegationInitiator';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemImagesItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemQuestionAnswersItem';
@@ -703,6 +707,8 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntry
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemAttachmentsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemAuthor';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemDelegation';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemDelegationInitiator';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemImagesItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemQuestionAnswersItem';

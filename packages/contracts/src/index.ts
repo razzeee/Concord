@@ -376,6 +376,7 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
     scheduleName: z.string().nullable().optional(),
     scheduleRunId: idSchema.nullable().optional(),
     parentThreadId: idSchema.nullable().optional(),
+    hasClarificationSource: z.boolean().optional(),
     createdBy: actorSchema.optional(),
     pullRequestNumber: z.number().nullable(),
     pullRequestUrl: z.string().nullable(),
@@ -3012,9 +3013,19 @@ export const workbenchQuestionAnswersSchema = z
     }),
   )
   .min(1);
+export const questionDelegationSchema = z.object({
+  parentProfileId: idSchema,
+  parentProfileName: z.string(),
+  parentThreadId: idSchema,
+  parentNumber: z.number().int(),
+  initiator: actorSchema,
+  source: z.string(),
+});
+export type QuestionDelegation = z.infer<typeof questionDelegationSchema>;
 export const workbenchQuestionSignalSchema = z.discriminatedUnion("kind", [
   questionResponseSchema.options[0],
   questionResponseSchema.options[1].extend({
+    delegation: questionDelegationSchema.optional(),
     author: actorSchema.optional(),
     respondedAt: z.iso.datetime().optional(),
   }),
@@ -3027,6 +3038,8 @@ export const interactiveTranscriptItemSchema = z.object({
   author: actorSchema.optional(),
   findingId: idSchema.optional(),
   questionAnswers: workbenchQuestionAnswersSchema.optional(),
+  factual: z.boolean().optional(),
+  delegation: questionDelegationSchema.optional(),
   images: z.array(workbenchTranscriptImageSchema).optional(),
   attachments: z.array(workbenchTranscriptAttachmentSchema).optional(),
   toolName: z.string().optional(),
