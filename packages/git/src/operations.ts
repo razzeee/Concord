@@ -87,6 +87,7 @@ export interface GitForgeOperations {
   features(): Promise<{ issues: boolean; pullRequests: boolean; ci: boolean }>;
   retryScope: "run" | "failed_or_canceled_jobs";
   actionsUrl: string;
+  pullRequestsUrl: string;
   listRuns(
     sha: string,
     page: number,
@@ -96,7 +97,7 @@ export interface GitForgeOperations {
   retry(runId: number): Promise<void>;
   job(jobId: number): Promise<{ url: string; sha?: string | undefined }>;
   log(jobId: number): Promise<Response>;
-  getPull(number: number): Promise<Versioned<Pull>>;
+  getPull(number: number): Promise<Versioned<Pull> & { diffBaseSha?: string }>;
   metadata?: {
     fields: z.infer<typeof pullMetadataChange>["field"][];
     changeIfCurrent(

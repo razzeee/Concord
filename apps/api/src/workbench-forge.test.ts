@@ -90,6 +90,16 @@ function gitlab(...responses: Response[]) {
   };
 }
 
+test("disabled GitLab merge requests explain why guides are unavailable and link to the project", async () => {
+  const { run } = gitlab(Response.json({ merge_requests_enabled: false }));
+  expect(await run("get_forge_capabilities", {})).toMatchObject({
+    orderedPullRequestLinks: false,
+    pullRequestGuides: false,
+    pullRequestsUnavailable: expect.stringMatching(/disabled/),
+    pullRequestsUrl: `${base}/${project}/-/merge_requests`,
+  });
+});
+
 test("GitLab lifecycle reconciliation includes missed decisions and notes when the merge request closes", async () => {
   const note = {
     id: 3,
@@ -207,6 +217,25 @@ const mr = {
 const branchUrl = `${base}/api/v4/projects/42/repository/branches/feature%2Ffix`;
 const branch = (id: string) =>
   Response.json({ name: mr.source_branch, commit: { id } });
+
+test("GitLab withholds the guide base when the diff lags behind the fork", async () => {
+  const next = "b".repeat(40);
+  const detail = {
+    ...mr,
+    diff_refs: { head_sha: sha, base_sha: "c".repeat(40) },
+  };
+  const { client } = gitlab(
+    Response.json(detail),
+    branch(next),
+    Response.json({
+      ...detail,
+      diff_refs: { ...detail.diff_refs, head_sha: next },
+    }),
+    branch(next),
+  );
+  expect((await client.getPull(8)).diffBaseSha).toBeUndefined();
+  expect((await client.getPull(8)).diffBaseSha).toBe("c".repeat(40));
+});
 
 test.each(["before", "during"])(
   "GitLab waits withhold old checks when the fork advances %s the status read",

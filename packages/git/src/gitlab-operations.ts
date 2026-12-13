@@ -151,6 +151,7 @@ export function gitLabOperations(
   };
   return {
     actionsUrl: `${web}/-/pipelines`,
+    pullRequestsUrl: `${web}/-/merge_requests`,
     retryScope: "failed_or_canceled_jobs",
     async features() {
       const info = project.parse(await read(""));
@@ -207,7 +208,15 @@ export function gitLabOperations(
         if (head.name !== source_branch) throw new Error("Unexpected branch");
         value.head.sha = head.commit.id;
       }
-      return { value };
+      const diff = z
+        .object({
+          diff_refs: z.object({
+            base_sha: commitShaSchema,
+            head_sha: z.literal(value.head.sha),
+          }),
+        })
+        .safeParse(row).data;
+      return diff ? { value, diffBaseSha: diff.diff_refs.base_sha } : { value };
     },
     async checks(sha) {
       const statuses: ForgeCheck[] = [];

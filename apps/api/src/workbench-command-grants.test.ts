@@ -38,6 +38,8 @@ import {
   analysisSessionSources,
   analysisSessions,
   contextDrafts,
+  codeReviews,
+  codeReviewFindings,
   applicationIndexRuns,
   auditEvents,
   createDatabase,
@@ -1340,6 +1342,219 @@ describe.skipIf(!url)(
       ]);
       await checkWatches(database.db, inspect, deliver);
       expect(deliver).toHaveBeenCalledTimes(2);
+    });
+
+    test("participants edit an ordered PR stack without overwriting each other or writing to the forge", async () => {
+      const [forge] = await database.db
+        .insert(gitForgeConnections)
+        .values({
+          workspaceId,
+          provider: "forgejo",
+          baseUrl: "https://forge.test",
+          managed: true,
+          accountId: 1,
+          accountUsername: "test",
+          apiTokenEncrypted: encryptRepositoryCredential(
+            { token: "fixture" },
+            encryptionKey,
+          ),
+          webhookSecretEncrypted: "unused",
+        })
+        .returning();
+      const stack = (cookie: string, payload?: Record<string, unknown>) =>
+        app.inject({
+          method: payload ? "POST" : "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/pr-stack`,
+          headers: { cookie, origin: "http://web.test" },
+          ...(payload ? { payload } : {}),
+        });
+      const writes: string[] = [];
+      let head = "b".repeat(40);
+      let base = "a".repeat(40);
+      let filesAvailable = true;
+      let moveHead = false;
+      let enabled = true;
+      vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+        if (init?.method && init.method !== "GET") writes.push(init.method);
+        if (!String(url).includes("/pulls/"))
+          return Response.json({ has_pull_requests: enabled });
+        if (moveHead && String(url).includes("/files")) head = "e".repeat(40);
+        if (String(url).includes("/files"))
+          return filesAvailable
+            ? Response.json([
+                { filename: "readme.md", additions: 20 },
+                { filename: "auth.ts", additions: 1 },
+              ])
+            : new Response(null, { status: 403 });
+        const number = Number(String(url).split("/").at(-1));
+        return Response.json({
+          number,
+          title: "Change",
+          state: "open",
+          merged: false,
+          updated_at: "now",
+          html_url: `https://forge.test/team/app/pulls/${number}`,
+          base: { sha: base },
+          head: { sha: head },
+        });
+      });
+      try {
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            gitForgeConnectionId: forge!.id,
+            fullName: "team/app",
+            externalRepositoryId: 1,
+            defaultBranch: "main",
+          })
+          .where(eq(repositoryConnections.id, repoId));
+        expect((await stack(ownerCookie)).statusCode).toBe(403);
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product", "delivery"] })
+          .where(eq(workspaces.id, workspaceId));
+        const edit = { version: 0, numbers: [8, 9] };
+        expect((await stack(viewerCookie, edit)).statusCode).toBe(403);
+        const race = await Promise.all([
+          stack(ownerCookie, edit),
+          stack(engineerCookie, edit),
+        ]);
+        expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+        expect((await stack(engineerCookie)).json()).toMatchObject({
+          version: 1,
+          items: [{ number: 8 }, { number: 9 }],
+        });
+        expect(
+          (await stack(engineerCookie, { version: 1, numbers: [9, 8] }))
+            .statusCode,
+        ).toBe(200);
+        expect((await stack(ownerCookie)).json().items).toMatchObject([
+          { number: 9 },
+          { number: 8 },
+        ]);
+        expect(
+          (await stack(ownerCookie, { version: 2, numbers: [8] })).statusCode,
+        ).toBe(200);
+        expect((await stack(engineerCookie)).json().items).toMatchObject([
+          { number: 8 },
+        ]);
+        const [review] = await database.db
+          .insert(codeReviews)
+          .values({
+            workspaceId,
+            baseRevision: base,
+            headRevision: head,
+            pullRequestNumber: 8,
+            pullRequestUrl: "https://forge.test/team/app/pulls/8",
+            repositoryPin: {
+              connectionId: repoId,
+              sourceGeneration: 1,
+              kind: "primary_application",
+              externalRepositoryId: 1,
+              forgeId: forge!.id,
+            },
+            mergeAdvice: "request_changes",
+            summary: "Check access",
+            model: "fixture",
+            createdByUserId: ownerId,
+          })
+          .returning();
+        const [finding] = await database.db
+          .insert(codeReviewFindings)
+          .values({
+            workspaceId,
+            reviewId: review!.id,
+            filePath: "auth.ts",
+            title: "Missing check",
+            body: "Check access",
+            severity: "high",
+            startLine: 1,
+            endLine: 1,
+          })
+          .returning();
+        const guide = await stack(engineerCookie, {
+          version: 3,
+          guideNumber: 8,
+        });
+        expect(guide.json().items?.[0]).toMatchObject({
+          guide: {
+            base,
+            head,
+            files: [{ path: "auth.ts" }, { path: "readme.md" }],
+          },
+          stale: false,
+          needsRecheck: [],
+        });
+        base = "c".repeat(40);
+        expect((await stack(ownerCookie)).json().items[0].stale).toBe(true);
+        head = "d".repeat(40);
+        const refreshed = await stack(ownerCookie, {
+          version: 4,
+          guideNumber: 8,
+        });
+        expect(refreshed.json().items[0]).toMatchObject({
+          guide: { base, head },
+          stale: false,
+          needsRecheck: [{ id: finding!.id, title: "Missing check" }],
+        });
+        const detail = await app.inject({
+          url: `/api/workspaces/${workspaceId}/code-reviews/findings/${finding!.id}`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(detail.json().review.findings[0]).toMatchObject({
+          decision: "open",
+          rechecks: [],
+        });
+        filesAvailable = false;
+        const blocked = await stack(ownerCookie, {
+          version: 5,
+          guideNumber: 8,
+        });
+        expect(blocked.json().items[0]).toMatchObject({
+          url: "https://forge.test/team/app/pulls/8",
+          unavailable: expect.stringMatching(/files/),
+        });
+        filesAvailable = true;
+        moveHead = true;
+        const moved = await stack(engineerCookie, {
+          version: 5,
+          guideNumber: 8,
+        });
+        expect(moved.json()).toMatchObject({
+          version: 5,
+          items: [
+            {
+              stale: true,
+              guide: { head: "d".repeat(40) },
+              unavailable: expect.stringMatching(/revisions/),
+            },
+          ],
+        });
+        enabled = false;
+        expect((await stack(ownerCookie)).json()).toMatchObject({
+          unavailable: expect.stringMatching(/disabled/),
+          pullRequestsUrl: "https://forge.test/team/app/pulls",
+        });
+        expect(writes).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            gitForgeConnectionId: null,
+            fullName: null,
+            externalRepositoryId: null,
+            defaultBranch: null,
+          })
+          .where(eq(repositoryConnections.id, repoId));
+        await database.db
+          .delete(gitForgeConnections)
+          .where(eq(gitForgeConnections.id, forge!.id));
+      }
     });
 
     test.each([
