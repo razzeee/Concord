@@ -1,11 +1,13 @@
 import {
   forgeWriteRejected,
+  pullMetadataChange,
   GitForgePreflightError,
+  GitForgeRequestError,
   type GitForgeOperations,
   type ForgeCheck,
   type ForgeReview,
 } from "@concord/git";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { redactWorkbenchCredentials, readPage } from "./workbench-text.js";
 import {
   workbenchForgeRequests as requests,
@@ -34,6 +36,16 @@ const job = pin.extend({
   expectedHeadRevision: commitShaSchema,
 });
 const checks = numbered.extend({ expectedHeadRevision: commitShaSchema });
+const metadataInput = checks.extend({ change: pullMetadataChange });
+const metadataPreview = metadataInput.extend({
+  id: forgeId,
+  url: z.string(),
+  version: z.string(),
+});
+const applyMetadata = metadataInput.extend({
+  confirmation: z.string().max(8192),
+});
+export const metadataPrefix = "Confirm PR change: ";
 const listIssues = pin.extend({
   q: z.string().max(200).optional(),
   state: z.enum(["open", "closed", "all"]).optional(),
@@ -148,6 +160,18 @@ const tools = [
     false,
   ],
   [
+    "preview_pull_request_metadata",
+    "Preview one label, reviewer, draft or open state change. Ask the participant to send the exact confirmation as a standalone message in this thread, or share the manual link.",
+    metadataInput,
+    false,
+  ],
+  [
+    "apply_pull_request_metadata",
+    "Apply a preview after the participant sends its exact confirmation message. Repeat the same call only to reconcile an unconfirmed outcome.",
+    applyMetadata,
+    false,
+  ],
+  [
     "update_pull_request",
     "Update a pull request title and description. Pass contentDigest from get_pull_request as expectedContentDigest.",
     editPull,
@@ -190,6 +214,56 @@ export function forgeInput(name: string, args: Record<string, unknown>) {
     textOffset: "textOffset" in tool[2].shape ? (textOffset ?? 0) : null,
   };
 }
+type ForgeActor = { threadId: string; actorId: string };
+type ForgeDatabase = ReturnType<typeof createDatabase>["db"];
+
+function metadataDigest(message: string) {
+  return createHash("sha256").update(message).digest("hex");
+}
+
+function readConfirmation(message: string) {
+  if (!message.startsWith(metadataPrefix)) return null;
+  try {
+    return metadataPreview.parse(
+      JSON.parse(message.slice(metadataPrefix.length)),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function metadataIdentity(actor: ForgeActor, id: string) {
+  return and(
+    eq(requests.id, id),
+    eq(requests.threadId, actor.threadId),
+    eq(requests.actorId, actor.actorId),
+  );
+}
+
+export async function metadataApproval(
+  db: ForgeDatabase,
+  actor: ForgeActor,
+  message: string,
+) {
+  const preview = readConfirmation(message);
+  if (!preview) return null;
+  const digest = metadataDigest(message);
+  const pending = and(
+    metadataIdentity(actor, preview.id),
+    eq(requests.digest, `preview:${digest}`),
+  );
+  const [found] = await db
+    .select({ id: requests.id })
+    .from(requests)
+    .where(pending);
+  if (!found) return null;
+  return () =>
+    db
+      .update(requests)
+      .set({ digest: `approved:${digest}` })
+      .where(pending);
+}
+
 export async function executeForgeTool(
   db: ReturnType<typeof createDatabase>["db"],
   context: { threadId: string; actorId: string },
@@ -202,6 +276,57 @@ export async function executeForgeTool(
   ) => Promise<unknown>,
 ) {
   const submit = () => client(name, input);
+  if (name === "preview_pull_request_metadata") {
+    const result = await submit();
+    const parsed = metadataPreview.safeParse(result);
+    if (!parsed.success) return result;
+    const confirmation = metadataPrefix + JSON.stringify(parsed.data);
+    await db.insert(requests).values({
+      ...context,
+      id: parsed.data.id,
+      digest: `preview:${metadataDigest(confirmation)}`,
+    });
+    return { ...parsed.data, confirmation };
+  }
+  if (name === "apply_pull_request_metadata") {
+    const { confirmation, ...args } = applyMetadata.parse(input);
+    const preview = readConfirmation(confirmation);
+    const denied = new GitForgePreflightError(
+      "Missing, changed or used confirmation. Request a new preview.",
+    );
+    if (
+      !preview ||
+      JSON.stringify(args) !==
+        JSON.stringify(metadataInput.strip().parse(preview))
+    )
+      throw denied;
+    const digest = metadataDigest(confirmation);
+    const identity = metadataIdentity(context, preview.id);
+    const pending = and(identity, eq(requests.digest, `pending:${digest}`));
+    const [claimed] = await db
+      .update(requests)
+      .set({ digest: `pending:${digest}` })
+      .where(and(identity, eq(requests.digest, `approved:${digest}`)))
+      .returning({ id: requests.id });
+    if (
+      !claimed &&
+      !(await db.select({ id: requests.id }).from(requests).where(pending))[0]
+    )
+      throw denied;
+    const result = await client(name, preview, !claimed).catch(() => null);
+    if (!result)
+      return {
+        unconfirmed: true,
+        url: preview.url,
+        message:
+          "Repeat this call to check the outcome. Do not start another change.",
+      };
+    await db
+      .update(requests)
+      .set({ digest: `used:${digest}` })
+      .where(pending);
+    return result;
+  }
   if (forgeTools.find((tool) => tool.name === name)?.requestIdentity) {
     forgeInput(name, input);
     return submitForgeRequest(
@@ -342,6 +467,9 @@ export async function callForge(
       retryScope: features.ci ? provider.retryScope : null,
       conditionalIssueEdits: features.issues && !!provider.editIssue,
       conditionalPullRequestEdits: features.pullRequests && !!provider.editPull,
+      pullRequestMetadata: features.pullRequests
+        ? (provider.metadata?.fields ?? [])
+        : [],
       ciUrl: provider.actionsUrl,
     };
   }
@@ -518,6 +646,63 @@ export async function callForge(
   const contentDigest = createHash("sha256")
     .update(JSON.stringify([current.title, current.body, current.updated_at]))
     .digest("hex");
+  if (
+    name === "preview_pull_request_metadata" ||
+    name === "apply_pull_request_metadata"
+  ) {
+    const input = metadataInput.strip().parse(args);
+    const { change } = input;
+    const value = current[change.field];
+    const url = current.html_url;
+    if (
+      current.number !== number ||
+      current.merged ||
+      sha !== input.expectedHeadRevision
+    )
+      return { conflict: true, sha, url };
+    if (
+      !provider.metadata?.fields.includes(change.field) ||
+      value === undefined ||
+      !etag ||
+      !/^"[^"]+"$/.test(etag)
+    )
+      return {
+        change,
+        url,
+        unavailable:
+          "The Git host cannot verify the head and metadata version when applying this change. Open the link to edit directly.",
+      };
+    const matches =
+      "name" in change
+        ? Array.isArray(value) &&
+          value.includes(change.name) === (change.action === "add")
+        : value === change.value;
+    const version = metadataDigest(etag);
+    if (name === "preview_pull_request_metadata")
+      return matches
+        ? { unchanged: true, url, change }
+        : { ...input, id: randomUUID(), url, version };
+    if (url !== args.url) return { conflict: true, url };
+    if (reconcile) return matches ? { reconciled: true, url, change } : null;
+    if (version !== args.version || matches) return { conflict: true, url };
+    try {
+      await provider.metadata.changeIfCurrent(number, sha, etag, change);
+    } catch (error) {
+      if (
+        error instanceof GitForgeRequestError &&
+        [409, 412].includes(error.status)
+      )
+        return { conflict: true, url };
+      if (forgeWriteRejected(error))
+        return {
+          unavailable:
+            "The Git host rejected the change. Check your access on the host.",
+          url,
+        };
+      throw error;
+    }
+    return { applied: true, url, change };
+  }
   if (args.expectedHeadRevision && sha !== args.expectedHeadRevision)
     return { headChanged: true, sha };
   if (name === "verify_pull_request_head") return { sha };

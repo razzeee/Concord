@@ -23,6 +23,7 @@ import { openInteractivePiSession } from "@concord/agents/interactive";
 import {
   createGitForgeOperations,
   encryptRepositoryCredential,
+  GitForgeRequestError,
 } from "@concord/git";
 import { recordCommandRequest } from "@concord/commands";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
@@ -450,6 +451,139 @@ describe.skipIf(!url)(
             callForge(name, args, provider, "private", reconcile),
         );
     }
+
+    test.each(["lost response", "new head", "new metadata", "race", "success"])(
+      "conditional metadata write: %s",
+      async (scenario) => {
+        const context = { threadId, actorId: engineerId };
+        const input = {
+          connectionId: repoId,
+          sourceGeneration: 1,
+          number: 8,
+          expectedHeadRevision: baseRevision,
+          change: { field: "labels", action: "add", name: "ready" },
+        };
+        const writes: unknown[] = [];
+        const provider = createGitForgeOperations(
+          "forgejo",
+          "https://forge.test",
+          "org/repo",
+          "private",
+          async () => {
+            throw new Error("Unexpected request");
+          },
+        );
+        let etag = '"first"';
+        let head = baseRevision;
+        const labels: string[] = [];
+        provider.getPull = async () => ({
+          etag,
+          value: {
+            number: 8,
+            title: "Test",
+            state: "open",
+            html_url: "https://forge.test/org/repo/pulls/8",
+            updated_at: "now",
+            merged: false,
+            head: { sha: head },
+            labels,
+          },
+        });
+        provider.metadata = {
+          fields: ["labels"],
+          async changeIfCurrent(...args) {
+            if (scenario === "race") throw new GitForgeRequestError(412);
+            writes.push(args);
+            labels.push("ready");
+            etag = '"second"';
+            if (scenario === "lost response") throw new Error("Lost response");
+          },
+        };
+        const run = (
+          tool: string,
+          args: Record<string, unknown>,
+          actor = context,
+        ) =>
+          executeForgeTool(
+            database.db,
+            actor,
+            tool,
+            args,
+            (name, data, reconcile) =>
+              callForge(name, data, provider, "private", reconcile),
+          );
+        const preview = async () => {
+          const result = await run("preview_pull_request_metadata", input);
+          expect(result).toMatchObject({
+            change: input.change,
+            url: "https://forge.test/org/repo/pulls/8",
+            confirmation: expect.any(String),
+          });
+          return (result as { confirmation: string }).confirmation;
+        };
+        const confirmation = await preview();
+        const apply = (actor = context) =>
+          run("apply_pull_request_metadata", { ...input, confirmation }, actor);
+        const other = { threadId, actorId: ownerId };
+        await expect(apply()).rejects.toThrow(/confirmation/);
+        const approve = (cookie: string) =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+            headers: { cookie, origin: "http://web.test" },
+            payload: { content: confirmation },
+          });
+        expect((await approve(engineerCookie)).statusCode).toBe(403);
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product", "delivery"] })
+          .where(eq(workspaces.id, workspaceId));
+        try {
+          expect((await approve(ownerCookie)).statusCode).toBe(409);
+          const approved = await approve(engineerCookie);
+          expect(approved.statusCode, approved.body).toBe(202);
+        } finally {
+          await database.db
+            .update(workspaces)
+            .set({ capabilities: ["core", "product"] })
+            .where(eq(workspaces.id, workspaceId));
+        }
+        await expect(apply(other)).rejects.toThrow(/confirmation/);
+        await expect(
+          run("apply_pull_request_metadata", {
+            ...input,
+            change: { ...input.change, name: "blocked" },
+            confirmation,
+          }),
+        ).rejects.toThrow(/confirmation/);
+        await expect(
+          run("apply_pull_request_metadata", {
+            ...input,
+            number: 9,
+            confirmation,
+          }),
+        ).rejects.toThrow(/confirmation/);
+        expect(writes).toHaveLength(0);
+        if (scenario === "new head") head = "b".repeat(40);
+        if (scenario === "new metadata") {
+          etag = '"another"';
+          labels.push("ready");
+        }
+        if (scenario === "lost response") {
+          expect(await apply()).toMatchObject({ unconfirmed: true });
+          expect(await apply()).toMatchObject({ reconciled: true });
+        } else if (scenario === "success") {
+          expect(await apply()).toMatchObject({ applied: true });
+        } else {
+          expect(await apply()).toMatchObject({ conflict: true });
+          expect(writes).toHaveLength(0);
+          await expect(apply()).rejects.toThrow(/confirmation/);
+          return;
+        }
+        await expect(apply()).rejects.toThrow(/confirmation/);
+        expect(writes).toEqual([[8, baseRevision, '"first"', input.change]]);
+      },
+    );
 
     test("a rejected comment target can be corrected with the same request ID", async () => {
       let writes = 0;
