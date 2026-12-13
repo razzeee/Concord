@@ -47,11 +47,15 @@ import {
   type WatchEnd,
   defineTool,
   Harness,
+  GenerationTask,
+  type Agent,
   hook,
   ROOT_CONVERSATION_ID,
   section,
   SubmissionSettled,
   ToolTask,
+  wrapSection,
+  wrapTool,
   type Conversation,
   type ConversationView,
   type Extension,
@@ -2407,6 +2411,7 @@ export async function readInteractiveModelContext(conversation: Conversation) {
 
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
+  readonly tools?: readonly { name: string; source: "Concord" | "Workbench" }[];
   respond(
     taskId: string,
     response: QuestionResponse,
@@ -2423,7 +2428,9 @@ export interface InteractiveSessionHandle {
     content: string,
     mode?: "steer" | "follow-up",
     actor?:
-      string | Actor | { id: string; requestId: string; findingId?: string },
+      | string
+      | Actor
+      | { id: string; requestId?: string; findingId?: string; patId?: string },
     submittedImages?: readonly WorkbenchImageInput[],
     nextModel?: InteractiveModel,
     submittedFiles?: readonly WorkbenchSubmittedFile[],
@@ -2558,7 +2565,9 @@ export {
 } from "./search-tools.js";
 
 export type InteractiveMcpActor =
-  { kind: "user"; userId: string } | { kind: "ambiguous" } | { kind: "none" };
+  | { kind: "user"; userId: string; patId?: string }
+  | { kind: "ambiguous" }
+  | { kind: "none" };
 
 export interface InteractiveMcpTool {
   requestIdentity?: boolean;
@@ -2577,6 +2586,9 @@ export function terminalChildOutcome(status: {
 }
 
 export interface InteractiveMcpBridge {
+  toolRestrictions?(
+    actor: InteractiveMcpActor,
+  ): Promise<(name: string) => string | null>;
   parkChild?(wait: {
     id: string;
     purpose?: string;
@@ -3000,7 +3012,26 @@ export async function openInteractivePiSession(
     );
     if (actors.size > 1) return { kind: "ambiguous" };
     const [only] = actors;
-    return only ? { kind: "user", userId: only } : { kind: "none" };
+    if (!only) return { kind: "none" };
+    if (!config.mcp?.toolRestrictions) return { kind: "user", userId: only };
+    const sources = new Set(
+      await Promise.all(
+        placed.items.map(async (input) => {
+          if (input.entry === undefined) return null;
+          const record = await storage.entry(
+            ROOT_CONVERSATION_ID,
+            input.entry,
+            BACKGROUND_CONTEXT,
+          );
+          if (!record) throw new Error("Missing submission");
+          const { patId } = asUnknownRecord(record.entry.data);
+          return typeof patId === "string" ? patId : null;
+        }),
+      ),
+    );
+    if (sources.size !== 1) return { kind: "ambiguous" };
+    const [patId] = sources;
+    return { kind: "user", userId: only, ...(patId ? { patId } : {}) };
   };
   const resolveActiveUserId = async () => {
     const actor = await resolveActiveActor();
@@ -3248,6 +3279,95 @@ export async function openInteractivePiSession(
     ),
   );
 
+  const restrictions = config.mcp?.toolRestrictions;
+  if (restrictions) {
+    const policy = async () => {
+      try {
+        return await restrictions(await resolveActiveActor());
+      } catch {
+        return () => "Workbench access unavailable";
+      }
+    };
+    const filterAgent = async (agent: Agent) => {
+      const reason = await policy();
+      const allowed = ({ name }: { name: string }) => !reason(name);
+      return {
+        ...agent,
+        tools: agent.tools.filter(allowed),
+        deferred: agent.deferred.filter(allowed),
+        callable: agent.callable.filter(allowed),
+      };
+    };
+    registry.install(
+      defineExtension({
+        name: "concord-tool-access",
+        wraps: [
+          ...registry
+            .snapshot()
+            .tools()
+            .map(({ tool }) =>
+              wrapTool(tool, (original) => ({
+                ...original,
+                execute: async (args, api, context) => {
+                  const text = (await policy())(original.name);
+                  if (text)
+                    return { isError: true, output: [{ type: "text", text }] };
+                  return original.execute(
+                    args,
+                    {
+                      ...api,
+                      agent: async (ctx) => filterAgent(await api.agent(ctx)),
+                    },
+                    context,
+                  );
+                },
+              })),
+            ),
+          wrapSection("codemode", (original) => ({
+            ...original,
+            render: async (input, context) =>
+              original.render(
+                { ...input, agent: await filterAgent(input.agent) },
+                context,
+              ),
+          })),
+        ],
+        hooks: [
+          hook(GenerationTask, {
+            beforeRequest: async ({ messages }) => {
+              const reason = await policy();
+              return {
+                messages: messages.map((message) =>
+                  message.role === "system" && message.toolsAdded
+                    ? {
+                        ...message,
+                        toolsAdded: message.toolsAdded.filter(
+                          (tool) => !reason(tool.name),
+                        ),
+                      }
+                    : message,
+                ),
+              };
+            },
+          }),
+          hook(ToolTask, {
+            afterTool: async (call, result) => {
+              const reason = await policy();
+              const text =
+                reason(call.name) ??
+                (result.control?.addTools?.some(reason)
+                  ? "Tool access changed. Search again."
+                  : null);
+              return text
+                ? { isError: true, output: [{ type: "text", text }] }
+                : undefined;
+            },
+          }),
+        ],
+      }),
+    );
+  }
+
   const activeContextWindow = () =>
     models.getModel(activeModel.provider, activeModel.model)?.contextWindow;
   const configureActiveModel = async (provider: string, model: string) => {
@@ -3447,6 +3567,13 @@ export async function openInteractivePiSession(
 
   return {
     closed: harness.closed,
+    tools: registry
+      .snapshot()
+      .tools()
+      .map(({ tool, extension }) => ({
+        name: tool.name,
+        source: extension.name === "concord-mcp" ? "Concord" : "Workbench",
+      })),
     conversation,
     async findSubmission(actorId, requestId) {
       const submission = await storage.submissionByRequest(
@@ -3523,8 +3650,7 @@ export async function openInteractivePiSession(
     async submit(
       content: string,
       mode: "steer" | "follow-up" = "follow-up",
-      actor?:
-        string | Actor | { id: string; requestId: string; findingId?: string },
+      actor?: Parameters<InteractiveSessionHandle["submit"]>[2],
       submittedImages?: readonly WorkbenchImageInput[],
       nextModel?: InteractiveModel,
       submittedFiles?: readonly WorkbenchSubmittedFile[],
@@ -3657,6 +3783,9 @@ export async function openInteractivePiSession(
       }));
       const entryData = {
         submittedText: trimmedContent,
+        ...(typeof actor === "object" && "patId" in actor && actor.patId
+          ? { patId: actor.patId }
+          : {}),
         ...(author ? { author } : {}),
         ...(findingId ? { findingId } : {}),
         ...(transcriptAttachments.length > 0

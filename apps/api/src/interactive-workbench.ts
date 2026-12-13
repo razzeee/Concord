@@ -797,6 +797,7 @@ function wrapManagedHandle(
   };
   return {
     closed: raw.closed,
+    ...(raw.tools ? { tools: raw.tools } : {}),
     conversation: raw.conversation,
     findSubmission(actorId, requestId) {
       touch();

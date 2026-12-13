@@ -1095,6 +1095,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
   ),
   "DELETE /workbench/threads/:threadId/command-grants/:grantId": noContent,
+  "GET /workbench/threads/:threadId/tools": read(c.threadToolsSchema),
+  "PATCH /workbench/threads/:threadId/tools": response(
+    204,
+    z.null(),
+    c.changeThreadToolSchema,
+  ),
   "POST /workbench/threads/:threadId/preview": {
     response: {
       200: {

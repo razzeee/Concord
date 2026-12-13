@@ -719,6 +719,10 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReportsAttac
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReportsAttachmentIdTextParams';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200ItemSource';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ChangedBy';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItemSource';
 export * from './getHealthLive200';
 export * from './getHealthLive200Service';
 export * from './getHealthLive200Status';
@@ -827,6 +831,7 @@ export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Permiss
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody';
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyPermissionMode';
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyStatus';
+export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody';
 export * from './postApiAccountPasswordBody';
 export * from './postApiAccountPenpotCredentials200';
 export * from './postApiAccountPenpotProvision200';
