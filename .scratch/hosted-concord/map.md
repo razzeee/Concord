@@ -12,6 +12,8 @@ Use [the hosted service decision](https://github.com/razzeee/Concord-context/blo
 
 Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../docs/agents/issue-tracker.md) and [glossary map](../../GLOSSARY-MAP.md). Keep open questions here and publish settled product decisions and resulting Stories in Concord-context.
 
+Apply [production compatibility and on-premises feature parity](https://github.com/razzeee/Concord-context/blob/main/context/product/requirements/rollout-parity.md) to every decision and resulting delivery step, including intermediate migrations. Each step needs hosted and on-premises acceptance checks, stop conditions and a tested recovery path before promotion. No product feature may depend on a hosted entitlement.
+
 ## Decisions so far
 
 - [Who controls a workspace after transfer?](issues/01-ownership.md) A single owner controls transfer. Organization membership grants read access, and transfers require acceptance and reauthorization.
