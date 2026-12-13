@@ -4034,6 +4034,15 @@ describe.skipIf(!url)(
         {
           summary: "Verified",
           mergeAdvice: "Check the refund rule",
+          implementationMismatches: [
+            {
+              kind: "design",
+              source: "Refund board",
+              expected: "Hover for details",
+              actual: "Tap for details",
+              evidence: "Touch screens have no hover state",
+            },
+          ],
           assessments: [
             {
               id: "2",
@@ -4283,13 +4292,36 @@ describe.skipIf(!url)(
           "review_retry_target_changed",
         );
         head = originalHead;
-        responses.unshift({
-          summary: "Pinned retry",
-          mergeAdvice: "Ready",
-          findings: [],
-        });
+        const mismatch = {
+          kind: "story",
+          source: "Refund story",
+          expected: "Ask for confirmation",
+          actual: "Approve immediately",
+          evidence: "The story may duplicate the earlier confirmation step.",
+        };
+        responses.unshift(
+          {
+            summary: "Pinned retry",
+            mergeAdvice: "Ready",
+            findings: [],
+            implementationMismatches: [mismatch],
+          },
+          {
+            summary: "Verified retry",
+            mergeAdvice: "Ready",
+            assessments: [],
+            implementationMismatches: [mismatch],
+          },
+        );
         const retried = await run(retry);
         expect(retried.statusCode, retried.body).toBe(201);
+        expect(retried.json().summary).toContain(
+          "Story mismatch: Refund story",
+        );
+        expect(retried.json().summary).not.toContain("override");
+        expect(retried.json().summary).toContain(mismatch.evidence);
+        expect(retried.json().summary).toContain("Verified retry");
+        expect(retried.json().findings).toEqual([]);
         const retryTranscript = await readFile(
           join(root, "scoped-agentsview", ws!.id, `${retried.json().id}.jsonl`),
           "utf8",
@@ -4363,8 +4395,12 @@ describe.skipIf(!url)(
           "Bearer personal-fixture",
           "Bearer personal-fixture",
           "Bearer personal-fixture",
+          "Bearer personal-fixture",
         ]);
         const review = first.json();
+        expect(review.summary).toContain("Design mismatch: Refund board");
+        expect(review.summary).toContain("Touch screens have no hover state");
+        expect(review.summary).toContain("Verified");
         expect(review.findings).toHaveLength(2);
         const [confirmed, unknown] = review.findings;
         expect(confirmed).toMatchObject({

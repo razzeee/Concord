@@ -627,6 +627,7 @@ export function createConcordSkillsExtension(input: {
               : []),
             "When a user message includes `@path` or `@symbol (path:line)` mentions, bounded excerpts may be attached as `<mentioned_file>` or `<mentioned_symbol>` blocks; use `read` if you need more of a file.",
             "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
+            "Follow stories and Penpot designs by default. You may implement a different behavior when the evidence supports it. Flag differences as 'Story mismatch:' or 'Design mismatch:' with the source, expected behavior, actual behavior and evidence. The story or design may be wrong. Ask when intent is unclear. Only say 'Implementation override:' when a person explicitly chose to depart from the original intent. Cite their decision. Correcting a bad story is not an override. Do not claim an unmet criterion passed or change published context to match.",
             "In your final reply, report verification against the final revision. If the same check passes after a retry, report the pass without listing earlier failed attempts. If a required check still fails, could not run, or was not reverified after further edits, say so. Report any blocker that still prevents requested work. Name the check or action once so the user can find it in the thread history. Do not infer a pass from an edit or a different check. Leave routine tool errors and recovered attempts in the activity history.",
           ].join("\n"),
         { tag: false },
