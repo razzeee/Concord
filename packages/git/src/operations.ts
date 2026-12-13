@@ -14,6 +14,7 @@ export const issue = z.object({
 export const pull = issue.extend({
   head: z.object({ sha: commitShaSchema }),
   merged: z.boolean(),
+  mergeable: z.boolean().nullish(),
 });
 export const check = z.object({
   context: z.string(),
@@ -60,6 +61,7 @@ type Comment = z.infer<typeof comment>;
 type Versioned<T> = { value: T; etag?: string | null };
 export type CommentTarget = "issue" | "pull_request";
 export interface GitForgeOperations {
+  readonly reviewsIncludeComments?: boolean;
   features(): Promise<{ issues: boolean; pullRequests: boolean; ci: boolean }>;
   retryScope: "run" | "failed_or_canceled_jobs";
   actionsUrl: string;
