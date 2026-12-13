@@ -1,0 +1,27 @@
+# Hosted Concord
+
+Label: `wayfinder:map`
+
+## Destination
+
+Settle the decisions needed to specify a sustainable free hosted Concord pilot and the conditions for opening registration. The specification must cover upgrades and migration in both directions with self-hosted Concord.
+
+## Notes
+
+Use [the hosted service decision](https://github.com/razzeee/Concord-context/blob/main/context/product/decisions/hosted-concord.md), [portable hosting](https://github.com/razzeee/Concord-context/blob/main/context/product/decisions/portable-hosting.md) and [private registration defaults](https://github.com/razzeee/Concord-context/blob/main/context/product/requirements/private-by-default.md) as constraints. Workspace and seat counts are unlimited.
+
+Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../docs/agents/issue-tracker.md) and [glossary map](../../GLOSSARY-MAP.md). Keep open questions here and publish settled product decisions and resulting Stories in Concord-context.
+
+## Decisions so far
+
+## Not yet specified
+
+- Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
+- Recovery procedures for interrupted transfers and offline runners once the state owners are clear.
+- Which forms of community contribution need moderation beyond the initial public workspace controls.
+
+## Out of scope
+
+- Building the service, changing the license or opening registration during wayfinding.
+- Operating a public Git host, managed Penpot or subsidized inference for the pilot.
+- Cloud-specific editions and feature restrictions for self-hosters.
