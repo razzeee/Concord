@@ -1946,6 +1946,138 @@ describe.skipIf(!url)(
       },
     );
 
+    test("public fetch waits for a participant before sending the disclosed URL", async () => {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const started = await app.inject({
+        method: "POST",
+        url: root,
+        headers,
+        payload: { agentProfileId: _botProfileId },
+      });
+      const { id } = started.json();
+      const handle = (await workbench.getCachedInteractiveSession(id))!;
+      const url = "https://93.184.216.34/releases?version=5";
+      const requests: Request[] = [];
+      const original = globalThis.fetch;
+      const spy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (target, init) => {
+          if (!String(target).startsWith("https://93.184.216.34/"))
+            return original(target, init);
+          requests.push(new Request(target, init));
+          return new Response(
+            "<title>Release notes</title><p>Version 5 ships today.</p><script>hidden()</script>",
+            { headers: { "content-type": "text/html" } },
+          );
+        });
+      async function request(decision: "allow" | "deny", composed = false) {
+        const before = (await handle.snapshot()).items.length;
+        const count = requests.length;
+        if (composed)
+          guestCalls.push({
+            name: "codemode",
+            arguments: {
+              code: `return await tools.web_fetch({url:${JSON.stringify(url)}})`,
+            },
+          });
+        else
+          guestCalls.push(
+            { name: "tool_search", arguments: { query: "web_fetch" } },
+            { name: "web_fetch", arguments: { url } },
+          );
+        const prompt = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/messages`,
+          headers,
+          payload: { content: "Look up the release", requestId: randomUUID() },
+        });
+        expect(prompt.statusCode, prompt.body).toBe(202);
+        const pending = await vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            const [question] = view.pendingQuestions;
+            expect(question?.questions[0]?.question).toContain(url);
+            return question!;
+          },
+          { timeout: 5000 },
+        );
+        expect(requests).toHaveLength(count);
+        const answer = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/questions/${pending.taskId}/respond`,
+          headers: { ...headers, cookie: teammateCookie },
+          payload: {
+            kind: "answered",
+            answers: [{ id: "disclosure", values: [decision] }],
+          },
+        });
+        expect(answer.statusCode, answer.body).toBe(200);
+        return vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            expect(view.busy).toBe(false);
+            const result = view.items
+              .slice(before)
+              .find(
+                (item) =>
+                  item.kind === "tool_result" &&
+                  item.toolName === (composed ? "codemode" : "web_fetch"),
+              );
+            expect(result).toBeDefined();
+            return result!.text;
+          },
+          { timeout: 5000 },
+        );
+      }
+      try {
+        const result = await request("allow");
+        expect(result).toContain("Version 5 ships today.");
+        expect(result).not.toContain("hidden");
+        expect(JSON.parse(result)).toMatchObject({
+          title: "Release notes",
+          finalUrl: url,
+          truncated: false,
+          source: "https://93.184.216.34",
+          retrievedAt: expect.any(String),
+        });
+        expect(requests).toHaveLength(1);
+        expect(requests[0]?.url).toBe(url);
+        expect(requests[0]?.method).toBe("GET");
+        expect(requests[0]?.body).toBeNull();
+        expect(Array.from(requests[0]!.headers.keys())).toEqual([]);
+        expect(await request("deny", true)).toContain("declined");
+        expect(requests).toHaveLength(1);
+        expect(await request("allow", true)).toContain("Version 5");
+        for (let i = 2; i < 5; i++)
+          expect(await request("allow")).toContain("Version 5");
+        expect(await request("allow")).toContain("rate_limited");
+        expect(requests).toHaveLength(5);
+        const audits = await database.db
+          .select()
+          .from(auditEvents)
+          .where(eq(auditEvents.targetId, id));
+        expect(audits).toContainEqual(
+          expect.objectContaining({
+            action: "workbench.web_fetch",
+            actorId: engineerId,
+            workspaceId,
+            outcome: "fetched",
+            metadata: expect.objectContaining({
+              approvedBy: teammateId,
+              durationMs: expect.any(Number),
+            }),
+          }),
+        );
+        expect(JSON.stringify(audits)).not.toContain(url);
+        expect(JSON.stringify(audits)).not.toContain("Version 5");
+      } finally {
+        spy.mockRestore();
+        guestCalls.length = 0;
+        await workbench.closeInteractiveSession(id);
+      }
+    });
+
     test(
       "revoking a scoped token while a question waits suppresses its answer at delivery",
       { timeout: 20000 },

@@ -104,6 +104,9 @@ importers:
       openid-client:
         specifier: ^6.9.1
         version: 6.9.1
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
       unicode-case-folding:
         specifier: ^2.1.0
         version: 2.1.0

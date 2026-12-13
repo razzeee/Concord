@@ -67,6 +67,10 @@ Set `AGENTSVIEW_WORKSPACE_ID` to the workspace UUID and `AGENTSVIEW_AUTH_TOKEN` 
 
 In the API environment, set `CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS` to a comma-separated list such as `llm.internal,192.168.1.15`. Compose reads this setting from `.env`. Discovery also permits loopback endpoints and `host.docker.internal`. On Linux Docker Engine, configure a host gateway mapping for the API container if you use that hostname.
 
+## Workbench public fetch
+
+By default, a participant can approve one request to a public HTTPS URL. To limit destinations, set `CONCORD_WEB_FETCH_ALLOWED_ORIGINS` in the API environment or Compose `.env` to a comma-separated list of exact origins, such as `https://docs.example.org,https://news.example.org:8443`. Leave off paths and trailing slashes. Redirects must stay on the approved origin. Private addresses remain blocked.
+
 ## Sentry and GlitchTip
 
 Set the optional values in [`.env.example`](../.env.example). For browser reporting, set `VITE_SENTRY_DSN` and `SENTRY_RELEASE` before building the web image from source. Changing `.env` after pulling the published web image cannot configure browser reporting. For a direct Vite build, set `VITE_SENTRY_RELEASE` to the same release. To resolve browser stack traces, upload JavaScript and source maps from `apps/web/dist/assets` to `~/assets` in that release.
