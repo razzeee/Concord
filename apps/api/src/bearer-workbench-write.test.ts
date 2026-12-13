@@ -2304,7 +2304,13 @@ describe.skipIf(!url)(
       },
     );
 
-    test.each(["disable", "rotate", "test", "revoke after citation"])(
+    test.each([
+      "disable",
+      "rotate",
+      "test",
+      "revoke after citation",
+      "code intelligence",
+    ])(
       "approved reads respect connection changes: %s",
       { timeout: 30000 },
       async (action) => {
@@ -2328,20 +2334,63 @@ describe.skipIf(!url)(
             payload: { version, action, ...extra },
           });
         const original = globalThis.fetch;
-        const tool = {
-          name: "docs",
-          inputSchema: {
-            type: "object",
-            properties: { query: { type: "string" } },
-            required: ["query"],
-            additionalProperties: false,
-          },
-          outputSchema: {
-            type: "object",
-            properties: { title: { type: "string" } },
-            required: ["title"],
-          },
+        const code = action === "code intelligence";
+        const pin = { repositoryId: repoId, revision: baseRevision };
+        let indexed = pin;
+        const identity = {
+          repositoryId: { type: "string" },
+          revision: { type: "string" },
         };
+        const location = {
+          path: { type: "string" },
+          line: { type: "integer" },
+          column: { type: "integer" },
+        };
+        const tool = code
+          ? {
+              name: "code_intelligence",
+              inputSchema: {
+                type: "object",
+                properties: {
+                  ...identity,
+                  kind: { type: "string" },
+                  ...location,
+                },
+                required: ["repositoryId", "revision", "kind", "path"],
+                additionalProperties: false,
+              },
+              outputSchema: {
+                type: "object",
+                properties: {
+                  ...identity,
+                  results: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        ...location,
+                        message: { type: "string" },
+                      },
+                    },
+                  },
+                },
+                required: ["repositoryId", "revision", "results"],
+              },
+            }
+          : {
+              name: "docs",
+              inputSchema: {
+                type: "object",
+                properties: { query: { type: "string" } },
+                required: ["query"],
+                additionalProperties: false,
+              },
+              outputSchema: {
+                type: "object",
+                properties: { title: { type: "string" } },
+                required: ["title"],
+              },
+            };
         const requests: Request[] = [];
         const exchanges: string[] = [];
         let revoke = false;
@@ -2359,7 +2408,7 @@ describe.skipIf(!url)(
               return new Response(null, { status: 403 });
             }
             const request = new Request(target, init);
-            const { id, method } = await request.clone().json();
+            const { id, method, params } = await request.clone().json();
             exchanges.push(method);
             if (method === "tools/call") {
               requests.push(request);
@@ -2388,9 +2437,24 @@ describe.skipIf(!url)(
                 id,
                 result: {
                   content: [],
-                  structuredContent: invalidOutput
-                    ? { title: 123, private: "invalid remote data" }
-                    : { title: "Remote release" },
+                  structuredContent: code
+                    ? {
+                        ...indexed,
+                        results:
+                          params.arguments.kind === "diagnostics"
+                            ? [
+                                {
+                                  path: "src/main.ts",
+                                  line: 2,
+                                  column: 5,
+                                  message: "Unknown symbol",
+                                },
+                              ]
+                            : [{ path: "src/lib.ts", line: 4, column: 3 }],
+                      }
+                    : invalidOutput
+                      ? { title: 123, private: "invalid remote data" }
+                      : { title: "Remote release" },
                 },
               });
             }
@@ -2537,6 +2601,97 @@ describe.skipIf(!url)(
             const tools = await inventory();
             expect(tools).toHaveLength(1);
             const name = tools[0].name;
+            if (code) {
+              const query = {
+                kind: "definition",
+                path: "src/main.ts",
+                line: 2,
+                column: 5,
+              };
+              const requestCode = (args: Record<string, string | number>) =>
+                disclosureRequest(
+                  id,
+                  name,
+                  args,
+                  "https://1.1.1.1",
+                  () => requests.length,
+                  engineerCookie,
+                  pin,
+                );
+              const ask = requestCode(query);
+              expect(await ask("deny")).toContain("declined");
+              expect(requests).toHaveLength(0);
+              expect(JSON.parse(await ask("allow"))).toMatchObject({
+                ...pin,
+                status: "received",
+                query: "definition",
+                evidence: {
+                  results: [{ path: "src/lib.ts", line: 4, column: 3 }],
+                },
+              });
+              expect((await requests[0]!.json()).params).toEqual({
+                name: "code_intelligence",
+                arguments: { ...query, ...pin },
+              });
+              const references = requestCode({ ...query, kind: "references" });
+              indexed = { ...pin, revision: "a".repeat(40) };
+              const stale = JSON.parse(await references("allow"));
+              expect(stale).toMatchObject({
+                ...pin,
+                status: "stale",
+                query: "references",
+                fallback: "search_code",
+              });
+              expect(JSON.stringify(stale)).not.toContain("src/lib.ts");
+              indexed = { ...pin, repositoryId: randomUUID() };
+              const diagnostics = requestCode({
+                kind: "diagnostics",
+                path: query.path,
+              });
+              const unavailable = JSON.parse(await diagnostics("allow"));
+              expect(unavailable).toMatchObject({
+                ...pin,
+                status: "unavailable",
+                query: "diagnostics",
+                fallback: "search_code",
+              });
+              expect(JSON.stringify(unavailable)).not.toContain(
+                "Unknown symbol",
+              );
+              const call = threadCall(id);
+              await call("tool_search", { query: "search_code" });
+              expect(
+                JSON.parse((await call("search_code", { query: "lib" })).text),
+              ).toMatchObject({ kind: "file_path_fallback", ...pin });
+              indexed = pin;
+              expect(JSON.parse(await references("allow"))).toMatchObject({
+                ...pin,
+                query: "references",
+                status: "received",
+              });
+              expect(JSON.parse(await diagnostics("allow"))).toMatchObject({
+                ...pin,
+                query: "diagnostics",
+                status: "received",
+                evidence: { results: [{ message: "Unknown symbol" }] },
+              });
+              expect((await change(4, "disable")).statusCode).toBe(200);
+              await verifyDenied(id, name, {
+                kind: "diagnostics",
+                path: query.path,
+              });
+              expect(requests).toHaveLength(5);
+              tool.outputSchema.properties = { title: { type: "string" } };
+              tool.outputSchema.required = ["title"];
+              const incompatible = await change(5, "test");
+              await change(6, "review", {
+                access: "read-only",
+                confirmReadOnly: true,
+                operations: [incompatible.json().operations[0].identity],
+              });
+              expect((await change(7, "enable", grants)).statusCode).toBe(400);
+              return;
+            }
             const args = { query: "version 5" };
             const invoke = disclosureRequest(
               id,
@@ -3117,10 +3272,11 @@ describe.skipIf(!url)(
     function disclosureRequest(
       id: string,
       name: string,
-      args: Record<string, string>,
+      args: Record<string, string | number>,
       destination: string,
       requestCount: () => number,
       cookie = engineerCookie,
+      extraFields = {},
     ) {
       const root = `/api/workspaces/${workspaceId}/workbench/threads`;
       const headers = { cookie, origin: "http://web.test" };
@@ -3155,8 +3311,8 @@ describe.skipIf(!url)(
             const view = await handle.snapshot();
             const [question] = view.pendingQuestions;
             expect(question?.questions[0]?.question).toContain(destination);
-            for (const value of Object.values(args))
-              expect(question?.questions[0]?.question).toContain(value);
+            for (const value of Object.values({ ...args, ...extraFields }))
+              expect(question?.questions[0]?.question).toContain(String(value));
             return question!;
           },
           { timeout: 5000 },

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { supportsCodeIntelligence } from "./code-intelligence.js";
 import { isDeepStrictEqual } from "node:util";
 import { fetchPinnedExternalUrl, readBoundedText } from "@concord/git";
 import {
@@ -255,6 +256,8 @@ function reviewedSchema(schema: unknown): Record<string, unknown> {
 }
 
 export function contracts(operation: CatalogOperation) {
+  if (!supportsCodeIntelligence(operation))
+    throw new Error("Unsupported code intelligence contract");
   const inputSchema = reviewedSchema(operation.inputSchema);
   const input = z.fromJSONSchema(inputSchema);
   const output = operation.outputSchema
