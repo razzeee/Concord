@@ -1,7 +1,7 @@
 # How does an interrupted workspace transfer recover?
 
 Type: grilling
-Blocked by: 01, 07
+Blocked by: 01, 07, 18
 
 ## Question
 

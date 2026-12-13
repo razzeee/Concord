@@ -19,6 +19,21 @@ _Avoid_: Automation, cron job, scheduled task
 A single triggered execution of a **Schedule**, linked to the **Workbench thread** it creates and runs.
 _Avoid_: Job, execution, instance
 
+**Runner**:
+An execution resource that advertises the operations it can perform. Its owner manages availability and grants access.
+
+**Personal runner**:
+A **Runner** owned by an individual.
+
+**Organization runner**:
+A **Runner** owned by a Concord organization independently of the person who registered it.
+
+**Instance runner**:
+A **Runner** managed by the installation operator. Availability can cover the whole installation or selected participants.
+
+**Runner pool**:
+A group of **Runners** eligible for work with particular capability requirements.
+
 ## Workbench files
 
 Workbench implementation files are outside any `workbench/` directory:

@@ -1,7 +1,7 @@
 # What can the shared installation retain and operate?
 
 Type: grilling
-Blocked by: 04, 05, 07
+Blocked by: 04, 05, 07, 15, 16, 17, 18
 
 ## Question
 

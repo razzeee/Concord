@@ -26,6 +26,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 - [How does a team connect its Git account?](issues/06-connection.md) Check individual provider access for private content. Keep new application repositories blank and support proposals without Git accounts.
 
+- [What stays on a personal runner?](issues/07-private-execution.md) Keep execution journals and local credentials on runners. Synchronize collaboration history and usage. Preserve existing instance runners.
+
 - [Which federation choices must the pilot preserve?](issues/13-federation.md) Reserve stable identities and links, and keep public revision and withdrawal records separate from Git history.
 
 - [How can contributors propose document and design changes without Git access?](issues/14-proposal-support.md) Separate public suggestions from workspace drafts. Editable designs require more isolation than an in-place Penpot copy provides.
@@ -40,3 +42,4 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 - Operating a public Git host, managed Penpot or subsidized inference for the pilot.
 - Cloud-specific editions and feature restrictions for self-hosters.
 - Implementing federation during the pilot. Preserve compatible identifiers and publication boundaries now.
+- Private execution mode and encrypted private multiplayer during the pilot.
