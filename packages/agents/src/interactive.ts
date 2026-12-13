@@ -1160,6 +1160,7 @@ function normalizeTranscriptEntries(
       const entryData = asUnknownRecord(entry.data);
       if (searchOnly && typeof entryData.submittedText === "string") {
         const author = actorSchema.safeParse(entryData.author);
+        const findingId = idSchema.safeParse(entryData.findingId).data;
         const text = entryData.submittedText.trim();
         if (text) {
           items.push({
@@ -1167,6 +1168,7 @@ function normalizeTranscriptEntries(
             kind: "user",
             text,
             ...(author.success ? { author: author.data } : {}),
+            ...(findingId ? { findingId } : {}),
             timestamp,
           });
         }
@@ -2416,6 +2418,29 @@ export async function readInteractiveModelContext(conversation: Conversation) {
       ...(message.role === "toolResult" ? { tool: message.toolName } : {}),
     }))
     .filter((message) => message.text);
+}
+
+export async function appendWorkbenchImport(
+  handle: InteractiveSessionHandle,
+  author: Actor,
+  summary: string,
+  digest: string,
+) {
+  const requestId = `import:${digest}`;
+  if (await handle.findSubmission(author.id, requestId)) return false;
+  await handle.conversation.submit(
+    {
+      type: "write",
+      requestId: `${author.id}:${requestId}`,
+      entry: {
+        kind: "concord.user",
+        data: { author, submittedText: summary },
+        model: [{ role: "user", content: summary, timestamp: Date.now() }],
+      },
+    },
+    BACKGROUND_CONTEXT,
+  );
+  return true;
 }
 
 export interface InteractiveSessionHandle {

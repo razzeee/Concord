@@ -124,7 +124,20 @@ export function FormattedMessage({
           </ul>
         ) : (
           <p key={idx} className="whitespace-pre-wrap">
-            {block.lines.join("\n")}
+            {block.lines.map((line, index) => (
+              <span key={index}>
+                {index > 0 && "\n"}
+                {/^\/[a-z0-9-]+\/workbench\/\d+\?message=\d+\.[a-f0-9]{64}$/.test(
+                  line,
+                ) ? (
+                  <a className="text-primary underline" href={line}>
+                    Open source message
+                  </a>
+                ) : (
+                  line
+                )}
+              </span>
+            ))}
           </p>
         ),
       )}

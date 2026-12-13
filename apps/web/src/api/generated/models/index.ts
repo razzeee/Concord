@@ -1627,6 +1627,9 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsParams';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports200';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports200ItemsItem';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyFinding';

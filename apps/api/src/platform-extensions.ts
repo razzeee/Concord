@@ -203,6 +203,7 @@ import {
   workbenchMessageRequestIdSchema,
   workbenchNonNegativeIntParamSchema,
   workbenchMessageLinkSchema,
+  workbenchImportInputSchema,
   workbenchSearchQuerySchema,
   workbenchThreadEntriesQuerySchema,
   changeThreadToolSchema,
@@ -378,6 +379,9 @@ import {
   readInteractiveModelContext,
   readInteractiveSubmissionId,
   readInteractiveEntryContext,
+  readInteractiveSearchBatch,
+  appendWorkbenchImport,
+  workbenchSearchEntry,
   readInteractiveRunBusy,
   MAX_MCP_TOOL_OUTPUT_BYTES,
   redactToolSecrets,
@@ -12614,6 +12618,210 @@ export function registerPlatformExtensionRoutes(
       items,
     };
   }
+
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/imports",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Engineering permission required.",
+        "workbench:write",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
+      const { sourceThreadId, messages, digest } =
+        workbenchImportInputSchema.parse(request.body);
+      if (sameThread(sourceThreadId, thread.id))
+        throw new ExtensionHttpError(
+          400,
+          "invalid_source",
+          "Choose another thread.",
+        );
+      const [first, second] = [sourceThreadId.toLowerCase(), thread.id].sort();
+      const slug = await loadWorkspaceSlug(ctx.workspaceId);
+      reply.header("Cache-Control", "private, no-store");
+      const result = await withThreadMutation(first!, () =>
+        withThreadMutation(second!, async () => {
+          const current = await checkJournalProfiles(ctx, thread);
+          assertThreadActive(current);
+          if (digest && !hasWaitJournal(current.storagePath))
+            throw new ExtensionHttpError(
+              409,
+              "missing_journal",
+              "The target journal is unavailable.",
+            );
+          await checkJournalProfiles(
+            ctx,
+            await findWorkspaceThread(ctx.workspaceId, sourceThreadId),
+          );
+          return db.transaction(async (tx) => {
+            const cookie = request.cookies[sessionCookieName];
+            await requireCurrentEngineeringAccess(tx, ctx, cookie);
+            if (ctx.patId)
+              await requireCurrentWorkspaceActor(
+                tx,
+                ctx,
+                cookie,
+                "workbench:read",
+              );
+            const target = await requireCurrentJournalAccess(
+              tx,
+              ctx,
+              thread.id,
+            );
+            assertThreadActive(target);
+            const source = await requireCurrentJournalAccess(
+              tx,
+              ctx,
+              sourceThreadId,
+            );
+            const profileIds = (row: typeof source) => [
+              ...new Set([
+                row.agentProfileId,
+                getActiveWorkbenchProfileId(row.id) ?? row.agentProfileId,
+              ]),
+            ];
+            const profiles = await tx
+              .select({
+                id: workspaceAgentProfiles.id,
+                scope: workspaceAgentProfiles.scope,
+              })
+              .from(workspaceAgentProfiles)
+              .where(
+                inArray(workspaceAgentProfiles.id, [
+                  ...profileIds(source),
+                  ...profileIds(target),
+                ]),
+              );
+            const personal = new Set(
+              profiles.filter((p) => p.scope === "user_agent").map((p) => p.id),
+            );
+            if (
+              profileIds(source).some((id) => personal.has(id)) &&
+              !profileIds(target).every((id) => personal.has(id))
+            )
+              throw new ExtensionHttpError(
+                403,
+                "private_source",
+                "Participants in this thread cannot read the source.",
+              );
+            const batch = await readInteractiveSearchBatch(
+              source.storagePath,
+              { lastEntryId: 0, beforeEntryId: null, complete: false },
+              200,
+              legacyWorkbenchQuestionAttribution(db, source.id),
+            );
+            if (!batch)
+              throw new ExtensionHttpError(
+                409,
+                "missing_journal",
+                "The source journal is unavailable.",
+              );
+            const items = batch.items.flatMap((item) => {
+              if (item.kind !== "user" && item.kind !== "assistant") return [];
+              const entry = workbenchSearchEntry(
+                item,
+                source.startedBySchedule,
+              );
+              if (
+                !entry ||
+                (messages.length && !messages.includes(entry.linkId))
+              )
+                return [];
+              const text = redactToolSecrets(entry.text);
+              return [
+                {
+                  linkId: entry.linkId,
+                  speaker: redactToolSecrets(entry.speaker),
+                  text: text.length > 800 ? `${text.slice(0, 800)}…` : text,
+                  finding: Boolean(item.findingId),
+                },
+              ];
+            });
+            const url = formatWorkbenchThreadUrl(slug, source.number);
+            const summary = messages.length
+              ? [
+                  `Excerpts from thread #${source.number}:`,
+                  ...items.map(
+                    (item) =>
+                      `${item.finding ? "Finding by " : ""}${item.speaker}:\n${item.text}\n${url}?message=${item.linkId}`,
+                  ),
+                ].join("\n\n")
+              : "";
+            const revision = createHash("sha256")
+              .update(
+                JSON.stringify([
+                  ctx.user.id,
+                  target.id,
+                  profileIds(target),
+                  source.id,
+                  profileIds(source),
+                  batch.journalIdentity,
+                  messages,
+                  summary,
+                ]),
+              )
+              .digest("hex");
+            if (
+              (messages.length && messages.length !== items.length) ||
+              (digest && (!messages.length || digest !== revision))
+            )
+              throw new ExtensionHttpError(
+                409,
+                "stale_import",
+                "The selection changed. Preview it again.",
+              );
+            const handle = digest
+              ? await getOrOpenInteractiveSession(target.id, () =>
+                  resolveInteractiveContext(
+                    ctx.workspaceId,
+                    ctx.user.id,
+                    target,
+                  ),
+                )
+              : undefined;
+            if (
+              handle &&
+              (await appendWorkbenchImport(
+                handle,
+                actorFromUser(ctx.user),
+                summary,
+                revision,
+              ))
+            ) {
+              await tx
+                .update(interactiveThreads)
+                .set({ updatedAt: new Date() })
+                .where(eq(interactiveThreads.id, target.id));
+              await recordAudit(tx, {
+                workspaceId: ctx.workspaceId,
+                actorId: ctx.user.id,
+                action: "workbench.import",
+                targetType: "interactive_thread",
+                targetId: target.id,
+                requestId: request.id,
+                outcome: "succeeded",
+                metadata: {
+                  sourceThreadId,
+                  count: items.length,
+                  digest: revision,
+                },
+              });
+            }
+            return {
+              items,
+              summary,
+              digest: revision,
+              imported: Boolean(handle),
+            };
+          });
+        }),
+      );
+      if (result.imported) notifyThreadUpdated(thread.id);
+      return result;
+    },
+  );
 
   const stackPath =
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/pr-stack";

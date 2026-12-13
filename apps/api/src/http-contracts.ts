@@ -1088,6 +1088,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.workbenchThreadCreatedSchema,
     createWorkbenchRequestSchema,
   ),
+  "POST /workbench/threads/:threadId/imports": response(
+    200,
+    c.workbenchImportSchema,
+    c.workbenchImportInputSchema,
+  ),
   "GET /workbench/threads/:threadId/pr-stack": read(c.prStackSchema),
   "POST /workbench/threads/:threadId/pr-stack": response(
     200,
