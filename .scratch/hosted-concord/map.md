@@ -46,6 +46,7 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 
 ## Not yet specified
 
+- [Which architecture tests would protect Concord's existing boundaries?](issues/19-architecture-tests.md) Assess existing tooling before implementing the hosted architecture.
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
 
 ## Out of scope

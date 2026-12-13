@@ -1,6 +1,7 @@
 # What can the shared installation retain and operate?
 
 Type: grilling
+Status: claimed
 Blocked by: 04, 05, 07, 15, 16, 17, 18
 
 ## Question
@@ -8,3 +9,13 @@ Blocked by: 04, 05, 07, 15, 16, 17, 18
 Which production baselines and stop conditions govern each rollout stage? How do we verify hosted limits cannot affect operator-provided resources?
 
 Decide how shared workers, database records, caches, artifacts and execution journals stay isolated. Define allowed operational metrics, recovery objectives, deletion notice and the load at which the initial single-host deployment must stop accepting work.
+
+## Confirmed so far
+
+Start with one Linux Compose host, independent backups and best-effort availability. Keep filesystem storage, shared PostgreSQL and shared workers. Require a concrete reason before introducing row-level security or distributed infrastructure. Use external Git and Penpot for the pilot. Users supply execution runners. Preserve bundled services and instance runners on premises.
+
+Scope private data and caches to the workspace. Recheck job authority before execution and publication. Restrict exceptional operator access to a time-limited, audited procedure. Test isolation across workspaces on each rollout, including revocation and concurrent transfers. Use the same images and staged, recoverable migrations everywhere. Complete the [architecture testing investigation](19-architecture-tests.md) before implementation.
+
+Track service health, capacity, queue delays and costs without collecting content or secrets. Schedule background work fairly by owner. Protect interactive work first. During outages, preserve pending work and allow operations whose authorization and dependencies can still be verified.
+
+Use provisional hosted disk thresholds. At 70%, investigate growth and reclaim reproducible caches. At 80%, slow storage-intensive jobs. At 90%, pause registration and large imports. At 95%, restrict nonessential writes. Validate thresholds against measured headroom. Preserve authored work, evidence and recovery journals. Keep hosted limits out of existing on-premises defaults.
