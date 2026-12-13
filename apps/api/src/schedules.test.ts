@@ -415,8 +415,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       body: JSON.stringify({
         name: "Webhook",
         prompt: "Check dependencies",
-        triggerKind: "once",
-        runAt: new Date(Date.now() + 86400000).toISOString(),
+        triggerKind: "webhook",
         timezone: "UTC",
         agentProfileId: botProfileId,
       }),
@@ -491,6 +490,13 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     vi.spyOn(workbench, "removeSessionWorktree").mockResolvedValue(undefined);
     vi.spyOn(workbench, "closeInteractiveSession").mockResolvedValue(undefined);
     try {
+      expect(created.status).toBe(201);
+      await worker();
+      expect(await (await fetch(schedule, { headers })).json()).toMatchObject({
+        schedule: { triggerKind: "webhook", nextRunAt: null },
+        nextRuns: [],
+        runs: [],
+      });
       const { signingKey } = await (await change("rotate", 0)).json();
       await change("select", 1, { fields: ["event"] });
       const send = async (
@@ -498,6 +504,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         event = "opened",
         key = signingKey,
         path = "deliver",
+        purpose = path,
       ) => {
         const timestamp = Math.floor(Date.now() / 1000);
         const body = JSON.stringify({
@@ -515,7 +522,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
               "x-concord-timestamp": String(timestamp),
               "x-concord-delivery": delivery,
               "x-concord-signature": createHmac("sha256", key)
-                .update(`${timestamp}.${delivery}.${body}`)
+                .update(`${purpose}.${timestamp}.${delivery}.${body}`)
                 .digest("hex"),
             },
           },
@@ -531,11 +538,16 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect((await change("activate", 2, stale)).status).toBe(409);
       const approval = { approval: (await read()).approval };
       expect((await change("activate", 2, approval)).status).toBe(200);
+      expect(
+        (await send("sample", "opened", signingKey, "deliver", "preview"))
+          .status,
+      ).toBe(401);
+      expect(await runs()).toEqual([]);
       expect((await send("first", "opened", "invalid")).status).toBe(401);
       const attempts = await Promise.all([send("first"), send("first")]);
       expect(attempts[0]).toMatchObject({
         status: 200,
-        body: { outcome: "accepted" },
+        body: { outcome: "accepted", runId: expect.any(String) },
       });
       expect(attempts[1]).toEqual(attempts[0]);
       expect(
@@ -554,6 +566,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect((await change("activate", 4, approval)).status).toBe(200);
       expect(await send("third")).toEqual(paused);
       const { receipts } = await read();
+      expect(receipts[2].runId).toBe(attempts[0]!.body.runId);
       expect(receipts.map((r: { outcome: string }) => r.outcome)).toEqual([
         "skipped",
         "skipped",
@@ -563,7 +576,11 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect(JSON.stringify(receipts)).not.toContain("private");
       const detail = await (await fetch(schedule, { headers })).json();
       expect(detail.runs).toMatchObject([
-        { triggerSource: "webhook", status: "queued" },
+        {
+          id: attempts[0]!.body.runId,
+          triggerSource: "webhook",
+          status: "queued",
+        },
       ]);
       await worker();
       expect(await runs()).toMatchObject([
@@ -706,7 +723,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
             "x-concord-timestamp": String(timestamp),
             "x-concord-delivery": "sample-1",
             "x-concord-signature": createHmac("sha256", secret)
-              .update(`${timestamp}.sample-1.${payload}`)
+              .update(`preview.${timestamp}.sample-1.${payload}`)
               .digest("hex"),
             ...overrides,
           },
@@ -731,7 +748,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         (
           await send(key, body, now, {
             "x-concord-signature": createHmac("sha256", key)
-              .update(`${now}.sample-1.${body} `)
+              .update(`preview.${now}.sample-1.${body} `)
               .digest("hex"),
           })
         ).statusCode,

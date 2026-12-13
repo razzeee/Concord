@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdSchedules201TriggerKind = typeof PostApi
 export const PostApiWorkspacesWorkspaceIdSchedules201TriggerKind = {
   recurring: 'recurring',
   once: 'once',
+  webhook: 'webhook',
 } as const;

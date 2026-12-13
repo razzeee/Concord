@@ -13,6 +13,7 @@ export interface ParsedCron {
 }
 
 export type ScheduleTimingConfig =
+  | { triggerKind: "webhook"; timezone: string }
   | {
       triggerKind: "recurring";
       cronExpression: string;
@@ -326,7 +327,7 @@ export function computeNextRunTimes(
   fromDate: Date,
   count: number,
 ): Date[] {
-  if (count <= 0) return [];
+  if (count <= 0 || config.triggerKind === "webhook") return [];
   if (!isValidIanaTimezone(config.timezone)) return [];
 
   if (config.triggerKind === "once") {
@@ -388,6 +389,7 @@ function pad2(value: number): string {
 }
 
 export function formatCadenceSummary(config: ScheduleTimingConfig): string {
+  if (config.triggerKind === "webhook") return "Webhook only";
   if (config.triggerKind === "once") {
     const runAt =
       config.runAt instanceof Date ? config.runAt : new Date(config.runAt);
@@ -475,6 +477,11 @@ export function validateScheduleTiming(
     };
   }
 
+  if (config.triggerKind === "webhook")
+    return {
+      ok: true,
+      value: { nextRunAt: null, cadenceSummary: formatCadenceSummary(config) },
+    };
   if (config.triggerKind === "recurring") {
     const parsed = parseCronExpression(config.cronExpression);
     if (!parsed.ok) return parsed;

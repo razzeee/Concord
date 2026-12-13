@@ -239,23 +239,20 @@ const internalVerification = {
   403: object({ verified: z.literal(false) }),
 };
 
+const scheduleWebhookHeaders = z.looseObject({
+  "x-concord-timestamp": string,
+  "x-concord-delivery": string,
+  "x-concord-signature": string,
+});
 export const publicContracts: Record<string, HttpContract> = {
   "GET /health/live": read(c.healthSchema),
   "POST /api/webhooks/schedules/:workspaceId/:scheduleId/deliver": {
-    ...response(200, object({ outcome: c.webhookOutcomeSchema }), z.unknown()),
-    headers: z.looseObject({
-      "x-concord-timestamp": string,
-      "x-concord-delivery": string,
-      "x-concord-signature": string,
-    }),
+    ...response(200, c.webhookDeliverySchema, z.unknown()),
+    headers: scheduleWebhookHeaders,
   },
   "POST /api/webhooks/schedules/:workspaceId/:scheduleId/preview": {
     ...response(200, object({ accepted: z.literal(true) }), z.unknown()),
-    headers: z.looseObject({
-      "x-concord-timestamp": string,
-      "x-concord-delivery": string,
-      "x-concord-signature": string,
-    }),
+    headers: scheduleWebhookHeaders,
   },
   "GET /health/ready": {
     response: { 200: c.healthSchema, 503: c.healthSchema },

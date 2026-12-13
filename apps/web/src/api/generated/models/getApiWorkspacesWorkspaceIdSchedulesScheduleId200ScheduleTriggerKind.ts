@@ -11,4 +11,5 @@ export type GetApiWorkspacesWorkspaceIdSchedulesScheduleId200ScheduleTriggerKind
 export const GetApiWorkspacesWorkspaceIdSchedulesScheduleId200ScheduleTriggerKind = {
   recurring: 'recurring',
   once: 'once',
+  webhook: 'webhook',
 } as const;

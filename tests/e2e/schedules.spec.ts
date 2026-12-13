@@ -206,6 +206,15 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       path === `/api/workspaces/${workspaceId}/schedules/preview` &&
       method === "POST"
     ) {
+      if (route.request().postDataJSON().triggerKind === "webhook")
+        return route.fulfill({
+          json: {
+            valid: true,
+            cadenceSummary: "Webhook only",
+            nextRuns: [],
+            error: null,
+          },
+        });
       return route.fulfill({
         json: {
           valid: true,
@@ -463,6 +472,14 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await expect(botSelect).not.toContainText("Private Personal Agent");
 
   await expect(page.getByText("Every day at 02:00 UTC")).toBeVisible();
+  await page.getByLabel("Cadence").selectOption("webhook");
+  await expect(page.getByText("Every day at 02:00 UTC")).toHaveCount(0);
+  await expect(
+    page.getByText(/After saving, open Webhook delivery/),
+  ).toBeVisible();
+  await expect(page.getByLabel("Timezone (IANA)")).toBeHidden();
+  await page.getByLabel("Cadence").selectOption("daily");
+  await expect(page.getByText("Every day at 02:00 UTC")).toBeVisible();
 
   await page.getByLabel("Name").fill("Nightly cleanup");
   await page.getByLabel("Prompt").fill("Run nightly cleanup");
@@ -640,6 +657,7 @@ test("owner approves webhook delivery, inspects receipts, pauses and rotates or 
                 },
                 {
                   deliveryId: "event-2",
+                  runId: "fe43687a-7aa0-4408-81c6-bbf62d0640bc",
                   outcome: "accepted",
                   reason: null,
                   receivedAt: "2026-12-10T10:02:00Z",
@@ -667,6 +685,18 @@ test("owner approves webhook delivery, inspects receipts, pauses and rotates or 
   await page.getByRole("button", { name: "Create signing key" }).click();
   await expect(page.getByText("single-use-1")).toBeVisible();
   await page.getByRole("button", { name: "Hide key" }).click();
+  await page.getByLabel("Event fields").fill("draft");
+  fields = ["other"];
+  version++;
+  await expect(page.getByText(/Settings changed/)).toBeVisible({
+    timeout: 10000,
+  });
+  await page.getByLabel("Event fields").fill("draft, title");
+  await expect(
+    page.getByRole("button", { name: "Save fields" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Load current fields" }).click();
+  await expect(page.getByLabel("Event fields")).toHaveValue("other");
   await page.getByLabel("Event fields").fill("event, title");
   await page.getByRole("button", { name: "Save fields" }).click();
   await expect(page.getByText(/REDACTED/)).toBeVisible();
@@ -674,6 +704,9 @@ test("owner approves webhook delivery, inspects receipts, pauses and rotates or 
   expect(fields).toEqual(["event", "title"]);
   await page.getByText("How to send a signed sample").click();
   await expect(page.getByText(/X-Concord-Signature/)).toBeVisible();
+  await expect(
+    page.getByText("preview.timestamp.deliveryID.rawBody"),
+  ).toBeVisible();
   await expect(
     page.getByText(
       `/api/webhooks/schedules/${workspaceId}/${scheduleId}/preview`,
@@ -688,17 +721,24 @@ test("owner approves webhook delivery, inspects receipts, pauses and rotates or 
   await expect(page.getByText("Another Run is active")).toBeVisible();
   await expect(page.getByText("Invalid signature or timestamp")).toBeVisible();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Run fe43687a-7aa0-4408-81c6-bbf62d0640bc"),
+  ).toBeVisible();
+  await page.getByText("How to sign events").click();
+  await expect(
+    page.getByText("deliver.timestamp.deliveryID.rawBody"),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Pause delivery" }).click();
   await expect(
     page.getByRole("button", { name: "Approve and activate" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Rotate key" }).click();
-  await expect(page.getByText("single-use-5")).toBeVisible();
+  await expect(page.getByText("single-use-6")).toBeVisible();
   await page.getByRole("button", { name: "Revoke key" }).click();
   await expect(
     page.getByRole("button", { name: "Create signing key" }),
   ).toBeVisible();
-  await expect(page.getByText("single-use-5")).toHaveCount(0);
+  await expect(page.getByText("single-use-6")).toHaveCount(0);
 });
 
 async function mockSchedules(page: Page, canManage = false) {

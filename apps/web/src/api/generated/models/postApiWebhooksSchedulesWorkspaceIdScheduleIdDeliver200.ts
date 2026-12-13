@@ -8,4 +8,5 @@ import type { PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver200Outcome } f
 
 export type PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver200 = {
   outcome: PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver200Outcome;
+  runId: string | null;
 };

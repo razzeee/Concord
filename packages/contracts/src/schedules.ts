@@ -10,10 +10,13 @@ export type ScheduleWebhookPreview = z.infer<
   typeof scheduleWebhookPreviewSchema
 >;
 export const webhookOutcomeSchema = z.enum(["accepted", "skipped", "rejected"]);
-export const webhookReceiptSchema = z.object({
+export const webhookDeliverySchema = z.object({
+  outcome: webhookOutcomeSchema,
+  runId: z.uuid().nullable(),
+});
+export const webhookReceiptSchema = webhookDeliverySchema.extend({
   deliveryId: z.string().nullable(),
   receivedAt: z.iso.datetime(),
-  outcome: webhookOutcomeSchema,
   reason: z.string().nullable(),
 });
 export type ScheduleWebhookReceipt = z.infer<typeof webhookReceiptSchema>;
@@ -44,7 +47,12 @@ export const scheduleWebhookChangeSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
-export const scheduleTriggerKindSchema = z.enum(["recurring", "once"]);
+export type ScheduleWebhookChange = z.infer<typeof scheduleWebhookChangeSchema>;
+export const scheduleTriggerKindSchema = z.enum([
+  "recurring",
+  "once",
+  "webhook",
+]);
 export type ScheduleTriggerKind = z.infer<typeof scheduleTriggerKindSchema>;
 
 export const scheduleStatusSchema = z.enum(["active", "paused", "completed"]);

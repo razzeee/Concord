@@ -141,11 +141,13 @@ export async function withActiveScheduleRun<T>(
 }
 
 function toTimingConfig(input: {
-  triggerKind: "recurring" | "once";
+  triggerKind: ScheduleTimingConfig["triggerKind"];
   cronExpression?: string | null | undefined;
   runAt?: Date | string | null | undefined;
   timezone: string;
 }): ScheduleTimingConfig {
+  if (input.triggerKind === "webhook")
+    return { triggerKind: "webhook", timezone: input.timezone };
   return input.triggerKind === "recurring"
     ? {
         triggerKind: "recurring",
@@ -773,11 +775,11 @@ export function registerScheduleRoutes(
   ): ScheduleSummary {
     const s = row.schedule;
     const cadenceSummary =
-      s.triggerKind === "recurring" && s.cronExpression
+      s.triggerKind === "webhook" ||
+      (s.triggerKind === "recurring" && s.cronExpression) ||
+      (s.triggerKind === "once" && s.runAt)
         ? formatCadenceSummary(toTimingConfig(s))
-        : s.triggerKind === "once" && s.runAt
-          ? formatCadenceSummary(toTimingConfig(s))
-          : s.timezone;
+        : s.timezone;
 
     const attention = computeScheduleAttention(s, latestRun, activeWaitingRun);
     const attentionRun =
@@ -1766,7 +1768,7 @@ export function registerScheduleRoutes(
         const nextStatus =
           existing.status === "completed" &&
           timingChanged &&
-          timingResult.value.nextRunAt
+          (timingResult.value.nextRunAt || nextTriggerKind === "webhook")
             ? ("active" as const)
             : existing.status;
 

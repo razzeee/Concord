@@ -1,3 +1,8 @@
+import { ExtensionHttpError } from "./extension-http-error.js";
+import {
+  disclosureDigest,
+  scheduleDisclosures,
+} from "./schedule-disclosures.js";
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
 import { webFetch, fetchPublicPage, runWebRequest } from "./workbench-fetch.js";
 import { webSearch, runWebSearch } from "./workbench-web-search.js";
@@ -83,8 +88,7 @@ import {
   signingKey,
   signedSample,
   deliverWebhook,
-  readWebhookSettings,
-  webhookPolicy,
+  scheduleWebhookSettings,
   webhookPreview,
 } from "./schedule-webhook.js";
 import { createReadStream } from "node:fs";
@@ -224,8 +228,6 @@ import {
   workbenchSearchQuerySchema,
   workbenchThreadEntriesQuerySchema,
   changeThreadToolSchema,
-  scheduleDisclosureSchema,
-  scheduleWebhookChangeSchema,
   workbenchPermissionModeSchema,
   workbenchSkillSummarySchema,
   workspaceAccessTokenSchema,
@@ -289,7 +291,6 @@ import {
   workspaceMemberships,
   workspaceSchedules,
   workspaceScheduleRuns,
-  sessionEvents,
   workspaces,
   webSearchSettings,
 } from "@concord/database";
@@ -700,16 +701,6 @@ function forgeProviderFor(
     forge.baseUrl,
     token,
   );
-}
-
-class ExtensionHttpError extends Error {
-  constructor(
-    public statusCode: number,
-    public errorCode: string,
-    message: string,
-  ) {
-    super(message);
-  }
 }
 
 function publicAgentProfile(row: typeof workspaceAgentProfiles.$inferSelect) {
@@ -8512,6 +8503,7 @@ export function registerPlatformExtensionRoutes(
         );
       if (!row?.schedule.createdByUserId) return;
       const digest = await disclosureDigest(
+        db,
         row.schedule,
         thread.applicationConnectionId,
         thread.applicationSourceGeneration ?? 1,
@@ -15181,46 +15173,6 @@ export function registerPlatformExtensionRoutes(
     },
     ...fileTools,
   ];
-  async function searchVersion(workspaceId: string) {
-    const [row] = await db
-      .select({ version: webSearchSettings.version })
-      .from(webSearchSettings)
-      .where(
-        and(
-          eq(webSearchSettings.workspaceId, workspaceId),
-          eq(webSearchSettings.provider, "tavily"),
-        ),
-      );
-    return row?.version;
-  }
-  async function disclosureDigest(
-    schedule: typeof workspaceSchedules.$inferSelect,
-    repo: string,
-    generation: number,
-    name: string,
-    args: Record<string, unknown>,
-    question: string,
-  ) {
-    const providerVersion =
-      name === webSearch.name
-        ? await searchVersion(schedule.workspaceId)
-        : null;
-    return createHash("sha256")
-      .update(
-        JSON.stringify([
-          schedule.id,
-          schedule.createdByUserId,
-          schedule.agentProfileId,
-          repo,
-          generation,
-          name,
-          args,
-          question,
-          providerVersion,
-        ]),
-      )
-      .digest("hex");
-  }
   const disclosuresPath =
     "/api/workspaces/:workspaceId/schedules/:scheduleId/disclosures";
   async function ownedSchedule(request: FastifyRequest, reply: FastifyReply) {
@@ -15252,7 +15204,7 @@ export function registerPlatformExtensionRoutes(
         "Only the Schedule owner can manage external requests.",
       );
     requireWritableWorkspace(access);
-    return { schedule, workspaceId, user, target, id };
+    return { schedule, user };
   }
 
   const webhookPath =
@@ -15260,84 +15212,14 @@ export function registerPlatformExtensionRoutes(
   async function webhookSettings(request: FastifyRequest, reply: FastifyReply) {
     const owner = await ownedSchedule(request, reply);
     if (!owner) return;
-    const { schedule, workspaceId, user, target, id } = owner;
     reply.header("Cache-Control", "no-store");
-    if (request.method === "GET") return readWebhookSettings(db, schedule);
-    const input = scheduleWebhookChangeSchema.parse(request.body);
-    const stale = new ExtensionHttpError(
-      409,
-      "webhook_changed",
-      "Review the current webhook settings.",
+    return scheduleWebhookSettings(
+      db,
+      owner.schedule,
+      owner.user.id,
+      request,
+      options.encryptionKey,
     );
-    if (input.version !== schedule.webhookVersion) throw stale;
-    const version = input.version + 1;
-    const salt =
-      input.action === "rotate"
-        ? randomBytes(32).toString("hex")
-        : input.action === "revoke"
-          ? null
-          : schedule.webhookSalt;
-    const fields =
-      input.action === "select"
-        ? [...new Set(input.fields)]
-        : input.action === "revoke"
-          ? []
-          : schedule.webhookFields;
-    const saved = await db.transaction(async (tx) => {
-      const [current] = await tx
-        .select()
-        .from(workspaceSchedules)
-        .where(target)
-        .for("update");
-      if (!current || current.webhookVersion !== input.version) throw stale;
-      if (
-        input.action === "activate" &&
-        (current.status !== "active" ||
-          input.approval !== (await webhookPolicy(tx, current)).approval)
-      )
-        throw stale;
-      const [updated] = await tx
-        .update(workspaceSchedules)
-        .set({
-          webhookSalt: salt,
-          webhookVersion: version,
-          webhookFields: fields,
-          webhookApproval: input.action === "activate" ? input.approval : null,
-          webhookPreview:
-            input.action === "activate" || input.action === "pause"
-              ? current.webhookPreview
-              : null,
-        })
-        .where(
-          and(target, eq(workspaceSchedules.webhookVersion, input.version)),
-        )
-        .returning();
-      if (!updated) throw stale;
-      await recordAudit(tx, {
-        workspaceId,
-        actorId: user.id,
-        action: `schedule.webhook_${input.action}`,
-        targetType: "schedule",
-        targetId: id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { version },
-      });
-      return updated;
-    });
-    return {
-      ...(await readWebhookSettings(db, saved)),
-      ...(salt && input.action === "rotate"
-        ? {
-            signingKey: signingKey(
-              options.encryptionKey,
-              schedule.workspaceId,
-              schedule.id,
-              salt,
-            ),
-          }
-        : {}),
-    };
   }
   app.get(webhookPath, webhookSettings);
   app.post(webhookPath, webhookSettings);
@@ -15348,7 +15230,7 @@ export function registerPlatformExtensionRoutes(
       const { workspaceId, scheduleId } = z
         .object({ workspaceId: idSchema, scheduleId: idSchema })
         .parse(request.params);
-      const outcome = await deliverWebhook(
+      const delivery = await deliverWebhook(
         db,
         request,
         workspaceId,
@@ -15356,25 +15238,25 @@ export function registerPlatformExtensionRoutes(
         options.encryptionKey,
         canStartRun,
       );
-      if (outcome === 401)
+      if (delivery === 401)
         throw new ExtensionHttpError(
           401,
           "invalid_delivery",
           "Check the signing key, timestamp and delivery ID.",
         );
-      if (outcome === 409)
+      if (delivery === 409)
         throw new ExtensionHttpError(
           409,
           "delivery_conflict",
           "Delivery ID already used.",
         );
-      if (outcome === "rejected")
+      if (delivery.outcome === "rejected")
         throw new ExtensionHttpError(
           400,
           "invalid_delivery",
           "Send a JSON object with up to 32 simple field names.",
         );
-      return { outcome };
+      return delivery;
     },
   );
   app.post(
@@ -15408,6 +15290,7 @@ export function registerPlatformExtensionRoutes(
             schedule.id,
             schedule.webhookSalt,
           ),
+          "preview",
         )
       )
         throw denied;
@@ -15456,122 +15339,7 @@ export function registerPlatformExtensionRoutes(
   ) {
     const owner = await ownedSchedule(request, reply);
     if (!owner) return;
-    const { schedule, workspaceId, user, target, id } = owner;
-    const [repo] = await db
-      .select()
-      .from(repositoryConnections)
-      .where(
-        and(
-          eq(repositoryConnections.workspaceId, workspaceId),
-          eq(repositoryConnections.kind, "primary_application"),
-          isNull(repositoryConnections.deletedAt),
-        ),
-      );
-    const reads = await enabledReads(db, workspaceId);
-    const available = [
-      webFetch,
-      ...((await searchVersion(workspaceId)) ? [webSearch] : []),
-      ...reads
-        .filter(
-          (read) =>
-            repo &&
-            schedule.agentProfileId &&
-            granted(
-              read.connection,
-              repo.id,
-              repo.sourceGeneration,
-              new Set([schedule.agentProfileId]),
-            ),
-        )
-        .map((read) =>
-          remoteTool(read, {
-            applicationConnectionId: repo?.id ?? null,
-            baseRevision: repo?.currentRevision ?? null,
-          }),
-        ),
-    ];
-    const settings = {
-      version: schedule.disclosureVersion,
-      approved: schedule.disclosures.map((entry) => entry.name),
-      tools: available.map(({ name, description, inputSchema }) => ({
-        name,
-        description,
-        inputSchema,
-      })),
-    };
-    if (request.method === "GET") return settings;
-    const input = scheduleDisclosureSchema.parse(request.body);
-    const stale = new ExtensionHttpError(
-      409,
-      "disclosure_changed",
-      "Review the current request before approving it.",
-    );
-    if (input.version !== settings.version) throw stale;
-    let disclosures: typeof schedule.disclosures = [];
-    if (input.action !== "clear") {
-      const question = available
-        .find((tool) => tool.name === input.name)
-        ?.disclosure?.(input.args);
-      if (
-        !repo ||
-        !question ||
-        question.length > 4000 ||
-        redactToolSecrets(question) !== question
-      )
-        throw new ExtensionHttpError(
-          400,
-          "invalid_disclosure",
-          "Check the destination and request fields.",
-        );
-      const digest = await disclosureDigest(
-        schedule,
-        repo.id,
-        repo.sourceGeneration,
-        input.name,
-        input.args,
-        question,
-      );
-      if (input.action === "preview") return { ...settings, digest, question };
-      if (input.digest !== digest) throw stale;
-      disclosures = [
-        ...schedule.disclosures.filter((entry) => entry.name !== input.name),
-        { name: input.name, digest },
-      ];
-    }
-    const version = settings.version + 1;
-    await db.transaction(async (tx) => {
-      const [updated] = await tx
-        .update(workspaceSchedules)
-        .set({ disclosureVersion: version, disclosures })
-        .where(
-          and(target, eq(workspaceSchedules.disclosureVersion, input.version)),
-        )
-        .returning();
-      if (!updated) throw stale;
-      await tx.insert(sessionEvents).values({
-        workspaceId,
-        type: "workspace.schedule_disclosures_changed",
-        payload: { scheduleId: id, version },
-      });
-      await recordAudit(tx, {
-        workspaceId,
-        actorId: user.id,
-        action: `schedule.disclosure_${input.action}`,
-        targetType: "schedule",
-        targetId: id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: {
-          version,
-          operation: input.action === "clear" ? null : input.name,
-        },
-      });
-    });
-    return {
-      ...settings,
-      version,
-      approved: disclosures.map((entry) => entry.name),
-    };
+    return scheduleDisclosures(db, owner.schedule, owner.user.id, request);
   }
   app.get(disclosuresPath, disclosureSettings);
   app.post(disclosuresPath, disclosureSettings);
