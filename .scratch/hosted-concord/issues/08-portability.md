@@ -1,7 +1,7 @@
 # What must survive a move between installations?
 
 Type: grilling
-Blocked by: 06, 07
+Blocked by: 06, 07, 12
 
 ## Question
 

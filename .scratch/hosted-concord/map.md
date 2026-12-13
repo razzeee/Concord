@@ -14,6 +14,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 ## Decisions so far
 
+- [Who controls a workspace after transfer?](issues/01-ownership.md) A single owner controls transfer. Organization membership grants read access, and transfers require acceptance and reauthorization.
+
 - [What access can each Git host delegate?](issues/02-forge-access.md) A repository picker cannot narrow the permissions a Git host grants to a credential.
 
 - [What obligations come with each license option?](issues/03-license-options.md) AGPL-3.0 requires a source offer for modified network services. Apache-2.0 and MIT permit private changes.
@@ -21,7 +23,6 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 ## Not yet specified
 
 - Pilot rollout stages and support arrangements once the cost and trust boundaries are known.
-- Recovery procedures for interrupted transfers and offline runners once the state owners are clear.
 - Which forms of community contribution need moderation beyond the initial public workspace controls.
 
 ## Out of scope
