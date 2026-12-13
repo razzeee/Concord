@@ -2966,6 +2966,10 @@ export type PullRequestCursor = {
 export const workbenchWatches = pgTable(
   "workbench_watches",
   {
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
     id: uuid("id").defaultRandom().primaryKey(),
     threadId: uuid("thread_id")
       .notNull()

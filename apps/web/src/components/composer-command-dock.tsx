@@ -257,6 +257,8 @@ function ApprovalExpiryCountdown({
 }
 
 export function ComposerCommandDock({
+  inspectCommandId,
+  setInspectCommandId,
   commands,
   commandGrants = [],
   userId,
@@ -275,6 +277,8 @@ export function ComposerCommandDock({
   onApproveAndAllowThread,
   onAccessRequest,
 }: {
+  inspectCommandId: string | null;
+  setInspectCommandId: (id: string | null) => void;
   commands: readonly CommandReceipt[];
   commandGrants?: readonly WorkbenchCommandGrant[];
   userId: string;
@@ -313,7 +317,6 @@ export function ComposerCommandDock({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [busyCommandId, setBusyCommandId] = useState<string | null>(null);
   const [revokingGrantId, setRevokingGrantId] = useState<string | null>(null);
-  const [inspectCommandId, setInspectCommandId] = useState<string | null>(null);
 
   if (commands.length === 0 && commandGrants.length === 0) return null;
 

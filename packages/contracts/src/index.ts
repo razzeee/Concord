@@ -315,6 +315,26 @@ export const childWaitOutcomeSchema = z.enum([
   "Wait ended",
 ]);
 export type ChildWaitOutcome = z.infer<typeof childWaitOutcomeSchema>;
+export const workbenchTaskSchema = z.strictObject({
+  id: idSchema,
+  kind: z.enum(["child", "Run", "command", "watch"]),
+  title: z.string(),
+  owner: z.string(),
+  updatedAt: z.iso.datetime(),
+  state: z.enum([
+    "Running",
+    "Waiting for input",
+    "Blocked",
+    "Completed",
+    "Cancelled",
+  ]),
+  threadNumber: z.int().positive().optional(),
+  sessionId: idSchema.optional(),
+  pullRequestUrl: z.url().optional(),
+  detail: z.string().optional(),
+  answeredBy: z.string().optional(),
+});
+export type WorkbenchTask = z.infer<typeof workbenchTaskSchema>;
 export const workbenchWaitSchema = z.strictObject({
   deliveryStatus: z
     .enum(["delivering", "retrying", "failed", "missing_journal"])

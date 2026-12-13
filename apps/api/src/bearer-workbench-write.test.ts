@@ -1950,6 +1950,24 @@ describe.skipIf(!url)(
             guestWrite = true;
           }
           const submit = "submit_workbench_result";
+          const detail = async () =>
+            (
+              await app.inject({
+                url: `${base}/workbench/threads/${parent}`,
+                headers,
+              })
+            ).json();
+          expect((await detail()).tasks).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                kind,
+                threadNumber: expect.any(Number),
+                state: "Waiting for input",
+                owner: expect.any(String),
+                updatedAt: expect.any(String),
+              }),
+            ]),
+          );
           await send(threadId, "tool_search", { query: submit });
           const oversized = await send(threadId, submit, {
             result: { count: 1, note: "x".repeat(8200) },
@@ -1971,6 +1989,11 @@ describe.skipIf(!url)(
           });
           expect(pending.isError, pending.text).toBe(false);
           expect(JSON.parse(pending.text)).toMatchObject({ timedOut: true });
+          const reply = (await detail()).view.items.findLast(
+            (item: { kind: string }) => item.kind === "assistant",
+          ).text;
+          expect(reply).toMatch(/^Unresolved work:/);
+          expect(reply).toContain(`${kind} (Waiting for input)`);
           const race = await send(threadId, "codemode", {
             code: `return await Promise.allSettled([2,3].map(count => tools.submit_workbench_result({result:{count}})))`,
           });
@@ -1981,6 +2004,9 @@ describe.skipIf(!url)(
               expect(await runStatus()).toBe("completed"),
             );
           await workbench.closeInteractiveSession(threadId);
+          expect((await detail()).tasks).toContainEqual(
+            expect.objectContaining({ kind, state: "Completed" }),
+          );
           await send(parent, "tool_search", { query: "get_workbench_result" });
           const read = await send(parent, "get_workbench_result", { threadId });
           expect(read.isError, read.text).toBe(false);
@@ -2004,6 +2030,48 @@ describe.skipIf(!url)(
       },
       30000,
     );
+
+    test("a structured parent must report outstanding delegated work before submission", async () => {
+      const { parent, send } = await delegation();
+      const ids = [parent];
+      try {
+        const start = "start_workbench_thread";
+        const submit = "submit_workbench_result";
+        for (const caller of [0, 1]) {
+          await send(ids[caller]!, "tool_search", { query: start });
+          const child = await send(ids[caller]!, start, {
+            prompt: "",
+            agentProfileId: secondBotProfileId,
+            resultSchema: { type: "object", properties: {} },
+          });
+          expect(child.isError, child.text).toBe(false);
+          ids.push(JSON.parse(child.text).id);
+        }
+        await send(ids[1]!, "tool_search", { query: submit });
+        const rejected = await send(ids[1]!, submit, { result: {} });
+        expect(rejected.isError).toBe(true);
+        expect(rejected.text).toContain(
+          "Unresolved work: child (Waiting for input).",
+        );
+        const accepted = await send(ids[1]!, submit, {
+          result: {},
+          unresolvedWork: "Unresolved work: child (Waiting for input).",
+        });
+        expect(accepted.isError, accepted.text).toBe(false);
+        await send(parent, "tool_search", { query: "get_workbench_result" });
+        const result = await send(parent, "get_workbench_result", {
+          threadId: ids[1],
+        });
+        expect(JSON.parse(result.text)).toMatchObject({
+          result: {},
+          unresolvedWork: "Unresolved work: child (Waiting for input).",
+        });
+      } finally {
+        guestCalls.length = 0;
+        for (const id of ids.reverse())
+          await workbench.closeInteractiveSession(id);
+      }
+    }, 30000);
 
     test.each(["child", "Run"])(
       "%s calls recheck the initiating thread even when another participant sends a message",
@@ -3518,6 +3586,11 @@ describe.skipIf(!url)(
             .find((t: { title: string }) => t.title === title).id;
           child = id;
           const task = await ask(id);
+          const shared = async () =>
+            (await read(parent, teammateCookie))
+              .json()
+              .tasks.find((task: { id: string }) => task.id === id);
+          expect(await shared()).toMatchObject({ state: "Waiting for input" });
           expect((await post(task, delegate, teammateCookie)).statusCode).toBe(
             403,
           );
@@ -3529,6 +3602,10 @@ describe.skipIf(!url)(
           const journal = join(row!.storagePath, "session.sqlite");
           await renameFile(journal, `${journal}.backup`);
           try {
+            expect(await shared()).toMatchObject({
+              state: "Blocked",
+              detail: "Journal unavailable",
+            });
             expect((await read(id)).body).toContain(
               "Restore the missing Workbench journal",
             );
@@ -3552,6 +3629,10 @@ describe.skipIf(!url)(
             })
             .toBe(false);
           await workbench.closeInteractiveSession(id);
+          expect(await shared()).toMatchObject({
+            state: "Completed",
+            answeredBy: expect.any(String),
+          });
           const reopened = (await read(id, teammateCookie)).json().view;
           expect(
             reopened.items.filter(
@@ -3612,6 +3693,23 @@ describe.skipIf(!url)(
                 { author: { id: winner } },
               ]);
           }
+          const author = (await read(id))
+            .json()
+            .view.items.findLast(
+              (item: { kind: string }) => item.kind === "question",
+            ).author;
+          expect(await shared()).toMatchObject({ answeredBy: author.name });
+          await ask(id);
+          expect((await post(`/${id}/abort`, {})).statusCode).toBe(200);
+          await expect.poll(shared).toMatchObject({
+            state: "Cancelled",
+            detail: "Cancelled by PAT Engineer",
+          });
+          await workbench.closeInteractiveSession(id);
+          expect(await shared()).toMatchObject({
+            state: "Cancelled",
+            detail: "Cancelled by PAT Engineer",
+          });
         } finally {
           if (child) await workbench.closeInteractiveSession(child);
           await workbench.closeInteractiveSession(parent);

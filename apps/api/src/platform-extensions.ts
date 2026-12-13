@@ -82,6 +82,12 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { withThreadMutation } from "./workbench-thread-lock.js";
 import {
+  delegatedTasks,
+  commandTasks,
+  watchTasks,
+  unresolvedWork,
+} from "./workbench-tasks.js";
+import {
   legacyWorkbenchQuestionAttribution,
   searchWorkbench,
   startWorkbenchSearchIndex,
@@ -8549,6 +8555,28 @@ export function registerPlatformExtensionRoutes(
       }),
       mcp: {
         scheduleApproval,
+        async unresolvedWork(actor: InteractiveMcpActor) {
+          const ctx = await watchContext({
+            threadId: thread.id,
+            actorId:
+              actor.kind === "user" ? actor.userId : thread.createdByUserId,
+          });
+          if (!ctx)
+            return "Task status unavailable. Check outstanding work before treating this reply as complete.";
+          return unresolvedWork(
+            (
+              await sharedTasks(
+                {
+                  ...ctx,
+                  ...(actor.kind === "user" && actor.patId
+                    ? { patId: actor.patId }
+                    : {}),
+                },
+                ctx.thread,
+              )
+            ).tasks,
+          );
+        },
         toolRestrictions: (actor: InteractiveMcpActor, profileId?: string) =>
           threadToolRestrictions(thread, actor, profileId, reads),
         ...childWaitStore(db, thread.id, () => notifyThreadUpdated(thread.id)),
@@ -10012,7 +10040,7 @@ export function registerPlatformExtensionRoutes(
         diff,
         commands,
         viewers: getThreadViewers(thread.id),
-        activeWaits: await participantWaits(ctx, thread.id),
+        ...(await sharedTasks(ctx, thread)),
         commandGrants,
         canApproveCommands,
       };
@@ -16433,7 +16461,7 @@ export function registerPlatformExtensionRoutes(
             : await requireReadableJournalThread(ctx, target);
           if (!thread.resultSchema)
             return fail(-32602, "No structured result was requested.");
-          if (!submitting) return respond({ result: await readResult(thread) });
+          if (!submitting) return respond(await readResult(thread));
           assertThreadActive(thread);
           if (thread.startedBySchedule && awaitingResult(thread)) {
             const [active] = await db
@@ -16450,8 +16478,17 @@ export function registerPlatformExtensionRoutes(
               );
             if (!active) return fail(-32602, "This Run is no longer active.");
           }
-          const outcome = await submitResult(thread, ctx.user.id, args);
-          return outcome.error ? fail(-32602, outcome.error) : respond(outcome);
+          const outcome = await submitResult(
+            thread,
+            ctx.user.id,
+            args,
+            awaitingResult(thread)
+              ? unresolvedWork((await sharedTasks(ctx, thread)).tasks)
+              : undefined,
+          );
+          return "error" in outcome
+            ? fail(-32602, outcome.error)
+            : respond(outcome);
         }
         if (toolName === webFetch.name || toolName === webSearch.name) {
           const approval = source.approval;
@@ -17371,7 +17408,7 @@ export function registerPlatformExtensionRoutes(
             ),
           },
           timedOut: waited.timedOut,
-          ...(thread.resultSchema ? { result: await readResult(thread) } : {}),
+          ...(thread.resultSchema ? await readResult(thread) : {}),
           busy: waited.view.busy,
           waitingForQuestion: waited.view.pendingQuestions.length > 0,
           pendingQuestions: waited.view.pendingQuestions,
@@ -17410,6 +17447,17 @@ export function registerPlatformExtensionRoutes(
             resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
           );
           await handle.abort(ctx.user.id);
+          await db.transaction((tx) =>
+            recordAudit(tx, {
+              workspaceId: ctx.workspaceId,
+              actorId: ctx.user.id,
+              action: "workbench.thread_aborted",
+              targetType: "interactive_thread",
+              targetId: thread.id,
+              requestId,
+              outcome: "succeeded",
+            }),
+          );
           return respond({
             threadId: thread.id,
             number: thread.number,
@@ -17640,7 +17688,38 @@ export function registerPlatformExtensionRoutes(
   );
 
   let stopping = false;
-  function participantWaits(ctx: WorkspaceActorContext, threadId: string) {
+  async function sharedTasks(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    const [children, commands, watches] = await Promise.all([
+      delegatedTasks(db, thread, ctx.user.id, (child) =>
+        canReadJournal(ctx, child),
+      ),
+      commandTasks(db, thread, ctx.user.id),
+      participantWaits(ctx, thread.id, true),
+    ]);
+    return {
+      activeWaits: watches.flatMap((row) => {
+        const {
+          inPanel,
+          updatedAt: _,
+          sessionId: _session,
+          pullRequestUrl: _url,
+          ...wait
+        } = row;
+        return inPanel ? [wait] : [];
+      }),
+      tasks: [...children, ...commands, ...watchTasks(watches)].sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      ),
+    };
+  }
+  function participantWaits(
+    ctx: WorkspaceActorContext,
+    threadId: string,
+    history = false,
+  ) {
     const delivery =
       !ctx.patId &&
       decideWorkspaceAction(
@@ -17656,9 +17735,13 @@ export function registerPlatformExtensionRoutes(
       ctx.user.id,
       delivery,
       (target) => canReadWatchTarget(ctx, target),
+      history,
     );
   }
-  async function watchContext(watch: typeof workbenchWatches.$inferSelect) {
+  async function watchContext(
+    watch: Pick<typeof workbenchWatches.$inferSelect, "threadId" | "actorId"> &
+      Partial<Pick<typeof workbenchWatches.$inferSelect, "target">>,
+  ) {
     const [row] = await db
       .select({
         thread: interactiveThreads,
@@ -17684,7 +17767,7 @@ export function registerPlatformExtensionRoutes(
         "engineering.use",
         access.archived,
       ).outcome !== "allow" ||
-      (watch.target.kind === "pull_request" &&
+      (watch.target?.kind === "pull_request" &&
         decideWorkspaceAction(
           access.roles,
           access.capabilities,
