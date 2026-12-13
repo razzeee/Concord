@@ -189,6 +189,25 @@ const branchUrl = `${base}/api/v4/projects/42/repository/branches/feature%2Ffix`
 const branch = (id: string) =>
   Response.json({ name: mr.source_branch, commit: { id } });
 
+test("GitLab withholds the guide base when the diff lags behind the fork", async () => {
+  const next = "b".repeat(40);
+  const detail = {
+    ...mr,
+    diff_refs: { head_sha: sha, base_sha: "c".repeat(40) },
+  };
+  const { client } = gitlab(
+    Response.json(detail),
+    branch(next),
+    Response.json({
+      ...detail,
+      diff_refs: { ...detail.diff_refs, head_sha: next },
+    }),
+    branch(next),
+  );
+  expect((await client.getPull(8)).diffBaseSha).toBeUndefined();
+  expect((await client.getPull(8)).diffBaseSha).toBe("c".repeat(40));
+});
+
 test.each(["before", "during"])(
   "GitLab waits withhold old checks when the fork advances %s the status read",
   async (when) => {

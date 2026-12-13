@@ -11852,7 +11852,7 @@ export function registerPlatformExtensionRoutes(
           pin,
           provider,
           fullName,
-          url,
+          operations,
           item,
           number === guideNumber,
         );

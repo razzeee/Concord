@@ -1390,6 +1390,10 @@ describe.skipIf(!url)(
         return Response.json({
           number,
           title: "Change",
+          state: "open",
+          merged: false,
+          updated_at: "now",
+          html_url: `https://forge.test/team/app/pulls/${number}`,
           base: { sha: base },
           head: { sha: head },
         });

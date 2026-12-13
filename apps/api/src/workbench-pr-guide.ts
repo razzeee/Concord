@@ -1,10 +1,10 @@
-import { commitShaSchema, type PrGuide } from "@concord/contracts";
+import type { PrGuide } from "@concord/contracts";
 import {
   codeReviewFindings as findings,
   codeReviews as reviews,
   type createDatabase,
 } from "@concord/database";
-import { type GitForgeProvider } from "@concord/git";
+import type { GitForgeProvider, GitForgeOperations } from "@concord/git";
 import { and, eq } from "drizzle-orm";
 
 export async function inspectLinkedPull(
@@ -13,34 +13,37 @@ export async function inspectLinkedPull(
   pin: NonNullable<typeof reviews.$inferSelect.repositoryPin>,
   provider: GitForgeProvider,
   repository: string,
-  url: string,
+  operations: GitForgeOperations,
   item: { number: number; guide?: PrGuide },
   generate: boolean,
 ) {
   const { number } = item;
-  const read = () =>
-    provider.getPullRequest(repository, number).catch(() => null);
+  const url = `${operations.pullRequestsUrl}/${number}`;
+  const read = async () => {
+    const pull = await operations.getPull(number).catch(() => null);
+    if (pull?.value.number !== number) return null;
+    return {
+      title: pull.value.title,
+      head: pull.value.head.sha,
+      base: pull.diffBaseSha,
+      url: pull.value.html_url,
+    };
+  };
   const pr = await read();
   const result = {
     number,
     url,
-    title: pr?.number === number ? pr.title : null,
+    title: pr?.title ?? null,
     guide: item.guide ?? null,
     stale: !!item.guide,
     needsRecheck: [] as { id: string; title: string }[],
   };
-  if (pr?.number !== number)
+  if (!pr)
     return {
       ...result,
       unavailable: "The forge did not return this pull request.",
     };
-  const head = commitShaSchema.safeParse(pr.headSha).data;
-  const base = commitShaSchema.safeParse(pr.baseSha).data;
-  if (!head || !base)
-    return {
-      ...result,
-      unavailable: "The forge did not provide both revisions.",
-    };
+  const { head, base } = pr;
   result.stale =
     !!item.guide && (item.guide.base !== base || item.guide.head !== head);
   const open = await db
@@ -66,6 +69,11 @@ export async function inspectLinkedPull(
   result.needsRecheck = open
     .filter((f) => f.head !== head && f.rechecks.at(-1)?.headRevision !== head)
     .map(({ id, title }) => ({ id, title }));
+  if (!base)
+    return {
+      ...result,
+      unavailable: "The forge has no matching diff for the current head.",
+    };
   if (!generate) return { ...result, unavailable: null };
   const files = await provider
     .getPullRequestFiles(repository, number, { limit: 100 })
@@ -76,12 +84,7 @@ export async function inspectLinkedPull(
       unavailable: "The forge did not return changed files.",
     };
   const current = await read();
-  if (
-    current?.number !== number ||
-    current.baseSha !== base ||
-    current.headSha !== head ||
-    current.url !== pr.url
-  )
+  if (current?.base !== base || current.head !== head || current.url !== pr.url)
     return {
       ...result,
       stale: !!item.guide,
