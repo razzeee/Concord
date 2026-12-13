@@ -583,6 +583,184 @@ describe.skipIf(!url)(
       },
     );
 
+    test.each([
+      ["lost response", { action: "reply", commentId: "7", body: "Thanks" }],
+      ["edited comment", { action: "resolve", commentId: "7" }],
+      ["deleted comment", { action: "reply", commentId: "7", body: "Thanks" }],
+      ["race", { action: "reopen", commentId: "7" }],
+      [
+        "new head",
+        { action: "line", path: "a.ts", side: "head", line: 12, body: "Why?" },
+      ],
+      [
+        "concurrent",
+        { action: "submit", decision: "approve", body: "Looks good" },
+      ],
+    ] as const)("published review: %s", async (scenario, review) => {
+      const input = {
+        connectionId: repoId,
+        sourceGeneration: 1,
+        number: 8,
+        expectedHeadRevision: baseRevision,
+        review,
+      };
+      const provider = createGitForgeOperations(
+        "forgejo",
+        "https://forge.test",
+        "org/repo",
+        "private",
+        async () => {
+          throw new Error("Unexpected request");
+        },
+      );
+      let head = baseRevision;
+      let version: string | null = "first";
+      const url = "https://forge.test/org/repo/pulls/8";
+      provider.getPull = async () => ({
+        etag: null,
+        value: {
+          number: 8,
+          title: "Test",
+          state: "open",
+          html_url: url,
+          updated_at: "now",
+          merged: false,
+          head: { sha: head },
+        },
+      });
+      const writes: unknown[] = [];
+      let publishedId: string | undefined;
+      provider.publication = {
+        actions: ["reply", "resolve", "reopen", "line", "submit"],
+        async commentVersion(number, id) {
+          return number === 8 && id === "7" ? version : null;
+        },
+        async publishIfCurrent(request) {
+          if (scenario === "race") throw new GitForgeRequestError(412);
+          writes.push(request);
+          publishedId = request.requestId;
+          if (scenario === "lost response") throw new Error("Interrupted");
+        },
+        async published(number, id) {
+          return number === 8 && id === publishedId;
+        },
+      };
+      const run = (
+        tool: string,
+        args: Record<string, unknown>,
+        actorId = engineerId,
+      ) =>
+        executeForgeTool(
+          database.db,
+          { threadId, actorId },
+          tool,
+          args,
+          (name, data, reconcile) =>
+            callForge(name, data, provider, "private", reconcile),
+        );
+      const result = await run("preview_pull_request_review", input);
+      expect(result).toMatchObject({
+        review,
+        confirmation: expect.any(String),
+        url,
+      });
+      const { confirmation, id } = result as {
+        confirmation: string;
+        id: string;
+      };
+      const apply = (actorId = engineerId) =>
+        run("publish_pull_request_review", { ...input, confirmation }, actorId);
+      await expect(apply()).rejects.toThrow(/confirmation/);
+      const confirm = (cookie: string, extra = {}) =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+          headers: { cookie, origin: "http://web.test" },
+          payload: { content: confirmation, ...extra },
+        });
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: ["core", "product", "delivery"] })
+        .where(eq(workspaces.id, workspaceId));
+      try {
+        if (scenario === "concurrent") {
+          expect((await confirm(ownerCookie)).statusCode).toBe(409);
+          expect(
+            (
+              await confirm(engineerCookie, {
+                requestId: randomUUID(),
+                finding: {
+                  findingId: randomUUID(),
+                  expectedHeadRevision: baseRevision,
+                  expectedDecisionVersion: 0,
+                },
+              })
+            ).statusCode,
+          ).toBe(409);
+          await expect(apply()).rejects.toThrow(/confirmation/);
+          const responses = await Promise.all([
+            confirm(engineerCookie),
+            confirm(engineerCookie),
+          ]);
+          expect(responses.map((r) => r.statusCode).sort()).toEqual([202, 409]);
+        } else expect((await confirm(engineerCookie)).statusCode).toBe(202);
+        await expect(apply(ownerId)).rejects.toThrow(/confirmation/);
+        await expect(
+          run("publish_pull_request_review", {
+            ...input,
+            confirmation,
+            review: {
+              action: "submit",
+              decision: "comment",
+              body: "Different",
+            },
+          }),
+        ).rejects.toThrow(/confirmation/);
+        expect(writes).toHaveLength(0);
+        if (scenario === "edited comment") version = "changed";
+        if (scenario === "deleted comment") version = null;
+        if (scenario === "new head") head = "b".repeat(40);
+        if (scenario === "lost response") {
+          expect(await apply()).toMatchObject({ unconfirmed: true });
+          const delayed = publishedId;
+          publishedId = undefined;
+          expect(await apply()).toMatchObject({ unconfirmed: true });
+          publishedId = delayed;
+          head = "c".repeat(40);
+          version = "edited";
+          expect(await apply()).toMatchObject({ reconciled: true, review });
+        } else if (scenario === "concurrent") {
+          const outcomes = await Promise.allSettled([apply(), apply()]);
+          expect(outcomes).toContainEqual(
+            expect.objectContaining({
+              status: "fulfilled",
+              value: expect.objectContaining({ published: true, review }),
+            }),
+          );
+        } else {
+          expect(await apply()).toMatchObject({ conflict: true });
+          expect(writes).toHaveLength(0);
+          await expect(apply()).rejects.toThrow(/confirmation/);
+          return;
+        }
+        await expect(apply()).rejects.toThrow(/confirmation/);
+        expect(writes).toEqual([
+          {
+            number: 8,
+            head: baseRevision,
+            commentVersion: "commentId" in review ? "first" : null,
+            review,
+            requestId: id,
+          },
+        ]);
+      } finally {
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
+      }
+    });
+
     test("a rejected comment target can be corrected with the same request ID", async () => {
       let writes = 0;
       const run = forgeRequest(

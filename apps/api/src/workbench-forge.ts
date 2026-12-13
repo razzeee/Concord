@@ -1,6 +1,7 @@
 import {
   forgeWriteRejected,
   pullMetadataChange,
+  publishedReview,
   GitForgePreflightError,
   GitForgeRequestError,
   type GitForgeOperations,
@@ -37,15 +38,22 @@ const job = pin.extend({
 });
 const checks = numbered.extend({ expectedHeadRevision: commitShaSchema });
 const metadataInput = checks.extend({ change: pullMetadataChange });
+const reviewInput = checks.extend({ review: publishedReview });
 const metadataPreview = metadataInput.extend({
   id: forgeId,
   url: z.string(),
   version: z.string(),
 });
-const applyMetadata = metadataInput.extend({
-  confirmation: z.string().max(8192),
+const reviewPreview = reviewInput.extend({
+  id: forgeId,
+  url: z.string(),
+  version: z.string().nullable(),
 });
-export const metadataPrefix = "Confirm PR change: ";
+const forgePreview = z.union([metadataPreview, reviewPreview]);
+const confirmation = z.string().max(32768);
+const applyMetadata = metadataInput.extend({ confirmation });
+const publishReview = reviewInput.extend({ confirmation });
+export const forgeConfirmationPrefix = "Confirm PR change: ";
 const listIssues = pin.extend({
   q: z.string().max(200).optional(),
   state: z.enum(["open", "closed", "all"]).optional(),
@@ -160,6 +168,18 @@ const tools = [
     false,
   ],
   [
+    "preview_pull_request_review",
+    "Preview a public forge reply, line review, resolution, reopening or review submission. Show the exact confirmation for the participant to send alone in this thread, or share the manual link. An internal PR code-review finding never publishes a review or approves a merge.",
+    reviewInput,
+    false,
+  ],
+  [
+    "publish_pull_request_review",
+    "Publish one confirmed forge review action. Repeat the same call only to check an uncertain publication. Merge decisions stay in Delivery.",
+    publishReview,
+    false,
+  ],
+  [
     "preview_pull_request_metadata",
     "Preview one label, reviewer, draft or open state change. Ask the participant to send the exact confirmation as a standalone message in this thread, or share the manual link.",
     metadataInput,
@@ -217,22 +237,22 @@ export function forgeInput(name: string, args: Record<string, unknown>) {
 type ForgeActor = { threadId: string; actorId: string };
 type ForgeDatabase = ReturnType<typeof createDatabase>["db"];
 
-function metadataDigest(message: string) {
+function forgeDigest(message: string) {
   return createHash("sha256").update(message).digest("hex");
 }
 
 function readConfirmation(message: string) {
-  if (!message.startsWith(metadataPrefix)) return null;
+  if (!message.startsWith(forgeConfirmationPrefix)) return null;
   try {
-    return metadataPreview.parse(
-      JSON.parse(message.slice(metadataPrefix.length)),
+    return forgePreview.parse(
+      JSON.parse(message.slice(forgeConfirmationPrefix.length)),
     );
   } catch {
     return null;
   }
 }
 
-function metadataIdentity(actor: ForgeActor, id: string) {
+function forgeIdentity(actor: ForgeActor, id: string) {
   return and(
     eq(requests.id, id),
     eq(requests.threadId, actor.threadId),
@@ -240,28 +260,25 @@ function metadataIdentity(actor: ForgeActor, id: string) {
   );
 }
 
-export async function metadataApproval(
-  db: ForgeDatabase,
+export async function approveForgeChange(
+  db: Pick<ForgeDatabase, "update">,
   actor: ForgeActor,
   message: string,
 ) {
   const preview = readConfirmation(message);
   if (!preview) return null;
-  const digest = metadataDigest(message);
-  const pending = and(
-    metadataIdentity(actor, preview.id),
-    eq(requests.digest, `preview:${digest}`),
-  );
-  const [found] = await db
-    .select({ id: requests.id })
-    .from(requests)
-    .where(pending);
-  if (!found) return null;
-  return () =>
-    db
-      .update(requests)
-      .set({ digest: `approved:${digest}` })
-      .where(pending);
+  const digest = forgeDigest(message);
+  const [approved] = await db
+    .update(requests)
+    .set({ digest: `approved:${digest}` })
+    .where(
+      and(
+        forgeIdentity(actor, preview.id),
+        eq(requests.digest, `preview:${digest}`),
+      ),
+    )
+    .returning({ id: requests.id });
+  return approved;
 }
 
 export async function executeForgeTool(
@@ -276,20 +293,28 @@ export async function executeForgeTool(
   ) => Promise<unknown>,
 ) {
   const submit = () => client(name, input);
-  if (name === "preview_pull_request_metadata") {
+  if (
+    name === "preview_pull_request_metadata" ||
+    name === "preview_pull_request_review"
+  ) {
     const result = await submit();
-    const parsed = metadataPreview.safeParse(result);
+    const parsed = forgePreview.safeParse(result);
     if (!parsed.success) return result;
-    const confirmation = metadataPrefix + JSON.stringify(parsed.data);
+    const confirmation = forgeConfirmationPrefix + JSON.stringify(parsed.data);
     await db.insert(requests).values({
       ...context,
       id: parsed.data.id,
-      digest: `preview:${metadataDigest(confirmation)}`,
+      digest: `preview:${forgeDigest(confirmation)}`,
     });
     return { ...parsed.data, confirmation };
   }
-  if (name === "apply_pull_request_metadata") {
-    const { confirmation, ...args } = applyMetadata.parse(input);
+  if (
+    name === "apply_pull_request_metadata" ||
+    name === "publish_pull_request_review"
+  ) {
+    const schema =
+      name === "apply_pull_request_metadata" ? applyMetadata : publishReview;
+    const { confirmation, ...args } = schema.parse(input);
     const preview = readConfirmation(confirmation);
     const denied = new GitForgePreflightError(
       "Missing, changed or used confirmation. Request a new preview.",
@@ -297,22 +322,30 @@ export async function executeForgeTool(
     if (
       !preview ||
       JSON.stringify(args) !==
-        JSON.stringify(metadataInput.strip().parse(preview))
+        JSON.stringify(
+          ("review" in preview ? reviewInput : metadataInput)
+            .strip()
+            .parse(preview),
+        )
     )
       throw denied;
-    const digest = metadataDigest(confirmation);
-    const identity = metadataIdentity(context, preview.id);
+    const digest = forgeDigest(confirmation);
+    const identity = forgeIdentity(context, preview.id);
     const pending = and(identity, eq(requests.digest, `pending:${digest}`));
-    const [claimed] = await db
-      .update(requests)
-      .set({ digest: `pending:${digest}` })
-      .where(and(identity, eq(requests.digest, `approved:${digest}`)))
-      .returning({ id: requests.id });
-    if (
-      !claimed &&
-      !(await db.select({ id: requests.id }).from(requests).where(pending))[0]
-    )
-      throw denied;
+    const claimed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ digest: requests.digest })
+        .from(requests)
+        .where(identity)
+        .for("update");
+      if (row?.digest === `pending:${digest}`) return false;
+      if (row?.digest !== `approved:${digest}`) throw denied;
+      await tx
+        .update(requests)
+        .set({ digest: `pending:${digest}` })
+        .where(identity);
+      return true;
+    });
     const result = await client(name, preview, !claimed).catch(() => null);
     if (!result)
       return {
@@ -463,6 +496,9 @@ export async function callForge(
       conditionalPullRequestEdits: features.pullRequests && !!provider.editPull,
       pullRequestMetadata: features.pullRequests
         ? (provider.metadata?.fields ?? [])
+        : [],
+      pullRequestReviews: features.pullRequests
+        ? (provider.publication?.actions ?? [])
         : [],
       ciUrl: provider.actionsUrl,
     };
@@ -637,6 +673,53 @@ export async function callForge(
   }
   const { value: current, etag } = await provider.getPull(number);
   const sha = current.head.sha;
+  if (
+    name === "preview_pull_request_review" ||
+    name === "publish_pull_request_review"
+  ) {
+    const input = reviewInput.strip().parse(args);
+    const { review } = input;
+    const url = current.html_url;
+    const preview =
+      name === "publish_pull_request_review" ? reviewPreview.parse(args) : null;
+    const publication = provider.publication;
+    const manual = {
+      review,
+      url,
+      unavailable:
+        "The Git host cannot verify this review when publishing. Open the link to publish it directly.",
+    };
+    if (current.number !== number || (preview && preview.url !== url))
+      return { conflict: true, url };
+    if (preview && reconcile)
+      return (await publication?.published(number, preview.id))
+        ? { reconciled: true, url, review }
+        : null;
+    if (
+      current.merged ||
+      current.state !== "open" ||
+      sha !== input.expectedHeadRevision
+    )
+      return { conflict: true, sha, url };
+    if (!publication?.actions.includes(review.action)) return manual;
+    const commentVersion =
+      "commentId" in review
+        ? await publication.commentVersion(number, review.commentId)
+        : null;
+    const version = commentVersion ? forgeDigest(commentVersion) : null;
+    if (preview && preview.version !== version) return { conflict: true, url };
+    if ("commentId" in review && !version) return manual;
+    if (!preview) return { ...input, id: randomUUID(), url, version };
+    return conditionalWrite(url, { published: true, url, review }, () =>
+      publication.publishIfCurrent({
+        number,
+        head: sha,
+        commentVersion,
+        review,
+        requestId: preview.id,
+      }),
+    );
+  }
   const contentDigest = createHash("sha256")
     .update(JSON.stringify([current.title, current.body, current.updated_at]))
     .digest("hex");
@@ -671,7 +754,7 @@ export async function callForge(
         ? Array.isArray(value) &&
           value.includes(change.name) === (change.action === "add")
         : value === change.value;
-    const version = metadataDigest(etag);
+    const version = forgeDigest(etag);
     if (name === "preview_pull_request_metadata")
       return matches
         ? { unchanged: true, url, change }
@@ -679,8 +762,18 @@ export async function callForge(
     if (url !== args.url) return { conflict: true, url };
     if (reconcile) return matches ? { reconciled: true, url, change } : null;
     if (version !== args.version || matches) return { conflict: true, url };
+    const metadata = provider.metadata;
+    return conditionalWrite(url, { applied: true, url, change }, () =>
+      metadata.changeIfCurrent(number, sha, etag, change),
+    );
+  }
+  async function conditionalWrite<T>(
+    url: string,
+    success: T,
+    write: () => Promise<void>,
+  ) {
     try {
-      await provider.metadata.changeIfCurrent(number, sha, etag, change);
+      await write();
     } catch (error) {
       if (
         error instanceof GitForgeRequestError &&
@@ -695,7 +788,7 @@ export async function callForge(
         };
       throw error;
     }
-    return { applied: true, url, change };
+    return success;
   }
   if (args.expectedHeadRevision && sha !== args.expectedHeadRevision)
     return { headChanged: true, sha };
