@@ -1,15 +1,19 @@
 import {
   forgeWriteRejected,
+  pullMetadataChange,
+  publishedReview,
   GitForgePreflightError,
+  GitForgeRequestError,
   type GitForgeOperations,
   type ForgeCheck,
   type ForgeReview,
 } from "@concord/git";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { redactWorkbenchCredentials, readPage } from "./workbench-text.js";
 import {
   workbenchForgeRequests as requests,
   type createDatabase,
+  type PullRequestCursor,
 } from "@concord/database";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -34,6 +38,23 @@ const job = pin.extend({
   expectedHeadRevision: commitShaSchema,
 });
 const checks = numbered.extend({ expectedHeadRevision: commitShaSchema });
+const metadataInput = checks.extend({ change: pullMetadataChange });
+const reviewInput = checks.extend({ review: publishedReview });
+const metadataPreview = metadataInput.extend({
+  id: forgeId,
+  url: z.string(),
+  version: z.string(),
+});
+const reviewPreview = reviewInput.extend({
+  id: forgeId,
+  url: z.string(),
+  version: z.string().nullable(),
+});
+const forgePreview = z.union([metadataPreview, reviewPreview]);
+const confirmation = z.string().max(32768);
+const applyMetadata = metadataInput.extend({ confirmation });
+const publishReview = reviewInput.extend({ confirmation });
+export const forgeConfirmationPrefix = "Confirm PR change: ";
 const listIssues = pin.extend({
   q: z.string().max(200).optional(),
   state: z.enum(["open", "closed", "all"]).optional(),
@@ -148,6 +169,30 @@ const tools = [
     false,
   ],
   [
+    "preview_pull_request_review",
+    "Preview a public forge reply, line review, resolution, reopening or review submission. Show the exact confirmation for the participant to send alone in this thread, or share the manual link. An internal PR code-review finding never publishes a review or approves a merge.",
+    reviewInput,
+    false,
+  ],
+  [
+    "publish_pull_request_review",
+    "Publish one confirmed forge review action. Repeat the same call only to check an uncertain publication. Merge decisions stay in Delivery.",
+    publishReview,
+    false,
+  ],
+  [
+    "preview_pull_request_metadata",
+    "Preview one label, reviewer, draft or open state change. Ask the participant to send the exact confirmation as a standalone message in this thread, or share the manual link.",
+    metadataInput,
+    false,
+  ],
+  [
+    "apply_pull_request_metadata",
+    "Apply a preview after the participant sends its exact confirmation message. Repeat the same call only to reconcile an unconfirmed outcome.",
+    applyMetadata,
+    false,
+  ],
+  [
     "update_pull_request",
     "Update a pull request title and description. Pass contentDigest from get_pull_request as expectedContentDigest.",
     editPull,
@@ -190,6 +235,53 @@ export function forgeInput(name: string, args: Record<string, unknown>) {
     textOffset: "textOffset" in tool[2].shape ? (textOffset ?? 0) : null,
   };
 }
+type ForgeActor = { threadId: string; actorId: string };
+type ForgeDatabase = ReturnType<typeof createDatabase>["db"];
+
+function forgeDigest(message: string) {
+  return createHash("sha256").update(message).digest("hex");
+}
+
+function readConfirmation(message: string) {
+  if (!message.startsWith(forgeConfirmationPrefix)) return null;
+  try {
+    return forgePreview.parse(
+      JSON.parse(message.slice(forgeConfirmationPrefix.length)),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function forgeIdentity(actor: ForgeActor, id: string) {
+  return and(
+    eq(requests.id, id),
+    eq(requests.threadId, actor.threadId),
+    eq(requests.actorId, actor.actorId),
+  );
+}
+
+export async function approveForgeChange(
+  db: Pick<ForgeDatabase, "update">,
+  actor: ForgeActor,
+  message: string,
+) {
+  const preview = readConfirmation(message);
+  if (!preview) return null;
+  const digest = forgeDigest(message);
+  const [approved] = await db
+    .update(requests)
+    .set({ digest: `approved:${digest}` })
+    .where(
+      and(
+        forgeIdentity(actor, preview.id),
+        eq(requests.digest, `preview:${digest}`),
+      ),
+    )
+    .returning({ id: requests.id });
+  return approved;
+}
+
 export async function executeForgeTool(
   db: ReturnType<typeof createDatabase>["db"],
   context: { threadId: string; actorId: string },
@@ -202,6 +294,73 @@ export async function executeForgeTool(
   ) => Promise<unknown>,
 ) {
   const submit = () => client(name, input);
+  if (
+    name === "preview_pull_request_metadata" ||
+    name === "preview_pull_request_review"
+  ) {
+    const result = await submit();
+    const parsed = forgePreview.safeParse(result);
+    if (!parsed.success) return result;
+    const confirmation = forgeConfirmationPrefix + JSON.stringify(parsed.data);
+    await db.insert(requests).values({
+      ...context,
+      id: parsed.data.id,
+      digest: `preview:${forgeDigest(confirmation)}`,
+    });
+    return { ...parsed.data, confirmation };
+  }
+  if (
+    name === "apply_pull_request_metadata" ||
+    name === "publish_pull_request_review"
+  ) {
+    const schema =
+      name === "apply_pull_request_metadata" ? applyMetadata : publishReview;
+    const { confirmation, ...args } = schema.parse(input);
+    const preview = readConfirmation(confirmation);
+    const denied = new GitForgePreflightError(
+      "Missing, changed or used confirmation. Request a new preview.",
+    );
+    if (
+      !preview ||
+      JSON.stringify(args) !==
+        JSON.stringify(
+          ("review" in preview ? reviewInput : metadataInput)
+            .strip()
+            .parse(preview),
+        )
+    )
+      throw denied;
+    const digest = forgeDigest(confirmation);
+    const identity = forgeIdentity(context, preview.id);
+    const pending = and(identity, eq(requests.digest, `pending:${digest}`));
+    const claimed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ digest: requests.digest })
+        .from(requests)
+        .where(identity)
+        .for("update");
+      if (row?.digest === `pending:${digest}`) return false;
+      if (row?.digest !== `approved:${digest}`) throw denied;
+      await tx
+        .update(requests)
+        .set({ digest: `pending:${digest}` })
+        .where(identity);
+      return true;
+    });
+    const result = await client(name, preview, !claimed).catch(() => null);
+    if (!result)
+      return {
+        unconfirmed: true,
+        url: preview.url,
+        message:
+          "Repeat this call to check the outcome. Do not start another change.",
+      };
+    await db
+      .update(requests)
+      .set({ digest: `used:${digest}` })
+      .where(pending);
+    return result;
+  }
   if (forgeTools.find((tool) => tool.name === name)?.requestIdentity) {
     forgeInput(name, input);
     return submitForgeRequest(
@@ -333,9 +492,21 @@ export async function callForge(
     const features = await provider.features();
     return {
       ...features,
+      orderedPullRequestLinks: features.pullRequests,
+      pullRequestGuides: features.pullRequests,
+      pullRequestsUrl: provider.pullRequestsUrl,
+      pullRequestsUnavailable: features.pullRequests
+        ? null
+        : "Pull requests are disabled for this repository.",
       retryScope: features.ci ? provider.retryScope : null,
       conditionalIssueEdits: features.issues && !!provider.editIssue,
       conditionalPullRequestEdits: features.pullRequests && !!provider.editPull,
+      pullRequestMetadata: features.pullRequests
+        ? (provider.metadata?.fields ?? [])
+        : [],
+      pullRequestReviews: features.pullRequests
+        ? (provider.publication?.actions ?? [])
+        : [],
       ciUrl: provider.actionsUrl,
     };
   }
@@ -509,9 +680,123 @@ export async function callForge(
   }
   const { value: current, etag } = await provider.getPull(number);
   const sha = current.head.sha;
+  if (
+    name === "preview_pull_request_review" ||
+    name === "publish_pull_request_review"
+  ) {
+    const input = reviewInput.strip().parse(args);
+    const { review } = input;
+    const url = current.html_url;
+    const preview =
+      name === "publish_pull_request_review" ? reviewPreview.parse(args) : null;
+    const publication = provider.publication;
+    const manual = {
+      review,
+      url,
+      unavailable:
+        "The Git host cannot verify this review when publishing. Open the link to publish it directly.",
+    };
+    if (current.number !== number || (preview && preview.url !== url))
+      return { conflict: true, url };
+    if (preview && reconcile)
+      return (await publication?.published(number, preview.id))
+        ? { reconciled: true, url, review }
+        : null;
+    if (
+      current.merged ||
+      current.state !== "open" ||
+      sha !== input.expectedHeadRevision
+    )
+      return { conflict: true, sha, url };
+    if (!publication?.actions.includes(review.action)) return manual;
+    const commentVersion =
+      "commentId" in review
+        ? await publication.commentVersion(number, review.commentId)
+        : null;
+    const version = commentVersion ? forgeDigest(commentVersion) : null;
+    if (preview && preview.version !== version) return { conflict: true, url };
+    if ("commentId" in review && !version) return manual;
+    if (!preview) return { ...input, id: randomUUID(), url, version };
+    return conditionalWrite(url, { published: true, url, review }, () =>
+      publication.publishIfCurrent({
+        number,
+        head: sha,
+        commentVersion,
+        review,
+        requestId: preview.id,
+      }),
+    );
+  }
   const contentDigest = createHash("sha256")
     .update(JSON.stringify([current.title, current.body, current.updated_at]))
     .digest("hex");
+  if (
+    name === "preview_pull_request_metadata" ||
+    name === "apply_pull_request_metadata"
+  ) {
+    const input = metadataInput.strip().parse(args);
+    const { change } = input;
+    const value = current[change.field];
+    const url = current.html_url;
+    if (
+      current.number !== number ||
+      current.merged ||
+      sha !== input.expectedHeadRevision
+    )
+      return { conflict: true, sha, url };
+    if (
+      !provider.metadata?.fields.includes(change.field) ||
+      value === undefined ||
+      !etag ||
+      !/^"[^"]+"$/.test(etag)
+    )
+      return {
+        change,
+        url,
+        unavailable:
+          "The Git host cannot verify the head and metadata version when applying this change. Open the link to edit directly.",
+      };
+    const matches =
+      "name" in change
+        ? Array.isArray(value) &&
+          value.includes(change.name) === (change.action === "add")
+        : value === change.value;
+    const version = forgeDigest(etag);
+    if (name === "preview_pull_request_metadata")
+      return matches
+        ? { unchanged: true, url, change }
+        : { ...input, id: randomUUID(), url, version };
+    if (url !== args.url) return { conflict: true, url };
+    if (reconcile) return matches ? { reconciled: true, url, change } : null;
+    if (version !== args.version || matches) return { conflict: true, url };
+    const metadata = provider.metadata;
+    return conditionalWrite(url, { applied: true, url, change }, () =>
+      metadata.changeIfCurrent(number, sha, etag, change),
+    );
+  }
+  async function conditionalWrite<T>(
+    url: string,
+    success: T,
+    write: () => Promise<void>,
+  ) {
+    try {
+      await write();
+    } catch (error) {
+      if (
+        error instanceof GitForgeRequestError &&
+        [409, 412].includes(error.status)
+      )
+        return { conflict: true, url };
+      if (forgeWriteRejected(error))
+        return {
+          unavailable:
+            "The Git host rejected the change. Check your access on the host.",
+          url,
+        };
+      throw error;
+    }
+    return success;
+  }
   if (args.expectedHeadRevision && sha !== args.expectedHeadRevision)
     return { headChanged: true, sha };
   if (name === "verify_pull_request_head") return { sha };
@@ -561,6 +846,76 @@ export async function callForge(
 
 function checkFailed(item: ForgeCheck) {
   return item.status === "failure" || item.status === "error";
+}
+
+export async function inspectLifecycle(
+  provider: GitForgeOperations,
+  number: number,
+  previous?: PullRequestCursor,
+) {
+  const { value: pull } = await provider.getPull(number);
+  const terminal = pull.merged
+    ? "Merged"
+    : pull.state === "closed"
+      ? "Closed"
+      : null;
+  if (terminal && !previous) return `${terminal}: ${pull.html_url}`;
+  const head = pull.head.sha;
+  const reviews: Record<string, string> = {};
+  const comments = new Set(previous?.comments);
+  for await (const batch of provider.reviews(number)) {
+    if (batch.partial) throw new Error("Review decisions are unavailable.");
+    for (const review of batch.items) {
+      if (provider.reviewsIncludeComments && review.state === "COMMENT")
+        comments.add(review.id);
+      else reviews[review.id] = review.dismissed ? "DISMISSED" : review.state;
+    }
+  }
+  if (!provider.reviewsIncludeComments)
+    for await (const batch of provider.allComments(number, "pull_request"))
+      for (const comment of batch) comments.add(comment.id);
+  const cursor: PullRequestCursor = {
+    head,
+    reviews,
+    comments: [...comments],
+    conflicts:
+      pull.mergeable == null ? (previous?.conflicts ?? false) : !pull.mergeable,
+    checks: null,
+  };
+  if (!terminal) {
+    const { statuses, partial } = await provider.checks(head);
+    if (statuses.some(checkFailed)) cursor.checks = "failed";
+    else if (
+      !partial &&
+      statuses.length &&
+      statuses.every((s) => s.status === "success" || s.status === "warning")
+    )
+      cursor.checks = "passed";
+  }
+  if (!previous) return { cursor, outcome: null };
+  const changes: string[] = [];
+  if (head !== previous.head)
+    changes.push(`Head changed from ${previous.head} to ${head}`);
+  if (cursor.conflicts && !previous.conflicts) changes.push("Merge conflicts");
+  for (const id of cursor.comments.slice(previous.comments.length))
+    changes.push(`New comment #${id}`);
+  for (const [id, state] of Object.entries(reviews))
+    if (previous.reviews[id] !== state) changes.push(`Review #${id}: ${state}`);
+  for (const id of Object.keys(previous.reviews))
+    if (!(id in reviews)) changes.push(`Review #${id} withdrawn`);
+  if (terminal)
+    return `${terminal}: ${pull.html_url} at ${head}${changes.length ? `. ${changes.join("; ")}` : ""}`;
+  if (
+    cursor.checks &&
+    (head !== previous.head || cursor.checks !== previous.checks)
+  )
+    changes.push(`Checks ${cursor.checks}`);
+  return {
+    cursor,
+    outcome: changes.length
+      ? `${changes.join("; ")} at ${head}: ${pull.html_url}`
+      : null,
+  };
 }
 
 export async function inspectPullRequest(

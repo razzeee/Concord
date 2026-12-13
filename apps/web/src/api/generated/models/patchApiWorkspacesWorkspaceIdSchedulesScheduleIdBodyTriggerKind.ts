@@ -11,4 +11,5 @@ export type PatchApiWorkspacesWorkspaceIdSchedulesScheduleIdBodyTriggerKind = ty
 export const PatchApiWorkspacesWorkspaceIdSchedulesScheduleIdBodyTriggerKind = {
   recurring: 'recurring',
   once: 'once',
+  webhook: 'webhook',
 } as const;

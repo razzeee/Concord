@@ -5,6 +5,7 @@ import {
   createGitForgeProvider,
   getGitForgeWebhookAdapter,
   gitForgeIssueUrl,
+  gitForgePullRequestUrl,
 } from "./index.js";
 
 const base = "https://github.com";
@@ -253,6 +254,14 @@ test("checks cannot pass on legacy statuses alone or incomplete results", async 
   }
   expect(await provider.getCommitStatus(name, sha)).toBe("failure");
   expect(await provider.getCommitStatus(name, sha)).toBe("unknown");
+});
+
+test("Workbench links to the GitHub pull request and pins its diff base", async () => {
+  const { operations, send } = setup();
+  send.mockResolvedValueOnce(Response.json({ ...pull, merged: false }));
+  expect(operations.pullRequestsUrl).toBe(`${base}/${name}/pulls`);
+  expect(gitForgePullRequestUrl("github", base, name, 4)).toBe(pull.html_url);
+  expect((await operations.getPull(4)).diffBaseSha).toBe(pull.base.sha);
 });
 
 test("job log downloads never forward the token to signed storage URLs", async () => {

@@ -4,6 +4,7 @@ import {
   historyQuery,
 } from "./http-contracts.js";
 import { workbenchTextPage, readPage } from "./workbench-text.js";
+import { resultSchema } from "./workbench-results.js";
 import { IncomingMessage } from "node:http";
 import { createHash } from "node:crypto";
 import type { previewPush } from "./workbench-handoff.js";
@@ -36,12 +37,25 @@ import {
   workbenchSearchQuerySchema,
   workbenchSearchPageSchema,
 } from "@concord/contracts";
+import type { ToolAuthority } from "@concord/database";
 
 abstract class WorkbenchRequest extends IncomingMessage {
+  abstract get resultSchema(): Record<string, unknown> | undefined;
+  abstract get toolAuthority(): ToolAuthority | undefined;
   abstract get threadId(): string;
   abstract get pushPin(): PushPin | undefined;
   abstract get actor(): SessionUser;
   abstract get requestId(): string | undefined;
+}
+export function workbenchResultSchema(request: FastifyRequest) {
+  return request.raw instanceof WorkbenchRequest
+    ? request.raw.resultSchema
+    : undefined;
+}
+export function workbenchAuthority(request: FastifyRequest) {
+  return request.raw instanceof WorkbenchRequest && request.raw.toolAuthority
+    ? [request.raw.toolAuthority]
+    : [];
 }
 type PushPin =
   Awaited<ReturnType<typeof previewPush>>["pin"] | { recover: true };
@@ -191,8 +205,11 @@ function routeAction(
       actor: SessionUser,
       args: Record<string, unknown>,
       pushPin?: PushPin,
+      authority?: ToolAuthority,
     ) {
       const input: Record<string, unknown> = schema.parse(args);
+      const requestedResult = resultSchema.optional().parse(input.resultSchema);
+      delete input.resultSchema;
       delete input.textOffset;
       if (paged) delete input.resultDigest;
       const history =
@@ -229,6 +246,12 @@ function routeAction(
         method,
         url: `/api/workspaces/${idSchema.parse(workspaceId)}/${route}${query.size ? `?${query}` : ""}`,
         Request: class extends WorkbenchRequest {
+          get resultSchema() {
+            return requestedResult;
+          }
+          get toolAuthority() {
+            return authority;
+          }
           get threadId() {
             return threadId;
           }
@@ -430,7 +453,10 @@ const actions = [
     "Trigger one manual Run of a Schedule. Reuse requestId on retries.",
     "POST",
     "schedules/:scheduleId/run-now",
-    schedule.extend({ requestId: idSchema.optional() }),
+    schedule.extend({
+      requestId: idSchema.optional(),
+      resultSchema: resultSchema.optional(),
+    }),
   ),
   routeAction(
     "cancel_schedule_run",

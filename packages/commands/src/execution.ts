@@ -368,7 +368,10 @@ async function transition(
 export async function prepareCommandExecution(
   db: Database,
   input: CommandJob,
-  options: { workbenchUnavailable?: boolean } = {},
+  options: {
+    workbenchUnavailable?: boolean;
+    workbenchStartOnly?: boolean;
+  } = {},
 ) {
   const job = commandJobSchema.parse(input);
   return db.transaction(async (tx) => {
@@ -393,6 +396,8 @@ export async function prepareCommandExecution(
       row.decision.id !== job.policyDecisionId ||
       !["queued", "running"].includes(row.execution.state)
     )
+      return null;
+    if (options.workbenchStartOnly && row.execution.state !== "queued")
       return null;
     const body = await authority(
       tx,
@@ -535,6 +540,34 @@ export async function prepareCommandExecution(
       limits: body.policy.limits,
     });
     return body;
+  });
+}
+
+export async function recordWorkbenchRecoveryBlocker(
+  db: Database,
+  job: CommandJob,
+  action: "operation_missing" | "journal_unavailable" | "dispatch_unconfirmed",
+) {
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${job.analysisSessionId}`}))`,
+    );
+    const row = await load(tx, job.operationId, true);
+    if (!row?.command.workbenchCapture || row.execution.state !== "running")
+      return;
+    const [existing] = await tx
+      .select({ id: analysisSessionEvents.id })
+      .from(analysisSessionEvents)
+      .where(
+        and(
+          eq(analysisSessionEvents.analysisSessionId, job.analysisSessionId),
+          eq(
+            analysisSessionEvents.idempotencyKey,
+            `${job.operationId}:${action}`,
+          ),
+        ),
+      );
+    if (!existing) await transition(tx, row, action);
   });
 }
 
@@ -960,6 +993,7 @@ export async function requestCommandCancellation(
   tx: Transaction,
   workspaceId: string,
   sessionId: string,
+  actorId?: string,
 ) {
   const [execution] = await tx
     .select()
@@ -974,6 +1008,17 @@ export async function requestCommandCancellation(
     .for("update");
   if (!execution || execution.cancellationOperationId) return;
   const requestOperationId = crypto.randomUUID();
+  if (actorId)
+    await tx.insert(auditEvents).values({
+      workspaceId,
+      actorId,
+      action: "command.cancellation_requested",
+      targetType: "command",
+      targetId: execution.commandId,
+      requestId: requestOperationId,
+      outcome: "succeeded",
+      metadata: { operationId: execution.operationId },
+    });
   await tx
     .update(commandExecutions)
     .set({ cancellationOperationId: requestOperationId })

@@ -335,6 +335,7 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
       BACKGROUND_CONTEXT,
     );
     expect(loaded).toEqual({
+      details: { skillId: "tdd" },
       output: [
         {
           type: "text",

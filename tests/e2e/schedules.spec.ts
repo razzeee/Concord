@@ -206,6 +206,15 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       path === `/api/workspaces/${workspaceId}/schedules/preview` &&
       method === "POST"
     ) {
+      if (route.request().postDataJSON().triggerKind === "webhook")
+        return route.fulfill({
+          json: {
+            valid: true,
+            cadenceSummary: "Webhook only",
+            nextRuns: [],
+            error: null,
+          },
+        });
       return route.fulfill({
         json: {
           valid: true,
@@ -235,6 +244,35 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
           attentionCount: schedules.filter((s) => s.needsAttention).length,
           hasPrimaryApplicationRepository: hasPrimaryRepo,
           primaryDefaultBranch: hasPrimaryRepo ? "main" : null,
+        },
+      });
+    }
+    if (path.endsWith("/disclosures")) {
+      const request = method === "POST" ? route.request().postDataJSON() : null;
+      const preview = request?.action === "preview";
+      if (preview)
+        expect(request.args).toEqual({ url: "https://docs.example.org/notes" });
+      if (request?.action === "approve")
+        expect(request.digest).toBe("a".repeat(64));
+      if (request && !preview) disclosureVersion++;
+      return route.fulfill({
+        json: {
+          version: disclosureVersion,
+          approved: disclosureVersion === 1 ? ["web_fetch"] : [],
+          tools: [
+            {
+              name: "web_fetch",
+              description: "Fetch a public page",
+              inputSchema: { type: "object" },
+            },
+          ],
+          ...(preview
+            ? {
+                question:
+                  "Send only this URL to https://docs.example.org? https://docs.example.org/notes",
+                digest: "a".repeat(64),
+              }
+            : {}),
         },
       });
     }
@@ -428,10 +466,19 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await page.goto(`/acme/schedules`);
   await page.getByRole("button", { name: "New schedule" }).first().click();
 
+  let disclosureVersion = 0;
   const botSelect = page.getByLabel("Workspace bot profile");
   await expect(botSelect).toContainText("Maintainer Bot");
   await expect(botSelect).not.toContainText("Private Personal Agent");
 
+  await expect(page.getByText("Every day at 02:00 UTC")).toBeVisible();
+  await page.getByLabel("Cadence").selectOption("webhook");
+  await expect(page.getByText("Every day at 02:00 UTC")).toHaveCount(0);
+  await expect(
+    page.getByText(/After saving, open Webhook delivery/),
+  ).toBeVisible();
+  await expect(page.getByLabel("Timezone (IANA)")).toBeHidden();
+  await page.getByLabel("Cadence").selectOption("daily");
   await expect(page.getByText("Every day at 02:00 UTC")).toBeVisible();
 
   await page.getByLabel("Name").fill("Nightly cleanup");
@@ -447,6 +494,16 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       page.getByRole("button", { name: "Back to schedules" }),
     ).toBeVisible();
   }
+  await page.getByText("External requests", { exact: true }).click();
+  await page
+    .getByLabel("Fixed fields as JSON")
+    .fill('{"url":"https://docs.example.org/notes"}');
+  await page.getByRole("button", { name: "Preview request" }).click();
+  await expect(page.getByText(/Send only this URL/)).toBeVisible();
+  await page.getByRole("button", { name: "Approve for Runs" }).click();
+  await expect(page.getByText("Approved: web_fetch")).toBeVisible();
+  await page.getByRole("button", { name: "Clear approvals" }).click();
+  await expect(page.getByText("No approved requests")).toBeVisible();
   await page.getByRole("button", { name: "Run now" }).click();
 
   const answerLink = page.getByRole("link", { name: "Answer in Workbench" });
@@ -546,6 +603,142 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   ).toBeEnabled();
   await page.getByRole("button", { name: "Show all runs" }).click();
   await expect(page.getByText("Later run completed")).toBeVisible();
+});
+
+test("owner approves webhook delivery, inspects receipts, pauses and rotates or revokes the key", async ({
+  page,
+}) => {
+  const schedule = await mockSchedules(page, true);
+  schedule.createdByUserId = "viewer-1";
+  await page.route(`**/schedules/${scheduleId}/disclosures`, (route) =>
+    route.fulfill({ json: { version: 0, approved: [], tools: [] } }),
+  );
+  let version = 0;
+  let configured = false;
+  let active = false;
+  let fields: string[] = [];
+  await page.route(`**/schedules/${scheduleId}/webhook`, (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const input = request.postDataJSON();
+      expect(input.version).toBe(version++);
+      configured = input.action !== "revoke";
+      if (input.action === "activate") expect(input.approval).toBe("reviewed");
+      active = input.action === "activate";
+      if (input.action === "select") fields = input.fields;
+      if (!configured) fields = [];
+      return route.fulfill({
+        json: {
+          version,
+          configured,
+          fields,
+          preview: null,
+          signingKey:
+            input.action === "rotate" ? `single-use-${version}` : undefined,
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        version,
+        configured,
+        fields,
+        active,
+        disabledTools: ["write"],
+        approval: "reviewed",
+        receipts:
+          version >= 3
+            ? [
+                {
+                  deliveryId: "event-3",
+                  outcome: "skipped",
+                  reason: "Another Run is active",
+                  receivedAt: "2026-12-10T10:03:00Z",
+                },
+                {
+                  deliveryId: "event-2",
+                  runId: "fe43687a-7aa0-4408-81c6-bbf62d0640bc",
+                  outcome: "accepted",
+                  reason: null,
+                  receivedAt: "2026-12-10T10:02:00Z",
+                },
+                {
+                  deliveryId: null,
+                  outcome: "rejected",
+                  reason: "Invalid signature or timestamp",
+                  receivedAt: "2026-12-10T10:01:00Z",
+                },
+              ]
+            : [],
+        preview: fields.includes("event")
+          ? {
+              sample: '{\n  "event": "opened",\n  "email": "[REDACTED]"\n}',
+              input: '{\n  "event": "opened"\n}',
+              receivedAt: "2026-12-10T10:00:00Z",
+            }
+          : null,
+      },
+    });
+  });
+  await page.goto(`/acme/schedules?scheduleId=${scheduleId}`);
+  await page.getByText("Webhook delivery", { exact: true }).click();
+  await page.getByRole("button", { name: "Create signing key" }).click();
+  await expect(page.getByText("single-use-1")).toBeVisible();
+  await page.getByRole("button", { name: "Hide key" }).click();
+  await page.getByLabel("Event fields").fill("draft");
+  fields = ["other"];
+  version++;
+  await expect(page.getByText(/Settings changed/)).toBeVisible({
+    timeout: 10000,
+  });
+  await page.getByLabel("Event fields").fill("draft, title");
+  await expect(
+    page.getByRole("button", { name: "Save fields" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Load current fields" }).click();
+  await expect(page.getByLabel("Event fields")).toHaveValue("other");
+  await page.getByLabel("Event fields").fill("event, title");
+  await page.getByRole("button", { name: "Save fields" }).click();
+  await expect(page.getByText(/REDACTED/)).toBeVisible();
+  await expect(page.getByText(/opened/)).toHaveCount(2);
+  expect(fields).toEqual(["event", "title"]);
+  await page.getByText("How to send a signed sample").click();
+  await expect(page.getByText(/X-Concord-Signature/)).toBeVisible();
+  await expect(
+    page.getByText("preview.timestamp.deliveryID.rawBody"),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      `/api/webhooks/schedules/${workspaceId}/${scheduleId}/preview`,
+      { exact: false },
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("single-use-1")).toHaveCount(0);
+  await page.getByText("How to send a signed sample").click();
+  await expect(page.getByText("Disabled tools: write")).toBeVisible();
+  await page.getByRole("button", { name: "Approve and activate" }).click();
+  await expect(page.getByText(/\/deliver$/)).toBeVisible();
+  await expect(page.getByText("Another Run is active")).toBeVisible();
+  await expect(page.getByText("Invalid signature or timestamp")).toBeVisible();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Run fe43687a-7aa0-4408-81c6-bbf62d0640bc"),
+  ).toBeVisible();
+  await page.getByText("How to sign events").click();
+  await expect(
+    page.getByText("deliver.timestamp.deliveryID.rawBody"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Pause delivery" }).click();
+  await expect(
+    page.getByRole("button", { name: "Approve and activate" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Rotate key" }).click();
+  await expect(page.getByText("single-use-6")).toBeVisible();
+  await page.getByRole("button", { name: "Revoke key" }).click();
+  await expect(
+    page.getByRole("button", { name: "Create signing key" }),
+  ).toBeVisible();
+  await expect(page.getByText("single-use-6")).toHaveCount(0);
 });
 
 async function mockSchedules(page: Page, canManage = false) {

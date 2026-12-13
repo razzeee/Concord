@@ -8,6 +8,7 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
   const peer = await browser.newPage({
     viewport: page.viewportSize(),
     colorScheme: "dark",
+    reducedMotion: "reduce",
   });
   const workspaceId = crypto.randomUUID();
   const owner = crypto.randomUUID();
@@ -38,6 +39,14 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
     deadline,
   }));
   const outcomes = new Map<number, string>();
+  const lifecycle = {
+    id: crypto.randomUUID(),
+    label: "activity on billing/web PR #8",
+    actorId: owner,
+    actorName: "Alex",
+    deadline,
+  };
+  let cancelled = false;
   let missingJournal = false;
   const participants = [page, peer];
   const streams = await Promise.all(
@@ -52,6 +61,15 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
         : { id: crypto.randomUUID(), name: "Jo" };
     await participant.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (
+        path === `${root}/${parent.id}/waits/${lifecycle.id}/cancel` &&
+        route.request().method() === "POST"
+      ) {
+        cancelled = true;
+        await route.fulfill({ json: { cancelled } });
+        await update();
+        return;
+      }
       if (
         path === `${root}/${parent.id}/waits/${waits[1]!.id}/cancel` &&
         route.request().method() === "POST"
@@ -79,8 +97,8 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
             slug: "billing",
             name: "Billing",
             roles: ["engineer"],
-            actions: ["engineering.use"],
-            capabilities: ["core"],
+            actions: ["engineering.use", "delivery.use"],
+            capabilities: ["core", "delivery"],
           },
         ],
         [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
@@ -89,20 +107,61 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
       if (thread)
         responses[path] = {
           thread,
+          tasks:
+            thread === parent
+              ? [
+                  ...threads.slice(1).map((child) => ({
+                    id: child.id,
+                    kind: child.number === 4 ? "Run" : "child",
+                    title: child.title,
+                    owner: "Alex",
+                    updatedAt: child.updatedAt,
+                    threadNumber: child.number,
+                    state:
+                      child.number === 4
+                        ? "Waiting for input"
+                        : outcomes.get(child.number) === "Finished"
+                          ? "Completed"
+                          : "Running",
+                    answeredBy:
+                      outcomes.get(child.number) === "Finished"
+                        ? "Jo"
+                        : undefined,
+                  })),
+                  {
+                    id: lifecycle.id,
+                    kind: "watch",
+                    title: lifecycle.label,
+                    pullRequestUrl: "https://forgejo.test/billing/web/pulls/8",
+                    state: cancelled ? "Cancelled" : "Running",
+                    owner: "Alex",
+                    updatedAt: parent.updatedAt,
+                    detail: cancelled ? "Cancelled by Jo" : undefined,
+                  },
+                ]
+              : [],
           activeWaits:
             thread === parent
-              ? waits.map((wait) => ({
-                  ...wait,
-                  deliveryStatus:
-                    missingJournal && wait.childNumber === 4
-                      ? "missing_journal"
-                      : undefined,
-                  outcome: outcomes.get(wait.childNumber),
-                  cancelledBy:
-                    outcomes.get(wait.childNumber) === "Cancelled"
-                      ? "Jo"
-                      : undefined,
-                }))
+              ? [
+                  {
+                    ...lifecycle,
+                    ...(cancelled
+                      ? { outcome: "Cancelled", cancelledBy: "Jo" }
+                      : {}),
+                  },
+                  ...waits.map((wait) => ({
+                    ...wait,
+                    deliveryStatus:
+                      missingJournal && wait.childNumber === 4
+                        ? "missing_journal"
+                        : undefined,
+                    outcome: outcomes.get(wait.childNumber),
+                    cancelledBy:
+                      outcomes.get(wait.childNumber) === "Cancelled"
+                        ? "Jo"
+                        : undefined,
+                  })),
+                ]
               : [],
           view: {
             busy: thread.number === 3,
@@ -136,9 +195,32 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
       await route.fulfill({ json: responses[path] ?? [] });
     });
     await participant.goto("/billing/workbench/1");
+    const summary = participant
+      .getByText("Shared tasks", { exact: false })
+      .first();
+    await summary.press("Enter");
+    const tasks = participant.getByRole("list", { name: "Shared tasks" });
+    await expect(tasks).toContainText("Waiting for input");
+    await expect(tasks.getByRole("link", { name: /PR #8/ })).toHaveAttribute(
+      "href",
+      "https://forgejo.test/billing/web/pulls/8",
+    );
+    await expect(
+      tasks.getByRole("link", { name: /Check tax/ }),
+    ).toHaveAttribute("href", "/billing/workbench/2");
+    await participant.screenshot({
+      path: testInfo.outputPath(
+        participant === page ? "tasks.png" : "tasks-dark.png",
+      ),
+    });
+    await summary.press("Space");
+    await expect(tasks).toBeHidden();
     await expect(
       participant.getByRole("button", { name: "Cancel wait" }),
-    ).toHaveCount(3);
+    ).toHaveCount(4);
+    await expect(
+      participant.getByText(`Waiting for ${lifecycle.label}`, { exact: false }),
+    ).toBeVisible();
     for (const wait of waits) {
       const row = participant.getByRole("group", {
         name: `Wait for thread #${wait.childNumber}`,
@@ -151,6 +233,14 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
   }
   await page.screenshot({ path: testInfo.outputPath("waits.png") });
   await peer.screenshot({ path: testInfo.outputPath("waits-dark.png") });
+  await peer
+    .getByRole("group", { name: lifecycle.label })
+    .getByRole("button", { name: "Cancel wait" })
+    .click();
+  for (const p of participants)
+    await expect(p.getByRole("group", { name: lifecycle.label })).toContainText(
+      "Cancelled by Jo",
+    );
   missingJournal = true;
   await update();
   await expect(peer.getByText(/Concord retries automatically/)).toBeVisible();
@@ -163,12 +253,23 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
     .getByRole("button", { name: "Cancel wait" })
     .click();
   for (const p of participants)
-    await expect(p.getByText("Cancelled by Jo")).toBeVisible();
+    await expect(
+      p.getByRole("group", { name: "Wait for thread #3" }),
+    ).toContainText("Cancelled by Jo");
+  for (const p of participants)
+    await p.getByText("Shared tasks", { exact: false }).first().press("Enter");
   outcomes.set(2, "Finished");
   await update();
   for (const p of participants) {
     await expect(p.getByText("Finished", { exact: true })).toBeVisible();
+    await expect(p.getByRole("list", { name: "Shared tasks" })).toContainText(
+      "Answered by Jo",
+    );
     await p.reload();
+    await p.getByText("Shared tasks", { exact: false }).first().press("Enter");
+    const tasks = p.getByRole("list", { name: "Shared tasks" });
+    await expect(tasks).toContainText("Answered by Jo");
+    await expect(tasks).toContainText("Cancelled by Jo");
     for (const [number, status] of outcomes) {
       const row = p.getByRole("group", { name: `Wait for thread #${number}` });
       await expect(row).toContainText(

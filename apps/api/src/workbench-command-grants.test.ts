@@ -20,9 +20,11 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { openInteractivePiSession } from "@concord/agents/interactive";
+import * as interactive from "@concord/agents/interactive";
 import {
   createGitForgeOperations,
   encryptRepositoryCredential,
+  GitForgeRequestError,
 } from "@concord/git";
 import { recordCommandRequest } from "@concord/commands";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
@@ -37,6 +39,8 @@ import {
   analysisSessionSources,
   analysisSessions,
   contextDrafts,
+  codeReviews,
+  codeReviewFindings,
   applicationIndexRuns,
   auditEvents,
   createDatabase,
@@ -408,6 +412,116 @@ describe.skipIf(!url)(
       return { sessionId, recorded };
     }
 
+    test("a participant stops a journalled command wait without cancelling the approved operation", async ({
+      onTestFinished,
+    }) => {
+      await mkdir(storagePath, { recursive: true });
+      const session = await openInteractivePiSession({
+        storageDir: storagePath,
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      await session.close();
+      const { sessionId, recorded } = await submitWorkbenchCommand("47", {
+        executable: "pnpm",
+        arguments: ["test"],
+        workingDirectory: ".",
+      });
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const url = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
+      const approval = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${recorded.id}/approve`,
+        headers,
+        payload: { expectedDigest: recorded.digest },
+      });
+      expect(approval.statusCode, approval.body).toBe(200);
+      const journal = vi
+        .spyOn(interactive, "readWorkbenchCommandsToResume")
+        .mockResolvedValue([{ taskId: "47", commandId: recorded.id }]);
+      onTestFinished(() => journal.mockRestore());
+      const read = async () => {
+        const response = await app.inject({
+          method: "GET",
+          url,
+          headers: { cookie: ownerCookie },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response
+          .json()
+          .commands.find((c: { id: string }) => c.id === recorded.id);
+      };
+      const cancel = () =>
+        app.inject({
+          method: "POST",
+          url: `${url}/commands/${recorded.id}/cancel-wait`,
+          headers,
+        });
+      const initial = await read();
+      const task = async () =>
+        (await app.inject({ url, headers }))
+          .json()
+          .tasks.find((item: { id: string }) => item.id === recorded.id);
+      expect(await task()).toMatchObject({
+        kind: "command",
+        state: "Running",
+        sessionId,
+      });
+      expect(initial).toMatchObject({
+        status: "execution_queued",
+        execution: { operationId: expect.any(String) },
+        waiting: true,
+      });
+      await workbench.closeInteractiveSession(threadId);
+      const path = join(storagePath, "session.sqlite");
+      await rename(path, `${path}.backup`);
+      try {
+        expect((await cancel()).statusCode).toBe(409);
+        const blocked = await app.inject({
+          method: "GET",
+          url,
+          headers: { cookie: ownerCookie },
+        });
+        expect(blocked.statusCode).toBe(409);
+        expect(blocked.body).toContain("Restore the missing Workbench journal");
+      } finally {
+        await rename(`${path}.backup`, path);
+      }
+      expect((await cancel()).json()).toEqual({ cancelled: true });
+      expect((await cancel()).json()).toEqual({ cancelled: false });
+      await workbench.closeInteractiveSession(threadId);
+      expect(await task()).toMatchObject({
+        state: "Running",
+        detail: expect.stringContaining("Grant Engineer"),
+      });
+      expect(await read()).toMatchObject({
+        status: "execution_queued",
+        execution: initial.execution,
+        waiting: false,
+        waitCancelledBy: "Grant Engineer",
+      });
+      expect(
+        await loadWorkbenchCommandResult(database.db, recorded.id),
+      ).toMatchObject({ commandId: recorded.id, status: "wait_cancelled" });
+      const stop = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`,
+        headers: { ...headers, cookie: ownerCookie },
+        payload: {},
+      });
+      expect(stop.statusCode, stop.body).toBe(200);
+      expect(await read()).toMatchObject({
+        status: "cancelled",
+        waitCancelledBy: "Grant Engineer",
+        cancellationRequestedBy: "Administrator",
+      });
+      expect(await task()).toMatchObject({
+        state: "Cancelled",
+        detail: expect.stringContaining("Administrator"),
+      });
+    });
+
     test("only the worker can trigger the background watch sweep", async () => {
       const sweep = (headers: Record<string, string>) =>
         app.inject({
@@ -448,6 +562,317 @@ describe.skipIf(!url)(
             callForge(name, args, provider, "private", reconcile),
         );
     }
+
+    test.each(["lost response", "new head", "new metadata", "race", "success"])(
+      "conditional metadata write: %s",
+      async (scenario) => {
+        const context = { threadId, actorId: engineerId };
+        const input = {
+          connectionId: repoId,
+          sourceGeneration: 1,
+          number: 8,
+          expectedHeadRevision: baseRevision,
+          change: { field: "labels", action: "add", name: "ready" },
+        };
+        const writes: unknown[] = [];
+        const provider = createGitForgeOperations(
+          "forgejo",
+          "https://forge.test",
+          "org/repo",
+          "private",
+          async () => {
+            throw new Error("Unexpected request");
+          },
+        );
+        let etag = '"first"';
+        let head = baseRevision;
+        const labels: string[] = [];
+        provider.getPull = async () => ({
+          etag,
+          value: {
+            number: 8,
+            title: "Test",
+            state: "open",
+            html_url: "https://forge.test/org/repo/pulls/8",
+            updated_at: "now",
+            merged: false,
+            head: { sha: head },
+            labels,
+          },
+        });
+        provider.metadata = {
+          fields: ["labels"],
+          async changeIfCurrent(...args) {
+            if (scenario === "race") throw new GitForgeRequestError(412);
+            writes.push(args);
+            labels.push("ready");
+            etag = '"second"';
+            if (scenario === "lost response") throw new Error("Lost response");
+          },
+        };
+        const run = (
+          tool: string,
+          args: Record<string, unknown>,
+          actor = context,
+        ) =>
+          executeForgeTool(
+            database.db,
+            actor,
+            tool,
+            args,
+            (name, data, reconcile) =>
+              callForge(name, data, provider, "private", reconcile),
+          );
+        const preview = async () => {
+          const result = await run("preview_pull_request_metadata", input);
+          expect(result).toMatchObject({
+            change: input.change,
+            url: "https://forge.test/org/repo/pulls/8",
+            confirmation: expect.any(String),
+          });
+          return (result as { confirmation: string }).confirmation;
+        };
+        const confirmation = await preview();
+        const apply = (actor = context) =>
+          run("apply_pull_request_metadata", { ...input, confirmation }, actor);
+        const other = { threadId, actorId: ownerId };
+        await expect(apply()).rejects.toThrow(/confirmation/);
+        const approve = (cookie: string) =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+            headers: { cookie, origin: "http://web.test" },
+            payload: { content: confirmation },
+          });
+        expect((await approve(engineerCookie)).statusCode).toBe(403);
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product", "delivery"] })
+          .where(eq(workspaces.id, workspaceId));
+        try {
+          expect((await approve(ownerCookie)).statusCode).toBe(409);
+          const approved = await approve(engineerCookie);
+          expect(approved.statusCode, approved.body).toBe(202);
+        } finally {
+          await database.db
+            .update(workspaces)
+            .set({ capabilities: ["core", "product"] })
+            .where(eq(workspaces.id, workspaceId));
+        }
+        await expect(apply(other)).rejects.toThrow(/confirmation/);
+        await expect(
+          run("apply_pull_request_metadata", {
+            ...input,
+            change: { ...input.change, name: "blocked" },
+            confirmation,
+          }),
+        ).rejects.toThrow(/confirmation/);
+        await expect(
+          run("apply_pull_request_metadata", {
+            ...input,
+            number: 9,
+            confirmation,
+          }),
+        ).rejects.toThrow(/confirmation/);
+        expect(writes).toHaveLength(0);
+        if (scenario === "new head") head = "b".repeat(40);
+        if (scenario === "new metadata") {
+          etag = '"another"';
+          labels.push("ready");
+        }
+        if (scenario === "lost response") {
+          expect(await apply()).toMatchObject({ unconfirmed: true });
+          expect(await apply()).toMatchObject({ reconciled: true });
+        } else if (scenario === "success") {
+          expect(await apply()).toMatchObject({ applied: true });
+        } else {
+          expect(await apply()).toMatchObject({ conflict: true });
+          expect(writes).toHaveLength(0);
+          await expect(apply()).rejects.toThrow(/confirmation/);
+          return;
+        }
+        await expect(apply()).rejects.toThrow(/confirmation/);
+        expect(writes).toEqual([[8, baseRevision, '"first"', input.change]]);
+      },
+    );
+
+    test.each([
+      ["lost response", { action: "reply", commentId: "7", body: "Thanks" }],
+      ["edited comment", { action: "resolve", commentId: "7" }],
+      ["deleted comment", { action: "reply", commentId: "7", body: "Thanks" }],
+      ["race", { action: "reopen", commentId: "7" }],
+      [
+        "new head",
+        { action: "line", path: "a.ts", side: "head", line: 12, body: "Why?" },
+      ],
+      [
+        "concurrent",
+        { action: "submit", decision: "approve", body: "Looks good" },
+      ],
+    ] as const)("published review: %s", async (scenario, review) => {
+      const input = {
+        connectionId: repoId,
+        sourceGeneration: 1,
+        number: 8,
+        expectedHeadRevision: baseRevision,
+        review,
+      };
+      const provider = createGitForgeOperations(
+        "forgejo",
+        "https://forge.test",
+        "org/repo",
+        "private",
+        async () => {
+          throw new Error("Unexpected request");
+        },
+      );
+      let head = baseRevision;
+      let version: string | null = "first";
+      const url = "https://forge.test/org/repo/pulls/8";
+      provider.getPull = async () => ({
+        etag: null,
+        value: {
+          number: 8,
+          title: "Test",
+          state: "open",
+          html_url: url,
+          updated_at: "now",
+          merged: false,
+          head: { sha: head },
+        },
+      });
+      const writes: unknown[] = [];
+      let publishedId: string | undefined;
+      provider.publication = {
+        actions: ["reply", "resolve", "reopen", "line", "submit"],
+        async commentVersion(number, id) {
+          return number === 8 && id === "7" ? version : null;
+        },
+        async publishIfCurrent(request) {
+          if (scenario === "race") throw new GitForgeRequestError(412);
+          writes.push(request);
+          publishedId = request.requestId;
+          if (scenario === "lost response") throw new Error("Interrupted");
+        },
+        async published(number, id) {
+          return number === 8 && id === publishedId;
+        },
+      };
+      const run = (
+        tool: string,
+        args: Record<string, unknown>,
+        actorId = engineerId,
+      ) =>
+        executeForgeTool(
+          database.db,
+          { threadId, actorId },
+          tool,
+          args,
+          (name, data, reconcile) =>
+            callForge(name, data, provider, "private", reconcile),
+        );
+      const result = await run("preview_pull_request_review", input);
+      expect(result).toMatchObject({
+        review,
+        confirmation: expect.any(String),
+        url,
+      });
+      const { confirmation, id } = result as {
+        confirmation: string;
+        id: string;
+      };
+      const apply = (actorId = engineerId) =>
+        run("publish_pull_request_review", { ...input, confirmation }, actorId);
+      await expect(apply()).rejects.toThrow(/confirmation/);
+      const confirm = (cookie: string, extra = {}) =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+          headers: { cookie, origin: "http://web.test" },
+          payload: { content: confirmation, ...extra },
+        });
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: ["core", "product", "delivery"] })
+        .where(eq(workspaces.id, workspaceId));
+      try {
+        if (scenario === "concurrent") {
+          expect((await confirm(ownerCookie)).statusCode).toBe(409);
+          expect(
+            (
+              await confirm(engineerCookie, {
+                requestId: randomUUID(),
+                finding: {
+                  findingId: randomUUID(),
+                  expectedHeadRevision: baseRevision,
+                  expectedDecisionVersion: 0,
+                },
+              })
+            ).statusCode,
+          ).toBe(409);
+          await expect(apply()).rejects.toThrow(/confirmation/);
+          const responses = await Promise.all([
+            confirm(engineerCookie),
+            confirm(engineerCookie),
+          ]);
+          expect(responses.map((r) => r.statusCode).sort()).toEqual([202, 409]);
+        } else expect((await confirm(engineerCookie)).statusCode).toBe(202);
+        await expect(apply(ownerId)).rejects.toThrow(/confirmation/);
+        await expect(
+          run("publish_pull_request_review", {
+            ...input,
+            confirmation,
+            review: {
+              action: "submit",
+              decision: "comment",
+              body: "Different",
+            },
+          }),
+        ).rejects.toThrow(/confirmation/);
+        expect(writes).toHaveLength(0);
+        if (scenario === "edited comment") version = "changed";
+        if (scenario === "deleted comment") version = null;
+        if (scenario === "new head") head = "b".repeat(40);
+        if (scenario === "lost response") {
+          expect(await apply()).toMatchObject({ unconfirmed: true });
+          const delayed = publishedId;
+          publishedId = undefined;
+          expect(await apply()).toMatchObject({ unconfirmed: true });
+          publishedId = delayed;
+          head = "c".repeat(40);
+          version = "edited";
+          expect(await apply()).toMatchObject({ reconciled: true, review });
+        } else if (scenario === "concurrent") {
+          const outcomes = await Promise.allSettled([apply(), apply()]);
+          expect(outcomes).toContainEqual(
+            expect.objectContaining({
+              status: "fulfilled",
+              value: expect.objectContaining({ published: true, review }),
+            }),
+          );
+        } else {
+          expect(await apply()).toMatchObject({ conflict: true });
+          expect(writes).toHaveLength(0);
+          await expect(apply()).rejects.toThrow(/confirmation/);
+          return;
+        }
+        await expect(apply()).rejects.toThrow(/confirmation/);
+        expect(writes).toEqual([
+          {
+            number: 8,
+            head: baseRevision,
+            commentVersion: "commentId" in review ? "first" : null,
+            review,
+            requestId: id,
+          },
+        ]);
+      } finally {
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
+      }
+    });
 
     test("a rejected comment target can be corrected with the same request ID", async () => {
       let writes = 0;
@@ -806,7 +1231,25 @@ describe.skipIf(!url)(
       await store.finishChildWait(waits[2]!.id, "Needs input");
       await store.finishChildWait(waits[0]!.id, "Finished");
       expect(await store.finishChildWait(cancelled.id, "Finished")).toBe(true);
+      const tasks = async (cookie: string) =>
+        (await app.inject({ url, headers: { cookie } })).json().tasks;
       for (const cookie of [ownerCookie, engineerCookie]) {
+        expect(await tasks(cookie)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: cancelled.id,
+              kind: "watch",
+              state: "Cancelled",
+              detail: expect.stringContaining("Grant Engineer"),
+            }),
+            expect.objectContaining({
+              id: cancelled.childId,
+              kind: "child",
+              state: "Blocked",
+              detail: "Journal unavailable",
+            }),
+          ]),
+        );
         expect(await read(cookie)).toMatchObject([
           { childNumber: 2, outcome: "Finished" },
           {
@@ -840,6 +1283,12 @@ describe.skipIf(!url)(
         { childNumber: 4 },
       ]);
       expect(await read(ownerCookie)).toHaveLength(3);
+      expect(JSON.stringify(await tasks(engineerCookie))).not.toContain(
+        cancelled.childId,
+      );
+      expect(JSON.stringify(await tasks(engineerCookie))).not.toContain(
+        cancelled.id,
+      );
     });
 
     test("opening a parked thread with a missing journal requires restoration", async () => {
@@ -1208,6 +1657,484 @@ describe.skipIf(!url)(
       expect(deliver).toHaveBeenCalledTimes(2);
     });
 
+    test("participants edit an ordered PR stack without overwriting each other or writing to the forge", async () => {
+      const [forge] = await database.db
+        .insert(gitForgeConnections)
+        .values({
+          workspaceId,
+          provider: "forgejo",
+          baseUrl: "https://forge.test",
+          managed: true,
+          accountId: 1,
+          accountUsername: "test",
+          apiTokenEncrypted: encryptRepositoryCredential(
+            { token: "fixture" },
+            encryptionKey,
+          ),
+          webhookSecretEncrypted: "unused",
+        })
+        .returning();
+      const stack = (cookie: string, payload?: Record<string, unknown>) =>
+        app.inject({
+          method: payload ? "POST" : "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/pr-stack`,
+          headers: { cookie, origin: "http://web.test" },
+          ...(payload ? { payload } : {}),
+        });
+      const writes: string[] = [];
+      let head = "b".repeat(40);
+      let base = "a".repeat(40);
+      let filesAvailable = true;
+      let moveHead = false;
+      let enabled = true;
+      vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+        if (init?.method && init.method !== "GET") writes.push(init.method);
+        if (!String(url).includes("/pulls/"))
+          return Response.json({ has_pull_requests: enabled });
+        if (moveHead && String(url).includes("/files")) head = "e".repeat(40);
+        if (String(url).includes("/files"))
+          return filesAvailable
+            ? Response.json([
+                { filename: "readme.md", additions: 20 },
+                { filename: "auth.ts", additions: 1 },
+              ])
+            : new Response(null, { status: 403 });
+        const number = Number(String(url).split("/").at(-1));
+        return Response.json({
+          number,
+          title: "Change",
+          state: "open",
+          merged: false,
+          updated_at: "now",
+          html_url: `https://forge.test/team/app/pulls/${number}`,
+          base: { sha: base },
+          head: { sha: head },
+        });
+      });
+      try {
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            gitForgeConnectionId: forge!.id,
+            fullName: "team/app",
+            externalRepositoryId: 1,
+            defaultBranch: "main",
+          })
+          .where(eq(repositoryConnections.id, repoId));
+        expect((await stack(ownerCookie)).statusCode).toBe(403);
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product", "delivery"] })
+          .where(eq(workspaces.id, workspaceId));
+        const edit = { version: 0, numbers: [8, 9] };
+        expect((await stack(viewerCookie, edit)).statusCode).toBe(403);
+        const race = await Promise.all([
+          stack(ownerCookie, edit),
+          stack(engineerCookie, edit),
+        ]);
+        expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+        expect((await stack(engineerCookie)).json()).toMatchObject({
+          version: 1,
+          items: [{ number: 8 }, { number: 9 }],
+        });
+        expect(
+          (await stack(engineerCookie, { version: 1, numbers: [9, 8] }))
+            .statusCode,
+        ).toBe(200);
+        expect((await stack(ownerCookie)).json().items).toMatchObject([
+          { number: 9 },
+          { number: 8 },
+        ]);
+        expect(
+          (await stack(ownerCookie, { version: 2, numbers: [8] })).statusCode,
+        ).toBe(200);
+        expect((await stack(engineerCookie)).json().items).toMatchObject([
+          { number: 8 },
+        ]);
+        const [review] = await database.db
+          .insert(codeReviews)
+          .values({
+            workspaceId,
+            baseRevision: base,
+            headRevision: head,
+            pullRequestNumber: 8,
+            pullRequestUrl: "https://forge.test/team/app/pulls/8",
+            repositoryPin: {
+              connectionId: repoId,
+              sourceGeneration: 1,
+              kind: "primary_application",
+              externalRepositoryId: 1,
+              forgeId: forge!.id,
+            },
+            mergeAdvice: "request_changes",
+            summary: "Check access",
+            model: "fixture",
+            createdByUserId: ownerId,
+          })
+          .returning();
+        const [finding] = await database.db
+          .insert(codeReviewFindings)
+          .values({
+            workspaceId,
+            reviewId: review!.id,
+            filePath: "auth.ts",
+            title: "Missing check",
+            body: "Check access",
+            severity: "high",
+            startLine: 1,
+            endLine: 1,
+          })
+          .returning();
+        const guide = await stack(engineerCookie, {
+          version: 3,
+          guideNumber: 8,
+        });
+        expect(guide.json().items?.[0]).toMatchObject({
+          guide: {
+            base,
+            head,
+            files: [{ path: "auth.ts" }, { path: "readme.md" }],
+          },
+          stale: false,
+          needsRecheck: [],
+        });
+        base = "c".repeat(40);
+        expect((await stack(ownerCookie)).json().items[0].stale).toBe(true);
+        head = "d".repeat(40);
+        const refreshed = await stack(ownerCookie, {
+          version: 4,
+          guideNumber: 8,
+        });
+        expect(refreshed.json().items[0]).toMatchObject({
+          guide: { base, head },
+          stale: false,
+          needsRecheck: [{ id: finding!.id, title: "Missing check" }],
+        });
+        const detail = await app.inject({
+          url: `/api/workspaces/${workspaceId}/code-reviews/findings/${finding!.id}`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(detail.json().review.findings[0]).toMatchObject({
+          decision: "open",
+          rechecks: [],
+        });
+        filesAvailable = false;
+        const blocked = await stack(ownerCookie, {
+          version: 5,
+          guideNumber: 8,
+        });
+        expect(blocked.json().items[0]).toMatchObject({
+          url: "https://forge.test/team/app/pulls/8",
+          unavailable: expect.stringMatching(/files/),
+        });
+        filesAvailable = true;
+        moveHead = true;
+        const moved = await stack(engineerCookie, {
+          version: 5,
+          guideNumber: 8,
+        });
+        expect(moved.json()).toMatchObject({
+          version: 5,
+          items: [
+            {
+              stale: true,
+              guide: { head: "d".repeat(40) },
+              unavailable: expect.stringMatching(/revisions/),
+            },
+          ],
+        });
+        enabled = false;
+        expect((await stack(ownerCookie)).json()).toMatchObject({
+          unavailable: expect.stringMatching(/disabled/),
+          pullRequestsUrl: "https://forge.test/team/app/pulls",
+        });
+        expect(writes).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            gitForgeConnectionId: null,
+            fullName: null,
+            externalRepositoryId: null,
+            defaultBranch: null,
+          })
+          .where(eq(repositoryConnections.id, repoId));
+        await database.db
+          .delete(gitForgeConnections)
+          .where(eq(gitForgeConnections.id, forge!.id));
+      }
+    });
+
+    test.each([
+      "Cancelled",
+      "Merged",
+      "Closed",
+      "Timed out",
+      "Access changed",
+      "Checks",
+    ] as const)(
+      "a lifecycle watch follows green checks and late reviews without forge writes: %s",
+      async (reason) => {
+        const session = await openInteractivePiSession({
+          storageDir: storagePath,
+          worktreeDir: worktreePath,
+          provider: "fixture",
+          model: "fixture",
+        });
+        const open = vi
+          .spyOn(workbench, "getOrOpenInteractiveSession")
+          .mockResolvedValue(session);
+        const repos: string[] = [];
+        const forges: string[] = [];
+        const methods = new Set<string>();
+        const reviews: { id: number; state: string }[] = [];
+        const comments: { id: number; body: string }[] = [];
+        let forgeError = 0;
+        const pull = {
+          number: 8,
+          title: "Change",
+          state: "open",
+          html_url: "https://forgejo.test/team/forgejo/pulls/8",
+          updated_at: "now",
+          merged: false,
+          head: { sha: baseRevision },
+          mergeable: false,
+          pull_request: {},
+        };
+        try {
+          await database.db
+            .update(workspaces)
+            .set({ capabilities: ["core", "product", "delivery"] })
+            .where(eq(workspaces.id, workspaceId));
+          const pin = await connectForge("forgejo", repos, forges);
+          vi.spyOn(session, "compact").mockResolvedValue({ taskId: "compact" });
+          await app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/compact`,
+            headers: { cookie: engineerCookie },
+            payload: {},
+          });
+          const { mcp } = await open.mock.lastCall![1]();
+          vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+            methods.add(init.method ?? "GET");
+            if (url.includes("/reviews")) return Response.json(reviews);
+            if (forgeError) return new Response(null, { status: forgeError });
+            if (url.includes("/comments")) return Response.json(comments);
+            if (url.includes("/status"))
+              return Response.json({
+                sha: pull.head.sha,
+                total_count: 1,
+                statuses: [{ context: "build", status: "success" }],
+              });
+            return Response.json(pull);
+          });
+          const requestId = randomUUID();
+          const start = () =>
+            mcp!.callTool(
+              "watch_workbench_task",
+              {
+                requestId,
+                target: {
+                  ...pin,
+                  kind: "pull_request",
+                  expectedHeadRevision: baseRevision,
+                  ...(reason !== "Checks" ? { endCondition: "lifecycle" } : {}),
+                },
+              },
+              { kind: "user", userId: engineerId },
+            );
+          const result = await start();
+          expect(result.isError, result.content[0]?.text).not.toBe(true);
+          const sharedWatch = async () =>
+            (
+              await app.inject({
+                url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+                headers: { cookie: ownerCookie },
+              })
+            )
+              .json()
+              .tasks.find((task: { id: string }) => task.id === requestId);
+          expect(await sharedWatch()).toMatchObject({
+            kind: "watch",
+            state: "Running",
+            pullRequestUrl: pull.html_url,
+          });
+          const sweep = async () => {
+            await database.db
+              .update(workbenchWatches)
+              .set({ nextCheckAt: new Date(0) })
+              .where(eq(workbenchWatches.id, requestId));
+            const response = await app.inject({
+              method: "POST",
+              url: "/api/internal/workbench/watches/check",
+              headers: { authorization: `Bearer ${"w".repeat(48)}` },
+            });
+            expect(response.statusCode, response.body).toBe(200);
+          };
+          const store = watchStore(database.db, threadId, engineerId, true);
+          const waits = () =>
+            activeWaits(
+              database.db,
+              threadId,
+              workspaceId,
+              engineerId,
+              true,
+              async () => true,
+            );
+          if (reason === "Merged" || reason === "Closed") {
+            pull.state = "closed";
+            pull.merged = reason === "Merged";
+          } else if (reason === "Timed out") {
+            await database.db
+              .update(workbenchWatches)
+              .set({ expiresAt: new Date(Date.now() - 1000) })
+              .where(eq(workbenchWatches.id, requestId));
+          } else if (reason === "Access changed") forgeError = 403;
+          if (reason === "Cancelled") {
+            forgeError = 503;
+            await sweep();
+            expect(await waits()).toContainEqual(
+              expect.objectContaining({
+                id: requestId,
+                deliveryStatus: "retrying",
+              }),
+            );
+            forgeError = 0;
+          }
+          await sweep();
+          if (reason !== "Cancelled") {
+            if (reason === "Checks")
+              expect(await store.list()).toContainEqual(
+                expect.objectContaining({
+                  id: requestId,
+                  deliveredAt: expect.any(Date),
+                }),
+              );
+            else
+              expect(await waits()).toContainEqual(
+                expect.objectContaining({ id: requestId, outcome: reason }),
+              );
+            expect(await store.cancel(requestId)).toEqual({ cancelled: false });
+            if (reason === "Merged") {
+              const replay = await start();
+              expect(replay.isError, replay.content[0]?.text).not.toBe(true);
+              expect(JSON.parse(replay.content[0]!.text)).toMatchObject({
+                id: requestId,
+                outcome: expect.stringContaining("Merged"),
+              });
+            }
+            expect([...methods]).toEqual(["GET"]);
+            return;
+          }
+          pull.mergeable = true;
+          await sweep();
+          open.mockRestore();
+          await session.close();
+          await app.close();
+          reviews.push({ id: 9, state: "REQUEST_CHANGES" });
+          comments.push(
+            { id: 5, body: "private comment" },
+            { id: 5, body: "private comment" },
+          );
+          pull.head.sha = "b".repeat(40);
+          pull.mergeable = false;
+          app = await startApp();
+          await sweep();
+          await sweep();
+          const response = await app.inject({
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+            headers: { cookie: engineerCookie },
+          });
+          const messages = response
+            .json()
+            .view.items.filter(
+              (item: { kind: string; text: string }) =>
+                item.kind === "user" &&
+                item.text.includes(
+                  `Pull request 8 in repository ${pin.connectionId}`,
+                ),
+            );
+          expect(messages.map((item: { text: string }) => item.text)).toEqual([
+            expect.stringContaining("REQUEST_CHANGES"),
+          ]);
+          expect(messages[0].text).toContain("Checks passed");
+          expect(messages[0].text).toContain("Head changed");
+          expect(messages[0].text).toContain("Merge conflicts");
+          expect(messages[0].text.match(/New comment #5/g)).toHaveLength(1);
+          expect(messages[0].text).not.toContain("private comment");
+          expect(await store.cancel(requestId)).toEqual({ cancelled: true });
+          expect(await store.list()).toContainEqual(
+            expect.objectContaining({ id: requestId, outcome: "Cancelled" }),
+          );
+          expect(await waits()).toContainEqual(
+            expect.objectContaining({ id: requestId, outcome: "Cancelled" }),
+          );
+          expect([...methods]).toEqual(["GET"]);
+        } finally {
+          vi.unstubAllGlobals();
+          open.mockRestore();
+          await session.close();
+          await database.db
+            .delete(repositoryConnections)
+            .where(inArray(repositoryConnections.id, repos));
+          await database.db
+            .delete(gitForgeConnections)
+            .where(inArray(gitForgeConnections.id, forges));
+          await database.db
+            .update(workspaces)
+            .set({ capabilities: ["core", "product"] })
+            .where(eq(workspaces.id, workspaceId));
+        }
+      },
+    );
+
+    async function connectForge(
+      provider: "forgejo" | "gitlab",
+      repos: string[],
+      forges: string[],
+    ) {
+      const baseUrl = `https://${provider}.test`;
+      const fullName = `team/${provider}`;
+      const [forge] = await database.db
+        .insert(gitForgeConnections)
+        .values({
+          workspaceId,
+          provider,
+          baseUrl,
+          managed: provider === "forgejo",
+          accountId: 1,
+          accountUsername: "test",
+          apiTokenEncrypted: encryptRepositoryCredential(
+            { token: "fixture" },
+            encryptionKey,
+          ),
+          webhookSecretEncrypted: "unused",
+        })
+        .returning();
+      forges.push(forge!.id);
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "application",
+          fullName,
+          gitForgeConnectionId: forge!.id,
+          externalRepositoryId: 1,
+          defaultBranch: "main",
+          url: `${baseUrl}/${fullName}`,
+          ref: "main",
+          status: "current",
+        })
+        .returning();
+      repos.push(repo!.id);
+      return { connectionId: repo!.id, sourceGeneration: 1, number: 8 };
+    }
+
     test("shared Forge issues follow repository generations and announce each audited change once", async () => {
       const session = await openInteractivePiSession({
         storageDir: join(tempRoot, "issues"),
@@ -1222,43 +2149,8 @@ describe.skipIf(!url)(
       const otherThreadId = randomUUID();
       const repos: string[] = [];
       const forges: string[] = [];
-      const connect = async (provider: "forgejo" | "gitlab") => {
-        const baseUrl = `https://${provider}.test`;
-        const fullName = `team/${provider}`;
-        const [forge] = await database.db
-          .insert(gitForgeConnections)
-          .values({
-            workspaceId,
-            provider,
-            baseUrl,
-            managed: provider === "forgejo",
-            accountId: 1,
-            accountUsername: "test",
-            apiTokenEncrypted: encryptRepositoryCredential(
-              { token: "fixture" },
-              encryptionKey,
-            ),
-            webhookSecretEncrypted: "unused",
-          })
-          .returning();
-        forges.push(forge!.id);
-        const [repo] = await database.db
-          .insert(repositoryConnections)
-          .values({
-            workspaceId,
-            kind: "application",
-            fullName,
-            gitForgeConnectionId: forge!.id,
-            externalRepositoryId: 1,
-            defaultBranch: "main",
-            url: `${baseUrl}/${fullName}`,
-            ref: "main",
-            status: "current",
-          })
-          .returning();
-        repos.push(repo!.id);
-        return { connectionId: repo!.id, sourceGeneration: 1, number: 8 };
-      };
+      const connect = (provider: "forgejo" | "gitlab") =>
+        connectForge(provider, repos, forges);
       const read = (cookie: string, kind: "story" | "thread") =>
         app.inject({
           method: "GET",

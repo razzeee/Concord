@@ -43,15 +43,20 @@ import {
   type SessionEnd,
   type SignalResult,
   type TaskId,
+  type ToolExecutionApi,
   type ToolTaskInput,
   type WatchEnd,
   defineTool,
   Harness,
+  GenerationTask,
+  type Agent,
   hook,
   ROOT_CONVERSATION_ID,
   section,
   SubmissionSettled,
   ToolTask,
+  wrapSection,
+  wrapTool,
   type Conversation,
   type ConversationView,
   type Extension,
@@ -102,6 +107,10 @@ import {
   idSchema,
   isTerminalWorkbenchCommandStatus,
   matchesQuestions,
+  isFactualQuestion,
+  factualQuestionInstructions,
+  questionDelegationSchema,
+  type QuestionDelegation,
   pendingQuestionSchema,
   questionParametersSchema,
   questionOptionValue,
@@ -210,6 +219,7 @@ async function resolveWorkbenchGuidance(
   env: ExecutionEnv | undefined,
   context: Context,
   loadContextGuidance?: () => Promise<WorktreeSkillContext>,
+  restrictions?: () => Promise<(name: string) => string | null>,
 ): Promise<WorktreeSkillContext> {
   const [workspace, worktree, guidance] = await Promise.all([
     loadWorkspaceSkills
@@ -220,16 +230,18 @@ async function resolveWorkbenchGuidance(
       : Promise.resolve({ projectInstructions: [], skills: [] }),
     loadContextGuidance?.(),
   ]);
+  const skills = mergeAvailableSkills(
+    workspace,
+    [...(guidance?.skills ?? []), ...worktree.skills],
+    guidance?.adoptedSkillIds,
+  );
+  const reason = skills.length ? await restrictions?.() : undefined;
   return {
     projectInstructions: [
       ...(guidance?.projectInstructions ?? []),
       ...worktree.projectInstructions,
     ],
-    skills: mergeAvailableSkills(
-      workspace,
-      [...(guidance?.skills ?? []), ...worktree.skills],
-      guidance?.adoptedSkillIds,
-    ),
+    skills: skills.filter((skill) => !reason?.(`skill:${skill.id}`)),
   };
 }
 
@@ -587,6 +599,7 @@ export function createConcordSubagentExtension(): Extension {
 }
 
 export function createConcordSkillsExtension(input: {
+  restrictions?: () => Promise<(name: string) => string | null>;
   reviewedCommands?: boolean;
   systemContext?: string;
   loadSystemContext?: () => Promise<string | undefined>;
@@ -635,6 +648,7 @@ export function createConcordSkillsExtension(input: {
           env,
           context,
           input.loadContextGuidance,
+          input.restrictions,
         );
         return [
           formatProjectInstructionsSection(projectInstructions),
@@ -659,6 +673,7 @@ export function createConcordSkillsExtension(input: {
             api.env,
             context,
             input.loadContextGuidance,
+            input.restrictions,
           );
           const match = findSkillByReference(skills, args.name);
           if (!match) {
@@ -677,6 +692,7 @@ export function createConcordSkillsExtension(input: {
           }
           return {
             output: [{ type: "text", text: formatSkillContentBlock(match) }],
+            details: { skillId: match.id },
           };
         },
       }),
@@ -864,6 +880,7 @@ export function workbenchSearchEntry(
     text,
     prompt,
     speaker:
+      item.delegation?.parentProfileName ??
       item.author?.name.replaceAll("\0", "") ??
       (item.kind === "assistant"
         ? "Assistant"
@@ -1109,11 +1126,14 @@ function questionTranscriptItem(
   const answers = workbenchQuestionAnswersSchema.safeParse(details.answers);
   if (!answers.success) return null;
   const author = actorSchema.safeParse(details.author);
+  const delegation = questionDelegationSchema.safeParse(details.delegation);
   return {
     id,
     kind: "question",
     text: rawResponse,
     questionAnswers: answers.data,
+    ...(details.factual === true ? { factual: true } : {}),
+    ...(delegation.success ? { delegation: delegation.data } : {}),
     toolName: "question",
     toolCallId,
     timestamp:
@@ -1148,6 +1168,7 @@ function normalizeTranscriptEntries(
       const entryData = asUnknownRecord(entry.data);
       if (searchOnly && typeof entryData.submittedText === "string") {
         const author = actorSchema.safeParse(entryData.author);
+        const findingId = idSchema.safeParse(entryData.findingId).data;
         const text = entryData.submittedText.trim();
         if (text) {
           items.push({
@@ -1155,6 +1176,7 @@ function normalizeTranscriptEntries(
             kind: "user",
             text,
             ...(author.success ? { author: author.data } : {}),
+            ...(findingId ? { findingId } : {}),
             timestamp,
           });
         }
@@ -1548,16 +1570,24 @@ function extractPendingQuestions(
   live: Record<string, unknown> | undefined,
 ): PendingQuestion[] {
   const pendingQuestions: PendingQuestion[] = [];
-  const rawTools = (live?.tools ?? {}) as Record<
-    string,
-    Record<string, unknown>
-  >;
-  if (rawTools && typeof rawTools === "object") {
-    for (const t of Object.values(rawTools)) {
-      if (!t || typeof t !== "object") continue;
-      if (t.name === "question" && t.status === "sleeping") {
+  for (const slots of [live?.tools, live?.nestedTools]) {
+    if (!slots || typeof slots !== "object") continue;
+    for (const slot of Object.values(slots)) {
+      const t = asUnknownRecord(slot);
+      if (
+        t.status === "sleeping" &&
+        (t.name === "question" ||
+          asUnknownRecord(t.details).disclosure === true)
+      ) {
         const pending = pendingQuestionSchema.safeParse(t.details);
-        if (pending.success) pendingQuestions.push(pending.data);
+        if (pending.success)
+          pendingQuestions.push({
+            ...pending.data,
+            factual:
+              t.name === "question" &&
+              asUnknownRecord(t.details).disclosure !== true &&
+              isFactualQuestion(pending.data.questions),
+          });
       }
     }
   }
@@ -1862,7 +1892,8 @@ async function readJournalTranscript(
         );
         if (recorded) {
           const attribution =
-            !recorded.author || typeof details.respondedAt !== "string"
+            (!recorded.author && !recorded.delegation) ||
+            typeof details.respondedAt !== "string"
               ? await attributeQuestion(String(entry.byTaskId))
               : undefined;
           append(
@@ -2238,6 +2269,40 @@ export async function readInteractiveRunBusy(storageDir: string) {
   );
 }
 
+export async function readInteractiveTaskStatus(
+  storageDir: string,
+  attributeQuestion: LegacyQuestionAttribution,
+) {
+  const live = await readInteractiveLiveDocument(storageDir);
+  if (!live) return null;
+  const items = await withReadableInteractiveJournal(storageDir, (db) =>
+    db.transaction(async (tx) => {
+      const rows = await tx.all<JournalRow>(
+        `SELECT id, record FROM entries WHERE conversation_id = ? AND
+       (id = (SELECT max(id) FROM entries WHERE conversation_id = ?) OR
+        id = (SELECT id FROM entries WHERE conversation_id = ? AND json_extract(record,'$.model[0].toolName') = 'question'
+        AND json_extract(record,'$.kind') = 'pi.tool-result' ORDER BY id DESC LIMIT 1)) ORDER BY id`,
+        ROOT_CONVERSATION_ID,
+        ROOT_CONVERSATION_ID,
+        ROOT_CONVERSATION_ID,
+      );
+      return readJournalTranscript(tx, rows, false, attributeQuestion);
+    }),
+  );
+  if (!items) return null;
+  const failure = asUnknownRecord(live.runFailure);
+  return {
+    items,
+    busy: Boolean(live.run),
+    compacting: Array.isArray(live.compactions) && live.compactions.length > 0,
+    queuedInputs: 0,
+    pendingQuestions: extractPendingQuestions(live),
+    runFailure: live.runFailure
+      ? classifyRunFailure(String(failure.reason ?? "failed"))
+      : null,
+  };
+}
+
 export async function readWorkbenchCommandsToResume(storageDir: string) {
   const path = interactiveSqlitePath(storageDir);
   if (!existsSync(path)) return [];
@@ -2405,12 +2470,37 @@ export async function readInteractiveModelContext(conversation: Conversation) {
     .filter((message) => message.text);
 }
 
+export async function appendWorkbenchImport(
+  handle: InteractiveSessionHandle,
+  author: Actor,
+  summary: string,
+  digest: string,
+) {
+  const requestId = `import:${digest}`;
+  if (await handle.findSubmission(author.id, requestId)) return false;
+  await handle.conversation.submit(
+    {
+      type: "write",
+      requestId: `${author.id}:${requestId}`,
+      entry: {
+        kind: "concord.user",
+        data: { author, submittedText: summary },
+        model: [{ role: "user", content: summary, timestamp: Date.now() }],
+      },
+    },
+    BACKGROUND_CONTEXT,
+  );
+  return true;
+}
+
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
+  readonly tools?: readonly { name: string; source: "Concord" | "Workbench" }[];
   respond(
     taskId: string,
     response: QuestionResponse,
     author?: Actor,
+    delegation?: QuestionDelegation,
   ): Promise<SignalResult>;
   signalChild?(taskId: string, key: string): Promise<SignalResult>;
   signalCommandResult(
@@ -2423,7 +2513,9 @@ export interface InteractiveSessionHandle {
     content: string,
     mode?: "steer" | "follow-up",
     actor?:
-      string | Actor | { id: string; requestId: string; findingId?: string },
+      | string
+      | Actor
+      | { id: string; requestId?: string; findingId?: string; patId?: string },
     submittedImages?: readonly WorkbenchImageInput[],
     nextModel?: InteractiveModel,
     submittedFiles?: readonly WorkbenchSubmittedFile[],
@@ -2472,8 +2564,7 @@ const questionExtension = defineExtension({
     defineTool({
       name: "question",
       callers: ["model"],
-      description:
-        "Pause and ask the user to choose options or provide a custom answer before continuing.",
+      description: `Pause and ask the user to choose options or provide a custom answer before continuing. For a factual clarification ask one question using an exact template: ${factualQuestionInstructions}.`,
       parameters: questionParametersSchema.toJSONSchema(),
       replay: "safe",
       async execute(args, api, context) {
@@ -2498,8 +2589,12 @@ const questionExtension = defineExtension({
                   details: {
                     concordQuestion: {
                       answers,
+                      ...(isFactualQuestion(questions)
+                        ? { factual: true }
+                        : {}),
                       ...omitUndefined({
                         author: recorded.author,
+                        delegation: recorded.delegation,
                         respondedAt: recorded.respondedAt,
                       }),
                     },
@@ -2558,9 +2653,12 @@ export {
 } from "./search-tools.js";
 
 export type InteractiveMcpActor =
-  { kind: "user"; userId: string } | { kind: "ambiguous" } | { kind: "none" };
+  | { kind: "user"; userId: string; patId?: string }
+  | { kind: "ambiguous" }
+  | { kind: "none" };
 
 export interface InteractiveMcpTool {
+  disclosure?(args: Record<string, unknown>): string | null;
   requestIdentity?: boolean;
   name: string;
   description: string;
@@ -2577,6 +2675,16 @@ export function terminalChildOutcome(status: {
 }
 
 export interface InteractiveMcpBridge {
+  unresolvedWork?(actor: InteractiveMcpActor): Promise<string | undefined>;
+  scheduleApproval?(
+    name: string,
+    args: Record<string, unknown>,
+    question: string,
+  ): Promise<{ owner: string; digest: string } | undefined>;
+  toolRestrictions?(
+    actor: InteractiveMcpActor,
+    profileId?: string,
+  ): Promise<(name: string) => string | null>;
   parkChild?(wait: {
     id: string;
     purpose?: string;
@@ -2595,6 +2703,8 @@ export interface InteractiveMcpBridge {
     name: string,
     args: Record<string, unknown>,
     actor?: InteractiveMcpActor,
+    approvedBy?: string,
+    templateDigest?: string,
   ): Promise<{
     content: Array<{ type: "text"; text: string }>;
     isError?: boolean;
@@ -2686,6 +2796,65 @@ const childSettled = defineSignal({
   schema: { type: "boolean" },
 });
 
+async function requestDisclosure(
+  question: string | null,
+  api: ToolExecutionApi,
+  context: Context,
+) {
+  const blocked = {
+    isError: true,
+    output: [{ type: "text" as const, text: "External request blocked." }],
+  };
+  if (
+    !question ||
+    question.length > 4000 ||
+    redactToolSecrets(question) !== question
+  )
+    return blocked;
+  const previous = await api.memo<string>("disclosure", context);
+  if (previous !== undefined && previous !== question) return blocked;
+  const response = await api.readSignal(questionSignal, "response", context);
+  if (response?.kind !== "value") {
+    if (!previous) await api.memo("disclosure", question, context);
+    await api.details(
+      {
+        disclosure: true,
+        questions: [
+          {
+            id: "disclosure",
+            header: "External request",
+            question,
+            options: [
+              { label: "Decline", value: "deny" },
+              { label: "Allow once", value: "allow" },
+            ],
+          },
+        ],
+        taskId: String(api.taskId),
+        createdAt: new Date(api.now()).toISOString(),
+      },
+      context,
+    );
+    return {
+      kind: "sleep" as const,
+      signals: [questionSignal.key("response")],
+    };
+  }
+  const answer = workbenchQuestionSignalSchema.parse(response.value);
+  if (
+    previous &&
+    answer.kind === "answered" &&
+    answer.author &&
+    answer.answers[0]?.id === "disclosure" &&
+    answer.answers[0].values[0] === "allow"
+  )
+    return answer.author.id;
+  return {
+    isError: true,
+    output: [{ type: "text" as const, text: "External request declined." }],
+  };
+}
+
 export function createConcordMcpExtension(
   mcp: InteractiveMcpBridge,
   resolveActor?: () => Promise<InteractiveMcpActor>,
@@ -2737,6 +2906,7 @@ export function createConcordMcpExtension(
               tool.name === "send_workbench_message" ||
               tool.name === "watch_workbench_task" ||
               tool.requestIdentity ||
+              tool.disclosure ||
               waiting
             ) {
               actor =
@@ -2749,7 +2919,7 @@ export function createConcordMcpExtension(
                   (await resolveActor?.()) ?? { kind: "none" as const },
                   context,
                 ));
-              if (!waiting && input.requestId === undefined)
+              if (!waiting && !tool.disclosure && input.requestId === undefined)
                 input = {
                   ...input,
                   requestId: await api.memo(
@@ -2762,7 +2932,31 @@ export function createConcordMcpExtension(
               actor = await resolveActor?.();
             }
             if (child) await subscribe?.(api.taskId);
-            const result = await mcp.callTool(tool.name, input, actor);
+            let approvedBy: string | undefined;
+            let templateDigest: string | undefined;
+            if (tool.disclosure) {
+              const question =
+                actor?.kind === "user" ? tool.disclosure(input) : null;
+              const template =
+                question && !(await api.memo<string>("disclosure", context))
+                  ? await mcp.scheduleApproval?.(tool.name, input, question)
+                  : undefined;
+              templateDigest = template?.digest;
+              const approval =
+                template?.owner ??
+                (await requestDisclosure(question, api, context));
+              if (typeof approval !== "string") return approval;
+              approvedBy = approval;
+            }
+            const result = approvedBy
+              ? await mcp.callTool(
+                  tool.name,
+                  input,
+                  actor,
+                  approvedBy,
+                  templateDigest,
+                )
+              : await mcp.callTool(tool.name, input, actor);
             let childOutcome: ChildWaitOutcome = "Failed";
             if (waiting && !result.isError) {
               const status = workbenchWaitResultSchema.parse(
@@ -3000,7 +3194,26 @@ export async function openInteractivePiSession(
     );
     if (actors.size > 1) return { kind: "ambiguous" };
     const [only] = actors;
-    return only ? { kind: "user", userId: only } : { kind: "none" };
+    if (!only) return { kind: "none" };
+    if (!config.mcp?.toolRestrictions) return { kind: "user", userId: only };
+    const sources = new Set(
+      await Promise.all(
+        placed.items.map(async (input) => {
+          if (input.entry === undefined) return null;
+          const record = await storage.entry(
+            ROOT_CONVERSATION_ID,
+            input.entry,
+            BACKGROUND_CONTEXT,
+          );
+          if (!record) throw new Error("Missing submission");
+          const { patId } = asUnknownRecord(record.entry.data);
+          return typeof patId === "string" ? patId : null;
+        }),
+      ),
+    );
+    if (sources.size !== 1) return { kind: "ambiguous" };
+    const [patId] = sources;
+    return { kind: "user", userId: only, ...(patId ? { patId } : {}) };
   };
   const resolveActiveUserId = async () => {
     const actor = await resolveActiveActor();
@@ -3234,9 +3447,20 @@ export async function openInteractivePiSession(
       ),
     );
   }
+  const restrictions = config.mcp?.toolRestrictions;
+  const policy = async (actor?: InteractiveMcpActor, profileId?: string) => {
+    try {
+      return restrictions
+        ? await restrictions(actor ?? (await resolveActiveActor()), profileId)
+        : () => null;
+    } catch {
+      return () => "Workbench access unavailable";
+    }
+  };
   registry.install(
     createConcordSkillsExtension(
       omitUndefined({
+        restrictions: policy,
         reviewedCommands: Boolean(requestCommand),
         systemContext: config.systemContext,
         loadSystemContext: config.loadSystemContext,
@@ -3247,6 +3471,109 @@ export async function openInteractivePiSession(
       }),
     ),
   );
+
+  if (restrictions) {
+    const filterAgent = async (agent: Agent) => {
+      const reason = await policy();
+      const allowed = ({ name }: { name: string }) => !reason(name);
+      return {
+        ...agent,
+        tools: agent.tools.filter(allowed),
+        deferred: agent.deferred.filter(allowed),
+        callable: agent.callable.filter(allowed),
+      };
+    };
+    registry.install(
+      defineExtension({
+        name: "concord-tool-access",
+        wraps: [
+          ...registry
+            .snapshot()
+            .tools()
+            .map(({ tool }) =>
+              wrapTool(tool, (original) => ({
+                ...original,
+                execute: async (args, api, context) => {
+                  const text = (await policy())(original.name);
+                  if (text)
+                    return { isError: true, output: [{ type: "text", text }] };
+                  return original.execute(
+                    args,
+                    {
+                      ...api,
+                      agent: async (ctx) => filterAgent(await api.agent(ctx)),
+                    },
+                    context,
+                  );
+                },
+              })),
+            ),
+          wrapSection("codemode", (original) => ({
+            ...original,
+            render: async (input, context) =>
+              original.render(
+                { ...input, agent: await filterAgent(input.agent) },
+                context,
+              ),
+          })),
+        ],
+        hooks: [
+          hook(GenerationTask, {
+            onYield: async (answer) => {
+              if (config.mcp?.unresolvedWork) {
+                const report = await config.mcp
+                  .unresolvedWork(await resolveActiveActor())
+                  .catch(
+                    () =>
+                      "Task status unavailable. Check outstanding work before treating this reply as complete.",
+                  );
+                if (report)
+                  answer.content.unshift({
+                    type: "text",
+                    text: `${report}\n\n`,
+                  });
+              }
+              return undefined;
+            },
+            beforeRequest: async ({ messages }) => {
+              const reason = await policy();
+              return {
+                messages: messages.map((message) =>
+                  message.role === "system" && message.toolsAdded
+                    ? {
+                        ...message,
+                        toolsAdded: message.toolsAdded.filter(
+                          (tool) => !reason(tool.name),
+                        ),
+                      }
+                    : message,
+                ),
+              };
+            },
+          }),
+          hook(ToolTask, {
+            afterTool: async (call, result) => {
+              const reason = await policy();
+              const skillId =
+                call.name === "skill" &&
+                asUnknownRecord(result.details).skillId;
+              const text =
+                reason(call.name) ??
+                (typeof skillId === "string"
+                  ? reason(`skill:${skillId}`)
+                  : null) ??
+                (result.control?.addTools?.some(reason)
+                  ? "Tool access changed. Search again."
+                  : null);
+              return text
+                ? { isError: true, output: [{ type: "text", text }] }
+                : undefined;
+            },
+          }),
+        ],
+      }),
+    );
+  }
 
   const activeContextWindow = () =>
     models.getModel(activeModel.provider, activeModel.model)?.contextWindow;
@@ -3447,6 +3774,13 @@ export async function openInteractivePiSession(
 
   return {
     closed: harness.closed,
+    tools: registry
+      .snapshot()
+      .tools()
+      .map(({ tool, extension }) => ({
+        name: tool.name,
+        source: extension.name === "concord-mcp" ? "Concord" : "Workbench",
+      })),
     conversation,
     async findSubmission(actorId, requestId) {
       const submission = await storage.submissionByRequest(
@@ -3456,7 +3790,7 @@ export async function openInteractivePiSession(
       );
       return submission ? String(submission.id) : null;
     },
-    async respond(taskId, response, author) {
+    async respond(taskId, response, author, delegation) {
       const owned = await resolveOwnedTaskId(taskId);
       if (!owned) return "not_found";
       const pending = (await snapshot()).pendingQuestions.find(
@@ -3481,6 +3815,8 @@ export async function openInteractivePiSession(
           );
         return isQuestion ? "closed" : "not_found";
       }
+      if (delegation && (!pending.factual || response.kind !== "answered"))
+        return "invalid";
       if (!matchesQuestions(pending.questions, response)) return "invalid";
       return harness.signal(
         owned.id,
@@ -3489,7 +3825,7 @@ export async function openInteractivePiSession(
         response.kind === "answered"
           ? {
               ...response,
-              ...omitUndefined({ author }),
+              ...omitUndefined({ author, delegation }),
               respondedAt: new Date().toISOString(),
             }
           : response,
@@ -3523,8 +3859,7 @@ export async function openInteractivePiSession(
     async submit(
       content: string,
       mode: "steer" | "follow-up" = "follow-up",
-      actor?:
-        string | Actor | { id: string; requestId: string; findingId?: string },
+      actor?: Parameters<InteractiveSessionHandle["submit"]>[2],
       submittedImages?: readonly WorkbenchImageInput[],
       nextModel?: InteractiveModel,
       submittedFiles?: readonly WorkbenchSubmittedFile[],
@@ -3538,6 +3873,7 @@ export async function openInteractivePiSession(
         : activeModel;
 
       const trimmedContent = content.trim();
+      const actorId = typeof actor === "string" ? actor : actor?.id;
       let expanded = "";
       if (trimmedContent) {
         const [{ skills: availableSkills }, mentionExpansion] =
@@ -3547,6 +3883,21 @@ export async function openInteractivePiSession(
               env,
               BACKGROUND_CONTEXT,
               config.loadContextGuidance,
+              () =>
+                policy(
+                  actorId
+                    ? {
+                        kind: "user",
+                        userId: actorId,
+                        ...(typeof actor === "object" &&
+                        "patId" in actor &&
+                        actor.patId
+                          ? { patId: actor.patId }
+                          : {}),
+                      }
+                    : { kind: "none" },
+                  nextModel?.agentProfileId,
+                ),
             ),
             expandMentionedContext(trimmedContent, env, BACKGROUND_CONTEXT),
           ]);
@@ -3574,7 +3925,6 @@ export async function openInteractivePiSession(
           ? `${expanded}\n\n${filePromptLines.join("\n")}`
           : filePromptLines.join("\n");
       }
-      const actorId = typeof actor === "string" ? actor : actor?.id;
       const author =
         typeof actor === "object" && actor !== null && "name" in actor
           ? { id: actor.id, name: actor.name, email: actor.email }
@@ -3657,6 +4007,9 @@ export async function openInteractivePiSession(
       }));
       const entryData = {
         submittedText: trimmedContent,
+        ...(typeof actor === "object" && "patId" in actor && actor.patId
+          ? { patId: actor.patId }
+          : {}),
         ...(author ? { author } : {}),
         ...(findingId ? { findingId } : {}),
         ...(transcriptAttachments.length > 0

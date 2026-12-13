@@ -2,6 +2,8 @@ import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   CodeReviewFinding,
+  PrGuide,
+  RemoteConnection,
   BrowserCheckProposal,
   BrowserCheck,
   ConnectedRepositoryKind,
@@ -18,6 +20,8 @@ import type {
   ScheduleRunTriggerSource,
   ScheduleStatus,
   ScheduleTriggerKind,
+  ScheduleWebhookPreview,
+  ScheduleWebhookReceipt,
   WorkbenchCapture,
   WorkbenchWatchTarget,
   ForgeReceipt,
@@ -302,6 +306,43 @@ export const workspaces = pgTable(
     ),
   ],
 );
+
+export const webSearchSettings = pgTable("web_search_settings", {
+  workspaceId: uuid("workspace_id")
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  provider: text("provider"),
+  encryptedCredential: text("encrypted_credential"),
+  credentialRef: uuid("credential_ref"),
+  rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+});
+
+export const remoteConnections = pgTable("remote_connections", {
+  repositories: jsonb("repositories")
+    .$type<{ id: string; generation: number }[]>()
+    .notNull()
+    .default([]),
+  profileIds: uuid("profile_ids").array().notNull().default([]),
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull(),
+  version: integer("version").notNull().default(1),
+  status: text("status")
+    .$type<RemoteConnection["status"]>()
+    .notNull()
+    .default("disabled"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  encryptedCredential: text("encrypted_credential"),
+  credentialRef: uuid("credential_ref"),
+  rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+  operations: jsonb("operations")
+    .$type<RemoteConnection["operations"]>()
+    .notNull()
+    .default([]),
+});
 
 export const commandAccessPolicies = pgTable("command_access_policies", {
   workspaceId: uuid("workspace_id")
@@ -2349,6 +2390,11 @@ export const workspaceAgentProfiles = pgTable(
     baseUrl: text("base_url"),
     encryptedCredential: text("encrypted_credential"),
     enabled: boolean("enabled").notNull().default(true),
+    disabledTools: text("disabled_tools").array().notNull().default([]),
+    toolVersion: integer("tool_version").notNull().default(0),
+    toolsChangedBy: uuid("tools_changed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
     allowedCapabilities: jsonb("allowed_capabilities")
       .$type<Capability[]>()
       .notNull()
@@ -2705,9 +2751,36 @@ export const storyDesignLinks = pgTable(
   ],
 );
 
+export type ToolAuthority = {
+  clarificationSource?: string;
+  userId: string;
+  profileId: string;
+  threadId?: string;
+  patId?: string;
+  operation?: string;
+};
+
+const toolAuthorities = () =>
+  jsonb("tool_authorities").$type<ToolAuthority[]>().notNull().default([]);
+
 export const workspaceSchedules = pgTable(
   "workspace_schedules",
   {
+    webhookVersion: integer("webhook_version").notNull().default(0),
+    webhookApproval: text("webhook_approval"),
+    webhookRejectedAt: timestamp("webhook_rejected_at", { withTimezone: true }),
+    webhookSalt: text("webhook_salt"),
+    webhookFields: jsonb("webhook_fields")
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    webhookPreview: jsonb("webhook_preview").$type<ScheduleWebhookPreview>(),
+    disclosureVersion: integer("disclosure_version").notNull().default(0),
+    disclosures: jsonb("disclosures")
+      .$type<{ name: string; digest: string }[]>()
+      .notNull()
+      .default([]),
+    toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
       .notNull()
@@ -2751,9 +2824,26 @@ export const workspaceSchedules = pgTable(
   ],
 );
 
+export const workbenchPrStacks = pgTable("workbench_pr_stacks", {
+  threadId: uuid("thread_id")
+    .primaryKey()
+    .references((): AnyPgColumn => interactiveThreads.id, {
+      onDelete: "cascade",
+    }),
+  version: integer("version").notNull(),
+  connectionId: uuid("connection_id").notNull(),
+  sourceGeneration: integer("source_generation").notNull(),
+  forgeId: uuid("forge_id").notNull(),
+  items: jsonb("items")
+    .$type<{ number: number; guide?: PrGuide }[]>()
+    .notNull(),
+});
+
 export const interactiveThreads = pgTable(
   "interactive_threads",
   {
+    resultSchema: jsonb("result_schema").$type<Record<string, unknown>>(),
+    toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     number: integer("number").notNull().default(0),
     workspaceId: uuid("workspace_id")
@@ -2771,6 +2861,11 @@ export const interactiveThreads = pgTable(
     }),
     scheduleRunId: uuid("schedule_run_id"),
     startedBySchedule: boolean("started_by_schedule").notNull().default(false),
+    disabledTools: text("disabled_tools").array().notNull().default([]),
+    toolVersion: integer("tool_version").notNull().default(0),
+    toolsChangedBy: uuid("tools_changed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
     parentThreadId: uuid("parent_thread_id").references(
       (): AnyPgColumn => interactiveThreads.id,
       { onDelete: "set null" },
@@ -2871,9 +2966,21 @@ export const workbenchIssueLinks = pgTable(
   ],
 );
 
+export type PullRequestCursor = {
+  head: string;
+  reviews: Record<string, string>;
+  comments: number[];
+  conflicts: boolean;
+  checks: "passed" | "failed" | null;
+};
+
 export const workbenchWatches = pgTable(
   "workbench_watches",
   {
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
     id: uuid("id").defaultRandom().primaryKey(),
     threadId: uuid("thread_id")
       .notNull()
@@ -2882,6 +2989,11 @@ export const workbenchWatches = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     target: jsonb("target").$type<WorkbenchWatchTarget>().notNull(),
+    lifecycle: jsonb("lifecycle").$type<{
+      sequence: number;
+      current: PullRequestCursor;
+      pending?: PullRequestCursor;
+    }>(),
     parkedTaskId: text("parked_task_id"),
     retrying: boolean("retrying").notNull().default(false),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -3016,9 +3128,34 @@ export const workbenchCommandGrants = pgTable(
   ],
 );
 
+export const webhookReceipts = pgTable(
+  "webhook_receipts",
+  {
+    scheduleId: uuid("schedule_id")
+      .notNull()
+      .references(() => workspaceSchedules.id, { onDelete: "cascade" }),
+    deliveryId: text("delivery_id").notNull(),
+    runId: uuid("run_id").references(() => workspaceScheduleRuns.id),
+    digest: text("digest").notNull(),
+    outcome: text("outcome")
+      .$type<ScheduleWebhookReceipt["outcome"]>()
+      .notNull(),
+    reason: text("reason"),
+    receivedAt: timestamp("received_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scheduleId, table.deliveryId] }),
+    index("webhook_receipts_recent").on(table.scheduleId, table.receivedAt),
+  ],
+);
+
 export const workspaceScheduleRuns = pgTable(
   "workspace_schedule_runs",
   {
+    resultSchema: jsonb("result_schema").$type<Record<string, unknown>>(),
+    toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
       .notNull()
@@ -3032,6 +3169,8 @@ export const workspaceScheduleRuns = pgTable(
     triggerSource: text("trigger_source")
       .$type<ScheduleRunTriggerSource>()
       .notNull(),
+    webhookInput: text("webhook_input"),
+    webhookVersion: integer("webhook_version"),
     triggeredByUserId: uuid("triggered_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),

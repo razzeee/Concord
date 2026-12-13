@@ -758,6 +758,7 @@ const DEFAULT_IDLE_HANDLE_TTL_MS = 10 * 60_000;
 const IDLE_EVICTION_SWEEP_INTERVAL_MS = 60_000;
 
 type ActiveHandleEntry = {
+  catalogRevision?: string;
   handle?: InteractiveSessionHandle;
   stopExport?: () => Promise<void>;
   rawPromise: Promise<InteractiveSessionHandle>;
@@ -797,14 +798,15 @@ function wrapManagedHandle(
   };
   return {
     closed: raw.closed,
+    ...(raw.tools ? { tools: raw.tools } : {}),
     conversation: raw.conversation,
     findSubmission(actorId, requestId) {
       touch();
       return raw.findSubmission(actorId, requestId);
     },
-    respond(taskId, response, author) {
+    respond(...args) {
       touch();
-      return raw.respond(taskId, response, author);
+      return raw.respond(...args);
     },
     async signalChild(taskId, key) {
       touch();
@@ -965,6 +967,7 @@ export async function getOrOpenInteractiveSession(
   threadId: string,
   loader: () => Promise<
     Parameters<typeof openInteractivePiSession>[0] & {
+      catalogRevision?: string;
       threadExport?: ThreadExportContext;
     }
   >,
@@ -981,7 +984,8 @@ export async function getOrOpenInteractiveSession(
 
   let entry!: ActiveHandleEntry;
   const rawPromise = (async () => {
-    const { threadExport, ...config } = await loader();
+    const { threadExport, catalogRevision, ...config } = await loader();
+    if (catalogRevision !== undefined) entry.catalogRevision = catalogRevision;
     const raw = await openInteractivePiSession(config).catch((error) => {
       config.closeEnvironment?.();
       throw error;
@@ -1045,6 +1049,21 @@ export async function getCachedInteractiveSession(threadId: string) {
 
 export function getActiveWorkbenchProfileId(threadId: string) {
   return activeHandles.get(threadId)?.handle?.getModel().agentProfileId;
+}
+export async function refreshInteractiveCatalog(
+  threadId: string,
+  revision: string,
+) {
+  const entry = activeHandles.get(threadId);
+  if (!entry || entry.catalogRevision === revision) return;
+  const handle = await entry.wrappedPromise;
+  const view = await handle.snapshot();
+  if (
+    !view.busy &&
+    !view.pendingQuestions.length &&
+    activeHandles.get(threadId) === entry
+  )
+    await closeInteractiveSession(threadId);
 }
 
 export function getManagedWorkbenchThreadIds() {

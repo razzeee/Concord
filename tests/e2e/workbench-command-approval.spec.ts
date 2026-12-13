@@ -1,8 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("approves a parked request_command from Workbench and resumes the paused turn", async ({
-  page,
-}) => {
+async function setupCommand(
+  page: Page,
+  operationId?: string,
+  blocker?: string,
+) {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const workspaceSlug = "billing";
   const userId = "2a4d5c6e-1234-4abc-9def-0123456789ab";
@@ -32,6 +34,7 @@ test("approves a parked request_command from Workbench and resumes the paused tu
     createdAt: now,
     completedAt: null,
     request: {
+      sources: [{ kind: "code", revision: "6e18f52" }],
       id: commandId,
       analysisSessionId: sessionId,
       command: {
@@ -42,6 +45,11 @@ test("approves a parked request_command from Workbench and resumes the paused tu
       createdAt: now,
     },
     decision: {
+      policy: {
+        outcome: "approval_required",
+        ruleId: "tests",
+        reason: "Review required",
+      },
       outcome: "require_approval",
       reason: "Command execution requires approval in ask mode",
       expiresAt,
@@ -49,7 +57,9 @@ test("approves a parked request_command from Workbench and resumes the paused tu
     },
     review: null,
     execution: null,
-    audit: [],
+    audit: blocker
+      ? [{ id: 1, action: blocker, createdAt: now, metadata: {} }]
+      : [],
   };
 
   let currentView: Record<string, unknown> = {
@@ -81,6 +91,15 @@ test("approves a parked request_command from Workbench and resumes the paused tu
   };
 
   const approvePayloads: Array<Record<string, unknown>> = [];
+  if (operationId)
+    commandState = {
+      ...commandState,
+      status: "running",
+      waiting: true,
+      capture: { threadId: thread.id, reviewDiff: "" },
+      review: { outcome: "approved", reviewerUserId: userId, decidedAt: now },
+      execution: { operationId, state: "running", result: null },
+    };
 
   await page.addInitScript(() => {
     const NativeEventSource = window.EventSource;
@@ -98,12 +117,29 @@ test("approves a parked request_command from Workbench and resumes the paused tu
     };
   });
 
-  await page.route("**/api/**", async (route) => {
+  await page.route("/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
 
     if (path.endsWith("/stream")) {
       return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith(`/commands/${commandId}/cancel-wait`)) {
+      commandState = {
+        ...commandState,
+        waiting: false,
+        waitCancelledBy: "Engineer",
+      };
+      currentView = { ...currentView, busy: false, activeTools: [] };
+      return route.fulfill({ json: { cancelled: true } });
+    }
+    if (path.endsWith(`/analysis-sessions/${sessionId}/cancel`)) {
+      commandState = {
+        ...commandState,
+        status: blocker ? "running" : "cancelled",
+        cancellationRequestedBy: "Engineer",
+      };
+      return route.fulfill({ json: {} });
     }
 
     if (
@@ -169,6 +205,18 @@ test("approves a parked request_command from Workbench and resumes the paused tu
       view: currentView,
       diff: { changedFiles: [], diff: "", headSha: null },
       commands: [commandState],
+      tasks: operationId
+        ? [
+            {
+              id: commandId,
+              title: "pnpm",
+              kind: "command",
+              state: blocker ? "Blocked" : "Running",
+              updatedAt: now,
+              owner: "Engineer",
+            },
+          ]
+        : [],
     };
 
     const responses: Record<string, unknown> = {
@@ -215,6 +263,13 @@ test("approves a parked request_command from Workbench and resumes the paused tu
   });
 
   await page.goto(`/${workspaceSlug}/workbench/${thread.number}`);
+  return { approvePayloads, digest, view: () => currentView };
+}
+
+test("approves a parked request_command from Workbench and resumes the paused turn", async ({
+  page,
+}) => {
+  const { approvePayloads, digest, view } = await setupCommand(page);
 
   const parkedTool = page.getByTestId("active-tool-call_req_cmd_1");
   await expect(parkedTool).toBeVisible({ timeout: 10_000 });
@@ -244,7 +299,7 @@ test("approves a parked request_command from Workbench and resumes the paused tu
         detail: JSON.stringify(nextView),
       }),
     );
-  }, currentView);
+  }, view());
 
   await expect(
     page.getByText("All 12 tests passed after running pnpm test."),
@@ -256,4 +311,57 @@ test("approves a parked request_command from Workbench and resumes the paused tu
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflowAfter).toBeLessThanOrEqual(1);
+});
+
+test("reconnects to one operation and stops waiting independently of the command", async ({
+  page,
+}) => {
+  const operationId = "e9c40417-76ca-4750-837a-68000841d9bc";
+  const { approvePayloads } = await setupCommand(page, operationId);
+  await expect(
+    page.getByRole("button", { name: /1 command.*running/ }),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByText("Shared tasks", { exact: false }).press("Enter");
+  await page.getByRole("button", { name: "Command: pnpm" }).press("Enter");
+  await expect(page.getByText(operationId)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText(operationId)).toBeHidden();
+  await page.getByText("Shared tasks", { exact: false }).press("Space");
+  await page.getByRole("button", { name: /1 command.*running/ }).click();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(page.getByText(operationId)).toBeVisible();
+  await page.getByRole("button", { name: "Stop waiting" }).click();
+  await expect(page.getByText("Engineer stopped waiting.")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Cancel command", exact: true })
+    .click();
+  await expect(
+    page.getByText("Engineer requested cancellation."),
+  ).toBeVisible();
+  expect(approvePayloads).toHaveLength(0);
+});
+
+test("reports missing runner journals without claiming that the command is still running", async ({
+  page,
+}) => {
+  await setupCommand(
+    page,
+    "e9c40417-76ca-4750-837a-68000841d9bc",
+    "command.journal_unavailable",
+  );
+  await page.getByRole("button", { name: /1 command.*unknown/i }).click();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(page.getByText(/Restore both runner journals/)).toBeVisible();
+  await page
+    .getByRole("button", { name: "Cancel command", exact: true })
+    .click();
+  await expect(
+    page.getByText("Engineer requested cancellation."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Cancel command", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Stop waiting" }).click();
+  await expect(page.getByText("Engineer stopped waiting.")).toBeVisible();
 });

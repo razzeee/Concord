@@ -11,4 +11,5 @@ export type PostApiInternalSchedulesRunsRunIdExecute200RunTriggerSource = typeof
 export const PostApiInternalSchedulesRunsRunIdExecute200RunTriggerSource = {
   scheduled: 'scheduled',
   manual: 'manual',
+  webhook: 'webhook',
 } as const;

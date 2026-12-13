@@ -11,4 +11,5 @@ export type PatchApiWorkspacesWorkspaceIdSchedulesScheduleId200LatestRunTriggerS
 export const PatchApiWorkspacesWorkspaceIdSchedulesScheduleId200LatestRunTriggerSource = {
   scheduled: 'scheduled',
   manual: 'manual',
+  webhook: 'webhook',
 } as const;

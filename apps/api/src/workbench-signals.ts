@@ -2,6 +2,7 @@ import type { InteractiveSessionHandle } from "@concord/agents/interactive";
 import { recordAudit } from "@concord/audit";
 import type {
   QuestionResponse,
+  QuestionDelegation,
   WorkbenchCommandResult,
 } from "@concord/contracts";
 import type { createDatabase, interactiveThreads } from "@concord/database";
@@ -73,11 +74,18 @@ export function workbenchSignals({
     async respondToQuestion(
       thread: Thread,
       taskId: string,
-      input: { response: QuestionResponse; actor: Actor; requestId: string },
+      input: {
+        response: QuestionResponse;
+        actor: Actor;
+        requestId: string;
+        delegation?: QuestionDelegation;
+      },
     ) {
       const { actor, response, requestId } = input;
       const delivery = await deliver(thread, actor.id, (handle) =>
-        handle.respond(taskId, response, actor),
+        input.delegation
+          ? handle.respond(taskId, response, undefined, input.delegation)
+          : handle.respond(taskId, response, actor),
       );
       if (!delivery) return "run_not_active";
       if (delivery.result !== "delivered") return delivery.result;
@@ -90,7 +98,17 @@ export function workbenchSignals({
           targetId: thread.id,
           requestId,
           outcome: "succeeded",
-          metadata: { taskId, kind: response.kind },
+          metadata: {
+            taskId,
+            kind: response.kind,
+            ...(input.delegation
+              ? {
+                  parentProfileId: input.delegation.parentProfileId,
+                  parentThreadId: input.delegation.parentThreadId,
+                  source: input.delegation.source,
+                }
+              : {}),
+          },
         }),
       );
       if (thread.scheduleId || thread.scheduleRunId)

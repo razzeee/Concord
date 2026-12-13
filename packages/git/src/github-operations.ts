@@ -88,6 +88,7 @@ export function gitHubOperations(
   return {
     ...issueAndReviewOperations(project, "per_page"),
     actionsUrl: `${web}/actions`,
+    pullRequestsUrl: `${web}/pulls`,
     retryScope: "run",
     async features() {
       const info = z.object({ has_issues: z.boolean() }).parse(await read(""));

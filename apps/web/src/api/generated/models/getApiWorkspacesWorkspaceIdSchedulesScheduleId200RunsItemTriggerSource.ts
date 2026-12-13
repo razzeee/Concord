@@ -11,4 +11,5 @@ export type GetApiWorkspacesWorkspaceIdSchedulesScheduleId200RunsItemTriggerSour
 export const GetApiWorkspacesWorkspaceIdSchedulesScheduleId200RunsItemTriggerSource = {
   scheduled: 'scheduled',
   manual: 'manual',
+  webhook: 'webhook',
 } as const;

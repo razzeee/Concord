@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200Run
 export const PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunTriggerSource = {
   scheduled: 'scheduled',
   manual: 'manual',
+  webhook: 'webhook',
 } as const;

@@ -30,6 +30,7 @@ import {
   InputGroupTextarea,
 } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
+import { ThreadTools } from "@/components/thread-tools";
 import {
   Tooltip,
   TooltipContent,
@@ -559,6 +560,9 @@ export function WorkbenchSkillComposer({
           <div className="flex flex-wrap items-center gap-2">
             {modelPicker}
             {permissionModePicker}
+            {threadId && (
+              <ThreadTools workspaceId={workspaceId} threadId={threadId} />
+            )}
             <Tooltip>
               <TooltipTrigger
                 render={
