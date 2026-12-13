@@ -24,6 +24,8 @@ Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../
 
 - [What can a public visitor discover?](issues/05-visibility.md) Separate public access from Git publication, moderate external participation and require separate consent for federation.
 
+- [How does a team connect its Git account?](issues/06-connection.md) Check individual provider access for private content. Keep new application repositories blank and support proposals without Git accounts.
+
 - [Which federation choices must the pilot preserve?](issues/13-federation.md) Reserve stable identities and links, and keep public revision and withdrawal records separate from Git history.
 
 ## Not yet specified
