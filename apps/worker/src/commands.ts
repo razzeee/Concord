@@ -16,6 +16,7 @@ import {
 } from "@concord/contracts";
 import {
   prepareCommandExecution,
+  recordWorkbenchRecoveryBlocker,
   finishCommandExecution,
   finishUnstartedCommandCancellation,
   finishUnstartedCommandExecution,
@@ -62,6 +63,9 @@ type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 export interface CommandRunnerClient {
   workbenchAvailable?(): Promise<boolean>;
   executeWorkbench?(
+    body: WorkbenchExecutionRequest,
+  ): Promise<CommandResult | CommandNotStarted>;
+  recoverWorkbench?(
     body: WorkbenchExecutionRequest,
   ): Promise<CommandResult | CommandNotStarted>;
   available(): Promise<boolean>;
@@ -114,8 +118,16 @@ export function createCommandRunnerClient(
           : executionTimeout,
       ),
     });
-    if (!response.ok || !response.body)
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      if (route === "/commands/workbench-executions/recover") {
+        if (response.status === 404)
+          throw new Error("workbench_operation_missing");
+        if (response.status === 424)
+          throw new Error("workbench_journal_unavailable");
+      }
       throw new Error("command_runner_unavailable");
+    }
     const chunks: Uint8Array[] = [];
     let bytes = 0;
     for await (const chunk of response.body) {
@@ -145,6 +157,10 @@ export function createCommandRunnerClient(
       commandResultSchema
         .or(commandNotStartedSchema)
         .parse(await send("/commands/workbench-executions", body)),
+    recoverWorkbench: async (body) =>
+      commandResultSchema
+        .or(commandNotStartedSchema)
+        .parse(await send("/commands/workbench-executions/recover", body)),
     available: async () => {
       if (!key) return false;
       try {
@@ -282,6 +298,7 @@ export async function processCommandExecution(
     );
   const body = await prepareCommandExecution(db, job, {
     workbenchUnavailable: unavailable,
+    workbenchStartOnly: execution.workbench && execution.state === "queued",
   });
   if (!body) {
     if (execution.workbench) await notifyWorkbenchCommand?.(job.commandId);
@@ -289,9 +306,24 @@ export async function processCommandExecution(
   }
   if (!runner) throw new Error("command_runner_unavailable");
   if (body.version === "workbench-execution-v1") {
-    if (!runner.executeWorkbench)
-      throw new Error("command_runtime_unavailable");
-    const result = await runner.executeWorkbench(body);
+    const request =
+      execution.state === "queued"
+        ? runner.executeWorkbench
+        : runner.recoverWorkbench;
+    if (!request) throw new Error("command_runtime_unavailable");
+    const result = await request(body).catch(async (error: unknown) => {
+      const code = error instanceof Error ? error.message : "";
+      await recordWorkbenchRecoveryBlocker(
+        db,
+        job,
+        code === "workbench_operation_missing"
+          ? "operation_missing"
+          : code === "workbench_journal_unavailable"
+            ? "journal_unavailable"
+            : "dispatch_unconfirmed",
+      );
+      throw error;
+    });
     if (result.version === "command-not-started-v1") {
       await finishUnstartedCommandExecution(db, job, result);
       await notifyWorkbenchCommand?.(job.commandId);

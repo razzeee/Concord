@@ -6,6 +6,7 @@
  */
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemAttachmentsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemAttachmentsItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemAuthor } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemAuthor';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemDelegation } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemDelegation';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemImagesItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemImagesItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemKind } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemKind';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemQuestionAnswersItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemQuestionAnswersItem';
@@ -20,6 +21,8 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200
   findingId?: string;
   /** @minItems 1 */
   questionAnswers?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemQuestionAnswersItem[];
+  factual?: boolean;
+  delegation?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemDelegation;
   images?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemImagesItem[];
   attachments?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemAttachmentsItem[];
   toolName?: string;

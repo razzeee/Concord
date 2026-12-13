@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import dns from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
@@ -92,6 +94,9 @@ describe.skipIf(!url)(
     let fakeLlmServer: Server | null = null;
     let fakeLlmUrl = "";
     let lastModelInput = "";
+    let citeSources = false;
+    let afterDiscovery: (() => Promise<void>) | undefined;
+    const logs: string[] = [];
     let guestWrite = false;
     const guestCalls: { name: string; arguments: object }[] = [];
     const verificationToken = randomUUID();
@@ -217,9 +222,15 @@ describe.skipIf(!url)(
         req.on("data", (chunk) => {
           body += chunk;
         });
-        req.on("end", () => {
+        req.on("end", async () => {
           lastModelInput = body;
-          const messages = guestCalls.length ? JSON.parse(body).messages : [];
+          const messages =
+            guestCalls.length || citeSources ? JSON.parse(body).messages : [];
+          if (
+            afterDiscovery &&
+            messages.at(-2)?.tool_calls?.[0]?.function.name === "tool_search"
+          )
+            await afterDiscovery();
           const edit = guestWrite
             ? {
                 name: "write",
@@ -258,7 +269,12 @@ describe.skipIf(!url)(
                         },
                       ],
                     }
-                  : { role: "assistant", content: "Acknowledged." },
+                  : {
+                      role: "assistant",
+                      content: citeSources
+                        ? citations(messages)
+                        : "Acknowledged.",
+                    },
                 finish_reason: null,
               },
             ],
@@ -488,7 +504,13 @@ describe.skipIf(!url)(
         gitForgeProviderFactory: () => {
           throw new Error("unused");
         },
-        logger: false,
+        logger: {
+          stream: {
+            write: (line) => {
+              logs.push(line);
+            },
+          },
+        },
       });
 
       _ownerCookie = `${sessionCookieName}=${(await createSession(database.db, ownerId)).token}`;
@@ -1775,6 +1797,2355 @@ describe.skipIf(!url)(
         remote.mockRestore();
       }
     });
+
+    async function delegation() {
+      const base = `/api/workspaces/${workspaceId}`;
+      const root = `${base}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const started = await app.inject({
+        method: "POST",
+        url: root,
+        headers,
+        payload: { agentProfileId: _botProfileId },
+      });
+      const parent = started.json().id;
+      const title = `Check ${randomUUID()}`;
+      const send = async (
+        id: string,
+        name: string,
+        args: object,
+        cookie = engineerCookie,
+      ) => {
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        const before = (await handle.snapshot()).items.length;
+        guestCalls.push({ name, arguments: args });
+        const sent = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/messages`,
+          headers: { ...headers, cookie },
+          payload: {
+            content: "Inspect this workspace",
+            requestId: randomUUID(),
+          },
+        });
+        expect(sent.statusCode, sent.body).toBe(202);
+        return vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            expect(view.busy).toBe(false);
+            const result = view.items
+              .slice(before)
+              .find(
+                (item) => item.kind === "tool_result" && item.toolName === name,
+              );
+            if (result?.kind !== "tool_result")
+              throw new Error(`Missing ${name} result`);
+            return result;
+          },
+          { timeout: 5000 },
+        );
+      };
+      return { base, root, headers, parent, title, send };
+    }
+
+    test("a child without a result schema returns its text answer", async () => {
+      const { parent, send } = await delegation();
+      let id: string | undefined;
+      try {
+        await send(parent, "tool_search", { query: "start_workbench_thread" });
+        const started = await send(parent, "start_workbench_thread", {
+          prompt: "Check files",
+          agentProfileId: secondBotProfileId,
+        });
+        expect(started.isError, started.text).toBe(false);
+        id = JSON.parse(started.text).id;
+        await send(parent, "tool_search", {
+          query: "wait_for_workbench_thread",
+        });
+        const waited = await send(parent, "wait_for_workbench_thread", {
+          threadId: id,
+        });
+        expect(JSON.parse(waited.text)).toMatchObject({
+          lastAssistantMessage: "Acknowledged.",
+          timedOut: false,
+        });
+        expect(JSON.parse(waited.text)).not.toHaveProperty("result");
+      } finally {
+        guestCalls.length = 0;
+        if (id) await workbench.closeInteractiveSession(id);
+        await workbench.closeInteractiveSession(parent);
+      }
+    }, 15000);
+
+    test.each(["child", "Run"])(
+      "%s requires a valid structured result",
+      async (kind) => {
+        const { base, headers, parent, title, send } = await delegation();
+        const scheduleId = randomUUID();
+        let id: string | undefined;
+        try {
+          const name =
+            kind === "child" ? "start_workbench_thread" : "run_schedule_now";
+          if (kind === "Run") {
+            await send(parent, "tool_search", { query: "create_schedule" });
+            const created = await send(parent, "create_schedule", {
+              requestId: scheduleId,
+              name: title,
+              prompt: "Check files",
+              triggerKind: "recurring",
+              cronExpression: "0 9 * * 1",
+              timezone: "UTC",
+              agentProfileId: secondBotProfileId,
+            });
+            expect(created.isError, created.text).toBe(false);
+          }
+          await send(parent, "tool_search", { query: name });
+          const launch = (resultSchema: object) =>
+            send(parent, name, {
+              ...(kind === "child"
+                ? { title, prompt: "", agentProfileId: secondBotProfileId }
+                : { scheduleId }),
+              resultSchema,
+            });
+          for (const invalid of [
+            {
+              type: "object",
+              properties: { field: { $ref: "https://example.org/schema" } },
+            },
+            { type: "object", properties: {}, anyOf: [] },
+            {
+              type: "object",
+              properties: {
+                field: { type: "string", enum: ["x".repeat(9000)] },
+              },
+            },
+          ]) {
+            expect((await launch(invalid)).isError).toBe(true);
+          }
+          const started = await launch({
+            type: "object",
+            properties: {
+              count: { type: "integer" },
+              note: { type: "string" },
+            },
+            required: ["count"],
+            additionalProperties: false,
+          });
+          expect(started.isError, started.text).toBe(false);
+          const data = JSON.parse(started.text);
+          id = kind === "child" ? data.id : data.threadId;
+          expect(id).toBeTruthy();
+          const threadId = id!;
+          const runStatus = async () =>
+            (
+              await app.inject({
+                url: `${base}/schedules/${scheduleId}`,
+                headers,
+              })
+            ).json().runs[0].status;
+          if (kind === "Run") {
+            await vi.waitFor(async () =>
+              expect(await runStatus()).toBe("waiting_for_attention"),
+            );
+            guestWrite = true;
+          }
+          const submit = "submit_workbench_result";
+          const detail = async () =>
+            (
+              await app.inject({
+                url: `${base}/workbench/threads/${parent}`,
+                headers,
+              })
+            ).json();
+          expect((await detail()).tasks).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                kind,
+                threadNumber: expect.any(Number),
+                state: "Waiting for input",
+                owner: expect.any(String),
+                updatedAt: expect.any(String),
+              }),
+            ]),
+          );
+          await send(threadId, "tool_search", { query: submit });
+          const oversized = await send(threadId, submit, {
+            result: { count: 1, note: "x".repeat(8200) },
+          });
+          expect(oversized.isError).toBe(true);
+          expect(oversized.text).toContain("8192");
+          const rejected = await send(threadId, submit, {
+            result: { count: "two" },
+          });
+          expect(rejected.isError).toBe(true);
+          expect(rejected.text).toContain("count");
+          if (kind === "Run")
+            expect(await runStatus()).toBe("waiting_for_attention");
+          const wait = "wait_for_workbench_thread";
+          await send(parent, "tool_search", { query: wait });
+          const pending = await send(parent, wait, {
+            threadId,
+            timeoutMs: 1000,
+          });
+          expect(pending.isError, pending.text).toBe(false);
+          expect(JSON.parse(pending.text)).toMatchObject({ timedOut: true });
+          const reply = (await detail()).view.items.findLast(
+            (item: { kind: string }) => item.kind === "assistant",
+          ).text;
+          expect(reply).toMatch(/^Unresolved work:/);
+          expect(reply).toContain(`${kind} (Waiting for input)`);
+          const race = await send(threadId, "codemode", {
+            code: `return await Promise.allSettled([2,3].map(count => tools.submit_workbench_result({result:{count}})))`,
+          });
+          expect(race.isError, race.text).toBe(false);
+          expect(race.text).toContain("already accepted");
+          if (kind === "Run")
+            await vi.waitFor(async () =>
+              expect(await runStatus()).toBe("completed"),
+            );
+          await workbench.closeInteractiveSession(threadId);
+          expect((await detail()).tasks).toContainEqual(
+            expect.objectContaining({ kind, state: "Completed" }),
+          );
+          await send(parent, "tool_search", { query: "get_workbench_result" });
+          const read = await send(parent, "get_workbench_result", { threadId });
+          expect(read.isError, read.text).toBe(false);
+          const outcome = JSON.parse(read.text);
+          expect([2, 3]).toContain(outcome.result.count);
+          const waited = await send(parent, wait, { threadId });
+          expect(JSON.parse(waited.text)).toMatchObject(outcome);
+          await send(threadId, "tool_search", { query: submit });
+          const retry = await send(threadId, submit, outcome);
+          expect(JSON.parse(retry.text)).toEqual(outcome);
+          const conflict = await send(threadId, submit, {
+            result: { count: 4 },
+          });
+          expect(conflict.isError).toBe(true);
+          expect(conflict.text).toContain("already accepted");
+        } finally {
+          guestCalls.length = 0;
+          if (id) await workbench.closeInteractiveSession(id);
+          await workbench.closeInteractiveSession(parent);
+        }
+      },
+      30000,
+    );
+
+    test("a structured parent must report outstanding delegated work before submission", async () => {
+      const { parent, send } = await delegation();
+      const ids = [parent];
+      try {
+        const start = "start_workbench_thread";
+        const submit = "submit_workbench_result";
+        for (const caller of [0, 1]) {
+          await send(ids[caller]!, "tool_search", { query: start });
+          const child = await send(ids[caller]!, start, {
+            prompt: "",
+            agentProfileId: secondBotProfileId,
+            resultSchema: { type: "object", properties: {} },
+          });
+          expect(child.isError, child.text).toBe(false);
+          ids.push(JSON.parse(child.text).id);
+        }
+        await send(ids[1]!, "tool_search", { query: submit });
+        const rejected = await send(ids[1]!, submit, { result: {} });
+        expect(rejected.isError).toBe(true);
+        expect(rejected.text).toContain(
+          "Unresolved work: child (Waiting for input).",
+        );
+        const accepted = await send(ids[1]!, submit, {
+          result: {},
+          unresolvedWork: "Unresolved work: child (Waiting for input).",
+        });
+        expect(accepted.isError, accepted.text).toBe(false);
+        await send(parent, "tool_search", { query: "get_workbench_result" });
+        const result = await send(parent, "get_workbench_result", {
+          threadId: ids[1],
+        });
+        expect(JSON.parse(result.text)).toMatchObject({
+          result: {},
+          unresolvedWork: "Unresolved work: child (Waiting for input).",
+        });
+      } finally {
+        guestCalls.length = 0;
+        for (const id of ids.reverse())
+          await workbench.closeInteractiveSession(id);
+      }
+    }, 30000);
+
+    test.each(["child", "Run"])(
+      "%s calls recheck the initiating thread even when another participant sends a message",
+      async (kind) => {
+        const { base, root, headers, parent, title, send } = await delegation();
+        let id: string | undefined;
+        const requestId = randomUUID();
+        try {
+          await send(parent, "tool_search", {
+            query:
+              kind === "child" ? "start_workbench_thread" : "create_schedule",
+          });
+          if (kind === "child") {
+            const result = await send(parent, "start_workbench_thread", {
+              title,
+              prompt: "",
+              agentProfileId: secondBotProfileId,
+            });
+            expect(result.isError, result.text).toBe(false);
+            const threads = await app.inject({ url: root, headers });
+            id = threads
+              .json()
+              .find((item: { title: string }) => item.title === title)?.id;
+          } else {
+            const result = await send(parent, "create_schedule", {
+              requestId,
+              name: title,
+              prompt: "Check the repository",
+              triggerKind: "recurring",
+              cronExpression: "0 9 * * 1",
+              timezone: "UTC",
+              agentProfileId: secondBotProfileId,
+            });
+            expect(result.isError, result.text).toBe(false);
+            guestWrite = true;
+            const run = await app.inject({
+              method: "POST",
+              url: `${base}/schedules/${requestId}/run-now`,
+              headers,
+            });
+            expect(run.statusCode, run.body).toBe(201);
+            id = run.json().threadId;
+          }
+          expect(id).toBeTruthy();
+          const handle = (await workbench.getCachedInteractiveSession(id!))!;
+          await vi.waitFor(async () =>
+            expect((await handle.snapshot()).busy).toBe(false),
+          );
+          const name = "workspace_overview";
+          await send(id!, "tool_search", { query: name }, teammateCookie);
+          expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
+            false,
+          );
+          const change = await app.inject({
+            method: "PATCH",
+            url: `${root}/${parent}/tools`,
+            headers,
+            payload: { name, version: 0, disabled: true },
+          });
+          expect(change.statusCode, change.body).toBe(204);
+          expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
+            true,
+          );
+          const restore = await app.inject({
+            method: "PATCH",
+            url: `${root}/${parent}/tools`,
+            headers,
+            payload: { name, version: 1, disabled: false },
+          });
+          expect(restore.statusCode, restore.body).toBe(204);
+          await send(id!, "tool_search", { query: name }, teammateCookie);
+          expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
+            false,
+          );
+          const setRole = (role: "viewer" | "engineer") =>
+            database.db
+              .update(workspaceMemberships)
+              .set({ roles: [role] })
+              .where(
+                and(
+                  eq(workspaceMemberships.userId, engineerId),
+                  eq(workspaceMemberships.workspaceId, workspaceId),
+                ),
+              );
+          await setRole("viewer");
+          try {
+            expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
+              true,
+            );
+            if (kind === "Run") {
+              const denied = await app.inject({
+                method: "POST",
+                url: `${base}/schedules/${requestId}/run-now`,
+                headers: { ...headers, cookie: teammateCookie },
+              });
+              expect(denied.statusCode, denied.body).toBe(403);
+            }
+          } finally {
+            await setRole("engineer");
+          }
+        } finally {
+          guestCalls.length = 0;
+          if (id) await workbench.closeInteractiveSession(id);
+          await workbench.closeInteractiveSession(parent);
+        }
+      },
+      20000,
+    );
+
+    test("a shared skill restriction covers discovery, explicit mentions and cached skill calls", async () => {
+      const base = `/api/workspaces/${workspaceId}`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const created = await app.inject({
+        method: "POST",
+        url: `${base}/skills`,
+        headers: { ...headers, cookie: _ownerCookie },
+        payload: {
+          name: "Invoice review",
+          instructions: "Check the original invoice number.",
+          useCases: ["review"],
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const started = await app.inject({
+        method: "POST",
+        url: `${base}/workbench/threads`,
+        headers,
+        payload: { agentProfileId: secondBotProfileId },
+      });
+      const { id } = started.json();
+      const path = `${base}/workbench/threads/${id}`;
+      const handle = (await workbench.getCachedInteractiveSession(id))!;
+      const skills = async () =>
+        (await app.inject({ url: `${path}/skills`, headers })).json();
+      const change = (version: number, disabled: boolean, profileId?: string) =>
+        app.inject({
+          method: "PATCH",
+          url: `${path}/tools`,
+          headers: {
+            ...headers,
+            cookie: profileId ? _ownerCookie : teammateCookie,
+          },
+          payload: {
+            name: "skill:invoice-review",
+            version,
+            disabled,
+            profileId,
+          },
+        });
+      const skill = expect.objectContaining({ id: "invoice-review" });
+      try {
+        expect(await skills()).toContainEqual(skill);
+        expect((await change(0, true)).statusCode).toBe(204);
+        expect(await skills()).not.toContainEqual(skill);
+        expect((await change(0, false)).statusCode).toBe(409);
+        const address = app.server.listening
+          ? `http://127.0.0.1:${app.addresses()[0]!.port}`
+          : await app.listen({ host: "127.0.0.1", port: 0 });
+        const stream = await fetch(`${address}${path}/stream`, {
+          headers,
+          signal: AbortSignal.timeout(5000),
+        });
+        const reader = stream
+          .body!.pipeThrough(new TextDecoderStream())
+          .getReader();
+        try {
+          expect((await change(0, true, secondBotProfileId)).statusCode).toBe(
+            204,
+          );
+          let events = "";
+          while (!events.includes("event: thread_updated")) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            events += chunk.value;
+          }
+          expect(events).toContain("event: thread_updated");
+          const settings = await app.inject({ url: `${path}/tools`, headers });
+          expect(settings.json()).toMatchObject({
+            changedBy: { id: teammateId },
+            profile: { changedBy: { id: ownerId }, canEdit: false },
+          });
+        } finally {
+          await reader.cancel();
+        }
+        expect((await change(1, false)).statusCode).toBe(204);
+        expect(await skills()).not.toContainEqual(skill);
+        guestCalls.push({
+          name: "skill",
+          arguments: { name: "Invoice review" },
+        });
+        const sent = await app.inject({
+          method: "POST",
+          url: `${path}/messages`,
+          headers,
+          payload: { content: "Use $invoice-review", requestId: randomUUID() },
+        });
+        expect(sent.statusCode, sent.body).toBe(202);
+        await vi.waitFor(async () => {
+          const view = await handle.snapshot();
+          expect(view.busy).toBe(false);
+          expect(view.items).toContainEqual(
+            expect.objectContaining({
+              kind: "tool_result",
+              toolName: "skill",
+              isError: true,
+            }),
+          );
+        });
+        expect(lastModelInput).not.toContain(
+          "Check the original invoice number.",
+        );
+        expect((await change(1, false, secondBotProfileId)).statusCode).toBe(
+          204,
+        );
+        expect(await skills()).toContainEqual(skill);
+      } finally {
+        guestCalls.length = 0;
+        await workbench.closeInteractiveSession(id);
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/skills/${created.json().id}?expectedContentHash=${created.json().contentHash}`,
+          headers: { ...headers, cookie: _ownerCookie },
+        });
+      }
+    });
+
+    test("participants restrict a shared thread without overwriting newer tool choices", async () => {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const start = async () => {
+        const response = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        expect(response.statusCode, response.body).toBe(201);
+        return `${root}/${response.json().id}`;
+      };
+      const thread = await start();
+      const url = `${thread}/tools`;
+      const [other] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Isolated",
+          slug: `isolated-${randomUUID()}`,
+          capabilities: ["core"],
+        })
+        .returning();
+      try {
+        await database.db.insert(workspaceMemberships).values({
+          workspaceId: other!.id,
+          userId: engineerId,
+          roles: ["admin"],
+        });
+        for (const endpoint of ["tools", "skills"]) {
+          const denied = await app.inject({
+            url: `${thread.replace(workspaceId, other!.id)}/${endpoint}`,
+            headers,
+          });
+          expect(denied.statusCode).toBe(404);
+          expect(denied.body).not.toContain(_botProfileId);
+        }
+      } finally {
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, other!.id));
+      }
+      const read = async (target = thread) => {
+        const response = await app.inject({
+          url: `${target}/tools`,
+          headers: { authorization: `Bearer ${writeToken}` },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json();
+      };
+      const name = "workspace_overview";
+      const change = (version: number, disabled: boolean) =>
+        app.inject({
+          method: "PATCH",
+          url,
+          headers: { ...headers, cookie: teammateCookie },
+          payload: { version, name, disabled },
+        });
+      const inherited = {
+        name,
+        source: "Concord",
+        reason: null,
+        disabled: false,
+      };
+      expect((await read()).tools).toContainEqual(
+        expect.objectContaining(inherited),
+      );
+      expect((await read()).tools).toContainEqual(
+        expect.objectContaining({
+          name: "list_penpot_designs",
+          reason: "Design disabled",
+        }),
+      );
+      const forbidden = await app.inject({
+        method: "PATCH",
+        url,
+        headers: { authorization: `Bearer ${readToken}` },
+        payload: { name, version: 0, disabled: true },
+      });
+      expect(forbidden.statusCode).toBe(403);
+      expect((await change(0, true)).statusCode).toBe(204);
+      expect(await read()).toMatchObject({
+        version: 1,
+        changedBy: { id: teammateId },
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name,
+            disabled: true,
+            reason: "Disabled in this thread",
+          }),
+        ]),
+      });
+      expect((await change(0, false)).statusCode).toBe(409);
+      expect((await read(await start())).tools).toContainEqual(
+        expect.objectContaining(inherited),
+      );
+      expect((await change(1, false)).statusCode).toBe(204);
+      expect((await read()).tools).toContainEqual(
+        expect.objectContaining(inherited),
+      );
+    });
+
+    function threadCall(id: string) {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      return async (
+        tool: string,
+        args: Record<string, unknown>,
+        token?: string,
+      ) => {
+        const previous = (await workbench.getCachedInteractiveSession(id))!;
+        const before = new Set(
+          (await previous.snapshot()).items.map((item) => item.id),
+        );
+        guestCalls.push({ name: tool, arguments: args });
+        const response = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/messages`,
+          headers: token ? { authorization: `Bearer ${token}` } : headers,
+          payload: {
+            content: "Inspect the workspace",
+            requestId: randomUUID(),
+          },
+        });
+        expect(response.statusCode, response.body).toBe(202);
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        return vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            expect(view.busy).toBe(false);
+            const result = view.items.find(
+              (item) =>
+                !before.has(item.id) &&
+                item.kind === "tool_result" &&
+                item.toolName === tool,
+            );
+            if (result?.kind !== "tool_result")
+              throw new Error(`Missing ${tool} result`);
+            return result;
+          },
+          { timeout: 5000 },
+        );
+      };
+    }
+
+    test(
+      "a discovered tool disappears from search and fails in direct and composed web and ACP calls",
+      { timeout: 30000 },
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        const { id } = started.json();
+        const name = "workspace_overview";
+        const call = threadCall(id);
+        const restrict = async (disabled: boolean, version: number) => {
+          const response = await app.inject({
+            method: "PATCH",
+            url: `${root}/${id}/tools`,
+            headers: { ...headers, cookie: teammateCookie },
+            payload: { name, version, disabled },
+          });
+          expect(response.statusCode, response.body).toBe(204);
+        };
+        try {
+          expect((await call("tool_search", { query: name })).text).toContain(
+            name,
+          );
+          const declaration = expect.objectContaining({
+            function: expect.objectContaining({ name }),
+          });
+          expect(JSON.parse(lastModelInput).tools).toContainEqual(declaration);
+          expect((await call(name, {})).isError).toBe(false);
+          await restrict(true, 0);
+          for (const token of [undefined, writeToken]) {
+            expect((await call(name, {}, token)).isError).toBe(true);
+            expect(JSON.parse(lastModelInput).tools).not.toContainEqual(
+              declaration,
+            );
+            expect(
+              (
+                await call(
+                  "codemode",
+                  { code: "return await tools.workspace_overview({})" },
+                  token,
+                )
+              ).isError,
+            ).toBe(true);
+            expect(
+              (await call("tool_search", { query: name }, token)).text,
+            ).not.toContain(name);
+          }
+          await restrict(false, 1);
+          expect((await call(name, {}, writeToken)).isError).toBe(false);
+          const profileChange = (
+            cookie: string,
+            version: number,
+            disabled: boolean,
+          ) =>
+            app.inject({
+              method: "PATCH",
+              url: `${root}/${id}/tools`,
+              headers: { ...headers, cookie },
+              payload: { name, version, disabled, profileId: _botProfileId },
+            });
+          expect(
+            (await profileChange(engineerCookie, 0, true)).statusCode,
+          ).toBe(403);
+          expect((await profileChange(_ownerCookie, 0, true)).statusCode).toBe(
+            204,
+          );
+          try {
+            expect(
+              (await profileChange(_ownerCookie, 0, false)).statusCode,
+            ).toBe(409);
+            await restrict(true, 2);
+            await restrict(false, 3);
+            expect((await call(name, {}, writeToken)).isError).toBe(true);
+          } finally {
+            expect(
+              (await profileChange(_ownerCookie, 1, false)).statusCode,
+            ).toBe(204);
+          }
+        } finally {
+          guestCalls.length = 0;
+          await workbench.closeInteractiveSession(id);
+        }
+      },
+    );
+
+    test.each([
+      "disable",
+      "rotate",
+      "test",
+      "revoke after citation",
+      "code intelligence",
+    ])(
+      "approved reads respect connection changes: %s",
+      { timeout: 30000 },
+      async (action) => {
+        logs.length = 0;
+        const base = `/api/workspaces/${workspaceId}`;
+        const headers = { cookie: _ownerCookie, origin: "http://web.test" };
+        const endpoint = "https://1.1.1.1/private-docs";
+        const created = await app.inject({
+          method: "POST",
+          url: `${base}/remote-connections`,
+          headers,
+          payload: { endpoint, credential: "dedicated-reader" },
+        });
+        expect(created.statusCode, created.body).toBe(201);
+        const connection = created.json().id;
+        const change = (version: number, action: string, extra = {}) =>
+          app.inject({
+            method: "PATCH",
+            url: `${base}/remote-connections/${connection}`,
+            headers,
+            payload: { version, action, ...extra },
+          });
+        const original = globalThis.fetch;
+        const code = action === "code intelligence";
+        const pin = { repositoryId: repoId, revision: baseRevision };
+        let indexed = pin;
+        const identity = {
+          repositoryId: { type: "string" },
+          revision: { type: "string" },
+        };
+        const location = {
+          path: { type: "string" },
+          line: { type: "integer" },
+          column: { type: "integer" },
+        };
+        const tool = code
+          ? {
+              name: "code_intelligence",
+              inputSchema: {
+                type: "object",
+                properties: {
+                  ...identity,
+                  kind: { type: "string" },
+                  ...location,
+                },
+                required: ["repositoryId", "revision", "kind", "path"],
+                additionalProperties: false,
+              },
+              outputSchema: {
+                type: "object",
+                properties: {
+                  ...identity,
+                  results: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        ...location,
+                        message: { type: "string" },
+                      },
+                    },
+                  },
+                },
+                required: ["repositoryId", "revision", "results"],
+              },
+            }
+          : {
+              name: "docs",
+              inputSchema: {
+                type: "object",
+                properties: { query: { type: "string" } },
+                required: ["query"],
+                additionalProperties: false,
+              },
+              outputSchema: {
+                type: "object",
+                properties: { title: { type: "string" } },
+                required: ["title"],
+              },
+            };
+        const requests: Request[] = [];
+        const exchanges: string[] = [];
+        let revoke = false;
+        let changed = false;
+        let revokedStatus = 0;
+        let aborted = false;
+        let invalidOutput = false;
+        const spy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async (target, init) => {
+            if (String(target) !== endpoint) {
+              if (!String(target).startsWith("https:"))
+                return original(target, init);
+              exchanges.push("unexpected HTTPS request");
+              return new Response(null, { status: 403 });
+            }
+            const request = new Request(target, init);
+            const { id, method, params } = await request.clone().json();
+            exchanges.push(method);
+            if (method === "tools/call") {
+              requests.push(request);
+              if (revoke) {
+                changed = true;
+                revokedStatus = (
+                  await change(
+                    4,
+                    action,
+                    action === "rotate"
+                      ? { credential: "replacement-reader" }
+                      : {},
+                  )
+                ).statusCode;
+                await new Promise<void>((resolve) => {
+                  if (request.signal.aborted) return resolve();
+                  request.signal.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  });
+                  setTimeout(resolve, 1200);
+                });
+                aborted = request.signal.aborted;
+              }
+              return Response.json({
+                jsonrpc: "2.0",
+                id,
+                result: {
+                  content: [],
+                  structuredContent: code
+                    ? {
+                        ...indexed,
+                        results:
+                          params.arguments.kind === "diagnostics"
+                            ? [
+                                {
+                                  path: "src/main.ts",
+                                  line: 2,
+                                  column: 5,
+                                  message: "Unknown symbol",
+                                },
+                              ]
+                            : [{ path: "src/lib.ts", line: 4, column: 3 }],
+                      }
+                    : invalidOutput
+                      ? { title: 123, private: "invalid remote data" }
+                      : { title: "Remote release" },
+                },
+              });
+            }
+            if (changed && method === "tools/list")
+              return Response.json({
+                jsonrpc: "2.0",
+                id,
+                result: {
+                  tools: [{ ...tool, outputSchema: { type: "object" } }],
+                },
+              });
+            if (method === "notifications/initialized")
+              return new Response(null, { status: 202 });
+            return Response.json({
+              jsonrpc: "2.0",
+              id,
+              result:
+                method === "initialize"
+                  ? {
+                      protocolVersion: "2025-06-18",
+                      capabilities: { tools: {} },
+                    }
+                  : { tools: [tool] },
+            });
+          });
+        try {
+          const checked = await change(1, "test");
+          const reviewed = await change(2, "review", {
+            access: "read-only",
+            confirmReadOnly: true,
+            operations: [checked.json().operations[0].identity],
+          });
+          expect(reviewed.statusCode, reviewed.body).toBe(200);
+          const grants = {
+            repositoryIds: [repoId],
+            profileIds: [_botProfileId],
+          };
+          expect(
+            (
+              await change(3, "enable", {
+                ...grants,
+                repositoryIds: [randomUUID()],
+              })
+            ).statusCode,
+          ).toBe(400);
+          expect(
+            (
+              await change(3, "enable", {
+                ...grants,
+                profileIds: [engineerPersonalProfileId],
+              })
+            ).statusCode,
+          ).toBe(400);
+          const enabled = await change(3, "enable", grants);
+          expect(enabled.statusCode, enabled.body).toBe(200);
+          expect(enabled.json()).toMatchObject({
+            status: "enabled",
+            ...grants,
+          });
+          expect((await change(3, "disable")).statusCode).toBe(409);
+          const root = `${base}/workbench/threads`;
+          const participant = {
+            cookie: engineerCookie,
+            origin: headers.origin,
+          };
+          if (action === "disable") {
+            const address = app.server.listening
+              ? `http://127.0.0.1:${app.addresses()[0]!.port}`
+              : await app.listen({ host: "127.0.0.1", port: 0 });
+            const stream = await fetch(`${address}${base}/events`, {
+              headers: participant,
+              signal: AbortSignal.timeout(5000),
+            });
+            const reader = stream
+              .body!.pipeThrough(new TextDecoderStream())
+              .getReader();
+            try {
+              let events = "";
+              const updates = () =>
+                events
+                  .split("\n\n")
+                  .slice(0, -1)
+                  .filter((event) =>
+                    event.includes("event: workspace.remote_catalog_changed"),
+                  )
+                  .map(
+                    (event) => JSON.parse(event.split("data: ")[1]!).payload,
+                  );
+              while (
+                !updates().some(
+                  (update) =>
+                    update.connectionId === connection && update.version === 4,
+                )
+              ) {
+                const chunk = await reader.read();
+                if (chunk.done) break;
+                events += chunk.value;
+              }
+              expect(updates()).toContainEqual({
+                connectionId: connection,
+                version: 4,
+              });
+              expect(events).not.toMatch(/private-docs|dedicated-reader/);
+            } finally {
+              await reader.cancel();
+            }
+            const other = await app.inject({
+              method: "POST",
+              url: root,
+              headers: participant,
+              payload: { agentProfileId: secondBotProfileId },
+            });
+            const otherId = other.json().id;
+            try {
+              const inventory = await app.inject({
+                url: `${root}/${otherId}/tools`,
+                headers: participant,
+              });
+              expect(inventory.statusCode).toBe(200);
+              expect(inventory.body).not.toContain("https://1.1.1.1");
+            } finally {
+              await workbench.closeInteractiveSession(otherId);
+            }
+          }
+          const started = await app.inject({
+            method: "POST",
+            url: root,
+            headers: participant,
+            payload: { agentProfileId: _botProfileId },
+          });
+          const { id } = started.json();
+          try {
+            const inventory = async () =>
+              (
+                await app.inject({
+                  url: `${root}/${id}/tools`,
+                  headers: participant,
+                })
+              )
+                .json()
+                .tools.filter((entry: { name: string }) =>
+                  entry.name.startsWith("remote_"),
+                );
+            const tools = await inventory();
+            expect(tools).toHaveLength(1);
+            const name = tools[0].name;
+            if (code) {
+              const query = {
+                kind: "definition",
+                path: "src/main.ts",
+                line: 2,
+                column: 5,
+              };
+              const requestCode = (args: Record<string, string | number>) =>
+                disclosureRequest(
+                  id,
+                  name,
+                  args,
+                  "https://1.1.1.1",
+                  () => requests.length,
+                  engineerCookie,
+                  pin,
+                );
+              const ask = requestCode(query);
+              expect(await ask("deny")).toContain("declined");
+              expect(requests).toHaveLength(0);
+              expect(JSON.parse(await ask("allow"))).toMatchObject({
+                ...pin,
+                status: "received",
+                query: "definition",
+                evidence: {
+                  results: [{ path: "src/lib.ts", line: 4, column: 3 }],
+                },
+              });
+              expect((await requests[0]!.json()).params).toEqual({
+                name: "code_intelligence",
+                arguments: { ...query, ...pin },
+              });
+              const references = requestCode({ ...query, kind: "references" });
+              indexed = { ...pin, revision: "a".repeat(40) };
+              const stale = JSON.parse(await references("allow"));
+              expect(stale).toMatchObject({
+                ...pin,
+                status: "stale",
+                query: "references",
+                fallback: "search_code",
+              });
+              expect(JSON.stringify(stale)).not.toContain("src/lib.ts");
+              indexed = { ...pin, repositoryId: randomUUID() };
+              const diagnostics = requestCode({
+                kind: "diagnostics",
+                path: query.path,
+              });
+              const unavailable = JSON.parse(await diagnostics("allow"));
+              expect(unavailable).toMatchObject({
+                ...pin,
+                status: "unavailable",
+                query: "diagnostics",
+                fallback: "search_code",
+              });
+              expect(JSON.stringify(unavailable)).not.toContain(
+                "Unknown symbol",
+              );
+              const call = threadCall(id);
+              await call("tool_search", { query: "search_code" });
+              expect(
+                JSON.parse((await call("search_code", { query: "lib" })).text),
+              ).toMatchObject({ kind: "file_path_fallback", ...pin });
+              indexed = pin;
+              expect(JSON.parse(await references("allow"))).toMatchObject({
+                ...pin,
+                query: "references",
+                status: "received",
+              });
+              expect(JSON.parse(await diagnostics("allow"))).toMatchObject({
+                ...pin,
+                query: "diagnostics",
+                status: "received",
+                evidence: { results: [{ message: "Unknown symbol" }] },
+              });
+              expect((await change(4, "disable")).statusCode).toBe(200);
+              await verifyDenied(id, name, {
+                kind: "diagnostics",
+                path: query.path,
+              });
+              expect(requests).toHaveLength(5);
+              tool.outputSchema.properties = { title: { type: "string" } };
+              tool.outputSchema.required = ["title"];
+              const incompatible = await change(5, "test");
+              await change(6, "review", {
+                access: "read-only",
+                confirmReadOnly: true,
+                operations: [incompatible.json().operations[0].identity],
+              });
+              expect((await change(7, "enable", grants)).statusCode).toBe(400);
+              return;
+            }
+            const args = { query: "version 5" };
+            const invoke = disclosureRequest(
+              id,
+              name,
+              args,
+              "https://1.1.1.1",
+              () => requests.length,
+            );
+            if (action === "revoke after citation") {
+              const remote = JSON.parse(await invoke("allow"));
+              expect(remote.evidence.title).toBe("Remote release");
+              expect((await requests[0]!.json()).params).toEqual({
+                name: "docs",
+                arguments: args,
+              });
+              await verifyCitedAnswer(id, remote.retrievedAt);
+              expect(requests).toHaveLength(1);
+              await verifyIsolation(id, name, args);
+              const parent = threadCall(id);
+              await parent("tool_search", { query: "start_workbench_thread" });
+              const title = `Release ${randomUUID()}`;
+              const child = await parent("start_workbench_thread", {
+                title,
+                prompt: "",
+                agentProfileId: _botProfileId,
+              });
+              expect(child.isError, child.text).toBe(false);
+              const threads = await app.inject({
+                url: root,
+                headers: participant,
+              });
+              const childId = threads
+                .json()
+                .find((t: { title: string }) => t.title === title).id;
+              try {
+                for (const [thread, token] of [
+                  [id, writeToken],
+                  [childId, undefined],
+                ] as const) {
+                  const found = await threadCall(thread)(
+                    "tool_search",
+                    { query: name },
+                    token,
+                  );
+                  expect(found.isError).toBe(false);
+                  if (thread === childId) expect(found.text).toContain(name);
+                  expect(
+                    JSON.parse(lastModelInput).tools,
+                    token ? "ACP" : "child",
+                  ).toContainEqual(
+                    expect.objectContaining({
+                      function: expect.objectContaining({ name }),
+                    }),
+                  );
+                }
+                expect(exchanges).toEqual([
+                  "initialize",
+                  "notifications/initialized",
+                  "tools/list",
+                  "initialize",
+                  "notifications/initialized",
+                  "tools/list",
+                  "tools/call",
+                ]);
+                let discovered = "";
+                afterDiscovery = async () => {
+                  afterDiscovery = undefined;
+                  discovered =
+                    JSON.parse(lastModelInput).messages.at(-1).content;
+                  revokedStatus = (await change(4, "disable")).statusCode;
+                };
+                await scheduledRead(name, args, "https://1.1.1.1");
+                expect(discovered).toContain(name);
+                expect(revokedStatus).toBe(200);
+                const runMessages = JSON.parse(lastModelInput).messages;
+                expect(runMessages.at(-2).tool_calls[0].function.name).toBe(
+                  name,
+                );
+                expect(runMessages.at(-1).content).toMatch(
+                  /unavailable|not found|denied|not allowed|unknown tool/i,
+                );
+                expect(JSON.parse(lastModelInput).tools).not.toContainEqual(
+                  expect.objectContaining({
+                    function: expect.objectContaining({ name }),
+                  }),
+                );
+                expect(await inventory()).toEqual([]);
+                await verifyDenied(id, name, args);
+                await verifyDenied(childId, name, args);
+                expect(exchanges).toHaveLength(7);
+                expect(requests).toHaveLength(1);
+                expect(logs.join("")).not.toMatch(
+                  /Remote release|version 5|private-docs|dedicated-reader|Beta planned|citation-key|Version 5 shipped/,
+                );
+              } finally {
+                afterDiscovery = undefined;
+                await workbench.closeInteractiveSession(childId);
+              }
+              return;
+            }
+            expect(await invoke("deny")).toContain("declined");
+            expect(await invoke("allow")).toContain("Remote release");
+            expect(await invoke("allow", true)).toContain("untrusted");
+            expect(requests).toHaveLength(2);
+            for (const request of requests) {
+              expect((await request.json()).params).toEqual({
+                name: "docs",
+                arguments: args,
+              });
+              expect(request.headers.get("authorization")).toBe(
+                "Bearer dedicated-reader",
+              );
+              expect(request.headers.has("cookie")).toBe(false);
+              expect(request.redirect).toBe("error");
+            }
+            if (action === "rotate") {
+              await scheduledRead(name, args, "https://1.1.1.1");
+              expect(requests).toHaveLength(3);
+            }
+            if (action === "test") {
+              invalidOutput = true;
+              const rejected = await invoke("allow");
+              expect(rejected).toContain("unavailable");
+              expect(rejected).not.toContain("invalid remote data");
+              invalidOutput = false;
+            }
+            revoke = true;
+            expect(await invoke("allow", true)).not.toContain("Remote release");
+            expect(revokedStatus).toBe(200);
+            expect(aborted).toBe(true);
+            expect(await inventory()).toHaveLength(0);
+            const afterRevocation = exchanges.length;
+            expect((await threadCall(id)(name, args)).isError).toBe(true);
+            expect(exchanges).toHaveLength(afterRevocation);
+            if (action === "disable") {
+              revoke = false;
+              changed = false;
+              expect((await change(5, "enable", grants)).statusCode).toBe(200);
+              expect((await inventory())[0]?.name).toBe(name);
+              expect(await invoke("allow")).toContain("Remote release");
+              expect(await invoke("allow")).toContain("Remote release");
+              expect(await invoke("allow")).toContain("rate_limited");
+              expect(requests).toHaveLength(5);
+              expect((await change(6, "disable")).statusCode).toBe(200);
+              tool.inputSchema.required = ["notDeclared"];
+              const invalid = await change(7, "test");
+              expect(invalid.json().status).toBe("changed");
+              expect(
+                (
+                  await change(8, "review", {
+                    access: "read-only",
+                    confirmReadOnly: true,
+                    operations: [checked.json().operations[0].identity],
+                  })
+                ).statusCode,
+              ).toBe(200);
+              expect((await change(9, "enable", grants)).statusCode).toBe(400);
+            }
+            const audits = await database.db
+              .select()
+              .from(auditEvents)
+              .where(eq(auditEvents.targetId, id));
+            expect(audits).toContainEqual(
+              expect.objectContaining({
+                actorId: engineerId,
+                workspaceId,
+                action: "workbench.remote_read",
+                outcome: "revoked",
+                metadata: expect.objectContaining({
+                  version: 4,
+                  operation: `mcp:${connection}:docs`,
+                  approvedBy: teammateId,
+                  durationMs: expect.any(Number),
+                }),
+              }),
+            );
+            expect(JSON.stringify(audits)).not.toMatch(
+              /Remote release|version 5|private-docs|dedicated-reader/,
+            );
+            expect(logs.join("")).toContain("/remote-connections");
+            expect(logs.join("")).not.toMatch(
+              /Remote release|version 5|private-docs|dedicated-reader|invalid remote data/,
+            );
+          } finally {
+            guestCalls.length = 0;
+            await workbench.closeInteractiveSession(id);
+          }
+        } finally {
+          spy.mockRestore();
+        }
+      },
+    );
+
+    async function verifyIsolation(
+      id: string,
+      name: string,
+      args: Record<string, string>,
+    ) {
+      const base = `/api/workspaces/${workspaceId}`;
+      const headers = { cookie: _ownerCookie, origin: "http://web.test" };
+      const outside = async (tool?: string) =>
+        (
+          await app.inject({
+            method: "POST",
+            url: `${base}/mcp`,
+            headers,
+            payload: {
+              jsonrpc: "2.0",
+              id: 1,
+              method: tool ? "tools/call" : "tools/list",
+              params: tool ? { name: tool, arguments: args } : {},
+            },
+          })
+        ).json();
+      const catalog = (await outside()).result.tools;
+      expect(catalog).toContainEqual(
+        expect.objectContaining({ name: "list_workbench_threads" }),
+      );
+      for (const tool of [name, "web_fetch", "web_search"]) {
+        expect(catalog).not.toContainEqual(
+          expect.objectContaining({ name: tool }),
+        );
+        expect((await outside(tool)).error.message).toContain("Unknown tool");
+      }
+      const [other] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Separate",
+          slug: `separate-${randomUUID()}`,
+          capabilities: ["core"],
+        })
+        .returning();
+      try {
+        await database.db.insert(workspaceMemberships).values({
+          workspaceId: other!.id,
+          userId: ownerId,
+          roles: ["admin"],
+        });
+        const path = `/api/workspaces/${other!.id}`;
+        expect(
+          (
+            await app.inject({ url: `${path}/remote-connections`, headers })
+          ).json(),
+        ).toEqual([]);
+        for (const suffix of ["", "/tools"]) {
+          const response = await app.inject({
+            url: `${path}/workbench/threads/${id}${suffix}`,
+            headers,
+          });
+          expect(response.statusCode).toBe(404);
+          expect(response.body).not.toMatch(
+            /Remote release|Beta planned|1\.1\.1\.1/,
+          );
+        }
+      } finally {
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, other!.id));
+      }
+      const url = `${base}/workbench/threads/${id}/tools`;
+      const { profile } = (await app.inject({ url, headers })).json();
+      const restrict = (disabled: boolean, version: number) =>
+        app.inject({
+          method: "PATCH",
+          url,
+          headers,
+          payload: { name, version, disabled, profileId: _botProfileId },
+        });
+      expect((await restrict(true, profile.version)).statusCode).toBe(204);
+      try {
+        await verifyDenied(id, name, args);
+      } finally {
+        expect((await restrict(false, profile.version + 1)).statusCode).toBe(
+          204,
+        );
+      }
+      const archive = (archivedAt: Date | null) =>
+        database.db
+          .update(workspaces)
+          .set({ archivedAt })
+          .where(eq(workspaces.id, workspaceId));
+      await archive(new Date());
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: `${base}/workbench/threads/${id}/messages`,
+          headers: { authorization: `Bearer ${writeToken}` },
+          payload: { content: "Look up the release", requestId: randomUUID() },
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.json().error.code).toBe("workspace_archived");
+      } finally {
+        await archive(null);
+      }
+    }
+
+    function citations(messages: { role: string; content: string }[]) {
+      const lines: string[] = [];
+      for (const message of messages) {
+        if (message.role !== "tool" || !message.content.startsWith("{"))
+          continue;
+        const result = JSON.parse(message.content);
+        if (result.kind === "untrusted_remote_evidence")
+          lines.push(
+            `Catalog: ${result.evidence.title} (${result.source}, ${result.retrievedAt})`,
+          );
+        if (result.status === "searched") {
+          const hit = result.results[0];
+          lines.push(
+            `Unverified snippet: ${hit.snippet} (${hit.url}, ${result.provider}, ${result.retrievedAt})`,
+          );
+        }
+        if (result.status === "unavailable") lines.push("Source unavailable.");
+        if (result.kind === "untrusted_external_excerpt")
+          lines.push(
+            `Fetched: ${result.excerpt} (${result.finalUrl}, ${result.retrievedAt})`,
+          );
+      }
+      return lines.join("\n") || "No sources.";
+    }
+
+    function publicDns() {
+      const resolver: {
+        lookup: (
+          host: string,
+          options: { all: true },
+        ) => Promise<{ address: string; family: number }[]>;
+      } = dns;
+      const lookup = vi
+        .spyOn(resolver, "lookup")
+        .mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+      syncBuiltinESMExports();
+      return lookup;
+    }
+
+    async function searchSettings() {
+      const url = `/api/workspaces/${workspaceId}/web-search`;
+      const headers = { cookie: _ownerCookie, origin: "http://web.test" };
+      const { version } = (await app.inject({ url, headers })).json();
+      return {
+        version,
+        settings: (offset: number, credential?: string) =>
+          app.inject({
+            method: "PUT",
+            url,
+            headers,
+            payload: credential
+              ? { version: version + offset, provider: "tavily", credential }
+              : { version: version + offset, provider: null },
+          }),
+      };
+    }
+
+    async function verifyCitedAnswer(id: string, remoteTime: string) {
+      const { settings } = await searchSettings();
+      expect((await settings(0, "citation-key")).statusCode).toBe(200);
+      const provider = "https://api.tavily.com";
+      const missing = "https://docs.example.org/preview";
+      const notes = "https://docs.example.org/releases";
+      const query = "Version 5 changes";
+      const requests: Request[] = [];
+      const lookup = publicDns();
+      const prior = globalThis.fetch;
+      const peer: typeof fetch = async (target, init) => {
+        if (!String(target).startsWith("https:")) return prior(target, init);
+        requests.push(new Request(target, init));
+        if (String(target) === `${provider}/search`)
+          return Response.json({
+            results: [
+              { title: "Preview", url: missing, content: "Beta planned" },
+            ],
+          });
+        if (String(target) === notes) return new Response("Version 5 shipped.");
+        return new Response(null, { status: 503 });
+      };
+      globalThis.fetch = peer;
+      try {
+        citeSources = true;
+        const read = (
+          name: string,
+          args: Record<string, string>,
+          destination: string,
+        ) =>
+          disclosureRequest(
+            id,
+            name,
+            args,
+            destination,
+            () => requests.length,
+            teammateCookie,
+          )("allow");
+        const search = JSON.parse(
+          await read(
+            "web_search",
+            { query, domain: "docs.example.org" },
+            provider,
+          ),
+        );
+        expect(await read("web_fetch", { url: missing }, missing)).toContain(
+          "unavailable",
+        );
+        const page = JSON.parse(await read("web_fetch", { url: notes }, notes));
+        expect(requests.map((r) => [r.method, r.url])).toEqual([
+          ["POST", `${provider}/search`],
+          ["GET", missing],
+          ["GET", notes],
+        ]);
+        expect(await requests[0]!.json()).toEqual({
+          query,
+          include_domains: ["docs.example.org"],
+        });
+        expect(requests[0]!.headers.get("authorization")).toBe(
+          "Bearer citation-key",
+        );
+        for (const request of requests.slice(1)) {
+          expect([...request.headers]).toEqual([]);
+          expect(request.body).toBeNull();
+        }
+        const detail = await app.inject({
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${id}`,
+          headers: { cookie: teammateCookie },
+        });
+        expect(detail.statusCode).toBe(200);
+        for (const time of [remoteTime, search.retrievedAt, page.retrievedAt])
+          expect(new Date(time).toISOString()).toBe(time);
+        expect(detail.json().view.items.at(-1).text).toBe(
+          [
+            `Catalog: Remote release (https://1.1.1.1, ${remoteTime})`,
+            `Unverified snippet: Beta planned (${missing}, ${provider}, ${search.retrievedAt})`,
+            "Source unavailable.",
+            `Fetched: Version 5 shipped. (${notes}, ${page.retrievedAt})`,
+          ].join("\n"),
+        );
+        expect(detail.body).not.toMatch(
+          /dedicated-reader|citation-key|private-docs/,
+        );
+      } finally {
+        citeSources = false;
+        globalThis.fetch = prior;
+        lookup.mockRestore();
+        syncBuiltinESMExports();
+        expect((await settings(1)).statusCode).toBe(200);
+      }
+    }
+
+    async function verifyDenied(
+      id: string,
+      name: string,
+      args: Record<string, string>,
+    ) {
+      const call = threadCall(id);
+      for (const token of [undefined, writeToken]) {
+        expect((await call(name, args, token)).isError).toBe(true);
+        expect(JSON.parse(lastModelInput).tools).not.toContainEqual(
+          expect.objectContaining({
+            function: expect.objectContaining({ name }),
+          }),
+        );
+        expect(
+          (
+            await call(
+              "codemode",
+              { code: `return await tools.${name}(${JSON.stringify(args)})` },
+              token,
+            )
+          ).isError,
+        ).toBe(true);
+        const found = await call("tool_search", { query: name }, token);
+        expect(found.isError).toBe(false);
+        expect(found.text).not.toContain(name);
+      }
+    }
+
+    async function scheduledRead(
+      name: string,
+      args: Record<string, string>,
+      destination: string,
+    ) {
+      const base = `/api/workspaces/${workspaceId}/schedules`;
+      const headers = { cookie: teammateCookie, origin: "http://web.test" };
+      const schedule = await app.inject({
+        method: "POST",
+        url: base,
+        headers,
+        payload: {
+          name: `Docs ${randomUUID()}`,
+          prompt: "Check release notes",
+          triggerKind: "recurring",
+          cronExpression: "0 9 * * 1",
+          timezone: "UTC",
+          agentProfileId: _botProfileId,
+        },
+      });
+      expect(schedule.statusCode, schedule.body).toBe(201);
+      const path = `${base}/${schedule.json().id}`;
+      const template = { name, args, version: 0 };
+      const submit = (payload: object, cookie = teammateCookie) =>
+        app.inject({
+          method: "POST",
+          url: `${path}/disclosures`,
+          headers: { ...headers, cookie },
+          payload,
+        });
+      if (name === "web_fetch") {
+        const options = await app.inject({
+          url: `${path}/disclosures`,
+          headers,
+        });
+        expect(
+          options.json().tools.map((tool: { name: string }) => tool.name),
+        ).not.toContain("web_search");
+      }
+      const preview = await submit({ action: "preview", ...template });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.json().question).toContain(destination);
+      const approval = {
+        action: "approve",
+        ...template,
+        digest: preview.json().digest,
+      };
+      expect((await submit(approval, engineerCookie)).statusCode).toBe(403);
+      if (name === "web_fetch")
+        expect(
+          (await submit({ ...approval, args: { url: `${destination}/other` } }))
+            .statusCode,
+        ).toBe(409);
+      expect((await submit(approval)).statusCode).toBe(200);
+      expect((await submit(approval)).statusCode).toBe(409);
+      let id: string | undefined;
+      try {
+        guestCalls.push(
+          { name: "tool_search", arguments: { query: name } },
+          { name, arguments: args },
+        );
+        const run = await app.inject({
+          method: "POST",
+          url: `${path}/run-now`,
+          headers,
+        });
+        expect(run.statusCode, run.body).toBe(201);
+        id = run.json().threadId;
+        await vi.waitFor(
+          async () =>
+            expect(
+              (await app.inject({ url: path, headers })).json().runs[0],
+            ).toMatchObject({ status: "completed", worktreeCleaned: true }),
+          { timeout: 10000, interval: 300 },
+        );
+        expect((await submit({ action: "clear", version: 1 })).statusCode).toBe(
+          200,
+        );
+      } finally {
+        guestCalls.length = 0;
+        if (id) await workbench.closeInteractiveSession(id);
+      }
+    }
+
+    test("only the Schedule owner can approve an exact public fetch for Runs", async () => {
+      const url = "https://93.184.216.34/notes";
+      const original = globalThis.fetch;
+      const requests: string[] = [];
+      const spy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (target, init) => {
+          if (!String(target).startsWith("https://93.184.216.34"))
+            return original(target, init);
+          requests.push(String(target));
+          return new Response("Scheduled release");
+        });
+      try {
+        await scheduledRead("web_fetch", { url }, url);
+        expect(requests).toEqual([url]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    test(
+      "a child uses one cited parent clarification only when the initiator authorizes it",
+      { timeout: 30000 },
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const post = (path: string, payload: object, cookie = engineerCookie) =>
+          app.inject({
+            method: "POST",
+            url: root + path,
+            headers: { cookie, origin: "http://web.test" },
+            payload,
+          });
+        const read = (id: string, cookie = engineerCookie) =>
+          app.inject({ url: `${root}/${id}`, headers: { cookie } });
+        const { id: parent } = (
+          await post("", { agentProfileId: _botProfileId })
+        ).json();
+        const fact = {
+          id: "package-manager",
+          header: "Package manager",
+          question: "Which package manager does this project use?",
+          options: [{ label: "npm" }, { label: "pnpm" }],
+        };
+        const ask = async (id: string, question = fact) => {
+          guestCalls.push({
+            name: "question",
+            arguments: { questions: [question] },
+          });
+          const prompt = await post(`/${id}/messages`, {
+            content: "Check dependencies",
+            requestId: randomUUID(),
+          });
+          expect(prompt.statusCode, prompt.body).toBe(202);
+          const handle = (await workbench.getCachedInteractiveSession(id))!;
+          return vi.waitFor(
+            async () => {
+              const [pending] = (await handle.snapshot()).pendingQuestions;
+              expect(pending).toBeDefined();
+              return `/${id}/questions/${pending!.taskId}/respond`;
+            },
+            { timeout: 5000 },
+          );
+        };
+        const answer = (value: string) => ({
+          kind: "answered",
+          answers: [{ id: fact.id, values: [value] }],
+        });
+        const delegate = { kind: "delegate" };
+        let child: string | undefined;
+        try {
+          const first = await ask(parent);
+          expect((await post(first, delegate)).statusCode).toBe(403);
+          expect((await post(first, answer("pnpm"))).statusCode).toBe(200);
+          const source = await vi.waitFor(
+            async () => {
+              const page = await app.inject({
+                url: `/api/workspaces/${workspaceId}/workbench/search?q=pnpm`,
+                headers: { cookie: engineerCookie },
+              });
+              const hit = page
+                .json()
+                .items.find(
+                  (item: { thread: { id: string } }) =>
+                    item.thread.id === parent,
+                );
+              expect(hit).toBeDefined();
+              return hit.linkId;
+            },
+            { timeout: 8000 },
+          );
+          const call = threadCall(parent);
+          await call("tool_search", { query: "start_workbench_thread" });
+          const title = `Dependencies ${randomUUID()}`;
+          const started = await call("start_workbench_thread", {
+            title,
+            prompt: "",
+            clarificationSource: source,
+          });
+          expect(started.isError, started.text).toBe(false);
+          const threads = await app.inject({
+            url: root,
+            headers: { cookie: engineerCookie },
+          });
+          const id: string = threads
+            .json()
+            .find((t: { title: string }) => t.title === title).id;
+          child = id;
+          const task = await ask(id);
+          const shared = async () =>
+            (await read(parent, teammateCookie))
+              .json()
+              .tasks.find((task: { id: string }) => task.id === id);
+          expect(await shared()).toMatchObject({ state: "Waiting for input" });
+          expect((await post(task, delegate, teammateCookie)).statusCode).toBe(
+            403,
+          );
+          await workbench.closeInteractiveSession(id);
+          const [row] = await database.db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, id));
+          const journal = join(row!.storagePath, "session.sqlite");
+          await renameFile(journal, `${journal}.backup`);
+          try {
+            expect(await shared()).toMatchObject({
+              state: "Blocked",
+              detail: "Journal unavailable",
+            });
+            expect((await read(id)).body).toContain(
+              "Restore the missing Workbench journal",
+            );
+            expect((await post(task, delegate)).statusCode).toBe(409);
+            expect(existsSync(journal)).toBe(false);
+          } finally {
+            await renameFile(`${journal}.backup`, journal);
+          }
+          expect((await read(id)).json().view.pendingQuestions).toHaveLength(1);
+          const replies = await Promise.all([
+            post(task, delegate),
+            post(task, delegate),
+          ]);
+          expect(
+            replies.map((r) => r.statusCode).sort(),
+            replies.map((r) => r.body).join(),
+          ).toEqual([200, 409]);
+          await expect
+            .poll(async () => (await read(id)).json().view.busy, {
+              timeout: 5000,
+            })
+            .toBe(false);
+          await workbench.closeInteractiveSession(id);
+          expect(await shared()).toMatchObject({
+            state: "Completed",
+            answeredBy: expect.any(String),
+          });
+          const reopened = (await read(id, teammateCookie)).json().view;
+          expect(
+            reopened.items.filter(
+              (item: { kind: string }) => item.kind === "question",
+            ),
+          ).toMatchObject([
+            {
+              questionAnswers: [{ answer: "pnpm" }],
+              delegation: {
+                parentProfileId: _botProfileId,
+                parentThreadId: parent,
+                initiator: { id: engineerId },
+                source,
+              },
+            },
+          ]);
+          const unmatched = await ask(id, {
+            id: "operating-system",
+            header: "Operating system",
+            question: "Which operating system reproduced the problem?",
+            options: [{ label: "Linux" }, { label: "Windows" }],
+          });
+          expect((await post(unmatched, delegate)).json()).toMatchObject({
+            error: { code: "insufficient_evidence" },
+          });
+          expect(
+            (await post(unmatched, { kind: "dismissed" })).statusCode,
+          ).toBe(200);
+          await expect
+            .poll(async () => (await read(id)).json().view.busy, {
+              timeout: 5000,
+            })
+            .toBe(false);
+          const decision = await ask(id, {
+            ...fact,
+            question: "Merge this pull request?",
+          });
+          expect((await post(decision, delegate)).statusCode).toBe(409);
+          const race = await Promise.all([
+            post(decision, answer("npm")),
+            post(decision, answer("pnpm"), teammateCookie),
+          ]);
+          expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+          const winner = race[0]!.statusCode === 200 ? engineerId : teammateId;
+          for (const cookie of [engineerCookie, teammateCookie]) {
+            await expect
+              .poll(
+                async () =>
+                  (await read(id, cookie))
+                    .json()
+                    .view.items.filter(
+                      (i: { kind: string }) => i.kind === "question",
+                    ),
+                { timeout: 5000 },
+              )
+              .toMatchObject([
+                { delegation: { source } },
+                { author: { id: winner } },
+              ]);
+          }
+          const author = (await read(id))
+            .json()
+            .view.items.findLast(
+              (item: { kind: string }) => item.kind === "question",
+            ).author;
+          expect(await shared()).toMatchObject({ answeredBy: author.name });
+          await ask(id);
+          expect((await post(`/${id}/abort`, {})).statusCode).toBe(200);
+          await expect.poll(shared).toMatchObject({
+            state: "Cancelled",
+            detail: "Cancelled by PAT Engineer",
+          });
+          await workbench.closeInteractiveSession(id);
+          expect(await shared()).toMatchObject({
+            state: "Cancelled",
+            detail: "Cancelled by PAT Engineer",
+          });
+        } finally {
+          if (child) await workbench.closeInteractiveSession(child);
+          await workbench.closeInteractiveSession(parent);
+        }
+      },
+    );
+
+    function disclosureRequest(
+      id: string,
+      name: string,
+      args: Record<string, string | number>,
+      destination: string,
+      requestCount: () => number,
+      cookie = engineerCookie,
+      extraFields = {},
+    ) {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie, origin: "http://web.test" };
+      return async (decision: "allow" | "deny", composed = false) => {
+        const session = (await workbench.getCachedInteractiveSession(id))!;
+        const before = new Set(
+          (await session.snapshot()).items.map((item) => item.id),
+        );
+        const count = requestCount();
+        if (composed)
+          guestCalls.push({
+            name: "codemode",
+            arguments: {
+              code: `return await tools.${name}(${JSON.stringify(args)})`,
+            },
+          });
+        else
+          guestCalls.push(
+            { name: "tool_search", arguments: { query: name } },
+            { name, arguments: args },
+          );
+        const prompt = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/messages`,
+          headers,
+          payload: { content: "Look up the release", requestId: randomUUID() },
+        });
+        expect(prompt.statusCode, prompt.body).toBe(202);
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        const pending = await vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            const [question] = view.pendingQuestions;
+            expect(question?.questions[0]?.question).toContain(destination);
+            for (const value of Object.values({ ...args, ...extraFields }))
+              expect(question?.questions[0]?.question).toContain(String(value));
+            return question!;
+          },
+          { timeout: 5000 },
+        );
+        expect(requestCount()).toBe(count);
+        expect(pending.factual).toBe(false);
+        expect(
+          await handle.respond(
+            pending.taskId,
+            {
+              kind: "answered",
+              answers: [{ id: "disclosure", values: ["allow"] }],
+            },
+            undefined,
+            {
+              parentProfileId: _botProfileId,
+              parentProfileName: "Researcher",
+              parentThreadId: randomUUID(),
+              parentNumber: 1,
+              source: `1.${"a".repeat(64)}`,
+              initiator: {
+                id: engineerId,
+                name: "Engineer",
+                email: "engineer@example.test",
+              },
+            },
+          ),
+        ).toBe("invalid");
+        expect(requestCount()).toBe(count);
+        const answer = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/questions/${pending.taskId}/respond`,
+          headers: {
+            ...headers,
+            cookie: cookie === engineerCookie ? teammateCookie : engineerCookie,
+          },
+          payload: {
+            kind: "answered",
+            answers: [{ id: "disclosure", values: [decision] }],
+          },
+        });
+        expect(answer.statusCode, answer.body).toBe(200);
+        return vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            expect(view.busy).toBe(false);
+            const result = view.items.find(
+              (item) =>
+                !before.has(item.id) &&
+                item.kind === "tool_result" &&
+                item.toolName === (composed ? "codemode" : name),
+            );
+            expect(result).toBeDefined();
+            return result!.text;
+          },
+          { timeout: 5000 },
+        );
+      };
+    }
+
+    test(
+      "public fetch and web search require separate disclosures and quotas",
+      { timeout: 30000 },
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        const { id } = started.json();
+        const url = "https://93.184.216.34/releases?version=5";
+        const search = {
+          query: "Version 5 changes",
+          domain: "docs.example.org",
+        };
+        const { settings, version } = await searchSettings();
+        const tools = async () =>
+          (
+            await app.inject({
+              method: "GET",
+              url: `${root}/${id}/tools`,
+              headers,
+            })
+          ).json().tools;
+        const lookup = publicDns();
+        const searches: Request[] = [];
+        const requests: Request[] = [];
+        const original = globalThis.fetch;
+        const spy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async (target, init) => {
+            if (String(target) === "https://api.tavily.com/search") {
+              searches.push(new Request(target, init));
+              if (searches.length === 2)
+                return new Response(null, { status: 503 });
+              if (searches.length === 3) await settings(1, "new-search-key");
+              return Response.json({
+                results: [
+                  {
+                    title: "Release",
+                    url: "https://docs.example.org/release",
+                    content: "Unverified snippet",
+                  },
+                ],
+              });
+            }
+            if (!String(target).startsWith("https://93.184.216.34/"))
+              return original(target, init);
+            requests.push(new Request(target, init));
+            return new Response(
+              "<title>Release notes</title><p>Version 5 ships today.</p><script>hidden()</script>",
+              { headers: { "content-type": "text/html" } },
+            );
+          });
+        async function request(
+          decision: "allow" | "deny",
+          composed = false,
+          name = "web_fetch",
+        ) {
+          return disclosureRequest(
+            id,
+            name,
+            name === "web_fetch" ? { url } : search,
+            name === "web_fetch" ? url : "https://api.tavily.com",
+            () => requests.length + searches.length,
+          )(decision, composed);
+        }
+        try {
+          expect(await tools()).toContainEqual(
+            expect.objectContaining({
+              name: "web_search",
+              reason: expect.any(String),
+            }),
+          );
+          expect((await settings(0, "search-key")).statusCode).toBe(200);
+          expect(await tools()).toContainEqual(
+            expect.objectContaining({ name: "web_search", reason: null }),
+          );
+          expect(await request("deny", true, "web_search")).toContain(
+            "declined",
+          );
+          expect(searches).toHaveLength(0);
+          expect(await request("allow", false, "web_search")).toContain(
+            "untrusted_search_snippet",
+          );
+          expect(searches[0]?.headers.get("authorization")).toBe(
+            "Bearer search-key",
+          );
+          expect(await request("allow", true, "web_search")).toContain(
+            "unavailable",
+          );
+          expect(await request("allow", false, "web_search")).not.toContain(
+            "Unverified snippet",
+          );
+          expect(searches).toHaveLength(3);
+          await scheduledRead("web_search", search, "https://api.tavily.com");
+          expect(searches).toHaveLength(4);
+          lookup.mockImplementationOnce(async () => {
+            await settings(2);
+            return [{ address: "93.184.216.34", family: 4 }];
+          });
+          await request("allow", false, "web_search");
+          expect(searches).toHaveLength(4);
+          expect(await tools()).toContainEqual(
+            expect.objectContaining({
+              name: "web_search",
+              reason: expect.any(String),
+            }),
+          );
+          const result = await request("allow");
+          expect(result).toContain("Version 5 ships today.");
+          expect(result).not.toContain("hidden");
+          expect(JSON.parse(result)).toMatchObject({
+            title: "Release notes",
+            finalUrl: url,
+            truncated: false,
+            source: "https://93.184.216.34",
+            retrievedAt: expect.any(String),
+          });
+          expect(requests).toHaveLength(1);
+          expect(requests[0]?.url).toBe(url);
+          expect(requests[0]?.method).toBe("GET");
+          expect(requests[0]?.body).toBeNull();
+          expect(Array.from(requests[0]!.headers.keys())).toEqual([]);
+          expect(await request("deny", true)).toContain("declined");
+          expect(requests).toHaveLength(1);
+          expect(await request("allow", true)).toContain("Version 5");
+          for (let i = 2; i < 5; i++)
+            expect(await request("allow")).toContain("Version 5");
+          expect(await request("allow")).toContain("rate_limited");
+          expect(requests).toHaveLength(5);
+          const audits = await database.db
+            .select()
+            .from(auditEvents)
+            .where(eq(auditEvents.targetId, id));
+          expect(audits).toContainEqual(
+            expect.objectContaining({
+              action: "workbench.web_fetch",
+              actorId: engineerId,
+              workspaceId,
+              outcome: "fetched",
+              metadata: expect.objectContaining({
+                approvedBy: teammateId,
+                durationMs: expect.any(Number),
+              }),
+            }),
+          );
+          expect(JSON.stringify(audits)).not.toContain(url);
+          expect(JSON.stringify(audits)).not.toContain(search.query);
+          expect(JSON.stringify(audits)).not.toContain("search-key");
+          expect(JSON.stringify(audits)).not.toContain("Unverified snippet");
+          expect(audits).toContainEqual(
+            expect.objectContaining({
+              action: "workbench.web_search",
+              outcome: "searched",
+              metadata: expect.objectContaining({
+                version: version + 1,
+                approvedBy: teammateId,
+              }),
+            }),
+          );
+          expect(JSON.stringify(audits)).not.toContain("Version 5");
+        } finally {
+          lookup.mockRestore();
+          syncBuiltinESMExports();
+          spy.mockRestore();
+          guestCalls.length = 0;
+          await workbench.closeInteractiveSession(id);
+        }
+      },
+    );
+
+    test.each(["token", "profile", "archive"])(
+      "revocation by %s while a question waits suppresses its answer at delivery",
+      { timeout: 20000 },
+      async (revocation) => {
+        const base = `/api/workspaces/${workspaceId}`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const issued = await app.inject({
+          method: "POST",
+          url: `${base}/access-tokens`,
+          headers,
+          payload: {
+            name: "question",
+            scopes: ["workbench:write", "workbench:read"],
+          },
+        });
+        const { token, secret } = issued.json();
+        const root = `${base}/workbench/threads`;
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: {
+            agentProfileId:
+              revocation === "profile"
+                ? engineerPersonalProfileId
+                : _botProfileId,
+          },
+        });
+        const { id } = started.json();
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        try {
+          guestCalls.push({
+            name: "question",
+            arguments: {
+              questions: [
+                {
+                  id: "color",
+                  header: "Color",
+                  question: "Which color?",
+                  options: [{ label: "Blue" }],
+                },
+              ],
+            },
+          });
+          const prompt = await app.inject({
+            method: "POST",
+            url: `${root}/${id}/messages`,
+            headers: { authorization: `Bearer ${secret}` },
+            payload: { content: "Ask for a color", requestId: randomUUID() },
+          });
+          expect(prompt.statusCode, prompt.body).toBe(202);
+          const task = await vi.waitFor(
+            async () => {
+              const [pending] = (await handle.snapshot()).pendingQuestions;
+              expect(pending).toBeDefined();
+              return pending!.taskId;
+            },
+            { timeout: 5000 },
+          );
+          if (revocation === "archive") {
+            await database.db
+              .update(workspaces)
+              .set({ archivedAt: new Date() })
+              .where(eq(workspaces.id, workspaceId));
+            await handle.respond(task, {
+              kind: "answered",
+              answers: [{ id: "color", values: ["Blue"] }],
+            });
+          } else {
+            if (revocation === "profile") {
+              const change = await app.inject({
+                method: "PATCH",
+                url: `${root}/${id}/tools`,
+                headers,
+                payload: {
+                  profileId: engineerPersonalProfileId,
+                  version: 0,
+                  name: "question",
+                  disabled: true,
+                },
+              });
+              expect(change.statusCode, change.body).toBe(204);
+            } else {
+              const revoke = await app.inject({
+                method: "DELETE",
+                url: `${base}/access-tokens/${token.id}`,
+                headers,
+              });
+              expect(revoke.statusCode, revoke.body).toBe(204);
+            }
+            const answer = await app.inject({
+              method: "POST",
+              url: `${root}/${id}/questions/${task}/respond`,
+              headers: {
+                ...headers,
+                cookie:
+                  revocation === "profile" ? engineerCookie : teammateCookie,
+              },
+              payload: {
+                kind: "answered",
+                answers: [{ id: "color", values: ["Blue"] }],
+              },
+            });
+            expect(answer.statusCode, answer.body).toBe(200);
+          }
+          await vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              expect(view.busy).toBe(false);
+              expect(view.items).toContainEqual(
+                expect.objectContaining({
+                  kind: "tool_result",
+                  toolName: "question",
+                  isError: true,
+                  text:
+                    revocation === "archive"
+                      ? "Workspace archived"
+                      : revocation === "profile"
+                        ? "Disabled by profile"
+                        : "Workbench write access required",
+                }),
+              );
+            },
+            { timeout: 5000 },
+          );
+          if (revocation !== "profile")
+            expect(JSON.parse(lastModelInput).tools ?? []).toEqual([]);
+        } finally {
+          if (revocation === "archive")
+            await database.db
+              .update(workspaces)
+              .set({ archivedAt: null })
+              .where(eq(workspaces.id, workspaceId));
+          if (revocation === "profile")
+            await app.inject({
+              method: "PATCH",
+              url: `${root}/${id}/tools`,
+              headers,
+              payload: {
+                profileId: engineerPersonalProfileId,
+                version: 1,
+                name: "question",
+                disabled: false,
+              },
+            });
+          guestCalls.length = 0;
+          await workbench.closeInteractiveSession(id);
+        }
+      },
+    );
 
     test("searches Workbench messages with a Workbench read token", async () => {
       const url = `/api/workspaces/${workspaceId}/workbench/search?q=sprocket`;

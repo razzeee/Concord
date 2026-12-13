@@ -5,6 +5,7 @@ import {
   forgeInput,
   forgeTools,
   inspectPullRequest,
+  inspectLifecycle,
 } from "./workbench-forge.js";
 import { followupTools } from "./workbench-followups.js";
 import { redactWorkbenchCredentials } from "./workbench-text.js";
@@ -89,6 +90,44 @@ function gitlab(...responses: Response[]) {
   };
 }
 
+test("disabled GitLab merge requests explain why guides are unavailable and link to the project", async () => {
+  const { run } = gitlab(Response.json({ merge_requests_enabled: false }));
+  expect(await run("get_forge_capabilities", {})).toMatchObject({
+    orderedPullRequestLinks: false,
+    pullRequestGuides: false,
+    pullRequestsUnavailable: expect.stringMatching(/disabled/),
+    pullRequestsUrl: `${base}/${project}/-/merge_requests`,
+  });
+});
+
+test("GitLab lifecycle reconciliation includes missed decisions and notes when the merge request closes", async () => {
+  const note = {
+    id: 3,
+    body: "review",
+    created_at: "now",
+    system: false,
+    author: { username: "reviewer" },
+  };
+  const { client, send } = gitlab(
+    Response.json({ ...resource, sha, state: "merged", has_conflicts: false }),
+    Response.json({ approved_by: [{ user: { id: 3, username: "reviewer" } }] }),
+    Response.json([note, note]),
+  );
+  const outcome = await inspectLifecycle(client, 8, {
+    head: sha,
+    checks: "passed",
+    conflicts: false,
+    comments: [],
+    reviews: {},
+  });
+  expect(outcome).toMatch(/^Merged: /);
+  expect(outcome).toContain("Review #3: APPROVED");
+  expect(String(outcome).match(/New comment #3/g)).toHaveLength(1);
+  expect(send.mock.calls.every(([, init]) => init?.method === "GET")).toBe(
+    true,
+  );
+});
+
 test("GitLab repository capabilities and issue links respect subgroups and disabled features", async () => {
   const { run, send } = gitlab(
     Response.json({ builds_access_level: "disabled", issues_enabled: true }),
@@ -100,6 +139,8 @@ test("GitLab repository capabilities and issue links respect subgroups and disab
     issues: true,
     conditionalIssueEdits: false,
     conditionalPullRequestEdits: false,
+    pullRequestMetadata: [],
+    pullRequestReviews: [],
   });
   expect(send).toHaveBeenCalledWith(
     root,
@@ -177,6 +218,25 @@ const mr = {
 const branchUrl = `${base}/api/v4/projects/42/repository/branches/feature%2Ffix`;
 const branch = (id: string) =>
   Response.json({ name: mr.source_branch, commit: { id } });
+
+test("GitLab withholds the guide base when the diff lags behind the fork", async () => {
+  const next = "b".repeat(40);
+  const detail = {
+    ...mr,
+    diff_refs: { head_sha: sha, base_sha: "c".repeat(40) },
+  };
+  const { client } = gitlab(
+    Response.json(detail),
+    branch(next),
+    Response.json({
+      ...detail,
+      diff_refs: { ...detail.diff_refs, head_sha: next },
+    }),
+    branch(next),
+  );
+  expect((await client.getPull(8)).diffBaseSha).toBeUndefined();
+  expect((await client.getPull(8)).diffBaseSha).toBe("c".repeat(40));
+});
 
 test.each(["before", "during"])(
   "GitLab waits withhold old checks when the fork advances %s the status read",
@@ -346,6 +406,33 @@ const pull = {
   merged: false,
   head: { sha },
 };
+test("metadata changes require a conditional provider even with a proxy ETag", async () => {
+  const { run, send } = gitlab(
+    Response.json(
+      {
+        ...resource,
+        state: "closed",
+        sha,
+        web_url: `${base}/${project}/-/merge_requests/8`,
+      },
+      { headers: { etag: '"proxy"' } },
+    ),
+  );
+  const change = { field: "state", value: "open" };
+  expect(
+    await run("preview_pull_request_metadata", {
+      number: 8,
+      expectedHeadRevision: sha,
+      change,
+    }),
+  ).toMatchObject({
+    url: `${base}/${project}/-/merge_requests/8`,
+    unavailable: expect.stringMatching(/head.*metadata/),
+    change,
+  });
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+});
+
 test("Forgejo cannot protect edits even when a proxy supplies a strong ETag", async () => {
   const send = vi.fn(async () =>
     Response.json(pull, { headers: { etag: '"proxy"' } }),
@@ -362,7 +449,27 @@ test("Forgejo cannot protect edits even when a proxy supplies a strong ETag", as
   ).toMatchObject({
     conditionalIssueEdits: false,
     conditionalPullRequestEdits: false,
+    pullRequestMetadata: [],
+    pullRequestReviews: [],
   });
+  for (const change of [
+    { field: "reviewers", name: "alice", action: "remove" },
+    { field: "draft", value: true },
+    { field: "labels", name: "ready", action: "add" },
+  ]) {
+    expect(
+      await runForgeTool(
+        "preview_pull_request_metadata",
+        { ...args, change },
+        client,
+        "private",
+      ),
+    ).toMatchObject({
+      change,
+      url: pull.html_url,
+      unavailable: expect.any(String),
+    });
+  }
   expect(
     await runForgeTool(
       "set_forge_issue_state",
@@ -374,7 +481,46 @@ test("Forgejo cannot protect edits even when a proxy supplies a strong ETag", as
     unavailable: expect.any(String),
     url: pull.html_url,
   });
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(5);
+});
+test("review publication offers a manual link without conditional writes", async () => {
+  const send = vi.fn(async () => Response.json(pull));
+  const client = createGitForgeOperations(
+    "forgejo",
+    "https://forge.test",
+    "org/repo",
+    "private",
+    send,
+  );
+  const review = { action: "reply", commentId: "7", body: "Thanks" };
+  expect(
+    await runForgeTool(
+      "preview_pull_request_review",
+      { ...args, review },
+      client,
+      "private",
+    ),
+  ).toMatchObject({
+    review,
+    url: pull.html_url,
+    unavailable: expect.any(String),
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+test("GitLab sends reviewers to the merge request for manual submission", async () => {
+  const { run, send } = gitlab(Response.json(mr), branch(sha));
+  const review = { action: "submit", decision: "approve", body: "Looks good" };
+  expect(
+    await run("preview_pull_request_review", { ...args, review }),
+  ).toMatchObject({
+    review,
+    url: mr.web_url,
+    unavailable: expect.any(String),
+  });
+  expect(send.mock.calls.map(([, init]) => init?.method)).toEqual([
+    "GET",
+    "GET",
+  ]);
 });
 const run = (input = args) =>
   callForge(

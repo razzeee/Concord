@@ -14,6 +14,7 @@ import {
 } from "drizzle-orm";
 import {
   type createDatabase,
+  type PullRequestCursor,
   users,
   auditEvents,
   workbenchWatches as watches,
@@ -38,8 +39,10 @@ import type {
 } from "@concord/agents/interactive";
 import {
   workbenchIssueSchema as issue,
+  orderPrStackSchema,
+  requestPrGuideSchema,
   workbenchWatchTargetSchema,
-  childWaitOutcomeSchema,
+  workbenchWaitSchema,
   type ChildWaitOutcome,
   type ForgeIssueSelection,
   idSchema,
@@ -81,6 +84,9 @@ const watch = z.strictObject({
   timeoutMinutes: z.int().min(1).max(1440).default(60),
 });
 const schemas = {
+  list_thread_pull_requests: z.strictObject({}),
+  edit_thread_pull_requests: orderPrStackSchema,
+  request_pull_request_guide: requestPrGuideSchema,
   watch_workbench_task: watch,
   cancel_workbench_watch: z.strictObject({ watchId: idSchema }),
   list_workbench_watches: z.strictObject({}),
@@ -89,8 +95,14 @@ const schemas = {
   list_thread_forge_issues: z.strictObject({}),
 };
 const descriptions = {
+  request_pull_request_guide:
+    "Generate a review guide for a linked PR at its current base and head. Does not perform a Recheck or resolve findings.",
+  list_thread_pull_requests:
+    "Read this thread's ordered pull requests and stack version.",
+  edit_thread_pull_requests:
+    "Link, reorder or unlink pull requests in the thread repository. Pass the current version and complete ordered list of up to 12 numbers. This does not edit the forge.",
   watch_workbench_task:
-    "Notify this thread when a child or analysis session finishes or needs input, CI fails or finishes, the head changes or the deadline passes. To wait for a review change, pass reviewDigest from list_pull_request_reviews.",
+    "Notify this thread when a child or analysis session finishes or needs input. Pull requests stop when checks finish or fail, the head changes or the deadline passes by default. Pass reviewDigest to wait for a review change. Set target.endCondition to lifecycle to follow checks, comments, conflicts, reviews and new heads until merge, closure or the deadline. Passing checks never authorizes a merge.",
   cancel_workbench_watch:
     "Stop a pending notification without interrupting the child thread or CI.",
   list_workbench_watches:
@@ -124,9 +136,23 @@ export async function activeWaits(
   actorId: string,
   delivery: boolean,
   authorize: (target: Watch["target"]) => Promise<boolean>,
+  history = false,
 ) {
+  const inPanel = or(
+    isNotNull(interactiveThreads.id),
+    and(
+      isNotNull(watches.lifecycle),
+      sql`${watches.expiresAt} > now() - interval '1 day'`,
+    ),
+    and(
+      isNull(watches.deliveredAt),
+      sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
+    ),
+  );
   const rows = await db
     .select({
+      inPanel: sql<boolean>`${inPanel}`,
+      updatedAt: watches.updatedAt,
       id: watches.id,
       target: watches.target,
       childNumber: interactiveThreads.number,
@@ -134,6 +160,8 @@ export async function activeWaits(
       actorName: users.name,
       sessionNumber: analysisSessions.number,
       repository: repositoryConnections.fullName,
+      provider: gitForgeConnections.provider,
+      base: gitForgeConnections.baseUrl,
       actorId: watches.actorId,
       expiresAt: watches.expiresAt,
       outcome: watches.outcome,
@@ -173,16 +201,11 @@ export async function activeWaits(
         sql`${repositoryConnections.id}=(${watches.target}->>'connectionId')::uuid and ${repositoryConnections.sourceGeneration}::text=${watches.target}->>'sourceGeneration'`,
       ),
     )
+    .leftJoin(gitForgeConnections, currentIssueForge(workspaceId))
     .where(
       and(
         eq(watches.threadId, threadId),
-        or(
-          isNotNull(interactiveThreads.id),
-          and(
-            isNull(watches.deliveredAt),
-            sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
-          ),
-        ),
+        history ? undefined : inPanel,
         sql`(${workspaceAgentProfiles.id} is not null or ${analysisSessions.id} is not null or (${delivery} and ${repositoryConnections.id} is not null))`,
       ),
     )
@@ -214,9 +237,13 @@ export async function activeWaits(
       target,
       childNumber,
       childTitle,
+      inPanel,
+      updatedAt,
       actorName,
       sessionNumber,
       repository,
+      provider,
+      base,
       actorId,
       expiresAt,
       outcome,
@@ -225,16 +252,35 @@ export async function activeWaits(
       nextCheckAt,
     }) => ({
       id,
+      inPanel,
+      updatedAt: updatedAt.toISOString(),
+      sessionId: target.kind === "analysis" ? target.sessionId : undefined,
+      pullRequestUrl:
+        target.kind === "pull_request" && base && provider && repository
+          ? gitForgePullRequestUrl(
+              parseGitForgeType(provider),
+              base,
+              repository,
+              target.number,
+            )
+          : undefined,
       actorName,
-      ...(target.kind === "thread" &&
+      ...((history ||
+        target.kind === "thread" ||
+        (target.kind === "pull_request" &&
+          target.endCondition === "lifecycle")) &&
       outcome &&
       (!nextCheckAt || deliveredAt) &&
-      ![deliveryFailure, missingJournal, accessChanged].includes(outcome)
+      ![deliveryFailure, missingJournal].includes(outcome) &&
+      (target.kind !== "thread" || outcome !== accessChanged)
         ? {
-            outcome: childWaitOutcomeSchema
+            outcome: workbenchWaitSchema.shape.outcome
+              .unwrap()
               .catch("Wait ended")
               .parse(outcome.split(": ")[0]),
-            cancelledBy: cancelledBy.get(id),
+            cancelledBy:
+              cancelledBy.get(id) ??
+              (outcome === cancelledOutcome ? actorName : undefined),
           }
         : outcome
           ? {
@@ -260,7 +306,7 @@ export async function activeWaits(
             label:
               target.kind === "analysis"
                 ? `analysis #${sessionNumber}`
-                : `${target.reviewDigest ? "reviews" : "checks"} on ${repository ?? "repository"} PR #${target.number}`,
+                : `${target.endCondition === "lifecycle" ? "activity" : target.reviewDigest ? "reviews" : "checks"} on ${repository ?? "repository"} PR #${target.number}`,
           }),
     }),
   );
@@ -460,6 +506,7 @@ export function watchStore(
   actorId: string,
   delivery: boolean,
 ) {
+  const { lifecycle: _cursor, ...publicColumns } = getTableColumns(watches);
   const visibleActorWatches = and(
     eq(watches.threadId, threadId),
     eq(watches.actorId, actorId),
@@ -467,10 +514,24 @@ export function watchStore(
       ? undefined
       : sql`${watches.target}->>'kind' in ('thread','analysis')`,
   );
+  async function find(requestId: string, target: Watch["target"]) {
+    const [existing] = await db
+      .select(publicColumns)
+      .from(watches)
+      .where(
+        and(
+          visibleActorWatches,
+          eq(watches.id, requestId),
+          eq(watches.target, target),
+        ),
+      );
+    return existing;
+  }
   return {
+    find,
     list: () =>
       db
-        .select()
+        .select(publicColumns)
         .from(watches)
         .where(visibleActorWatches)
         .orderBy(desc(watches.expiresAt))
@@ -489,6 +550,7 @@ export function watchStore(
       target: Watch["target"],
       timeoutMinutes: number,
       requestId: string = crypto.randomUUID(),
+      baseline?: PullRequestCursor,
     ) {
       const [created] = await db
         .insert(watches)
@@ -497,21 +559,13 @@ export function watchStore(
           threadId,
           actorId,
           target,
+          lifecycle: baseline ? { sequence: 0, current: baseline } : null,
           expiresAt: new Date(Date.now() + timeoutMinutes * 60000),
         })
         .onConflictDoNothing()
-        .returning();
+        .returning(publicColumns);
       if (created) return created;
-      const [existing] = await db
-        .select()
-        .from(watches)
-        .where(
-          and(
-            visibleActorWatches,
-            eq(watches.id, requestId),
-            eq(watches.target, target),
-          ),
-        );
+      const existing = await find(requestId, target);
       if (!existing) throw new Error("Watch request ID conflict");
       return existing;
     },
@@ -573,9 +627,32 @@ export function issueStore(
   };
 }
 
+function deliveredState(watch: Watch, outcome: string) {
+  if (watch.lifecycle?.pending)
+    return {
+      lifecycle: {
+        current: watch.lifecycle.pending,
+        sequence: watch.lifecycle.sequence + 1,
+      },
+      outcome: null,
+      retrying: false,
+      nextCheckAt: new Date(Date.now() + 30000),
+    };
+  return {
+    deliveredAt: new Date(),
+    outcome,
+    retrying: false,
+    nextCheckAt: null,
+  };
+}
+
 export async function checkWatches(
   db: Database,
-  inspect: (watch: Watch) => Promise<string | null>,
+  inspect: (
+    watch: Watch,
+  ) => Promise<
+    string | null | { cursor: PullRequestCursor; outcome: string | null }
+  >,
   deliver: (
     watch: Watch & { retryDeadline: Date | null },
     outcome: string,
@@ -613,12 +690,12 @@ export async function checkWatches(
     ) {
       await db
         .update(watches)
-        .set({ deliveredAt: new Date(), retrying: false, nextCheckAt: null })
+        .set(deliveredState(claimed, claimed.outcome))
         .where(and(eq(watches.id, claimed.id), eq(watches.nextCheckAt, lease)));
       notify?.(claimed.threadId);
       continue;
     }
-    const outcome =
+    const inspection =
       (claimed.target.kind === "pull_request" ||
       claimed.outcome === missingJournal
         ? null
@@ -626,16 +703,22 @@ export async function checkWatches(
       (claimed.expiresAt <= new Date()
         ? "Timed out"
         : await inspect(claimed).catch((error) =>
-            error instanceof MissingWaitJournal
-              ? error.message
-              : "The target is unavailable. Check access and retry.",
+            claimed.lifecycle
+              ? undefined
+              : error instanceof MissingWaitJournal
+                ? error.message
+                : "The target is unavailable. Check access and retry.",
           ));
+    const observation = typeof inspection === "object" ? inspection : null;
+    const outcome =
+      typeof inspection === "string" ? inspection : observation?.outcome;
     const ownsLease = and(
       eq(watches.id, item.id),
       eq(watches.nextCheckAt, lease),
       isNull(watches.deliveredAt),
     );
-    const retryDeadline = claimed.outcome !== null ? claimed.expiresAt : null;
+    const retryDeadline =
+      claimed.outcome !== null && !claimed.lifecycle ? claimed.expiresAt : null;
     if (retryDeadline && retryDeadline <= new Date()) {
       await db
         .update(watches)
@@ -648,17 +731,41 @@ export async function checkWatches(
       await db
         .update(watches)
         .set({
-          outcome: null,
-          retrying: false,
-          nextCheckAt: new Date(Date.now() + 30000),
+          outcome:
+            inspection === undefined
+              ? "Could not read pull request activity."
+              : null,
+          ...(observation && claimed.lifecycle
+            ? {
+                lifecycle: {
+                  sequence: claimed.lifecycle.sequence,
+                  current: observation.cursor,
+                },
+              }
+            : {}),
+          retrying: inspection === undefined,
+          nextCheckAt: new Date(
+            Math.min(Date.now() + 30000, claimed.expiresAt.getTime()),
+          ),
         })
         .where(ownsLease);
-      if (claimed.outcome) notify?.(claimed.threadId);
+      if (claimed.outcome || inspection === undefined)
+        notify?.(claimed.threadId);
       continue;
     }
     const [ready] = await db
       .update(watches)
-      .set({ outcome, retrying: false })
+      .set({
+        outcome,
+        retrying: false,
+        lifecycle: claimed.lifecycle
+          ? {
+              sequence: claimed.lifecycle.sequence,
+              current: claimed.lifecycle.current,
+              ...(observation ? { pending: observation.cursor } : {}),
+            }
+          : null,
+      })
       .where(ownsLease)
       .returning();
     if (!ready) continue;
@@ -669,7 +776,7 @@ export async function checkWatches(
       if (delivery.delivered) {
         await db
           .update(watches)
-          .set({ deliveredAt: new Date(), outcome: delivery.outcome })
+          .set(deliveredState(ready, delivery.outcome))
           .where(ownsLease);
       } else {
         await db.transaction(async (tx) => {
@@ -732,4 +839,8 @@ export async function checkWatches(
       "Workbench notifications failed. Check delivery status in the affected threads.",
     );
 }
-import { gitForgeIssueUrl, parseGitForgeType } from "@concord/git";
+import {
+  gitForgeIssueUrl,
+  gitForgePullRequestUrl,
+  parseGitForgeType,
+} from "@concord/git";

@@ -239,8 +239,21 @@ const internalVerification = {
   403: object({ verified: z.literal(false) }),
 };
 
+const scheduleWebhookHeaders = z.looseObject({
+  "x-concord-timestamp": string,
+  "x-concord-delivery": string,
+  "x-concord-signature": string,
+});
 export const publicContracts: Record<string, HttpContract> = {
   "GET /health/live": read(c.healthSchema),
+  "POST /api/webhooks/schedules/:workspaceId/:scheduleId/deliver": {
+    ...response(200, c.webhookDeliverySchema, z.unknown()),
+    headers: scheduleWebhookHeaders,
+  },
+  "POST /api/webhooks/schedules/:workspaceId/:scheduleId/preview": {
+    ...response(200, object({ accepted: z.literal(true) }), z.unknown()),
+    headers: scheduleWebhookHeaders,
+  },
   "GET /health/ready": {
     response: { 200: c.healthSchema, 503: c.healthSchema },
   },
@@ -445,6 +458,23 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /git-forge": read(c.gitForgeConnectionSchema),
   "DELETE /git-forge": noContent,
   "GET /command-access-policy": read(c.commandAccessPolicySchema),
+  "GET /web-search": read(c.webSearchSettingsSchema),
+  "PUT /web-search": response(
+    200,
+    c.webSearchSettingsSchema,
+    c.changeWebSearchSchema,
+  ),
+  "GET /remote-connections": read(z.array(c.remoteConnectionSchema)),
+  "POST /remote-connections": response(
+    201,
+    c.remoteConnectionSchema,
+    c.createRemoteConnectionSchema,
+  ),
+  "PATCH /remote-connections/:connectionId": response(
+    200,
+    z.union([c.remoteConnectionSchema, deleted]),
+    c.changeRemoteConnectionSchema,
+  ),
   "PUT /command-access-policy": response(
     200,
     c.commandAccessPolicySchema,
@@ -1031,6 +1061,20 @@ export const workspaceContracts: Record<string, HttpContract> = {
     workbenchThreadListQuerySchema,
   ),
   "GET /schedules": read(c.scheduleListResponseSchema),
+  "GET /schedules/:scheduleId/webhook": read(c.scheduleWebhookSettingsSchema),
+  "POST /schedules/:scheduleId/webhook": response(
+    200,
+    c.scheduleWebhookSettingsSchema.extend({
+      signingKey: z.string().optional(),
+    }),
+    c.scheduleWebhookChangeSchema,
+  ),
+  "GET /schedules/:scheduleId/disclosures": read(c.disclosureSettingsSchema),
+  "POST /schedules/:scheduleId/disclosures": response(
+    200,
+    c.disclosureSettingsSchema,
+    c.scheduleDisclosureSchema,
+  ),
   "POST /schedules/preview": response(
     200,
     c.previewScheduleTimingResponseSchema,
@@ -1065,6 +1109,17 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.workbenchThreadCreatedSchema,
     createWorkbenchRequestSchema,
   ),
+  "POST /workbench/threads/:threadId/imports": response(
+    200,
+    c.workbenchImportSchema,
+    c.workbenchImportInputSchema,
+  ),
+  "GET /workbench/threads/:threadId/pr-stack": read(c.prStackSchema),
+  "POST /workbench/threads/:threadId/pr-stack": response(
+    200,
+    c.prStackSchema,
+    c.editPrStackSchema,
+  ),
   "GET /workbench/threads/:threadId": read(
     object({
       thread: c.workbenchThreadSummarySchema,
@@ -1073,11 +1128,18 @@ export const workspaceContracts: Record<string, HttpContract> = {
       commands: z.array(c.commandReceiptSchema),
       viewers: z.array(c.workbenchThreadViewerSchema),
       activeWaits: z.array(c.workbenchWaitSchema).optional(),
+      tasks: z.array(c.workbenchTaskSchema).optional(),
       commandGrants: z.array(c.workbenchCommandGrantSchema),
       canApproveCommands: boolean,
     }),
   ),
   "DELETE /workbench/threads/:threadId/command-grants/:grantId": noContent,
+  "GET /workbench/threads/:threadId/tools": read(c.threadToolsSchema),
+  "PATCH /workbench/threads/:threadId/tools": response(
+    204,
+    z.null(),
+    c.changeThreadToolSchema,
+  ),
   "POST /workbench/threads/:threadId/preview": {
     response: {
       200: {
@@ -1120,10 +1182,22 @@ export const workspaceContracts: Record<string, HttpContract> = {
     z.array(c.workbenchSkillSummarySchema),
   ),
   "GET /workbench/threads/:threadId/stream": stream,
+  "GET /workbench/milestones/:resource/:resourceId": {
+    ...stream,
+    response: {
+      200: {
+        ...sse,
+        description:
+          "Use a workbench:milestones token and resource thread or run. The first milestone gives the current state. Send Last-Event-ID to resume after a saved event. If the cursor is outside the last 100 events, reconnect without it after HTTP 410 and replace local state.",
+      },
+      401: c.errorSchema,
+      410: c.errorSchema,
+    },
+  },
   "POST /workbench/threads/:threadId/questions/:taskId/respond": response(
     200,
     object({ responded: boolean }),
-    c.questionResponseSchema,
+    c.questionActionSchema,
   ),
   "GET /workbench/threads/:threadId/entries": read(
     c.workbenchThreadEntriesPageSchema,
@@ -1181,6 +1255,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.postWorkbenchMessageSchema,
   ),
   "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),
+  "POST /workbench/threads/:threadId/commands/:commandId/cancel-wait": read(
+    object({ cancelled: boolean }),
+  ),
   "POST /workbench/threads/:threadId/waits/:watchId/cancel": read(
     object({ cancelled: boolean }),
   ),

@@ -15,7 +15,7 @@ import type {
   WorkbenchPermissionMode,
 } from "@concord/contracts";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
-import { CommandReceiptCard } from "@/command-receipts";
+import { CommandReceiptCard, commandRecoveryBlocker } from "@/command-receipts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -129,10 +129,12 @@ export function canReviewCommand(
 export function effectiveCommandStatus(
   cmd: {
     status: CommandReceipt["status"];
+    audit?: readonly { action: string }[];
     decision: { expiresAt: string | null };
   },
   nowMs: number,
-): CommandReceipt["status"] {
+): CommandReceipt["status"] | "outcome_unknown" {
+  if (commandRecoveryBlocker(cmd)) return "outcome_unknown";
   if (
     cmd.status === "waiting_for_approval" &&
     isCommandReviewExpired(cmd, nowMs)
@@ -172,15 +174,20 @@ export function partitionThreadCommands<
 }
 
 export function summarizeBackgroundCommands(
-  commands: readonly Pick<CommandReceipt, "status">[],
+  commands: readonly {
+    status: CommandReceipt["status"];
+    audit?: readonly { action: string }[];
+  }[],
 ): {
   label: string;
   hasRunning: boolean;
 } {
   let running = 0;
+  let unknown = 0;
   let queued = 0;
   for (const cmd of commands) {
-    if (cmd.status === "running") running += 1;
+    if (commandRecoveryBlocker(cmd)) unknown += 1;
+    else if (cmd.status === "running") running += 1;
     if (cmd.status === "execution_queued") queued += 1;
   }
 
@@ -188,6 +195,7 @@ export function summarizeBackgroundCommands(
     `${commands.length} ${commands.length === 1 ? "command" : "commands"}`,
   ];
   if (running > 0) parts.push(`${running} running`);
+  if (unknown > 0) parts.push(`${unknown} unknown`);
   if (queued > 0) parts.push(`${queued} queued`);
 
   return {
@@ -197,7 +205,7 @@ export function summarizeBackgroundCommands(
 }
 
 function formatStatusLabel(
-  status: CommandReceipt["status"],
+  status: ReturnType<typeof effectiveCommandStatus>,
   exitCode?: number | null,
 ): string {
   switch (status) {
@@ -249,6 +257,8 @@ function ApprovalExpiryCountdown({
 }
 
 export function ComposerCommandDock({
+  inspectCommandId,
+  setInspectCommandId,
   commands,
   commandGrants = [],
   userId,
@@ -261,11 +271,14 @@ export function ComposerCommandDock({
   cancelled = false,
   attached = true,
   onReview,
+  onCancel,
   onPrivateDecision,
   onRevokeGrant,
   onApproveAndAllowThread,
   onAccessRequest,
 }: {
+  inspectCommandId: string | null;
+  setInspectCommandId: (id: string | null) => void;
   commands: readonly CommandReceipt[];
   commandGrants?: readonly WorkbenchCommandGrant[];
   userId: string;
@@ -277,6 +290,10 @@ export function ComposerCommandDock({
   stale?: boolean;
   cancelled?: boolean;
   attached?: boolean;
+  onCancel: (
+    cmd: CommandReceipt,
+    target: "command" | "wait",
+  ) => Promise<unknown>;
   onReview: (
     cmd: CommandReceipt,
     action: "approve" | "deny",
@@ -300,7 +317,6 @@ export function ComposerCommandDock({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [busyCommandId, setBusyCommandId] = useState<string | null>(null);
   const [revokingGrantId, setRevokingGrantId] = useState<string | null>(null);
-  const [inspectCommandId, setInspectCommandId] = useState<string | null>(null);
 
   if (commands.length === 0 && commandGrants.length === 0) return null;
 
@@ -927,6 +943,11 @@ export function ComposerCommandDock({
               <div className="flex-1 overflow-y-auto p-4">
                 <CommandReceiptCard
                   receipt={inspectedCommand}
+                  onCancel={
+                    canUseEngineering && canAlwaysAllow
+                      ? (target) => onCancel(inspectedCommand, target)
+                      : undefined
+                  }
                   userId={userId}
                   canReview={canReviewCommand(inspectedCommand, permissions)}
                   stale={stale}

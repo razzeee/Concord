@@ -118,6 +118,7 @@ export async function sweepDueSchedules(
     const lockedIdsResult = await tx.execute(sql`
       SELECT id FROM workspace_schedules
       WHERE status = 'active' AND next_run_at IS NOT NULL AND next_run_at <= ${now}
+        AND trigger_kind IN ('once', 'recurring')
       ORDER BY next_run_at ASC
       LIMIT 50
       FOR UPDATE SKIP LOCKED
@@ -394,7 +395,8 @@ export async function sweepDueSchedules(
           })
           .where(eq(workspaceScheduleRuns.id, run.id));
 
-        await applyScheduleRunOutcome(tx, run.scheduleId, "failed", now);
+        if (run.triggerSource !== "webhook")
+          await applyScheduleRunOutcome(tx, run.scheduleId, "failed", now);
       });
       failed += 1;
     }

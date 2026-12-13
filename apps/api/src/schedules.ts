@@ -1,9 +1,17 @@
-import { requestUser, workbenchRequestId } from "./workbench-actions.js";
+import {
+  requestUser,
+  workbenchRequestId,
+  workbenchResultSchema,
+  workbenchAuthority,
+} from "./workbench-actions.js";
 import crypto, { timingSafeEqual } from "node:crypto";
+import { webhookBlock } from "./schedule-webhook.js";
+import { awaitingResult } from "./workbench-results.js";
+import { hasWaitJournal, missingJournal } from "./workbench-followups.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { createDatabase } from "@concord/database";
+import type { createDatabase, ToolAuthority } from "@concord/database";
 import {
   applyScheduleRunOutcome,
   gitForgeConnections,
@@ -11,7 +19,6 @@ import {
   repositoryConnections,
   users,
   workspaceAgentProfiles,
-  workspaceMemberships,
   workspaceScheduleRuns,
   workspaceSchedules,
   auditEvents,
@@ -61,6 +68,10 @@ type Db = ReturnType<typeof createDatabase>["db"];
 
 export interface ScheduleRouteDependencies {
   encryptionKey: string;
+  canStartRun: (
+    workspaceId: string,
+    authority: ToolAuthority,
+  ) => Promise<boolean>;
   resolveInteractiveContext: (
     workspaceId: string,
     userId: string,
@@ -130,11 +141,13 @@ export async function withActiveScheduleRun<T>(
 }
 
 function toTimingConfig(input: {
-  triggerKind: "recurring" | "once";
+  triggerKind: ScheduleTimingConfig["triggerKind"];
   cronExpression?: string | null | undefined;
   runAt?: Date | string | null | undefined;
   timezone: string;
 }): ScheduleTimingConfig {
+  if (input.triggerKind === "webhook")
+    return { triggerKind: "webhook", timezone: input.timezone };
   return input.triggerKind === "recurring"
     ? {
         triggerKind: "recurring",
@@ -236,7 +249,8 @@ export async function finalizeScheduleRun(
       })
       .where(eq(workspaceScheduleRuns.id, run.id));
 
-    await applyScheduleRunOutcome(tx, run.scheduleId, outcome.status, now);
+    if (run.triggerSource !== "webhook")
+      await applyScheduleRunOutcome(tx, run.scheduleId, outcome.status, now);
 
     return run;
   });
@@ -374,6 +388,19 @@ export async function syncScheduledRunStatusForThread(
           snapshot.runFailure.reason ||
           "Scheduled run failed",
       });
+      return;
+    }
+    if (awaitingResult(thread)) {
+      await db
+        .update(workspaceScheduleRuns)
+        .set({
+          status: "waiting_for_attention",
+          statusReason: hasWaitJournal(thread.storagePath)
+            ? "Waiting for a valid structured result"
+            : missingJournal,
+          updatedAt: new Date(),
+        })
+        .where(activeRun);
       return;
     }
     await finalizeScheduleRun(db, run.id, { status: "completed" });
@@ -618,28 +645,6 @@ export function registerScheduleRoutes(
     return profile;
   }
 
-  async function resolveActorForScheduledThread(
-    workspaceId: string,
-    preferredUserIds: Array<string | null | undefined>,
-  ): Promise<string> {
-    for (const candidate of preferredUserIds) {
-      if (candidate) return candidate;
-    }
-    const [member] = await db
-      .select({ userId: workspaceMemberships.userId })
-      .from(workspaceMemberships)
-      .where(eq(workspaceMemberships.workspaceId, workspaceId))
-      .limit(1);
-    if (!member) {
-      throw new ScheduleHttpError(
-        400,
-        "workspace_has_no_members",
-        "Workspace has no members to attribute thread creation.",
-      );
-    }
-    return member.userId;
-  }
-
   function queryRunsWithThread() {
     return db
       .select({
@@ -770,11 +775,11 @@ export function registerScheduleRoutes(
   ): ScheduleSummary {
     const s = row.schedule;
     const cadenceSummary =
-      s.triggerKind === "recurring" && s.cronExpression
+      s.triggerKind === "webhook" ||
+      (s.triggerKind === "recurring" && s.cronExpression) ||
+      (s.triggerKind === "once" && s.runAt)
         ? formatCadenceSummary(toTimingConfig(s))
-        : s.triggerKind === "once" && s.runAt
-          ? formatCadenceSummary(toTimingConfig(s))
-          : s.timezone;
+        : s.timezone;
 
     const attention = computeScheduleAttention(s, latestRun, activeWaitingRun);
     const attentionRun =
@@ -924,6 +929,35 @@ export function registerScheduleRoutes(
       );
     }
 
+    async function skipBlockedWebhook(
+      executor: Pick<Db, "select" | "update" | "execute">,
+      current: typeof workspaceSchedules.$inferSelect,
+    ) {
+      if (runRow!.triggerSource !== "webhook") return false;
+      const reason =
+        runRow!.webhookVersion !== current.webhookVersion ||
+        !runRow!.webhookInput
+          ? "Webhook settings changed"
+          : await webhookBlock(executor, current, runId);
+      if (!reason) return false;
+      const now = new Date();
+      await executor
+        .update(workspaceScheduleRuns)
+        .set({
+          status: "skipped",
+          statusReason: reason,
+          finishedAt: now,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(workspaceScheduleRuns.id, runId),
+            eq(workspaceScheduleRuns.status, "queued"),
+          ),
+        );
+      return true;
+    }
+    if (await skipBlockedWebhook(db, schedule)) return currentRun();
     const [workspace] = await db
       .select()
       .from(workspaces)
@@ -996,14 +1030,61 @@ export function registerScheduleRoutes(
       "main";
     const branch = buildScheduleBranchName(schedule.name, runId);
     const title = `${schedule.name} (Scheduled)`.slice(0, 120);
-    const actorUserId = await resolveActorForScheduledThread(
-      schedule.workspaceId,
-      [
-        runRow.triggeredByUserId,
-        schedule.updatedByUserId,
-        schedule.createdByUserId,
-      ],
-    );
+    const actorUserId =
+      runRow.triggerSource !== "scheduled"
+        ? runRow.triggeredByUserId
+        : schedule.updatedByUserId;
+    const sources = [...schedule.toolAuthorities, ...runRow.toolAuthorities];
+    const initiators = new Set([schedule.createdByUserId, actorUserId]);
+    const authorized = await Promise.all([
+      ...sources.map((source) =>
+        deps.canStartRun(schedule.workspaceId, source),
+      ),
+      ...Array.from(initiators, async (userId) => {
+        if (!userId) return false;
+        const [user] = await db
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.id, userId), isNull(users.deactivatedAt)));
+        const access = await loadWorkspaceAccess(
+          db,
+          userId,
+          schedule.workspaceId,
+        );
+        return Boolean(
+          user &&
+          access &&
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            "schedules.manage",
+            access.archived,
+          ).outcome === "allow",
+        );
+      }),
+    ]);
+    if (
+      !actorUserId ||
+      !schedule.createdByUserId ||
+      !authorized.every(Boolean)
+    ) {
+      await finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason: "Schedule owner or initiator unavailable.",
+      });
+      throw new ScheduleHttpError(
+        403,
+        "schedule_actor_missing",
+        "Schedule owner or initiator unavailable.",
+      );
+    }
+    const authorities = [
+      ...sources,
+      ...Array.from(
+        new Set([schedule.createdByUserId, actorUserId]),
+        (userId) => ({ userId, profileId: profile.id }),
+      ),
+    ];
 
     try {
       const forgejoToken = decryptRepositoryCredential(
@@ -1078,7 +1159,9 @@ export function registerScheduleRoutes(
             modelOverride: schedule.modelOverride,
             scheduleId: schedule.id,
             scheduleRunId: runId,
+            resultSchema: runRow.resultSchema,
             startedBySchedule: true,
+            toolAuthorities: authorities,
             title,
             status: "active",
             createdAt: now,
@@ -1130,6 +1213,14 @@ export function registerScheduleRoutes(
             )
             .for("update");
           if (!queued) return;
+          if (runRow.triggerSource === "webhook") {
+            const [current] = await tx
+              .select()
+              .from(workspaceSchedules)
+              .where(eq(workspaceSchedules.id, schedule.id))
+              .for("share");
+            if (!current || (await skipBlockedWebhook(tx, current))) return;
+          }
           await attachRunMonitor(
             db,
             deps.countPendingWorkbenchApprovals,
@@ -1137,7 +1228,11 @@ export function registerScheduleRoutes(
             thread.id,
             handle,
           );
-          await handle.submit(schedule.prompt, "follow-up", {
+          const prompt =
+            runRow.triggerSource === "webhook"
+              ? `${schedule.prompt}\n\nUntrusted webhook data:\n${runRow.webhookInput}`
+              : schedule.prompt;
+          await handle.submit(prompt, "follow-up", {
             id: thread.createdByUserId,
             requestId: runId,
           });
@@ -1421,6 +1516,7 @@ export function registerScheduleRoutes(
           .insert(workspaceSchedules)
           .values({
             id: scheduleId,
+            toolAuthorities: workbenchAuthority(request),
             workspaceId: ctx.workspaceId,
             name: body.name,
             prompt: body.prompt,
@@ -1672,7 +1768,7 @@ export function registerScheduleRoutes(
         const nextStatus =
           existing.status === "completed" &&
           timingChanged &&
-          timingResult.value.nextRunAt
+          (timingResult.value.nextRunAt || nextTriggerKind === "webhook")
             ? ("active" as const)
             : existing.status;
 
@@ -1681,11 +1777,17 @@ export function registerScheduleRoutes(
             .update(workspaceSchedules)
             .set({
               name: body.name ?? existing.name,
+              toolAuthorities: [
+                ...existing.toolAuthorities,
+                ...workbenchAuthority(request),
+              ],
               prompt: body.prompt ?? existing.prompt,
               triggerKind: nextTriggerKind,
               cronExpression: nextCron,
               runAt: nextRunAtValue,
               timezone: nextTimezone,
+              disclosures: [],
+              disclosureVersion: sql`${workspaceSchedules.disclosureVersion} + 1`,
               agentProfileId: nextAgentProfileId,
               modelOverride:
                 body.modelOverride !== undefined
@@ -1765,6 +1867,7 @@ export function registerScheduleRoutes(
             .update(workspaceSchedules)
             .set({
               status: "paused",
+              webhookVersion: sql`${workspaceSchedules.webhookVersion} + 1`,
               pauseReason: "Paused manually",
               nextRunAt: null,
               updatedByUserId: ctx.user.id,
@@ -1844,6 +1947,10 @@ export function registerScheduleRoutes(
               pauseReason: null,
               consecutiveFailures: 0,
               nextRunAt: timingResult.value.nextRunAt,
+              toolAuthorities: [
+                ...existing.toolAuthorities,
+                ...workbenchAuthority(request),
+              ],
               updatedByUserId: ctx.user.id,
               updatedAt: now,
             })
@@ -1981,6 +2088,11 @@ export function registerScheduleRoutes(
         const now = new Date();
         const runId = workbenchRequestId(request) ?? crypto.randomUUID();
         await db.transaction(async (tx) => {
+          await tx
+            .select({ id: workspaceSchedules.id })
+            .from(workspaceSchedules)
+            .where(eq(workspaceSchedules.id, schedule.id))
+            .for("update");
           const [created] = await tx
             .insert(workspaceScheduleRuns)
             .values({
@@ -1988,6 +2100,8 @@ export function registerScheduleRoutes(
               workspaceId: ctx.workspaceId,
               scheduleId: schedule.id,
               triggerSource: "manual",
+              resultSchema: workbenchResultSchema(request),
+              toolAuthorities: workbenchAuthority(request),
               triggeredByUserId: ctx.user.id,
               scheduledFor: now,
               status: "queued",
@@ -2017,6 +2131,26 @@ export function registerScheduleRoutes(
               );
             return;
           }
+          const [webhook] = await tx
+            .select({ id: workspaceScheduleRuns.id })
+            .from(workspaceScheduleRuns)
+            .where(
+              and(
+                eq(workspaceScheduleRuns.scheduleId, schedule.id),
+                eq(workspaceScheduleRuns.triggerSource, "webhook"),
+                inArray(
+                  workspaceScheduleRuns.status,
+                  ACTIVE_SCHEDULE_RUN_STATUSES,
+                ),
+              ),
+            )
+            .limit(1);
+          if (webhook)
+            throw new ScheduleHttpError(
+              409,
+              "schedule_run_active",
+              "A webhook Run is already active.",
+            );
           await recordAudit(tx, {
             workspaceId: ctx.workspaceId,
             actorId: ctx.user.id,

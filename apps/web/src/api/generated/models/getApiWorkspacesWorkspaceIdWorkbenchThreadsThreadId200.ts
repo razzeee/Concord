@@ -8,6 +8,7 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsI
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandGrantsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandGrantsItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Diff } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Diff';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200TasksItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200TasksItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewersItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewersItem';
@@ -19,6 +20,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200 = {
   commands: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItem[];
   viewers: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewersItem[];
   activeWaits?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ActiveWaitsItem[];
+  tasks?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200TasksItem[];
   commandGrants: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandGrantsItem[];
   canApproveCommands: boolean;
 };

@@ -39,9 +39,52 @@ export const questionParametersSchema = z.object({
     ),
 });
 export const pendingQuestionSchema = questionParametersSchema.extend({
+  factual: z.boolean().optional(),
   taskId: z.string(),
   createdAt: z.iso.datetime(),
 });
+const facts = [
+  {
+    id: "package-manager",
+    header: "Package manager",
+    question: "Which package manager does this project use?",
+    values: ["npm", "pnpm", "yarn", "bun"],
+  },
+  {
+    id: "operating-system",
+    header: "Operating system",
+    question: "Which operating system reproduced the problem?",
+    values: ["Linux", "macOS", "Windows", "Android", "iOS"],
+  },
+];
+export function isFactualQuestion(questions: PendingQuestion["questions"]) {
+  const [q] = questions;
+  return (
+    questions.length === 1 &&
+    !!q &&
+    !q.multiSelect &&
+    !q.allowCustomAnswer &&
+    facts.some(
+      (f) =>
+        q.id === f.id &&
+        q.header === f.header &&
+        q.question === f.question &&
+        q.options.length >= 2 &&
+        q.options.every(
+          (o) =>
+            !o.description &&
+            questionOptionValue(o) === o.label &&
+            f.values.includes(o.label),
+        ),
+    )
+  );
+}
+export const factualQuestionInstructions = facts
+  .map(
+    (f) =>
+      `id "${f.id}", header "${f.header}", question "${f.question}", options with labels only: ${f.values.join(", ")}`,
+  )
+  .join("; ");
 export const questionResponseSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("dismissed") }),
   z.object({
@@ -59,6 +102,11 @@ export const questionResponseSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type QuestionResponse = z.infer<typeof questionResponseSchema>;
+export const questionActionSchema = z.discriminatedUnion("kind", [
+  ...questionResponseSchema.options,
+  z.strictObject({ kind: z.literal("delegate") }),
+]);
+export type QuestionAction = z.infer<typeof questionActionSchema>;
 export type PendingQuestion = z.infer<typeof pendingQuestionSchema>;
 
 export function matchesQuestions(

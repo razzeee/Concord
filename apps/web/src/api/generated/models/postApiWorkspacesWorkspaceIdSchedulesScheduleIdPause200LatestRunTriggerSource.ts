@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200LatestRunTrig
 export const PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200LatestRunTriggerSource = {
   scheduled: 'scheduled',
   manual: 'manual',
+  webhook: 'webhook',
 } as const;

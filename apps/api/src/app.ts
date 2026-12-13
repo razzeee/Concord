@@ -5,6 +5,7 @@ import {
 } from "./workbench-actions.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { loadEnabledAgentProfiles } from "./agent-profiles.js";
+import { contracts, discoverCatalog } from "./remote-catalog.js";
 import { piDurableAdapterName } from "@concord/agents";
 import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
 import { reportException } from "@concord/reporting/node";
@@ -20,6 +21,8 @@ import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   commandAccessPolicies,
+  remoteConnections,
+  webSearchSettings,
   commandPolicyDecisions,
   commandRequests,
   interactiveThreads,
@@ -29,6 +32,10 @@ import { removeExpiredWorktrees } from "./interactive-workbench.js";
 import {
   omitUndefined,
   commandAccessPolicySchema,
+  createRemoteConnectionSchema,
+  changeWebSearchSchema,
+  changeRemoteConnectionSchema,
+  type RemoteConnection,
   requestCommandDestinationSchema,
   requestCommandSecretSchema,
   requestPrivateValueSchema,
@@ -208,6 +215,7 @@ import {
   decryptRepositoryCredential,
   readOutgoingContextGuidance,
   encryptRepositoryCredential,
+  validateExternalImportUrl,
   GitForgeError,
   getGitForgeWebhookAdapter,
   gitHttpUsername,
@@ -492,6 +500,7 @@ export async function createApp(options: AppOptions) {
     }
     const scheduleRoutes = registerScheduleRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
+      canStartRun: platformExtensions.canStartRun,
       resolveInteractiveContext: platformExtensions.resolveInteractiveContext,
       withRunCancellationAccess: platformExtensions.withRunCancellationAccess,
       countPendingWorkbenchApprovals:
@@ -508,6 +517,7 @@ export async function createApp(options: AppOptions) {
       const isRead = method === "GET" || method === "HEAD";
       return (
         (!isRead && routeUrl.startsWith("/api/account/")) ||
+        routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
         (!isRead &&
           /^\/api\/workspaces\/[^/]+\/(?:mcp\/tokens|access-tokens)(?:\/|$)/.test(
             routeUrl,
@@ -557,7 +567,14 @@ export async function createApp(options: AppOptions) {
     });
 
     app.setErrorHandler((error, request, reply) => {
-      if (
+      const remoteCatalog =
+        request.routeOptions.url?.endsWith("/disclosures") ||
+        request.routeOptions.url?.endsWith("/schedules/:scheduleId/webhook") ||
+        request.routeOptions.url?.startsWith("/api/webhooks/schedules/") ||
+        request.routeOptions.url?.endsWith("/web-search") ||
+        request.routeOptions.url?.includes("/remote-connections");
+      if (remoteCatalog) request.log.error("Remote catalog request failed");
+      else if (
         request.routeOptions.url === "/api/webhooks/penpot/:webhookId/:secret"
       )
         request.log.error({
@@ -590,7 +607,8 @@ export async function createApp(options: AppOptions) {
                 typeof knownError.statusCode === "number"
               ? knownError.statusCode
               : 500;
-      if (status >= 500) reportException(error, { requestId: request.id });
+      if (status >= 500 && !remoteCatalog)
+        reportException(error, { requestId: request.id });
       const code =
         "errorCode" in knownError && typeof knownError.errorCode === "string"
           ? knownError.errorCode
@@ -3360,6 +3378,386 @@ export async function createApp(options: AppOptions) {
           workspaceId,
           operationId: provisioning.operationId,
           status: "provisioning",
+        });
+      },
+    );
+
+    function catalogView(
+      row: typeof remoteConnections.$inferSelect,
+    ): RemoteConnection {
+      return {
+        id: row.id,
+        origin: new URL(row.endpoint).origin,
+        version: row.version,
+        status: row.status,
+        checkedAt: row.checkedAt?.toISOString() ?? null,
+        credentialRef: row.credentialRef,
+        rotatedAt: row.rotatedAt?.toISOString() ?? null,
+        operations: row.operations,
+        repositoryIds: row.repositories.map((repo) => repo.id),
+        profileIds: row.profileIds,
+        affectedProfiles: row.profileIds,
+      };
+    }
+
+    async function catalogAdmin(
+      executor: SqlExecutor,
+      userId: string,
+      workspaceId: string,
+    ) {
+      const access = await authorizeWorkspace(
+        executor,
+        userId,
+        workspaceId,
+        "workspace.setup",
+      );
+      if (access.archived)
+        throw new HttpError(
+          403,
+          "workspace_archived",
+          "Restore the workspace to manage remote tools.",
+        );
+    }
+
+    async function catalogEvent(
+      tx: Transaction,
+      row: typeof remoteConnections.$inferSelect,
+      actorId: string,
+      requestId: string,
+      action: string,
+    ) {
+      const { workspaceId, id, version, status } = row;
+      await tx.insert(sessionEvents).values({
+        workspaceId,
+        type: "workspace.remote_catalog_changed",
+        payload: { connectionId: id, version },
+      });
+      await recordAudit(tx, {
+        workspaceId,
+        actorId,
+        requestId,
+        action: `remote_connection.${action}`,
+        targetType: "remote_connection",
+        targetId: id,
+        outcome: "succeeded",
+        metadata: { version, status },
+      });
+    }
+
+    function catalogSecret(credential: string | undefined) {
+      return credential
+        ? {
+            encryptedCredential: encryptRepositoryCredential(
+              { token: credential },
+              options.repositoryEncryptionKey,
+            ),
+            credentialRef: randomUUID(),
+            rotatedAt: new Date(),
+          }
+        : { encryptedCredential: null, credentialRef: null, rotatedAt: null };
+    }
+
+    function searchView(row?: typeof webSearchSettings.$inferSelect) {
+      return {
+        version: row?.version ?? 0,
+        provider: row?.provider ?? null,
+        credentialRef: row?.credentialRef ?? null,
+        rotatedAt: row?.rotatedAt?.toISOString() ?? null,
+      };
+    }
+
+    app.get(
+      "/api/workspaces/:workspaceId/web-search",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await catalogAdmin(db, user.id, workspaceId);
+        const [row] = await db
+          .select()
+          .from(webSearchSettings)
+          .where(eq(webSearchSettings.workspaceId, workspaceId));
+        return searchView(row);
+      },
+    );
+
+    app.put(
+      "/api/workspaces/:workspaceId/web-search",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = changeWebSearchSchema.parse(request.body);
+        return db.transaction(async (tx) => {
+          await catalogAdmin(tx, user.id, workspaceId);
+          const changes = {
+            version: input.version + 1,
+            provider: input.provider,
+            ...catalogSecret(input.provider ? input.credential : undefined),
+          };
+          const [row] =
+            input.version === 0
+              ? await tx
+                  .insert(webSearchSettings)
+                  .values({ workspaceId, ...changes })
+                  .onConflictDoNothing()
+                  .returning()
+              : await tx
+                  .update(webSearchSettings)
+                  .set(changes)
+                  .where(
+                    and(
+                      eq(webSearchSettings.workspaceId, workspaceId),
+                      eq(webSearchSettings.version, input.version),
+                    ),
+                  )
+                  .returning();
+          if (!row)
+            throw new HttpError(
+              409,
+              "stale_search",
+              "Search settings changed. Refresh and review them again.",
+            );
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "workspace.web_search_changed",
+            payload: { version: row.version },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            requestId: request.id,
+            action: "workbench.web_search_changed",
+            targetType: "workspace",
+            targetId: workspaceId,
+            outcome: "succeeded",
+            metadata: { version: row.version, provider: row.provider },
+          });
+          return searchView(row);
+        });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/remote-connections",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await catalogAdmin(db, user.id, workspaceId);
+        const rows = await db
+          .select()
+          .from(remoteConnections)
+          .where(eq(remoteConnections.workspaceId, workspaceId))
+          .orderBy(remoteConnections.id);
+        return rows.map(catalogView);
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/remote-connections",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = createRemoteConnectionSchema.parse(request.body);
+        const created = await db.transaction(async (tx) => {
+          await catalogAdmin(tx, user.id, workspaceId);
+          let endpoint: string;
+          try {
+            endpoint = validateExternalImportUrl(input.endpoint).href;
+          } catch {
+            throw new HttpError(
+              400,
+              "invalid_endpoint",
+              "Enter an HTTPS endpoint without credentials, a query or a fragment.",
+            );
+          }
+          const [row] = await tx
+            .insert(remoteConnections)
+            .values({
+              workspaceId,
+              endpoint,
+              ...catalogSecret(input.credential),
+            })
+            .returning();
+          await catalogEvent(tx, row!, user.id, request.id, "created");
+          return catalogView(row!);
+        });
+        return reply.code(201).send(created);
+      },
+    );
+
+    app.patch(
+      "/api/workspaces/:workspaceId/remote-connections/:connectionId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, connectionId } = request.params as {
+          workspaceId: string;
+          connectionId: string;
+        };
+        await catalogAdmin(db, user.id, workspaceId);
+        const input = changeRemoteConnectionSchema.parse(request.body);
+        const target = and(
+          eq(remoteConnections.workspaceId, workspaceId),
+          eq(remoteConnections.id, idSchema.parse(connectionId)),
+        );
+        const [current] = await db
+          .select()
+          .from(remoteConnections)
+          .where(target);
+        if (!current)
+          throw new HttpError(404, "not_found", "Connection not found.");
+        const stale = new HttpError(
+          409,
+          "stale_connection",
+          "The connection changed. Refresh and review it again.",
+        );
+        if (current.version !== input.version) throw stale;
+        const condition = and(
+          target,
+          eq(remoteConnections.version, current.version),
+        );
+        let changes: Partial<typeof remoteConnections.$inferInsert> = {};
+        if (input.action === "enable") {
+          const [repositories, profiles] = await Promise.all([
+            db
+              .select({
+                id: repositoryConnections.id,
+                generation: repositoryConnections.sourceGeneration,
+              })
+              .from(repositoryConnections)
+              .where(
+                and(
+                  eq(repositoryConnections.workspaceId, workspaceId),
+                  inArray(repositoryConnections.id, input.repositoryIds),
+                  inArray(repositoryConnections.kind, [
+                    "application",
+                    "primary_application",
+                  ]),
+                  isNull(repositoryConnections.deletedAt),
+                ),
+              ),
+            db
+              .select({ id: workspaceAgentProfiles.id })
+              .from(workspaceAgentProfiles)
+              .where(
+                and(
+                  eq(workspaceAgentProfiles.workspaceId, workspaceId),
+                  inArray(workspaceAgentProfiles.id, input.profileIds),
+                  eq(workspaceAgentProfiles.enabled, true),
+                  eq(workspaceAgentProfiles.scope, "workspace_bot"),
+                ),
+              ),
+          ]);
+          if (
+            current.status !== "disabled" ||
+            !current.operations.some((op) => op.approved) ||
+            repositories.length !== input.repositoryIds.length ||
+            profiles.length !== input.profileIds.length
+          )
+            throw new HttpError(
+              400,
+              "invalid_grants",
+              "Choose reviewed reads, application repositories and enabled workspace profiles.",
+            );
+          try {
+            current.operations.filter((op) => op.approved).forEach(contracts);
+          } catch {
+            throw new HttpError(
+              400,
+              "unsupported_contract",
+              "Choose operations with supported input and output contracts.",
+            );
+          }
+          changes = {
+            status: "enabled",
+            repositories,
+            profileIds: profiles.map((profile) => profile.id),
+          };
+        } else if (input.action === "disable") {
+          if (current.status !== "enabled") throw stale;
+          changes = { status: "disabled" };
+        } else if (input.action === "rotate") {
+          changes = {
+            ...catalogSecret(input.credential ?? undefined),
+            status: "disabled",
+            operations: [],
+            checkedAt: null,
+          };
+        } else if (input.action === "review") {
+          const selected = new Set(input.operations);
+          if (
+            !current.checkedAt ||
+            !["disabled", "changed"].includes(current.status) ||
+            input.access !== (current.credentialRef ? "read-only" : "public") ||
+            selected.size !== input.operations.length ||
+            input.operations.some(
+              (identity) =>
+                !current.operations.some((op) => op.identity === identity),
+            )
+          )
+            throw new HttpError(
+              400,
+              "invalid_review",
+              "Review the current operations and access before saving.",
+            );
+          changes = {
+            status: "disabled",
+            operations: current.operations.map((op) => ({
+              ...op,
+              approved: selected.has(op.identity),
+            })),
+          };
+        } else if (input.action === "test") {
+          const token = current.encryptedCredential
+            ? decryptRepositoryCredential(
+                current.encryptedCredential,
+                options.repositoryEncryptionKey,
+              ).token
+            : undefined;
+          changes = {
+            ...(await discoverCatalog(
+              current,
+              token,
+              platformExtensions.reservedToolNames,
+              async () => {
+                await catalogAdmin(db, user.id, workspaceId);
+                const [active] = await db
+                  .select({ id: remoteConnections.id })
+                  .from(remoteConnections)
+                  .where(condition);
+                if (!active) throw stale;
+              },
+            )),
+            checkedAt: new Date(),
+          };
+        }
+        return db.transaction(async (tx) => {
+          await catalogAdmin(tx, user.id, workspaceId);
+          if (input.action === "remove") {
+            const [removed] = await tx
+              .delete(remoteConnections)
+              .where(condition)
+              .returning();
+            if (!removed) throw stale;
+            await catalogEvent(tx, removed, user.id, request.id, input.action);
+            return { deleted: true };
+          }
+          const [row] = await tx
+            .update(remoteConnections)
+            .set({
+              repositories: [],
+              profileIds: [],
+              ...changes,
+              version: current.version + 1,
+            })
+            .where(condition)
+            .returning();
+          if (!row) throw stale;
+          await catalogEvent(tx, row, user.id, request.id, input.action);
+          return catalogView(row);
         });
       },
     );
@@ -8958,7 +9356,13 @@ export async function createApp(options: AppOptions) {
             cancelledCommandIds = cancelledCommands
               .filter((cmd) => cmd.agentEventIdentity.startsWith("workbench:"))
               .map((cmd) => cmd.id);
-          } else await requestCommandCancellation(tx, workspaceId, sessionId);
+          } else
+            await requestCommandCancellation(
+              tx,
+              workspaceId,
+              sessionId,
+              user.id,
+            );
           const sequence = await nextAnalysisEventSequence(
             tx,
             workspaceId,

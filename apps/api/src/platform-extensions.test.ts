@@ -2864,6 +2864,22 @@ describe.skipIf(!url)(
       >;
       const toolNames = toolList.map((t) => t.name);
       expect(toolNames).toContain("list_code_reviews");
+      expect(toolNames).not.toContain("list_handoff_sources");
+      const threadOnly = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          jsonrpc: "2.0",
+          id: 203,
+          method: "tools/call",
+          params: { name: "list_handoff_sources", arguments: {} },
+        },
+      });
+      expect(threadOnly.json().error).toMatchObject({
+        code: -32602,
+        message: "Unknown tool: list_handoff_sources",
+      });
       expect(toolNames).not.toContain("decide_code_review_finding");
       expect(toolNames).toContain("list_agent_profiles");
       expect(toolNames).toContain("list_workbench_threads");

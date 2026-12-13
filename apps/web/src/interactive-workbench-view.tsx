@@ -46,6 +46,8 @@ import {
 import { RelativeTime } from "@/components/relative-time";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { ForgeIssueLinks } from "./forge-issue-links";
+import { WorkbenchPrStack } from "./workbench-pr-stack";
+import { WorkbenchImport } from "./workbench-import";
 import {
   formatFindingFixPrompt,
   findingForDiff,
@@ -1040,6 +1042,10 @@ export function InteractiveWorkbenchPanel({
           refetchOnMount: "always",
           staleTime: 0,
           refetchInterval: (q) =>
+            q.state.data?.tasks?.some(
+              (task) =>
+                task.state !== "Completed" && task.state !== "Cancelled",
+            ) ||
             q.state.data?.view.busy ||
             q.state.data?.view.compacting ||
             q.state.data?.commands?.some(
@@ -1049,7 +1055,9 @@ export function InteractiveWorkbenchPanel({
                 c.status === "running",
             )
               ? 3_000
-              : false,
+              : q.state.data?.tasks?.length
+                ? 15000
+                : false,
         },
       },
     );
@@ -1149,6 +1157,14 @@ export function InteractiveWorkbenchPanel({
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
+  const stopCommandWait =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait(
+      { mutation: { onSettled: refreshThreadDetail } },
+    );
+  const cancelCommand =
+    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
+      mutation: { onSettled: refreshThreadDetail },
+    });
   const approveCommand =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
@@ -1252,6 +1268,11 @@ export function InteractiveWorkbenchPanel({
       (detailQuery.isSuccess && detailQuery.isFetchedAfterMount));
   const diff = accessibleDetail?.diff ?? null;
   const threadCommands = accessibleDetail?.commands ?? [];
+  const [inspectCommandId, setInspectCommandId] = useState<string | null>(null);
+  const tasks = detailQuery.isError ? [] : (accessibleDetail?.tasks ?? []);
+  const unresolved = tasks.filter(
+    (task) => task.state !== "Completed" && task.state !== "Cancelled",
+  ).length;
   const approvalNow = useCommandExpiryClock(threadCommands);
   const activePendingApprovalCount = useMemo(
     () =>
@@ -3099,6 +3120,27 @@ export function InteractiveWorkbenchPanel({
                     </span>
                   </Link>
                 ) : null}
+                {canEditRun && thread.status === "active" && (
+                  <WorkbenchImport
+                    key={thread.id}
+                    workspaceId={workspaceId}
+                    threadId={thread.id}
+                    sources={threads.filter(
+                      (t) => t.id !== thread.id && !t.profileRestriction,
+                    )}
+                    onImported={() => void detailQuery.refetch()}
+                  />
+                )}
+                {canEditRun &&
+                  connectionId &&
+                  workspace?.actions.includes("delivery.use") && (
+                    <WorkbenchPrStack
+                      key={thread.id}
+                      workspaceId={workspaceId}
+                      threadId={thread.id}
+                      active={thread.status === "active"}
+                    />
+                  )}
                 {workspace?.actions.includes("delivery.use") && (
                   <ForgeIssueLinks
                     workspaceId={workspaceId}
@@ -3356,99 +3398,202 @@ export function InteractiveWorkbenchPanel({
                   </span>
                 </div>
               ) : null}
-              {accessibleDetail?.activeWaits?.length ? (
-                <div className="max-h-[30%] shrink-0 divide-y overflow-y-auto border-b bg-muted/40 px-4 text-xs">
-                  {accessibleDetail.activeWaits.map((wait) => (
-                    <div
-                      key={wait.id}
-                      role="group"
-                      aria-label={
-                        wait.childNumber
-                          ? `Wait for thread #${wait.childNumber}`
-                          : wait.label
-                      }
-                      className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 [overflow-wrap:anywhere]"
+              <div className="max-h-[42%] shrink-0 overflow-y-auto">
+                {tasks.length > 0 && (
+                  <details
+                    key={activeId}
+                    className="border-b bg-background text-xs"
+                  >
+                    <summary className="sticky top-0 cursor-pointer bg-background px-4 py-2 font-medium focus-visible:outline-offset-[-2px]">
+                      Shared tasks{" "}
+                      <span
+                        className="ms-2 text-muted-foreground"
+                        aria-live="polite"
+                      >
+                        {unresolved
+                          ? `${unresolved} unresolved`
+                          : `${tasks.length} resolved`}
+                      </span>
+                    </summary>
+                    <ul
+                      aria-label="Shared tasks"
+                      className="divide-y border-t bg-muted/30 px-4"
                     >
-                      <span>
-                        {wait.outcome
-                          ? null
-                          : wait.deliveryStatus
-                            ? "Notification for"
-                            : "Waiting for"}{" "}
-                        {wait.childNumber ? (
-                          <Link
-                            className="text-primary underline underline-offset-2"
-                            to="/$workspaceSlug/workbench/$threadNumber"
-                            params={{
-                              workspaceSlug,
-                              threadNumber: String(wait.childNumber),
-                            }}
+                      {tasks.map((task) => {
+                        const kind = {
+                          Run: "Run",
+                          child: "Child",
+                          command: "Command",
+                          watch: "Watch",
+                        }[task.kind];
+                        const title = `${kind}${task.threadNumber ? ` #${task.threadNumber}` : ""}: ${task.title}`;
+                        const command =
+                          task.kind === "command" &&
+                          threadCommands.some(
+                            (command) => command.id === task.id,
+                          );
+                        const evidence = task.pullRequestUrl
+                          ? browserForgeUrl(task.pullRequestUrl)
+                          : task.sessionId
+                            ? concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUrl(
+                                workspaceId,
+                                task.sessionId,
+                              )
+                            : undefined;
+                        return (
+                          <li
+                            key={`${task.kind}:${task.id}`}
+                            className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 [overflow-wrap:anywhere]"
                           >
-                            thread #{wait.childNumber}
-                            {wait.childTitle && `: ${wait.childTitle}`}
-                          </Link>
-                        ) : (
-                          wait.label
-                        )}{" "}
-                        {wait.outcome ? (
-                          <span className="font-medium">
-                            {wait.outcome}
-                            {wait.cancelledBy && ` by ${wait.cancelledBy}`}
-                          </span>
-                        ) : wait.deliveryStatus === "delivering" ? (
-                          "is being delivered."
-                        ) : wait.deliveryStatus === "missing_journal" ? (
-                          "needs the missing thread journal. Restore it before the deadline. Concord retries automatically until then."
-                        ) : wait.deliveryStatus === "failed" ? (
-                          "failed. Start a new wait."
-                        ) : (
-                          <>
-                            {wait.deliveryStatus === "retrying"
-                              ? "will retry until"
-                              : "until"}{" "}
+                            <span className="w-32 shrink-0 font-medium">
+                              {task.state}
+                            </span>
+                            <div className="min-w-0 flex-1 basis-40">
+                              {task.threadNumber ? (
+                                <Link
+                                  className="text-primary underline underline-offset-2"
+                                  to="/$workspaceSlug/workbench/$threadNumber"
+                                  params={{
+                                    workspaceSlug,
+                                    threadNumber: String(task.threadNumber),
+                                  }}
+                                >
+                                  {title}
+                                </Link>
+                              ) : command ? (
+                                <button
+                                  type="button"
+                                  className="cursor-pointer text-start text-primary underline underline-offset-2"
+                                  onClick={() => setInspectCommandId(task.id)}
+                                >
+                                  {title}
+                                </button>
+                              ) : evidence ? (
+                                <a
+                                  className="text-primary underline underline-offset-2"
+                                  href={evidence}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {title}
+                                </a>
+                              ) : (
+                                title
+                              )}
+                              <div className="mt-1 flex flex-wrap gap-x-3 text-muted-foreground">
+                                <span>Owner: {task.owner}</span>
+                                {task.answeredBy && (
+                                  <span>Answered by {task.answeredBy}</span>
+                                )}
+                                {task.detail && <span>{task.detail}</span>}
+                              </div>
+                            </div>
+                            <time
+                              className="text-muted-foreground"
+                              dateTime={task.updatedAt}
+                            >
+                              {formatExactTime(task.updatedAt)}
+                            </time>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </details>
+                )}
+                {accessibleDetail?.activeWaits?.length ? (
+                  <div className="divide-y border-b bg-muted/40 px-4 text-xs">
+                    {accessibleDetail.activeWaits.map((wait) => (
+                      <div
+                        key={wait.id}
+                        role="group"
+                        aria-label={
+                          wait.childNumber
+                            ? `Wait for thread #${wait.childNumber}`
+                            : wait.label
+                        }
+                        className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 [overflow-wrap:anywhere]"
+                      >
+                        <span>
+                          {wait.outcome
+                            ? null
+                            : wait.deliveryStatus
+                              ? "Notification for"
+                              : "Waiting for"}{" "}
+                          {wait.childNumber ? (
+                            <Link
+                              className="text-primary underline underline-offset-2"
+                              to="/$workspaceSlug/workbench/$threadNumber"
+                              params={{
+                                workspaceSlug,
+                                threadNumber: String(wait.childNumber),
+                              }}
+                            >
+                              thread #{wait.childNumber}
+                              {wait.childTitle && `: ${wait.childTitle}`}
+                            </Link>
+                          ) : (
+                            wait.label
+                          )}{" "}
+                          {wait.outcome ? (
+                            <span className="font-medium">
+                              {wait.outcome}
+                              {wait.cancelledBy && ` by ${wait.cancelledBy}`}
+                            </span>
+                          ) : wait.deliveryStatus === "delivering" ? (
+                            "is being delivered."
+                          ) : wait.deliveryStatus === "missing_journal" ? (
+                            "needs the missing thread journal. Restore it before the deadline. Concord retries automatically until then."
+                          ) : wait.deliveryStatus === "failed" ? (
+                            "failed. Start a new wait."
+                          ) : (
+                            <>
+                              {wait.deliveryStatus === "retrying"
+                                ? "will retry until"
+                                : "until"}{" "}
+                              <time dateTime={wait.deadline}>
+                                {new Date(wait.deadline).toLocaleString()}
+                              </time>
+                            </>
+                          )}
+                        </span>
+                        {wait.purpose && <span>Purpose: {wait.purpose}</span>}
+                        <span className="text-muted-foreground">
+                          Owner: {wait.actorName}
+                        </span>
+                        {(wait.outcome ||
+                          (wait.deliveryStatus &&
+                            wait.deliveryStatus !== "retrying")) && (
+                          <span className="text-muted-foreground">
+                            Deadline:{" "}
                             <time dateTime={wait.deadline}>
                               {new Date(wait.deadline).toLocaleString()}
                             </time>
-                          </>
+                          </span>
                         )}
-                      </span>
-                      {wait.purpose && <span>Purpose: {wait.purpose}</span>}
-                      <span className="text-muted-foreground">
-                        Owner: {wait.actorName}
-                      </span>
-                      {(wait.outcome ||
-                        (wait.deliveryStatus &&
-                          wait.deliveryStatus !== "retrying")) && (
-                        <span className="text-muted-foreground">
-                          Deadline:{" "}
-                          <time dateTime={wait.deadline}>
-                            {new Date(wait.deadline).toLocaleString()}
-                          </time>
-                        </span>
-                      )}
-                      {canUseEngineering &&
-                        !wait.outcome &&
-                        (!wait.deliveryStatus ||
-                          wait.deliveryStatus === "retrying") && (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={cancelWait.isPending}
-                            onClick={() =>
-                              cancelWait.mutate({
-                                workspaceId,
-                                threadId: accessibleDetail.thread.id,
-                                watchId: wait.id,
-                              })
-                            }
-                          >
-                            Cancel wait
-                          </Button>
-                        )}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
+                        {canUseEngineering &&
+                          !wait.outcome &&
+                          (!wait.deliveryStatus ||
+                            wait.deliveryStatus === "retrying") && (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={cancelWait.isPending}
+                              onClick={() =>
+                                cancelWait.mutate({
+                                  workspaceId,
+                                  threadId: accessibleDetail.thread.id,
+                                  watchId: wait.id,
+                                })
+                              }
+                            >
+                              Cancel wait
+                            </Button>
+                          )}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
               {(cancelWait.isError || cancelWait.data?.cancelled === false) &&
                 cancelWait.variables?.threadId ===
                   accessibleDetail?.thread.id && (
@@ -3998,6 +4143,7 @@ export function InteractiveWorkbenchPanel({
 
                             if (turn.item.kind === "question") {
                               const author = turn.item.author;
+                              const delegation = turn.item.delegation;
                               return (
                                 <MessageScrollerItem
                                   key={turn.item.id}
@@ -4007,7 +4153,9 @@ export function InteractiveWorkbenchPanel({
                                   <Message>
                                     <MessageContent className="gap-2">
                                       <MessageHeader className="gap-1.5">
-                                        {author?.name ?? "Participant"} answered
+                                        {delegation
+                                          ? `${delegation.parentProfileName} answered for ${delegation.initiator.name}`
+                                          : `${author?.name ?? "Participant"} answered`}
                                         {turn.item.timestamp ? (
                                           <RelativeTime
                                             iso={turn.item.timestamp}
@@ -4016,6 +4164,25 @@ export function InteractiveWorkbenchPanel({
                                       </MessageHeader>
                                       <Bubble variant="secondary">
                                         <BubbleContent className="flex flex-col gap-3">
+                                          {delegation ? (
+                                            <Link
+                                              to="/$workspaceSlug/workbench/$threadNumber"
+                                              params={{
+                                                workspaceSlug,
+                                                threadNumber: String(
+                                                  delegation.parentNumber,
+                                                ),
+                                              }}
+                                              search={{
+                                                message: delegation.source,
+                                              }}
+                                              preload={false}
+                                              className="text-xs underline"
+                                            >
+                                              Source in thread{" "}
+                                              {delegation.parentNumber}
+                                            </Link>
+                                          ) : null}
                                           {turn.item.questionAnswers?.map(
                                             ({ prompt, answer }, index) => (
                                               <dl
@@ -4239,6 +4406,8 @@ export function InteractiveWorkbenchPanel({
                     <div className="flex flex-col">
                       <ComposerCommandDock
                         key={thread.id}
+                        inspectCommandId={inspectCommandId}
+                        setInspectCommandId={setInspectCommandId}
                         commands={threadCommands}
                         commandGrants={detailQuery.data?.commandGrants ?? []}
                         userId={currentUserId}
@@ -4252,6 +4421,19 @@ export function InteractiveWorkbenchPanel({
                         permissionMode={thread.permissionMode}
                         attached={showComposer}
                         onReview={reviewCommandReceipt}
+                        onCancel={(cmd, target) =>
+                          target === "wait"
+                            ? stopCommandWait.mutateAsync({
+                                workspaceId,
+                                threadId: thread.id,
+                                commandId: cmd.id,
+                              })
+                            : cancelCommand.mutateAsync({
+                                workspaceId,
+                                sessionId: cmd.request.analysisSessionId,
+                                data: {},
+                              })
+                        }
                         onPrivateDecision={(cmd, decision) =>
                           concord
                             .postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId(
@@ -4292,6 +4474,10 @@ export function InteractiveWorkbenchPanel({
                           workspaceId={workspaceId}
                           threadId={thread.id}
                           pending={pendingQuestion}
+                          canDelegate={
+                            !!thread.hasClarificationSource &&
+                            thread.createdBy?.id === currentUserId
+                          }
                           attached={
                             threadCommands.length > 0 ||
                             (detailQuery.data?.commandGrants?.length ?? 0) > 0

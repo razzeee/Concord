@@ -111,6 +111,13 @@ export function useWorkbenchTranscript({
     };
     const refreshIssues = () => {
       void client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStackQueryKey(
+            workspaceId,
+            threadId,
+          ),
+      });
+      void client.invalidateQueries({
         queryKey: concord.getGetApiWorkspacesWorkspaceIdForgeIssuesQueryKey(
           workspaceId,
           { kind: "thread", id: threadId },
@@ -120,6 +127,20 @@ export function useWorkbenchTranscript({
     const handleThreadUpdated = () => {
       if (!isCurrent()) return;
       refreshIssues();
+      void client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkillsQueryKey(
+            workspaceId,
+            threadId,
+          ),
+      });
+      void client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsQueryKey(
+            workspaceId,
+            threadId,
+          ),
+      });
       void client.invalidateQueries({
         queryKey:
           concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceQueryKey(

@@ -1,4 +1,5 @@
 import { z } from "zod";
+export * from "./remote-catalog.js";
 import { adminUserOidcIdentitySchema } from "./admin.js";
 import {
   commandDestinationSchema,
@@ -223,6 +224,49 @@ export const forgeIssueSelectionSchema = z.strictObject({
 });
 export type ForgeIssueSelection = z.infer<typeof forgeIssueSelectionSchema>;
 export type ForgeReceipt = z.infer<typeof forgeReceiptSchema>;
+const prNumber = z.int().positive().max(2147483647);
+export const orderPrStackSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  numbers: z
+    .array(prNumber)
+    .max(12)
+    .refine((values) => new Set(values).size === values.length),
+});
+export const requestPrGuideSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  guideNumber: prNumber,
+});
+export const editPrStackSchema = z.union([
+  orderPrStackSchema,
+  requestPrGuideSchema,
+]);
+const prGuideSchema = z.object({
+  base: commitShaSchema,
+  head: commitShaSchema,
+  files: z.array(
+    z.object({ path: z.string(), changes: z.int(), reason: z.string() }),
+  ),
+  partial: z.boolean(),
+});
+export type PrGuide = z.infer<typeof prGuideSchema>;
+export const prStackSchema = z.object({
+  version: z.int(),
+  repository: z.string(),
+  pullRequestsUrl: z.string(),
+  unavailable: z.string().nullable(),
+  items: z.array(
+    z.object({
+      number: prNumber,
+      url: z.string(),
+      title: z.string().nullable(),
+      unavailable: z.string().nullable(),
+      guide: prGuideSchema.nullable(),
+      stale: z.boolean(),
+      needsRecheck: z.array(z.object({ id: idSchema, title: z.string() })),
+    }),
+  ),
+});
+
 export const workbenchIssueSchema = z.strictObject({
   connectionId: idSchema,
   sourceGeneration: z.int().positive(),
@@ -254,6 +298,7 @@ export const workbenchWatchTargetSchema = z.discriminatedUnion("kind", [
   workbenchIssueSchema.extend({
     kind: z.literal("pull_request"),
     expectedHeadRevision: commitShaSchema,
+    endCondition: z.enum(["checks", "lifecycle"]).optional(),
     reviewDigest: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -270,6 +315,26 @@ export const childWaitOutcomeSchema = z.enum([
   "Wait ended",
 ]);
 export type ChildWaitOutcome = z.infer<typeof childWaitOutcomeSchema>;
+export const workbenchTaskSchema = z.strictObject({
+  id: idSchema,
+  kind: z.enum(["child", "Run", "command", "watch"]),
+  title: z.string(),
+  owner: z.string(),
+  updatedAt: z.iso.datetime(),
+  state: z.enum([
+    "Running",
+    "Waiting for input",
+    "Blocked",
+    "Completed",
+    "Cancelled",
+  ]),
+  threadNumber: z.int().positive().optional(),
+  sessionId: idSchema.optional(),
+  pullRequestUrl: z.url().optional(),
+  detail: z.string().optional(),
+  answeredBy: z.string().optional(),
+});
+export type WorkbenchTask = z.infer<typeof workbenchTaskSchema>;
 export const workbenchWaitSchema = z.strictObject({
   deliveryStatus: z
     .enum(["delivering", "retrying", "failed", "missing_journal"])
@@ -279,7 +344,14 @@ export const workbenchWaitSchema = z.strictObject({
   childTitle: z.string().optional(),
   purpose: childWaitPurposeSchema,
   actorName: z.string(),
-  outcome: childWaitOutcomeSchema.optional(),
+  outcome: z
+    .enum([
+      ...childWaitOutcomeSchema.options,
+      "Merged",
+      "Closed",
+      "Access changed",
+    ])
+    .optional(),
   cancelledBy: z.string().optional(),
   label: z.string().optional(),
   actorId: idSchema,
@@ -324,6 +396,7 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
     scheduleName: z.string().nullable().optional(),
     scheduleRunId: idSchema.nullable().optional(),
     parentThreadId: idSchema.nullable().optional(),
+    hasClarificationSource: z.boolean().optional(),
     createdBy: actorSchema.optional(),
     pullRequestNumber: z.number().nullable(),
     pullRequestUrl: z.string().nullable(),
@@ -2960,9 +3033,19 @@ export const workbenchQuestionAnswersSchema = z
     }),
   )
   .min(1);
+export const questionDelegationSchema = z.object({
+  parentProfileId: idSchema,
+  parentProfileName: z.string(),
+  parentThreadId: idSchema,
+  parentNumber: z.number().int(),
+  initiator: actorSchema,
+  source: z.string(),
+});
+export type QuestionDelegation = z.infer<typeof questionDelegationSchema>;
 export const workbenchQuestionSignalSchema = z.discriminatedUnion("kind", [
   questionResponseSchema.options[0],
   questionResponseSchema.options[1].extend({
+    delegation: questionDelegationSchema.optional(),
     author: actorSchema.optional(),
     respondedAt: z.iso.datetime().optional(),
   }),
@@ -2975,6 +3058,8 @@ export const interactiveTranscriptItemSchema = z.object({
   author: actorSchema.optional(),
   findingId: idSchema.optional(),
   questionAnswers: workbenchQuestionAnswersSchema.optional(),
+  factual: z.boolean().optional(),
+  delegation: questionDelegationSchema.optional(),
   images: z.array(workbenchTranscriptImageSchema).optional(),
   attachments: z.array(workbenchTranscriptAttachmentSchema).optional(),
   toolName: z.string().optional(),
@@ -2985,6 +3070,39 @@ export const interactiveTranscriptItemSchema = z.object({
 export type InteractiveTranscriptItem = z.infer<
   typeof interactiveTranscriptItemSchema
 >;
+export const changeThreadToolSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  profileId: idSchema.optional(),
+  name: z.string().min(1).max(128),
+  disabled: z.boolean(),
+});
+export const threadToolsSchema = z.object({
+  version: changeThreadToolSchema.shape.version,
+  changedBy: z.object({ id: idSchema, name: z.string() }).nullable(),
+  canEdit: z.boolean(),
+  profile: z.object({
+    id: idSchema,
+    name: z.string(),
+    version: z.int().nonnegative(),
+    changedBy: z.object({ id: idSchema, name: z.string() }).nullable(),
+    canEdit: z.boolean(),
+  }),
+  tools: z.array(
+    changeThreadToolSchema.omit({ version: true, profileId: true }).extend({
+      profileDisabled: z.boolean(),
+      origin: z.string().optional(),
+      source: z.enum([
+        "Remote",
+        "Workbench",
+        "Concord",
+        "Repository skill",
+        "Workspace skill",
+      ]),
+      reason: z.string().nullable(),
+    }),
+  ),
+});
+
 export const workbenchThreadEntriesQuerySchema = z.object({
   before: z
     .string()
@@ -3005,6 +3123,25 @@ export const workbenchMessageLinkSchema = z
   .string()
   .regex(/^\d+\.[a-f0-9]{64}$/)
   .refine((value) => Number.isSafeInteger(Number(value.split(".")[0])));
+const threadImportDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const workbenchImportInputSchema = z.strictObject({
+  sourceThreadId: idSchema,
+  messages: z.array(workbenchMessageLinkSchema).max(10),
+  digest: threadImportDigest.optional(),
+});
+export const workbenchImportSchema = z.object({
+  items: z.array(
+    z.object({
+      linkId: workbenchMessageLinkSchema,
+      speaker: z.string(),
+      text: z.string(),
+      finding: z.boolean(),
+    }),
+  ),
+  summary: z.string(),
+  digest: threadImportDigest,
+  imported: z.boolean(),
+});
 export const findingWorkbenchSchema = z.object({
   review: codeReviewSchema,
   threads: z.array(
@@ -3169,7 +3306,7 @@ export const TERMINAL_WORKBENCH_COMMAND_STATUSES = [
 
 export const workbenchCommandResultSchema = z.object({
   commandId: z.string(),
-  status: z.enum(TERMINAL_WORKBENCH_COMMAND_STATUSES),
+  status: z.enum([...TERMINAL_WORKBENCH_COMMAND_STATUSES, "wait_cancelled"]),
   exitCode: z.number().int().nullable().optional(),
   signal: z.string().nullable().optional(),
   reason: z.string().optional(),
@@ -3187,7 +3324,7 @@ export type WorkbenchCommandResult = z.infer<
 
 export function isTerminalWorkbenchCommandStatus(
   status: string,
-): status is WorkbenchCommandResult["status"] {
+): status is (typeof TERMINAL_WORKBENCH_COMMAND_STATUSES)[number] {
   return (TERMINAL_WORKBENCH_COMMAND_STATUSES as readonly string[]).includes(
     status,
   );

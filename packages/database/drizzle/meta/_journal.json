@@ -211,6 +211,97 @@
       "when": 1797047175411,
       "tag": "0029_private_command_responses",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797047175412,
+      "tag": "0030_thread_tools",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797047175413,
+      "tag": "0031_remote_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797047175414,
+      "tag": "0032_workbench_pr_stacks",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797047175415,
+      "tag": "0033_workbench_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797047175416,
+      "tag": "0034_profile_tools",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797047175417,
+      "tag": "0035_web_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797047175418,
+      "tag": "0036_approved_calls",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797047175420,
+      "tag": "0037_structured_results",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797047175421,
+      "tag": "0038_watch_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797047175430,
+      "tag": "0039_schedule_webhook",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797047175431,
+      "tag": "0040_workbench_milestones",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797047175432,
+      "tag": "0041_webhook_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797047175433,
+      "tag": "0042_webhook_receipt_run",
+      "breakpoints": true
     }
   ]
 }

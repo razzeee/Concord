@@ -2,7 +2,7 @@ import { reportException } from "@concord/reporting/node";
 import { openCommandStore } from "./command-store.js";
 import { type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import {
   commandCancellationRequestSchema,
   commandExecutionRequestSchema,
@@ -312,7 +312,14 @@ export async function registerCommandRoutes(
       { parseAs: "string" },
       (_request, body, done) => done(null, body),
     );
-    commands.post("/commands/workbench-executions", async (request, reply) => {
+    const recoveryRoute = "/commands/workbench-executions/recover";
+    commands.post("/commands/workbench-executions", workbenchExecution);
+    commands.post(recoveryRoute, workbenchExecution);
+    async function workbenchExecution(
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) {
+      const recovering = request.routeOptions.url === recoveryRoute;
       const raw = request.body;
       if (typeof raw !== "string") return reply.code(400).send();
       let body: WorkbenchExecutionRequest;
@@ -335,6 +342,19 @@ export async function registerCommandRoutes(
         return reply.code(401).send();
       }
       const identity = { ...body, executionBodyDigest: auth.bodyDigest };
+      if (recovering) {
+        if (!workbenchOperation(body.requestOperationId))
+          return reply
+            .code(404)
+            .send({ error: { code: "workbench_operation_missing" } });
+        try {
+          await admission.assert(identity);
+        } catch {
+          return reply
+            .code(424)
+            .send({ error: { code: "workbench_journal_unavailable" } });
+        }
+      }
       const signed = (receipt: CommandResult | CommandNotStarted) => {
         const bytes = JSON.stringify(receipt);
         reply.header(
@@ -355,16 +375,17 @@ export async function registerCommandRoutes(
               .get(body.requestOperationId)
           )
             throw Error("command_operation_conflict");
-          state
-            .prepare(
-              "INSERT OR IGNORE INTO operations(id,execution_id,action,digest,body) VALUES(?,?,'workbench',?,?)",
-            )
-            .run(
-              body.requestOperationId,
-              body.executionOperationId,
-              auth.bodyDigest,
-              raw,
-            );
+          if (!recovering)
+            state
+              .prepare(
+                "INSERT OR IGNORE INTO operations(id,execution_id,action,digest,body) VALUES(?,?,'workbench',?,?)",
+              )
+              .run(
+                body.requestOperationId,
+                body.executionOperationId,
+                auth.bodyDigest,
+                raw,
+              );
           const row = state
             .prepare("SELECT action,digest FROM operations WHERE id=?")
             .get(body.requestOperationId);
@@ -384,7 +405,7 @@ export async function registerCommandRoutes(
         const parseReceipt = commandResultSchema.or(commandNotStartedSchema);
         if (typeof row.result === "string")
           return signed(parseReceipt.parse(JSON.parse(row.result)));
-        if (row.dispatched || row.verification_digest)
+        if (recovering || row.dispatched || row.verification_digest)
           return reply
             .code(409)
             .send({ error: { code: "workbench_dispatch_unconfirmed" } });
@@ -452,7 +473,7 @@ export async function registerCommandRoutes(
           throw Error("command_checkpoint_missing");
         return signed(parseReceipt.parse(JSON.parse(saved.result)));
       });
-    });
+    }
     for (const action of ["prepare", "fail"] as const) {
       const route = `/commands/executions/:executionOperationId/prepare${action === "fail" ? "/fail" : ""}`;
       commands.post(route, { bodyLimit: 65_536 }, async (request, reply) => {

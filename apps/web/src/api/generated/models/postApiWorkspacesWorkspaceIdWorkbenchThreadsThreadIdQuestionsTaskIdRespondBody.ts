@@ -31,4 +31,6 @@ export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdR
      */
   custom?: string;
 }[];
+} | {
+  kind: 'delegate';
 };
