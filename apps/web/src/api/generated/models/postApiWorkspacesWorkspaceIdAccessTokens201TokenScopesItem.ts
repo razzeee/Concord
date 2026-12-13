@@ -12,4 +12,5 @@ export const PostApiWorkspacesWorkspaceIdAccessTokens201TokenScopesItem = {
   'workbench:read': 'workbench:read',
   'workbench:write': 'workbench:write',
   'workbench:approve': 'workbench:approve',
+  'workbench:milestones': 'workbench:milestones',
 } as const;

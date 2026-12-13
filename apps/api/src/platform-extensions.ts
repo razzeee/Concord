@@ -182,6 +182,8 @@ import {
   createMcpTokenSchema,
   createdWorkspaceAccessTokenSchema,
   createWorkspaceAccessTokenSchema,
+  milestoneResourceSchema,
+  workbenchMilestoneSchema,
   decideCodeReviewFindingSchema,
   discoverAgentModelsSchema,
   discoveredAgentModelsSchema,
@@ -10665,6 +10667,160 @@ export function registerPlatformExtensionRoutes(
       return skills.map((s) => workbenchSkillSummarySchema.parse(s));
     });
   }
+
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/milestones/:resource/:resourceId",
+    async (request, reply) => {
+      const patScope = "workbench:milestones";
+      const ctx = await requireWorkspaceMember(request, reply, { patScope });
+      if (!ctx) return;
+      if (!ctx.patId)
+        throw new ExtensionHttpError(
+          401,
+          "unauthorized",
+          "A workspace access token is required",
+        );
+      const { resource, resourceId } = z
+        .object({ resource: milestoneResourceSchema, resourceId: idSchema })
+        .parse(request.params);
+      let cursor = idSchema.optional().parse(request.headers["last-event-id"]);
+      const column = resource === "thread" ? sql`thread_id` : sql`run_id`;
+      const stream = reply.raw;
+      let heartbeat = Date.now();
+      try {
+        while (!stream.destroyed) {
+          const sent = await db.transaction(async (tx) => {
+            const access = await requireCurrentWorkspaceActor(
+              tx,
+              ctx,
+              undefined,
+              patScope,
+            );
+            const [user] = await tx
+              .select({ id: users.id })
+              .from(users)
+              .where(
+                and(eq(users.id, ctx.user.id), isNull(users.deactivatedAt)),
+              )
+              .for("share");
+            if (
+              !user ||
+              access.archived ||
+              decideWorkspaceAction(
+                access.roles,
+                access.capabilities,
+                "workspace.view",
+                access.archived,
+              ).outcome !== "allow"
+            )
+              throw new ExtensionHttpError(
+                403,
+                "forbidden",
+                "Subscription access denied",
+              );
+            if (resource === "thread") {
+              await requireCurrentJournalAccess(tx, ctx, resourceId);
+            } else {
+              const [run] = await tx
+                .select({
+                  threadId: workspaceScheduleRuns.threadId,
+                  profileId: workspaceSchedules.agentProfileId,
+                })
+                .from(workspaceScheduleRuns)
+                .innerJoin(
+                  workspaceSchedules,
+                  eq(workspaceSchedules.id, workspaceScheduleRuns.scheduleId),
+                )
+                .where(
+                  and(
+                    eq(workspaceScheduleRuns.workspaceId, ctx.workspaceId),
+                    eq(workspaceSchedules.workspaceId, ctx.workspaceId),
+                    eq(workspaceScheduleRuns.id, resourceId),
+                  ),
+                )
+                .for("share");
+              if (!run)
+                throw new ExtensionHttpError(
+                  404,
+                  "run_not_found",
+                  "Run not found",
+                );
+              if (run.profileId)
+                await resolveAuthorizedAgentProfile(
+                  ctx.workspaceId,
+                  ctx.user.id,
+                  run.profileId,
+                  "Schedule profile is unavailable",
+                  true,
+                  tx,
+                );
+              if (run.threadId)
+                await requireCurrentJournalAccess(tx, ctx, run.threadId);
+            }
+            const { rows } = await tx.execute<{
+              id: string;
+              state: string;
+              time: Date;
+            }>(sql`
+              SELECT id, state, occurred_at AS time FROM workbench_milestones
+              WHERE ${column} = ${resourceId}
+              ${
+                cursor
+                  ? sql`AND sequence >= (SELECT sequence FROM workbench_milestones WHERE id = ${cursor} AND ${column} = ${resourceId})
+                ORDER BY sequence LIMIT 2`
+                  : sql`ORDER BY sequence DESC LIMIT 1`
+              }
+            `);
+            if (cursor && !rows.length)
+              throw new ExtensionHttpError(
+                410,
+                "cursor_expired",
+                "Reconnect without Last-Event-ID to get the current state.",
+              );
+            if (stream.destroyed) return false;
+            const row = rows[cursor ? 1 : 0];
+            const event =
+              row &&
+              workbenchMilestoneSchema.parse({
+                resource,
+                resourceId,
+                id: row.id,
+                state: row.state,
+                time: new Date(row.time).toISOString(),
+              });
+            if (!stream.headersSent) {
+              reply.hijack();
+              stream.writeHead(200, {
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+              });
+              stream.flushHeaders();
+            }
+            if (!event) {
+              if (Date.now() - heartbeat >= 15000) {
+                stream.write(": keepalive\n\n");
+                heartbeat = Date.now();
+              }
+              return false;
+            }
+            if (
+              !stream.write(
+                `id: ${event.id}\nevent: milestone\ndata: ${JSON.stringify(event)}\n\n`,
+              )
+            )
+              stream.destroy();
+            cursor = event.id;
+            return true;
+          });
+          if (!sent) await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+      } catch (error) {
+        if (!stream.headersSent) throw error;
+        stream.end();
+      }
+    },
+  );
 
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/stream",
