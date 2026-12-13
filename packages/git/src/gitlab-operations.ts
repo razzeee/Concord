@@ -33,6 +33,14 @@ function summary(row: z.infer<typeof resource>) {
   };
 }
 const issue = resource.transform(summary);
+const source = z.object({
+  source_project_id: z.int().positive(),
+  source_branch: z.string().min(1),
+});
+const branch = z.object({
+  name: z.string(),
+  commit: z.object({ id: commitShaSchema }),
+});
 const mergeRequest = resource
   .extend({ sha: commitShaSchema })
   .transform((row) => ({
@@ -116,12 +124,14 @@ export function gitLabOperations(
   fetchImplementation = fetch,
 ): GitForgeOperations {
   const { host, name, web } = repositoryLocation(base, repository);
-  const { request, read, pages } = projectApi(
-    `${host}/api/v4/projects/${encodeURIComponent(name)}`,
-    { "PRIVATE-TOKEN": token },
-    "per_page",
-    fetchImplementation,
-  );
+  const api = (projectId: string | number) =>
+    projectApi(
+      `${host}/api/v4/projects/${encodeURIComponent(projectId)}`,
+      { "PRIVATE-TOKEN": token },
+      "per_page",
+      fetchImplementation,
+    );
+  const { request, read, pages } = api(name);
   const targetPath = (number: number, target: CommentTarget) =>
     `${target === "pull_request" ? "merge_requests" : "issues"}/${number}`;
   const notes = (number: number, target: CommentTarget) =>
@@ -183,8 +193,19 @@ export function gitLabOperations(
     job: getJob,
     log: (jobId) => request(`jobs/${jobId}/trace`),
     async getPull(number) {
-      const value = mergeRequest.parse(await read(`merge_requests/${number}`));
+      const row = await read(`merge_requests/${number}`);
+      const value = mergeRequest.parse(row);
       if (value.number !== number) throw new Error("Unexpected merge request");
+      if (value.state === "open") {
+        const { source_project_id, source_branch } = source.parse(row);
+        const head = branch.parse(
+          await api(source_project_id).read(
+            `repository/branches/${encodeURIComponent(source_branch)}`,
+          ),
+        );
+        if (head.name !== source_branch) throw new Error("Unexpected branch");
+        value.head.sha = head.commit.id;
+      }
       return { value };
     },
     async checks(sha) {
