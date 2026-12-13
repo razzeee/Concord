@@ -22,6 +22,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   commandAccessPolicies,
   remoteConnections,
+  webSearchSettings,
   commandPolicyDecisions,
   commandRequests,
   interactiveThreads,
@@ -32,6 +33,7 @@ import {
   omitUndefined,
   commandAccessPolicySchema,
   createRemoteConnectionSchema,
+  changeWebSearchSchema,
   changeRemoteConnectionSchema,
   type RemoteConnection,
   requestCommandDestinationSchema,
@@ -563,9 +565,9 @@ export async function createApp(options: AppOptions) {
     });
 
     app.setErrorHandler((error, request, reply) => {
-      const remoteCatalog = request.routeOptions.url?.includes(
-        "/remote-connections",
-      );
+      const remoteCatalog =
+        request.routeOptions.url?.endsWith("/web-search") ||
+        request.routeOptions.url?.includes("/remote-connections");
       if (remoteCatalog) request.log.error("Remote catalog request failed");
       else if (
         request.routeOptions.url === "/api/webhooks/penpot/:webhookId/:secret"
@@ -3447,6 +3449,89 @@ export async function createApp(options: AppOptions) {
           }
         : { encryptedCredential: null, credentialRef: null, rotatedAt: null };
     }
+
+    function searchView(row?: typeof webSearchSettings.$inferSelect) {
+      return {
+        version: row?.version ?? 0,
+        provider: row?.provider ?? null,
+        credentialRef: row?.credentialRef ?? null,
+        rotatedAt: row?.rotatedAt?.toISOString() ?? null,
+      };
+    }
+
+    app.get(
+      "/api/workspaces/:workspaceId/web-search",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await catalogAdmin(db, user.id, workspaceId);
+        const [row] = await db
+          .select()
+          .from(webSearchSettings)
+          .where(eq(webSearchSettings.workspaceId, workspaceId));
+        return searchView(row);
+      },
+    );
+
+    app.put(
+      "/api/workspaces/:workspaceId/web-search",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = changeWebSearchSchema.parse(request.body);
+        return db.transaction(async (tx) => {
+          await catalogAdmin(tx, user.id, workspaceId);
+          const changes = {
+            version: input.version + 1,
+            provider: input.provider,
+            ...catalogSecret(input.provider ? input.credential : undefined),
+          };
+          const [row] =
+            input.version === 0
+              ? await tx
+                  .insert(webSearchSettings)
+                  .values({ workspaceId, ...changes })
+                  .onConflictDoNothing()
+                  .returning()
+              : await tx
+                  .update(webSearchSettings)
+                  .set(changes)
+                  .where(
+                    and(
+                      eq(webSearchSettings.workspaceId, workspaceId),
+                      eq(webSearchSettings.version, input.version),
+                    ),
+                  )
+                  .returning();
+          if (!row)
+            throw new HttpError(
+              409,
+              "stale_search",
+              "Search settings changed. Refresh and review them again.",
+            );
+          await tx
+            .insert(sessionEvents)
+            .values({
+              workspaceId,
+              type: "workspace.web_search_changed",
+              payload: { version: row.version },
+            });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            requestId: request.id,
+            action: "workbench.web_search_changed",
+            targetType: "workspace",
+            targetId: workspaceId,
+            outcome: "succeeded",
+            metadata: { version: row.version, provider: row.provider },
+          });
+          return searchView(row);
+        });
+      },
+    );
 
     app.get(
       "/api/workspaces/:workspaceId/remote-connections",

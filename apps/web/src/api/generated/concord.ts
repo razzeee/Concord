@@ -118,6 +118,7 @@ import type {
   GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200,
   GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200,
   GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200,
+  GetApiWorkspacesWorkspaceIdWebSearch200,
   GetApiWorkspacesWorkspaceIdWorkbenchSearch200,
   GetApiWorkspacesWorkspaceIdWorkbenchSearchParams,
   GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item,
@@ -368,7 +369,9 @@ import type {
   PutApiWorkspacesWorkspaceIdPromptsPromptKeyBody,
   PutApiWorkspacesWorkspaceIdRepositoriesKind202,
   PutApiWorkspacesWorkspaceIdRepositoriesKindBody,
-  PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody
+  PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody,
+  PutApiWorkspacesWorkspaceIdWebSearch200,
+  PutApiWorkspacesWorkspaceIdWebSearchBody
 } from './models';
 
 import { concordFetch } from '../../lib/api-client';
@@ -14168,6 +14171,169 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiSystemWorkspacesWorkspaceIdProvisioningRetryMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdWebSearchUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/web-search`
+}
+
+export const getApiWorkspacesWorkspaceIdWebSearch = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdWebSearch200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdWebSearch200>(getGetApiWorkspacesWorkspaceIdWebSearchUrl(workspaceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdWebSearchQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'web-search'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdWebSearchQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdWebSearchQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>> = ({ signal }) => getApiWorkspacesWorkspaceIdWebSearch(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdWebSearchQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>>
+export type GetApiWorkspacesWorkspaceIdWebSearchQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdWebSearch<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdWebSearch<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdWebSearch<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdWebSearch<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWebSearch>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdWebSearchQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdWebSearchUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/web-search`
+}
+
+export const putApiWorkspacesWorkspaceIdWebSearch = async (workspaceId: string,
+    putApiWorkspacesWorkspaceIdWebSearchBody: PutApiWorkspacesWorkspaceIdWebSearchBody, options?: Parameters<typeof concordFetch>[1]): Promise<PutApiWorkspacesWorkspaceIdWebSearch200> => {
+
+  return concordFetch<PutApiWorkspacesWorkspaceIdWebSearch200>(getPutApiWorkspacesWorkspaceIdWebSearchUrl(workspaceId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiWorkspacesWorkspaceIdWebSearchBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdWebSearchMutationKey = () => ['putApiWorkspacesWorkspaceIdWebSearch'] as const;
+
+export const getPutApiWorkspacesWorkspaceIdWebSearchMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdWebSearch>>, TError,PutApiWorkspacesWorkspaceIdWebSearchMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdWebSearch>>, TError,PutApiWorkspacesWorkspaceIdWebSearchMutationVariables, TContext> => {
+
+const mutationKey = getPutApiWorkspacesWorkspaceIdWebSearchMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdWebSearch>>, PutApiWorkspacesWorkspaceIdWebSearchMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  putApiWorkspacesWorkspaceIdWebSearch(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiWorkspacesWorkspaceIdWebSearchMutationResult = NonNullable<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdWebSearch>>>
+    export type PutApiWorkspacesWorkspaceIdWebSearchMutationBody = PutApiWorkspacesWorkspaceIdWebSearchBody
+    export type PutApiWorkspacesWorkspaceIdWebSearchMutationError = ErrorType<ApiError>
+    export type PutApiWorkspacesWorkspaceIdWebSearchMutationVariables = {workspaceId: string;data: PutApiWorkspacesWorkspaceIdWebSearchBody}
+
+    export const usePutApiWorkspacesWorkspaceIdWebSearch = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdWebSearch>>, TError,PutApiWorkspacesWorkspaceIdWebSearchMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdWebSearch>>,
+        TError,
+        PutApiWorkspacesWorkspaceIdWebSearchMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiWorkspacesWorkspaceIdWebSearchMutationOptions(options), queryClient);
     }
 
 export const getGetApiWorkspacesWorkspaceIdRemoteConnectionsUrl = (workspaceId: string,) => {

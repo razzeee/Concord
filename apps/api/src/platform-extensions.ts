@@ -1,5 +1,6 @@
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
-import { webFetch, runPublicFetch } from "./workbench-fetch.js";
+import { webFetch, fetchPublicPage, runWebRequest } from "./workbench-fetch.js";
+import { webSearch, runWebSearch } from "./workbench-web-search.js";
 import {
   followupTools,
   accessChanged,
@@ -261,6 +262,7 @@ import {
   workspaceMemberships,
   workspaceSchedules,
   workspaces,
+  webSearchSettings,
 } from "@concord/database";
 import type { PenpotObject } from "@concord/penpot";
 import {
@@ -10674,8 +10676,12 @@ export function registerPlatformExtensionRoutes(
       findWorkspaceThread(workspaceId, binding.id),
       loadWorkspaceAccess(db, userId, workspaceId),
       db
-        .select({ id: users.id })
+        .select({ id: users.id, searchProvider: webSearchSettings.provider })
         .from(users)
+        .leftJoin(
+          webSearchSettings,
+          eq(webSearchSettings.workspaceId, workspaceId),
+        )
         .where(and(eq(users.id, userId), isNull(users.deactivatedAt))),
       patId
         ? db
@@ -10774,6 +10780,8 @@ export function registerPlatformExtensionRoutes(
       );
     return (name: string) => {
       if (thread.disabledTools.includes(name)) return "Disabled in this thread";
+      if (name === webSearch.name && user.searchProvider !== "tavily")
+        return "Web search disabled in this workspace";
       if (
         (forgeTools.some((tool) => tool.name === name) ||
           [
@@ -14161,6 +14169,7 @@ export function registerPlatformExtensionRoutes(
   });
   const localTools: InteractiveMcpTool[] = [
     webFetch,
+    webSearch,
     {
       name: "list_handoff_sources",
       description:
@@ -15394,20 +15403,30 @@ export function registerPlatformExtensionRoutes(
           )
             return fail(-32001, "engineering.use permission required");
         }
-        if (toolName === webFetch.name) {
-          if (!source.approval)
-            return fail(-32001, "Participant approval required");
+        if (toolName === webFetch.name || toolName === webSearch.name) {
+          const approval = source.approval;
+          if (!approval) return fail(-32001, "Participant approval required");
+          const scope = {
+            workspaceId: ctx.workspaceId,
+            threadId: source.threadId,
+            actorId: ctx.user.id,
+            approvedBy: approval.approvedBy,
+          };
+          if (toolName === webFetch.name)
+            return respond(
+              await runWebRequest(
+                db,
+                { ...scope, operation: "web_fetch" },
+                () => fetchPublicPage(args, {}, approval.allowed),
+              ),
+            );
           return respond(
-            await runPublicFetch(
+            await runWebSearch(
               db,
               args,
-              {
-                workspaceId: ctx.workspaceId,
-                threadId: source.threadId,
-                actorId: ctx.user.id,
-                approvedBy: source.approval.approvedBy,
-              },
-              source.approval.allowed,
+              scope,
+              options.encryptionKey,
+              approval.allowed,
             ),
           );
         }

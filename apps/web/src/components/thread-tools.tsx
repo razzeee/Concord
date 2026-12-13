@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { WrenchIcon } from "lucide-react";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,18 @@ export function ThreadTools({
       },
     });
   const { data } = query;
+  const { refetch } = query;
+  useEffect(() => {
+    if (!open) return;
+    const stream = new EventSource(
+      concord.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId),
+      { withCredentials: true },
+    );
+    const refresh = () => void refetch();
+    stream.addEventListener("workspace.web_search_changed", refresh);
+    stream.onopen = refresh;
+    return () => stream.close();
+  }, [workspaceId, open, refetch]);
   const tools = data?.tools.filter((tool) =>
     `${tool.source} ${tool.name} ${tool.reason ?? ""}`
       .toLowerCase()

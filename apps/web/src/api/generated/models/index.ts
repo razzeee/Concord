@@ -564,6 +564,8 @@ export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200ReviewedMappingsItem';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200ReviewedMappingsItemKind';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200SourcesItem';
+export * from './getApiWorkspacesWorkspaceIdWebSearch200';
+export * from './getApiWorkspacesWorkspaceIdWebSearch200Provider';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemKind';
@@ -1679,3 +1681,6 @@ export * from './putApiWorkspacesWorkspaceIdRepositoriesKind202Status';
 export * from './putApiWorkspacesWorkspaceIdRepositoriesKindBody';
 export * from './putApiWorkspacesWorkspaceIdRepositoriesKindBodyCredential';
 export * from './putApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody';
+export * from './putApiWorkspacesWorkspaceIdWebSearch200';
+export * from './putApiWorkspacesWorkspaceIdWebSearch200Provider';
+export * from './putApiWorkspacesWorkspaceIdWebSearchBody';
