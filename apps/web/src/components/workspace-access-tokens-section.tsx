@@ -120,9 +120,9 @@ function CopyButton({
       className="shrink-0"
     >
       {copied ? (
-        <CheckIcon className="size-3.5" />
+        <CheckIcon data-icon="inline-start" />
       ) : (
-        <CopyIcon className="size-3.5" />
+        <CopyIcon data-icon="inline-start" />
       )}
       {copied ? "Copied" : text}
     </Button>
@@ -245,7 +245,7 @@ export function WorkspaceAccessTokensSection({
         <div className="border-b border-border/80 px-5 py-4">
           <h2
             id="workspace-access-tokens-heading"
-            className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+            className="text-body font-semibold tracking-tight text-foreground"
           >
             Workbench clients (ACP)
           </h2>
@@ -253,7 +253,7 @@ export function WorkspaceAccessTokensSection({
             Connect T3 Code, Zed, or another ACP client to this Workbench.
           </p>
         </div>
-        <div className="space-y-5 p-5">
+        <div className="flex flex-col gap-5 p-5">
           <div className="grid gap-3 text-xs">
             <h3 className="text-sm font-semibold">Set up T3 Code</h3>
             <ol className="ms-4 grid list-decimal gap-4 marker:font-semibold marker:text-muted-foreground">
@@ -423,7 +423,7 @@ export function WorkspaceAccessTokensSection({
                   </Field>
                 ) : null}
 
-                <div className="space-y-2">
+                <div className="flex flex-col gap-2">
                   <p className="text-xs font-medium text-foreground">Scopes</p>
                   <div className="divide-y divide-border/70 rounded-md border border-border/80 px-3.5">
                     {SCOPE_OPTIONS.map((option) => {
@@ -482,7 +482,7 @@ export function WorkspaceAccessTokensSection({
           )}
 
           {newTokenSecret ? (
-            <div className="space-y-3 rounded-md border border-border bg-muted/35 p-4">
+            <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/35 p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-foreground">
@@ -540,12 +540,12 @@ export function WorkspaceAccessTokensSection({
                 JSON for clients that use acpAgents
               </button>
               {showSnippet ? (
-                <div className="mt-2.5 space-y-2">
+                <div className="mt-2.5 flex flex-col gap-2">
                   <p className="text-xs text-muted-foreground">
                     If concord-acp is not on PATH, set <code>command</code> to
                     the executable&apos;s full path.
                   </p>
-                  <pre className="overflow-x-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-[0.7rem] leading-5 text-foreground">
+                  <pre className="overflow-x-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-2xs leading-5 text-foreground">
                     {acpSnippet}
                   </pre>
                   <CopyButton
@@ -562,7 +562,7 @@ export function WorkspaceAccessTokensSection({
 
       <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
         <div className="border-b border-border/80 px-5 py-4">
-          <h2 className="flex items-center gap-2 text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="flex items-center gap-2 text-body font-semibold tracking-tight text-foreground">
             Workspace access tokens
             {tokensQuery.data ? (
               <span className="text-xs font-normal text-muted-foreground tabular-nums">
@@ -597,7 +597,7 @@ export function WorkspaceAccessTokensSection({
                   key={tok.id}
                   className="flex flex-col gap-3 px-4 py-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
                 >
-                  <div className="min-w-0 space-y-1.5">
+                  <div className="min-w-0 flex flex-col gap-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate font-medium text-foreground">
                         {tok.name}
@@ -629,14 +629,14 @@ export function WorkspaceAccessTokensSection({
                       {tok.scopes.map((scope) => (
                         <code
                           key={scope}
-                          className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[0.68rem] text-foreground"
+                          className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-2xs text-foreground"
                         >
                           {scope}
                         </code>
                       ))}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.72rem] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">
                       <span className="font-mono">{tok.tokenPrefix}…</span>
                       <span>
                         Created <RelativeTime iso={tok.createdAt} />
@@ -672,8 +672,8 @@ export function WorkspaceAccessTokensSection({
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        variant="ghost-destructive"
+                        className="text-muted-foreground"
                         disabled={revokeMutation.isPending}
                         onClick={() => setPendingRevoke(tok)}
                       >

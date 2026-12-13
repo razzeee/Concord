@@ -97,7 +97,7 @@ function SectionFindingPills({
             type="button"
             aria-pressed={isActive}
             onClick={() => onSelectFinding?.(finding.id)}
-            className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[0.68rem] font-medium transition-colors ${tone} ${isActive ? "ring-1 ring-current" : ""}`}
+            className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-2xs font-medium transition-colors ${tone} ${isActive ? "ring-1 ring-current" : ""}`}
           >
             {ordinal !== undefined ? (
               <span className="font-mono font-semibold tabular-nums">
@@ -444,12 +444,12 @@ export function StoryForm({
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
-                className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                variant="ghost-destructive"
+                className="text-muted-foreground"
                 disabled={pending}
                 onClick={() => setConfirmCloseOpen(true)}
               >
-                <Trash2Icon className="size-3.5" />
+                <Trash2Icon data-icon="inline-start" />
                 Delete draft
               </Button>
             ) : null}
@@ -623,16 +623,16 @@ export function StoryForm({
               />
             </Field>
 
-            <div className="space-y-4">
+            <div className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
                 <span className="text-xs font-medium text-muted-foreground">
                   Story content
                 </span>
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  variant="ghost-muted"
+                  size="compact"
+
                   onClick={() => {
                     if (localError && !repair) {
                       const markdown = updateStoryMarkdown(
@@ -650,9 +650,9 @@ export function StoryForm({
                   }}
                 >
                   {repair ? (
-                    <LayoutListIcon className="size-3.5" />
+                    <LayoutListIcon data-icon="inline-start" />
                   ) : (
-                    <FileCode2Icon className="size-3.5" />
+                    <FileCode2Icon data-icon="inline-start" />
                   )}
                   {repair ? "Return to story fields" : "Edit full Markdown"}
                 </Button>

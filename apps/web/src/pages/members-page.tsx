@@ -15,6 +15,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ImpersonateUserDialog } from "@/components/impersonate-user-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
@@ -248,15 +249,18 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
           </div>
           {canManageMembers && members.isSuccess ? (
             <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:pt-1">
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 font-medium text-foreground tabular-nums">
-                <UsersIcon className="size-3.5 text-muted-foreground" />
+              <Badge variant="count">
+                <UsersIcon />
                 {memberList.length}{" "}
                 {memberList.length === 1 ? "member" : "members"}
-              </span>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-muted-foreground tabular-nums">
-                <ShieldIcon className="size-3.5" />
+              </Badge>
+              <Badge
+                variant="count"
+                className="font-normal text-muted-foreground"
+              >
+                <ShieldIcon />
                 {adminCount} {adminCount === 1 ? "admin" : "admins"}
-              </span>
+              </Badge>
             </div>
           ) : null}
         </header>
@@ -316,7 +320,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
         ) : null}
 
         {canManageMembers ? (
-          <div className="space-y-8">
+          <div className="flex flex-col gap-8">
             {/* Add Member Panel */}
             <section
               aria-labelledby="add-member-heading"
@@ -326,7 +330,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                 <UserPlusIcon className="size-4 text-muted-foreground" />
                 <h2
                   id="add-member-heading"
-                  className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+                  className="text-body font-semibold tracking-tight text-foreground"
                 >
                   Add member
                 </h2>
@@ -387,10 +391,13 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
             </section>
 
             {/* Roster Section */}
-            <section aria-labelledby="roster-heading" className="space-y-3.5">
+            <section
+              aria-labelledby="roster-heading"
+              className="flex flex-col gap-3.5"
+            >
               <h2
                 id="roster-heading"
-                className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+                className="text-body font-semibold tracking-tight text-foreground"
               >
                 Workspace roster
               </h2>
@@ -407,17 +414,14 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
+                    <Button
                       type="button"
                       onClick={() => setRoleFilter("all")}
-                      className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
-                        roleFilter === "all"
-                          ? "bg-foreground text-background"
-                          : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      }`}
+                      variant="filter"
+                      aria-pressed={roleFilter === "all"}
                     >
                       All ({memberList.length})
-                    </button>
+                    </Button>
                     {roleOptions.map((role) => {
                       const count = memberList.filter((m) =>
                         m.roles.includes(role.value),
@@ -425,20 +429,17 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       if (count === 0) return null;
                       const active = roleFilter === role.value;
                       return (
-                        <button
+                        <Button
                           key={role.value}
                           type="button"
                           onClick={() =>
                             setRoleFilter(active ? "all" : role.value)
                           }
-                          className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
-                            active
-                              ? "bg-foreground text-background"
-                              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
-                          }`}
+                          variant="filter"
+                          aria-pressed={active}
                         >
                           {role.label} ({count})
-                        </button>
+                        </Button>
                       );
                     })}
                   </div>
@@ -497,7 +498,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                   {member.name}
                                 </h3>
                                 {isSelf ? (
-                                  <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-[0.68rem] font-medium text-muted-foreground">
+                                  <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-2xs font-medium text-muted-foreground">
                                     You
                                   </span>
                                 ) : null}
@@ -532,7 +533,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                 variant="outline"
                                 onClick={() => setImpersonateTarget(member)}
                               >
-                                <UserCheckIcon className="size-3.5" />
+                                <UserCheckIcon data-icon="inline-start" />
                                 Impersonate
                               </Button>
                             ) : null}
@@ -557,7 +558,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                 });
                               }}
                             >
-                              <Trash2Icon className="size-3.5" />
+                              <Trash2Icon data-icon="inline-start" />
                               Remove
                             </Button>
                           </div>

@@ -94,7 +94,7 @@ function UnreportedNote({
 }) {
   if (value === null || missing <= 0) return null;
   return (
-    <span className="mt-1 block text-[11px] font-normal text-warning tabular-nums">
+    <span className="mt-1 block text-2xs font-normal text-warning tabular-nums">
       {missing} {missing === 1 ? "call" : "calls"} unreported
     </span>
   );
@@ -120,7 +120,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
           <span className="text-xs font-medium text-muted-foreground">
             Reported spend
           </span>
-          <span className="rounded-md bg-muted/80 px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
+          <span className="rounded-md bg-muted/80 px-2 py-0.5 font-mono text-2xs font-medium text-muted-foreground tabular-nums">
             {totals.calls.toLocaleString()}{" "}
             {totals.calls === 1 ? "call" : "calls"}
           </span>
@@ -128,7 +128,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
         <div>
           <p
             className={cn(
-              "font-mono text-2xl font-semibold tracking-tight tabular-nums sm:text-[1.85rem] sm:leading-none",
+              "font-mono text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl sm:leading-none",
               totals.costUsd === null
                 ? "text-muted-foreground"
                 : "text-foreground",
@@ -167,7 +167,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
           aria-hidden
         >
           {knownTokens > 0 ? (
-            <div className="flex h-full w-full gap-[2px]">
+            <div className="flex h-full w-full gap-0.5">
               {input > 0 ? (
                 <div
                   className="h-full bg-primary transition-[width]"
@@ -190,7 +190,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
               <span aria-hidden className="size-2 rounded-full bg-primary" />
               <span>Input tokens</span>
               {knownTokens > 0 ? (
-                <span className="font-mono text-[11px] tabular-nums">
+                <span className="font-mono text-2xs tabular-nums">
                   {inputShare}%
                 </span>
               ) : null}
@@ -208,7 +208,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
               <span aria-hidden className="size-2 rounded-full bg-chart-2" />
               <span>Output tokens</span>
               {knownTokens > 0 ? (
-                <span className="font-mono text-[11px] tabular-nums">
+                <span className="font-mono text-2xs tabular-nums">
                   {outputShare}%
                 </span>
               ) : null}
@@ -252,9 +252,7 @@ function BreakdownCard({
     <div className="flex flex-col gap-3 rounded-lg border border-border/80 bg-card/60 p-4">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-foreground">{title}</h3>
-        <span className="text-[11px] text-muted-foreground">
-          {metricHeading}
-        </span>
+        <span className="text-2xs text-muted-foreground">{metricHeading}</span>
       </div>
       <ul className="flex flex-col gap-1.5">
         {items.slice(0, 6).map((item) => {
@@ -269,13 +267,13 @@ function BreakdownCard({
                     selected
                       ? "font-medium text-foreground"
                       : "text-foreground/90",
-                    item.mono && "font-mono text-[11.5px]",
+                    item.mono && "font-mono text-2xs",
                   )}
                   title={item.label}
                 >
                   {item.label}
                 </span>
-                <span className="flex shrink-0 items-baseline gap-2.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                <span className="flex shrink-0 items-baseline gap-2.5 font-mono text-2xs text-muted-foreground tabular-nums">
                   <span className="text-foreground/85">
                     {item.primaryLabel}
                   </span>
@@ -588,7 +586,7 @@ export function AiUsagePanel({
           </div>
 
           <div className="overflow-hidden rounded-lg border border-border/80 bg-card/70">
-            <div className="hidden border-b border-border/70 bg-muted/35 px-4 py-2 text-[11px] font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.1fr)_4.5rem_6rem_6rem_7.5rem] md:items-center md:gap-3">
+            <div className="hidden border-b border-border/70 bg-muted/35 px-4 py-2 text-2xs font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.1fr)_4.5rem_6rem_6rem_7.5rem] md:items-center md:gap-3">
               <span>Run</span>
               <span>Models</span>
               <span className="text-right">Calls</span>
@@ -634,7 +632,7 @@ export function AiUsagePanel({
                           />
                         </div>
                         <p
-                          className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/75"
+                          className="mt-0.5 truncate font-mono text-2xs text-muted-foreground/75"
                           title={run.runId}
                         >
                           {run.runId.slice(0, 8)}
@@ -647,7 +645,7 @@ export function AiUsagePanel({
                         <span
                           key={model}
                           title={model}
-                          className="max-w-full truncate rounded bg-muted/75 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                          className="max-w-full truncate rounded bg-muted/75 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
                         >
                           {model}
                         </span>
@@ -656,7 +654,7 @@ export function AiUsagePanel({
 
                     <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border/50 pt-2 text-xs md:contents md:border-t-0 md:pt-0">
                       <div className="md:text-right">
-                        <span className="block text-[11px] text-muted-foreground md:hidden">
+                        <span className="block text-2xs text-muted-foreground md:hidden">
                           Calls
                         </span>
                         <span className="font-mono text-foreground tabular-nums">
@@ -664,7 +662,7 @@ export function AiUsagePanel({
                         </span>
                       </div>
                       <div className="md:text-right">
-                        <span className="block text-[11px] text-muted-foreground md:hidden">
+                        <span className="block text-2xs text-muted-foreground md:hidden">
                           Input
                         </span>
                         <span className="font-mono text-foreground tabular-nums">
@@ -676,7 +674,7 @@ export function AiUsagePanel({
                         />
                       </div>
                       <div className="md:text-right">
-                        <span className="block text-[11px] text-muted-foreground md:hidden">
+                        <span className="block text-2xs text-muted-foreground md:hidden">
                           Output
                         </span>
                         <span className="font-mono text-foreground tabular-nums">
@@ -688,7 +686,7 @@ export function AiUsagePanel({
                         />
                       </div>
                       <div className="md:text-right">
-                        <span className="block text-[11px] text-muted-foreground md:hidden">
+                        <span className="block text-2xs text-muted-foreground md:hidden">
                           Cost
                         </span>
                         <span
@@ -816,7 +814,7 @@ export function AgentsViewSection({
                 </h3>
                 <span
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[0.7rem] font-medium whitespace-nowrap",
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs font-medium whitespace-nowrap",
                     availability === "available"
                       ? "border-success/25 bg-success/10 text-success"
                       : "border-border bg-muted/60 text-muted-foreground",
@@ -866,7 +864,7 @@ export function AgentsViewSection({
                   {isSyncing ? (
                     <Spinner data-icon="inline-start" />
                   ) : (
-                    <RefreshCwIcon className="size-3.5" />
+                    <RefreshCwIcon data-icon="inline-start" />
                   )}
                   {isSyncing ? "Syncing…" : "Sync sessions"}
                 </Button>
@@ -936,7 +934,7 @@ export function AgentsViewSection({
                     maybeSyncSessions();
                 }}
               >
-                <RefreshCwIcon className="size-3.5" />
+                <RefreshCwIcon data-icon="inline-start" />
                 Check again
               </Button>
             </div>

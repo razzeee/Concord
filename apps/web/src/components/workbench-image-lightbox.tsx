@@ -82,7 +82,7 @@ export function WorkbenchImageLightbox({
                   onClick={() => step(-1)}
                   className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full shadow-sm"
                 >
-                  <ChevronLeftIcon className="size-4" />
+                  <ChevronLeftIcon />
                 </Button>
                 <Button
                   type="button"
@@ -92,7 +92,7 @@ export function WorkbenchImageLightbox({
                   onClick={() => step(1)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full shadow-sm"
                 >
-                  <ChevronRightIcon className="size-4" />
+                  <ChevronRightIcon />
                 </Button>
               </>
             ) : null}

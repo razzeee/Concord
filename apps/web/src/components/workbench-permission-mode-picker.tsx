@@ -147,7 +147,7 @@ export function WorkbenchPermissionModePicker({
                   <span className="text-xs font-medium text-foreground">
                     {option.label}
                   </span>
-                  <span className="text-[11px] leading-snug text-muted-foreground">
+                  <span className="text-2xs leading-snug text-muted-foreground">
                     {option.description}
                   </span>
                 </div>

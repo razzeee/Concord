@@ -482,7 +482,7 @@ export function CodePage({
                             {file.language ? (
                               <Badge
                                 variant="outline"
-                                className="font-mono text-[.65rem]"
+                                className="font-mono text-3xs"
                               >
                                 {file.language}
                               </Badge>

@@ -7,21 +7,13 @@ import test from "node:test";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 
-function createFixtureRunner(dir) {
+function createFixtureRunner(dir, config = ".oxlintrc.json") {
   return (name, source) => {
     const filePath = join(dir, name);
     writeFileSync(filePath, source);
     const res = spawnSync(
       "pnpm",
-      [
-        "exec",
-        "oxlint",
-        "--deny-warnings",
-        "--config",
-        ".oxlintrc.json",
-        "--",
-        filePath,
-      ],
+      ["exec", "oxlint", "--deny-warnings", "--config", config, "--", filePath],
       { cwd: repoRoot, encoding: "utf8" },
     );
     return {
@@ -30,6 +22,95 @@ function createFixtureRunner(dir) {
     };
   };
 }
+
+test("UI lint enforces shared styling and accessible composition", () => {
+  const dir = mkdtempSync(join(repoRoot, "apps/web/lint-fixture-"));
+  try {
+    const lint = createFixtureRunner(dir, ".oxlintrc.ui.json");
+    const source = (props) => `import { Button } from "@/components/ui/button";
+      export const action = <Button ${props}>Save</Button>;`;
+
+    const valid = lint(
+      "layout.tsx",
+      source('variant="outline" className="mt-2 md:w-full"'),
+    );
+    assert.equal(valid.status, 0, valid.output);
+
+    const invalid = lint(
+      "overrides.tsx",
+      source('className="hover:bg-primary p-[13px]" style={{ padding: 4 }}'),
+    );
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.output, /shadcn\(no-restyle\)/);
+    assert.match(
+      invalid.output,
+      /"hover:bg-primary" is not allowed on <Button>/,
+    );
+    assert.match(invalid.output, /shadcn\(no-arbitrary-values\)/);
+    assert.match(invalid.output, /shadcn\(no-inline-styles\)/);
+
+    const imports = `
+      import { Button as Action } from "@/components/ui/button";
+      import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+      import { TabsList, TabsTrigger } from "@/components/ui/tabs";
+      import { DialogContent } from "@/components/ui/dialog";
+    `;
+    const composed = lint(
+      "composed.tsx",
+      `${imports}
+      export const view = <>
+        <Action size="icon-sm" aria-label="Save"><SaveIcon /></Action>
+        <Action size="icon"><SaveIcon /><span className="sr-only">Save</span></Action>
+        <Action><SaveIcon data-icon="inline-start" />Save</Action>
+        <Avatar><AvatarFallback>AB</AvatarFallback></Avatar>
+        <TabsList>{items.map(item => <TabsTrigger key={item} />)}</TabsList>
+        <DialogContent className="flex flex-col gap-2 text-2xs" />
+        <div className="h-4 w-4/5" />
+      </>`,
+    );
+    assert.equal(composed.status, 0, composed.output);
+
+    const broken = lint(
+      "broken.tsx",
+      `${imports}
+      import { Button } from "@ui-sdk/react/button";
+      export const view = <>
+        <Action size="icon"><SaveIcon className="size-4" /></Action>
+        <Action><SaveIcon />Save</Action>
+        <Avatar />
+        <TabsTrigger />
+        <DialogContent className="md:z-50" />
+        <div className="h-4 w-4 space-y-3 text-[17px]" />
+        <hr />
+        <div className="animate-pulse" />
+        <button className="bg-primary">Save</button>
+        <span className="inline-flex rounded-md border bg-card px-2">2 users</span>
+      </>`,
+    );
+    for (const diagnostic of [
+      "no-restricted-imports",
+      "shadcn(no-arbitrary-values)",
+      "space-y-3",
+      "Give icon buttons",
+      "Button size variant",
+      "Use data-icon",
+      "Include AvatarFallback",
+      "inside TabsList",
+      "control stacking",
+      "Use size-4",
+      "Use Separator",
+      "Use Skeleton",
+      "Use Button",
+      "count variant of Badge",
+    ])
+      assert.ok(
+        broken.output.includes(diagnostic),
+        `${diagnostic}: ${broken.output}`,
+      );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("oxlint flags explicit any and double type assertions in non-test files", () => {
   const dir = mkdtempSync(join(tmpdir(), "concord-oxlint-"));

@@ -383,7 +383,7 @@ function Connection({
                   set: setProfiles,
                 },
               ].map(({ title, items, ids, set }) => (
-                <fieldset key={title} className="space-y-2">
+                <fieldset key={title} className="flex flex-col gap-2">
                   <legend className="text-xs text-muted-foreground">
                     {title}
                   </legend>

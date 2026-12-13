@@ -239,7 +239,7 @@ function ApprovalExpiryCountdown({
     <span
       tabIndex={expiresAt ? 0 : undefined}
       data-slot="approval-expiry-countdown"
-      className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums"
+      className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs text-muted-foreground tabular-nums"
     >
       <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
       {countdown === "Expired" ? "Expired" : `Expires in ${countdown}`}
@@ -443,7 +443,7 @@ export function ComposerCommandDock({
             )}
           >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-2xs font-medium text-muted-foreground">
                 <ShieldCheckIcon
                   className="size-3.5 text-success"
                   aria-hidden="true"
@@ -456,7 +456,7 @@ export function ComposerCommandDock({
                   return (
                     <div
                       key={grant.id}
-                      className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px]"
+                      className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-2xs"
                     >
                       <code className="truncate font-mono text-foreground">
                         {grant.commandPattern}
@@ -467,11 +467,11 @@ export function ComposerCommandDock({
                       {canRevokeGrants && onRevokeGrant ? (
                         <Button
                           type="button"
-                          size="xs"
-                          variant="ghost"
+                          size="xxs"
+                          variant="ghost-destructive"
                           disabled={isRevoking}
                           aria-label={`Revoke always allow for ${grant.commandPattern}`}
-                          className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+                          className="text-muted-foreground"
                           onClick={() =>
                             void runRevokeGrant(grant.id).catch((err) =>
                               toast({
@@ -582,14 +582,14 @@ export function ComposerCommandDock({
                           )}
                         </ItemMedia>
                         <ItemContent className="min-w-0">
-                          <code className="truncate font-mono text-[11.5px] text-foreground/90">
+                          <code className="truncate font-mono text-2xs text-foreground/90">
                             {commandLine}
                           </code>
                         </ItemContent>
                         <ItemActions className="shrink-0 gap-1.5">
                           <span
                             className={cn(
-                              "shrink-0 text-[11px] capitalize",
+                              "shrink-0 text-2xs capitalize",
                               isDone ? "text-success" : "text-muted-foreground",
                             )}
                           >
@@ -606,9 +606,8 @@ export function ComposerCommandDock({
                           </span>
                           <Button
                             type="button"
-                            size="xs"
-                            variant="ghost"
-                            className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                            size="xxs"
+                            variant="ghost-muted"
                             onClick={() => setInspectCommandId(cmd.id)}
                           >
                             Details
@@ -643,7 +642,7 @@ export function ComposerCommandDock({
                 aria-label="Command approval"
                 className="min-w-0 gap-1"
               >
-                <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
                   <span className="shrink-0 font-medium text-warning">
                     {privateRequest ? "Private request" : "Command approval"}
                   </span>
@@ -662,9 +661,9 @@ export function ComposerCommandDock({
                     <span className="ml-auto flex shrink-0 items-center gap-0.5 tabular-nums">
                       <Button
                         type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        className="size-5 text-muted-foreground hover:text-foreground"
+                        size="icon-xxs"
+                        variant="ghost-muted"
+
                         aria-label="Previous pending approval"
                         onClick={() =>
                           setPendingIndex(
@@ -673,16 +672,16 @@ export function ComposerCommandDock({
                           )
                         }
                       >
-                        <ChevronLeftIcon className="size-3" />
+                        <ChevronLeftIcon />
                       </Button>
                       <span>
                         {safePendingIndex + 1}/{pendingApprovals.length}
                       </span>
                       <Button
                         type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        className="size-5 text-muted-foreground hover:text-foreground"
+                        size="icon-xxs"
+                        variant="ghost-muted"
+
                         aria-label="Next pending approval"
                         onClick={() =>
                           setPendingIndex(
@@ -690,7 +689,7 @@ export function ComposerCommandDock({
                           )
                         }
                       >
-                        <ChevronRightIcon className="size-3" />
+                        <ChevronRightIcon />
                       </Button>
                     </span>
                   ) : null}
@@ -769,7 +768,7 @@ export function ComposerCommandDock({
                     ) : null}
                   </div>
                 ) : !activeCanReview ? (
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-2xs text-muted-foreground">
                     {userId !== "" &&
                     userId === activeApproval.requestedByUserId
                       ? "Self-approval is disabled for scoped access. Another admin or engineer must decide."
@@ -899,8 +898,8 @@ export function ComposerCommandDock({
                 <Button
                   type="button"
                   size="xs"
-                  variant="ghost"
-                  className="text-muted-foreground hover:text-foreground"
+                  variant="ghost-muted"
+
                   onClick={() => setInspectCommandId(activeApproval.id)}
                 >
                   Details
@@ -927,7 +926,7 @@ export function ComposerCommandDock({
                   </SheetTitle>
                   <Badge
                     variant="secondary"
-                    className="h-5 shrink-0 px-1.5 text-[10px] capitalize"
+                    className="h-5 shrink-0 px-1.5 text-3xs capitalize"
                   >
                     {formatStatusLabel(
                       effectiveCommandStatus(inspectedCommand, now),

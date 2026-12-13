@@ -204,7 +204,7 @@ function HighlightedBlockText({
                     }}
                     aria-label={`Jump to finding ${ordinal + 1}`}
                     className={cn(
-                      "inline-flex size-4 -translate-y-0.5 items-center justify-center rounded-full text-[10px] font-semibold leading-none tabular-nums transition-colors",
+                      "inline-flex size-4 -translate-y-0.5 items-center justify-center rounded-full text-3xs font-semibold leading-none tabular-nums transition-colors",
                       fActive
                         ? "bg-foreground text-background"
                         : "bg-card text-foreground ring-1 ring-border hover:bg-accent",
@@ -278,7 +278,7 @@ function InlineStoryFindingCard({
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span
               className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-1.5 py-0.5 text-[11px] font-medium leading-none",
+                "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-1.5 py-0.5 text-2xs font-medium leading-none",
                 style.badge,
               )}
             >
@@ -286,16 +286,16 @@ function InlineStoryFindingCard({
               {style.label}
             </span>
             {finding.category === "recommendation" ? (
-              <span className="text-[13px] font-semibold leading-snug text-foreground">
+              <span className="text-compact font-semibold leading-snug text-foreground">
                 {finding.title}
               </span>
             ) : null}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          <div className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
             <span>AI finding</span>
             {ordinal !== undefined ? (
-              <span className="font-mono text-[10.5px] tabular-nums">
+              <span className="font-mono text-2xs tabular-nums">
                 #{ordinal + 1}
               </span>
             ) : null}
@@ -317,7 +317,7 @@ function InlineStoryFindingCard({
             <blockquote className="leading-relaxed text-foreground/85">
               {finding.requirement.quote}
             </blockquote>
-            <small className="break-all font-mono text-[10.5px] text-muted-foreground">
+            <small className="break-all font-mono text-2xs text-muted-foreground">
               {finding.requirement.path} @ {finding.contextRevision}
             </small>
           </div>
@@ -325,12 +325,12 @@ function InlineStoryFindingCard({
 
         {finding.designObject ? (
           <div className="flex flex-col gap-1 rounded-sm border border-border/70 bg-muted/40 px-2.5 py-2 text-xs">
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               Human-confirmed mapping · artifact{" "}
               {finding.designObject.artifactRevision ?? "revision unknown"}
             </span>
             <a
-              className="break-all font-mono text-[11px] text-primary underline underline-offset-4"
+              className="break-all font-mono text-2xs text-primary underline underline-offset-4"
               href={`/${workspaceSlug}/design-evidence?${new URLSearchParams({
                 source: finding.designObject.sourceId,
                 snapshot: finding.designObject.snapshotId,
@@ -352,12 +352,12 @@ function InlineStoryFindingCard({
             {finding.draftQuote ? (
               <small
                 title={`Reviewed story · ${finding.draftContentHash}`}
-                className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground/65"
+                className="min-w-0 flex-1 truncate font-mono text-3xs text-muted-foreground/65"
               >
                 Reviewed story · {finding.draftContentHash}
               </small>
             ) : (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-2xs text-muted-foreground">
                 Advisory suggestion
               </span>
             )}
@@ -365,14 +365,13 @@ function InlineStoryFindingCard({
               {finding.draftQuote && onFocusInEditor ? (
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 shrink-0 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                  variant="ghost-muted"
+                  size="xs"
                   onClick={() =>
                     onFocusInEditor(finding.targetSection, finding.draftQuote!)
                   }
                 >
-                  <PencilLineIcon className="size-3" />
+                  <PencilLineIcon data-icon="inline-start" />
                   Edit passage
                 </Button>
               ) : null}
@@ -380,15 +379,17 @@ function InlineStoryFindingCard({
                 <Button
                   type="button"
                   variant={applied ? "secondary" : "outline"}
-                  size="sm"
-                  className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                  size="xs"
                   disabled={disabled}
                   onClick={() => onApply(finding)}
                 >
                   {applied ? (
-                    <CheckIcon className="size-3 text-success" />
+                    <CheckIcon
+                      data-icon="inline-start"
+                      className="text-success"
+                    />
                   ) : (
-                    <PlusIcon className="size-3" />
+                    <PlusIcon data-icon="inline-start" />
                   )}
                   {applied ? "Added" : finding.addAction.label}
                 </Button>
@@ -685,37 +686,37 @@ export function AnnotatedStoryPreview({
               <div className="inline-flex items-center rounded-md border border-border/80 bg-card p-0.5">
                 <Button
                   type="button"
-                  size="sm"
+                  size="icon-xs"
                   variant="ghost"
-                  className="h-6 w-6 p-0"
+
                   disabled={!visibleFindings.length}
                   onClick={() => stepFinding(-1)}
                   aria-label="Previous story finding"
                 >
-                  <ChevronLeftIcon className="size-3.5" />
+                  <ChevronLeftIcon />
                 </Button>
-                <span className="px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                <span className="px-1.5 font-mono text-2xs text-muted-foreground tabular-nums">
                   {visibleFindings.length
                     ? `${activeIndex === -1 ? 1 : activeIndex + 1} / ${visibleFindings.length}`
                     : "0 / 0"}
                 </span>
                 <Button
                   type="button"
-                  size="sm"
+                  size="icon-xs"
                   variant="ghost"
-                  className="h-6 w-6 p-0"
+
                   disabled={!visibleFindings.length}
                   onClick={() => stepFinding(1)}
                   aria-label="Next story finding"
                 >
-                  <ChevronRightIcon className="size-3.5" />
+                  <ChevronRightIcon />
                 </Button>
               </div>
               <Button
                 type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                size="compact"
+                variant="ghost-muted"
+
                 aria-pressed={marksVisible}
                 onClick={() => {
                   if (marksVisible) {
@@ -727,9 +728,9 @@ export function AnnotatedStoryPreview({
                 }}
               >
                 {marksVisible ? (
-                  <EyeOffIcon className="size-3.5" />
+                  <EyeOffIcon data-icon="inline-start" />
                 ) : (
-                  <EyeIcon className="size-3.5" />
+                  <EyeIcon data-icon="inline-start" />
                 )}
                 {marksVisible ? "Hide marks" : "Show marks"}
               </Button>

@@ -175,26 +175,26 @@ export function QuestionComposer({
           <span className="flex items-center gap-0.5 tabular-nums">
             <Button
               type="button"
-              size="icon-xs"
-              variant="ghost"
-              className="size-5 text-muted-foreground hover:text-foreground"
+              size="icon-xxs"
+              variant="ghost-muted"
+
               aria-label="Previous pending question"
               onClick={queue.onPrev}
             >
-              <ChevronLeftIcon className="size-3" />
+              <ChevronLeftIcon />
             </Button>
             <span>
               {queue.index + 1}/{queue.total}
             </span>
             <Button
               type="button"
-              size="icon-xs"
-              variant="ghost"
-              className="size-5 text-muted-foreground hover:text-foreground"
+              size="icon-xxs"
+              variant="ghost-muted"
+
               aria-label="Next pending question"
               onClick={queue.onNext}
             >
-              <ChevronRightIcon className="size-3" />
+              <ChevronRightIcon />
             </Button>
           </span>
         </div>

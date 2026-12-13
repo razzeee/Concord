@@ -85,9 +85,9 @@ export function ComposerSkillMenu({
       aria-label={hasCommands ? "Commands and skills" : "Skills"}
       className="absolute inset-x-0 bottom-full z-30 mb-1.5 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md"
     >
-      <div className="flex items-center justify-between border-b bg-muted/40 px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
+      <div className="flex items-center justify-between border-b bg-muted/40 px-2.5 py-1.5 text-2xs font-medium text-muted-foreground">
         <span>{hasCommands ? "Commands & Skills" : "Skills"}</span>
-        <span className="font-mono text-[10px]">
+        <span className="font-mono text-3xs">
           ↑↓ navigate · Enter/Tab select · Esc close
         </span>
       </div>
@@ -134,20 +134,20 @@ export function ComposerSkillMenu({
                     {item.kind === "skill" &&
                     item.skill.name.toLowerCase() !==
                       item.skill.id.toLowerCase() ? (
-                      <span className="truncate text-[11px] text-muted-foreground">
+                      <span className="truncate text-2xs text-muted-foreground">
                         {item.skill.name}
                       </span>
                     ) : null}
                   </span>
                   {item.description ? (
-                    <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                    <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
                       {item.description}
                     </span>
                   ) : null}
                 </span>
                 <Badge
                   variant="outline"
-                  className="mt-0.5 h-4 shrink-0 px-1.5 text-[10px] capitalize"
+                  className="mt-0.5 h-4 shrink-0 px-1.5 text-3xs capitalize"
                 >
                   {item.kind === "command" ? "Command" : item.skill.source}
                 </Badge>
@@ -580,7 +580,7 @@ export function WorkbenchSkillComposer({
                 <PaperclipIcon className="size-3.5" />
                 <span className="hidden sm:inline">Attach</span>
                 {images.length + files.length > 0 ? (
-                  <span className="font-mono text-[10px] opacity-70">
+                  <span className="font-mono text-3xs opacity-70">
                     {images.length + files.length}
                   </span>
                 ) : null}
@@ -606,14 +606,14 @@ export function WorkbenchSkillComposer({
                 >
                   <BookOpenIcon className="size-3.5" />
                   Skills
-                  <span className="font-mono text-[10px] opacity-70">
+                  <span className="font-mono text-3xs opacity-70">
                     {skills.length}
                   </span>
                 </TooltipTrigger>
                 <TooltipContent>Invoke a skill ($ or /)</TooltipContent>
               </Tooltip>
             ) : null}
-            <InputGroupText className="font-mono text-[.68rem]">
+            <InputGroupText className="font-mono text-2xs">
               {dragActive
                 ? "Drop files to attach"
                 : hasUploadingFiles

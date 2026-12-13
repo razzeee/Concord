@@ -119,7 +119,7 @@ function ColorTokenInput({
             setDraft(null);
             onChange(e.target.value.toLowerCase());
           }}
-          className="h-7 w-7 cursor-pointer rounded border border-border bg-transparent p-0.5"
+          className="size-7 cursor-pointer rounded border border-border bg-transparent p-0.5"
         />
         <Input
           id={id}
@@ -341,7 +341,7 @@ export function ThemeEditorPanel({
           aria-label="Close theme editor"
           onClick={onCancel}
         >
-          <XIcon className="size-4" />
+          <XIcon />
         </Button>
       </div>
 
@@ -398,10 +398,10 @@ export function ThemeEditorPanel({
                   onClick={() => handleSwitchPolarity(polarity)}
                   className="justify-center gap-1.5 capitalize"
                 >
-                  <Icon className="size-3.5" />
+                  <Icon data-icon="inline-start" />
                   <span>{polarity}</span>
                   {hasOppositeVariant && isConfigured ? (
-                    <span className="text-[10px] opacity-75">•</span>
+                    <span className="text-3xs opacity-75">•</span>
                   ) : null}
                 </Button>
               );

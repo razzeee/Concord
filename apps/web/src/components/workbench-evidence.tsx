@@ -244,9 +244,7 @@ export function EvidenceDialog(props: Thread) {
   return (
     <Dialog>
       <DialogTrigger
-        render={
-          <Button size="sm" variant="ghost" className="h-7 px-2.5 text-xs" />
-        }
+        render={<Button size="compact" variant="ghost" />}
         aria-label="Exploratory evidence"
       >
         <ImagesIcon data-icon="inline-start" />

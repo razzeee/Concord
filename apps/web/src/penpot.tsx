@@ -96,7 +96,7 @@ export function PenpotSettingsCard({ workspace }: { workspace: Workspace }) {
     <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/80 px-5 py-4">
         <div className="min-w-0">
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="text-body font-semibold tracking-tight text-foreground">
             Penpot connection
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
@@ -645,9 +645,9 @@ function UserPenpotCounterpartCard({
                 <span className="text-muted-foreground">Email:</span>
                 <code className="font-mono">{credentials.email}</code>
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="ghost"
-                  className="h-6 px-2 text-xs"
+
                   onClick={() => copy("email", credentials.email)}
                 >
                   Copy
@@ -658,9 +658,9 @@ function UserPenpotCounterpartCard({
                   <span className="text-muted-foreground">Password:</span>
                   <code className="font-mono">{credentials.password}</code>
                   <Button
-                    size="sm"
+                    size="xs"
                     variant="ghost"
-                    className="h-6 px-2 text-xs"
+
                     onClick={() => copy("password", credentials.password!)}
                   >
                     Copy
@@ -1003,7 +1003,7 @@ function ConnectionControls({
           </div>
         </FieldGroup>
       </form>
-      <div className="border-t border-border/70 pt-5 space-y-4">
+      <div className="border-t border-border/70 pt-5 flex flex-col gap-4">
         <Alert>
           <AlertTitle>Callback URL is a secret</AlertTitle>
           <AlertDescription>
@@ -1015,7 +1015,7 @@ function ConnectionControls({
         </Alert>
         {connection ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-            <div className="space-y-2">
+            <div className="flex flex-col gap-2">
               <p className="text-xs font-medium text-muted-foreground">
                 Webhook callback
               </p>
@@ -1096,7 +1096,7 @@ function ConnectionControls({
           </div>
         ) : null}
         {connection && sources.data && sources.data.sources.length > 0 ? (
-          <div className="space-y-2 border-t border-border/70 pt-4">
+          <div className="flex flex-col gap-2 border-t border-border/70 pt-4">
             <p className="text-xs font-medium text-muted-foreground">
               Imported design files ({sources.data.sources.length})
             </p>
@@ -1114,7 +1114,7 @@ function ConnectionControls({
                       <p className="truncate font-medium text-foreground">
                         {source.name}
                       </p>
-                      <p className="truncate font-mono text-[0.7rem] text-muted-foreground">
+                      <p className="truncate font-mono text-2xs text-muted-foreground">
                         {source.fileId}
                       </p>
                     </div>
@@ -1133,7 +1133,7 @@ function ConnectionControls({
                       {removingThis ? (
                         <Spinner data-icon="inline-start" />
                       ) : (
-                        <Trash2Icon className="size-3.5" />
+                        <Trash2Icon data-icon="inline-start" />
                       )}
                       Remove
                     </Button>
@@ -1450,7 +1450,7 @@ function Source({
                     ) : null}
                     {backlinks.length > 0 ? (
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <span className="text-[0.7rem] font-medium text-muted-foreground">
+                        <span className="text-2xs font-medium text-muted-foreground">
                           Linked to:
                         </span>
                         {backlinks.map((item) => (
@@ -1460,7 +1460,7 @@ function Source({
                             params={{ workspaceSlug, _splat: item.path }}
                             className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
                           >
-                            <span className="text-[0.65rem] uppercase text-muted-foreground">
+                            <span className="text-3xs uppercase text-muted-foreground">
                               {item.type}
                             </span>
                             <span className="max-w-52 truncate font-medium">

@@ -87,7 +87,7 @@ export function OwnerChips({
               e.stopPropagation();
               onSelectOwner(email);
             }}
-            className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-[.68rem] font-medium text-foreground transition-colors hover:bg-muted"
+            className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
           >
             <UserIcon className="size-2.5 text-muted-foreground" />
             <span>{label}</span>
@@ -97,7 +97,7 @@ export function OwnerChips({
             key={email}
             variant="outline"
             title={email}
-            className="gap-1 font-normal text-[.7rem]"
+            className="gap-1 font-normal text-2xs"
           >
             <UserIcon className="size-2.5 text-muted-foreground" />
             {label}
@@ -143,7 +143,7 @@ export function OwnerPicker({
   };
 
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-1.5">
         {list.map((member) => {
           const active = normalizedSelected.has(member.email.toLowerCase());
@@ -160,7 +160,7 @@ export function OwnerPicker({
             >
               <UserIcon className="size-3" />
               <span>{member.name}</span>
-              <span className="text-[.68rem] opacity-70">{member.email}</span>
+              <span className="text-2xs opacity-70">{member.email}</span>
             </button>
           );
         })}
@@ -347,7 +347,7 @@ export function RelationshipPicker({
           disabled={!target}
           onClick={addRelationship}
         >
-          <PlusIcon className="size-3.5" />
+          <PlusIcon data-icon="inline-start" />
           Link
         </Button>
       </div>

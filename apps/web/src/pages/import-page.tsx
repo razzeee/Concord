@@ -556,7 +556,10 @@ export function ImportPageView({
                   </Alert>
                 ) : null}
 
-                <form onSubmit={handleCodeSubmit} className="space-y-4">
+                <form
+                  onSubmit={handleCodeSubmit}
+                  className="flex flex-col gap-4"
+                >
                   <FieldGroup>
                     <Field>
                       <FieldLabel htmlFor="code-source-url">
@@ -658,7 +661,7 @@ export function ImportPageView({
                   or GitLab into canonical Features and Stories.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4">
+              <CardContent className="flex flex-col gap-4">
                 {repositories.isPending ||
                 importsQuery.isPending ||
                 (!missing &&
@@ -678,7 +681,10 @@ export function ImportPageView({
                     A story import is running. See Recent imports for progress.
                   </p>
                 ) : (
-                  <form onSubmit={handleStorySubmit} className="space-y-4">
+                  <form
+                    onSubmit={handleStorySubmit}
+                    className="flex flex-col gap-4"
+                  >
                     <FieldGroup>
                       <Field>
                         <FieldLabel htmlFor="story-provider">
@@ -863,7 +869,7 @@ export function ImportPageView({
                 return (
                   <div
                     key={run.id}
-                    className="rounded-lg border p-4 space-y-2"
+                    className="rounded-lg border p-4 flex flex-col gap-2"
                     id={`import-run-${run.id}`}
                     tabIndex={-1}
                     data-testid={`import-run-${run.id}`}
@@ -1159,15 +1165,15 @@ export function ImportPageView({
                           }
                         >
                           {warningsOpen ? (
-                            <ChevronDownIcon className="size-3.5" />
+                            <ChevronDownIcon data-icon="inline-start" />
                           ) : (
-                            <ChevronRightIcon className="size-3.5" />
+                            <ChevronRightIcon data-icon="inline-start" />
                           )}
                           {run.warnings.length} warning
                           {run.warnings.length === 1 ? "" : "s"}
                         </Button>
                         {warningsOpen && (
-                          <ul className="mt-2 space-y-1 rounded-md border bg-muted/40 p-2 text-xs">
+                          <ul className="mt-2 flex flex-col gap-1 rounded-md border bg-muted/40 p-2 text-xs">
                             {run.warnings.map((w, i) => (
                               <li key={`${w.externalId}-${i}`}>
                                 <span className="font-mono font-medium">

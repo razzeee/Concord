@@ -178,7 +178,7 @@ export function WorkspaceModelPicker({
               <DropdownMenuGroup>
                 <DropdownMenuLabel className="flex items-center justify-between gap-2">
                   <span className="truncate">{provider.name}</span>
-                  <span className="font-mono text-[.65rem] font-normal text-muted-foreground">
+                  <span className="font-mono text-3xs font-normal text-muted-foreground">
                     {provider.provider}
                   </span>
                 </DropdownMenuLabel>
@@ -195,7 +195,7 @@ export function WorkspaceModelPicker({
                       {m.id === provider.defaultModel ? (
                         <Badge
                           variant="secondary"
-                          className="h-4 shrink-0 px-1 text-[.6rem]"
+                          className="h-4 shrink-0 px-1 text-3xs"
                         >
                           default
                         </Badge>
@@ -301,9 +301,9 @@ function FileTreeItem({
         <CollapsibleTrigger
           render={
             <Button
-              variant="ghost"
+              variant="ghost-muted"
               size="sm"
-              className="h-7 w-full justify-start gap-1.5 px-2 font-mono text-xs font-normal text-muted-foreground hover:text-foreground"
+              className="h-7 w-full justify-start gap-1.5 px-2 font-mono text-xs font-normal"
             />
           }
         >
@@ -364,7 +364,7 @@ function FileTreeItem({
               render={
                 <span
                   className={cn(
-                    "inline-flex h-4 min-w-4 items-center justify-center rounded-sm border px-1 font-sans text-[10px] font-semibold leading-none tabular-nums",
+                    "inline-flex h-4 min-w-4 items-center justify-center rounded-sm border px-1 font-sans text-3xs font-semibold leading-none tabular-nums",
                     pillClass,
                   )}
                 />
@@ -380,7 +380,7 @@ function FileTreeItem({
         ) : null}
         <Badge
           variant="outline"
-          className="h-4 shrink-0 px-1 font-mono text-[.6rem]"
+          className="h-4 shrink-0 px-1 font-mono text-3xs"
         >
           {node.status}
         </Badge>

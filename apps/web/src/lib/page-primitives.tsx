@@ -14,7 +14,7 @@ import { ApiError } from "@/lib/api-client";
 export const displayTitle =
   "text-3xl sm:text-4xl font-semibold tracking-tight leading-[1.1] text-balance";
 export const pageTitle =
-  "text-[1.625rem] sm:text-[2rem] font-semibold tracking-[-0.025em] leading-[1.15]";
+  "text-title sm:text-display font-semibold tracking-[-0.025em] leading-[1.15]";
 export const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
 export const studioContainer = "mx-auto w-full max-w-[1320px]";
 export const sectionTitle = "text-base font-semibold tracking-tight";
@@ -28,7 +28,7 @@ export const ledgerCount =
 export const traceabilityRow =
   "flex min-w-0 flex-col gap-1 border-b border-border/70 pb-3.5 last:border-b-0 last:pb-0";
 export const markdownBody =
-  "markdown-body max-w-[68ch] text-[0.96875rem] leading-[1.72] text-foreground/92 [&>:first-child]:mt-0 [&_:is(h1,h2,h3)]:font-heading [&_:is(h1,h2,h3)]:tracking-[-0.015em] [&_:is(h1,h2,h3)]:text-foreground [&_h1]:mt-8 [&_h1]:mb-3 [&_h1]:text-[1.375rem] [&_h1]:font-semibold [&_h1]:leading-[1.25] [&_h2]:mt-8 [&_h2]:mb-3 [&_h2]:text-[1.125rem] [&_h2]:font-semibold [&_h2]:leading-[1.3] [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-[0.975rem] [&_h3]:font-semibold [&_h3]:leading-[1.35] [&_h4]:mt-5 [&_h4]:mb-1.5 [&_h4]:text-sm [&_h4]:font-semibold [&_p]:my-3.5 [&_ul]:my-3.5 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5 [&_ul]:marker:text-muted-foreground [&_ol]:my-3.5 [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-5 [&_ol]:marker:text-muted-foreground [&_li]:leading-[1.65] [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_pre]:my-4 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/70 [&_pre]:bg-muted/60 [&_pre]:p-4 [&_code]:font-mono [&_code]:text-[0.84em] [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-muted/80 [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-primary/60 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_hr]:my-6 [&_hr]:border-border/70";
+  "markdown-body max-w-[68ch] text-prose leading-[1.72] text-foreground/92 [&>:first-child]:mt-0 [&_:is(h1,h2,h3)]:font-heading [&_:is(h1,h2,h3)]:tracking-[-0.015em] [&_:is(h1,h2,h3)]:text-foreground [&_h1]:mt-8 [&_h1]:mb-3 [&_h1]:text-subheading [&_h1]:font-semibold [&_h1]:leading-[1.25] [&_h2]:mt-8 [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:leading-[1.3] [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-prose [&_h3]:font-semibold [&_h3]:leading-[1.35] [&_h4]:mt-5 [&_h4]:mb-1.5 [&_h4]:text-sm [&_h4]:font-semibold [&_p]:my-3.5 [&_ul]:my-3.5 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5 [&_ul]:marker:text-muted-foreground [&_ol]:my-3.5 [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-5 [&_ol]:marker:text-muted-foreground [&_li]:leading-[1.65] [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_pre]:my-4 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/70 [&_pre]:bg-muted/60 [&_pre]:p-4 [&_code]:font-mono [&_code]:text-[0.84em] [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-muted/80 [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-primary/60 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_hr]:my-6 [&_hr]:border-border/70";
 
 export const repositoryStatusCopy = {
   current: "Current",
@@ -124,7 +124,7 @@ export function RequestErrorAlert({
 export function Wordmark({ large = false }: { large?: boolean }) {
   return (
     <span
-      className={`inline-flex items-center font-heading leading-none font-semibold tracking-[-.02em] text-foreground ${large ? "gap-3 text-[1.875rem]" : "gap-2.5 text-[1.5rem]"}`}
+      className={`inline-flex items-center font-heading leading-none font-semibold tracking-[-.02em] text-foreground ${large ? "gap-3 text-3xl" : "gap-2.5 text-2xl"}`}
     >
       <svg
         aria-hidden

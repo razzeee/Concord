@@ -265,7 +265,7 @@ export function DocumentsPage({
     <WorkspaceShell workspace={workspace} active="artifacts">
       <section className={`${pagePad} ${studioContainer} flex flex-col gap-6`}>
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/80 pb-5">
-          <div className="min-w-0 space-y-1">
+          <div className="min-w-0 flex flex-col gap-1">
             <div className="flex items-center gap-2.5">
               <h1 className={pageTitle}>Documents</h1>
               {artifacts.data ? (
@@ -316,7 +316,7 @@ export function DocumentsPage({
                 {artifacts.data ? (
                   <Badge
                     variant="secondary"
-                    className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums"
+                    className="ml-1.5 h-4 px-1.5 text-3xs tabular-nums"
                   >
                     {artifacts.data.artifacts.length}
                   </Badge>
@@ -328,7 +328,7 @@ export function DocumentsPage({
                   {activeDrafts.length > 0 ? (
                     <Badge
                       variant="default"
-                      className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums"
+                      className="ml-1.5 h-4 px-1.5 text-3xs tabular-nums"
                     >
                       {activeDrafts.length}
                     </Badge>
@@ -511,24 +511,24 @@ export function DocumentsPage({
                               params={{ workspaceSlug, _splat: artifact.path }}
                               className="grid grid-cols-1 items-center gap-3 px-5 py-4 no-underline transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1fr)_auto]"
                             >
-                              <div className="min-w-0 space-y-1.5">
+                              <div className="min-w-0 flex flex-col gap-1.5">
                                 <div className="flex flex-wrap items-center gap-2">
                                   <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                                  <span className="truncate text-[0.9375rem] font-medium text-foreground">
+                                  <span className="truncate text-body font-medium text-foreground">
                                     {artifact.title ??
                                       artifact.path.split("/").at(-1)}
                                   </span>
                                   {artifact.type ? (
                                     <Badge
                                       variant="outline"
-                                      className="capitalize text-[0.65rem]"
+                                      className="capitalize text-3xs"
                                     >
                                       {artifact.type.replaceAll("-", " ")}
                                     </Badge>
                                   ) : null}
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
-                                  <code className="truncate font-mono text-[0.68rem]">
+                                  <code className="truncate font-mono text-2xs">
                                     {artifact.path}
                                   </code>
                                   <OwnerChips
@@ -626,7 +626,7 @@ export function DocumentsPage({
                         <Card key={draft.id}>
                           <CardHeader className="pb-2">
                             <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 space-y-1">
+                              <div className="min-w-0 flex flex-col gap-1">
                                 <CardTitle className="text-base font-semibold">
                                   <Link
                                     to="/$workspaceSlug/drafts/$draftNumber"
@@ -640,14 +640,14 @@ export function DocumentsPage({
                                     {draftDisplayTitle(draft)}
                                   </Link>
                                 </CardTitle>
-                                <code className="block truncate font-mono text-[0.68rem] text-muted-foreground">
+                                <code className="block truncate font-mono text-2xs text-muted-foreground">
                                   {draft.path}
                                 </code>
                               </div>
                               <div className="flex shrink-0 items-center gap-1.5">
                                 <Badge
                                   variant="outline"
-                                  className="capitalize text-[0.65rem]"
+                                  className="capitalize text-3xs"
                                 >
                                   {draftTypeLabel(draft)}
                                 </Badge>
@@ -756,7 +756,7 @@ export function DocumentsPage({
                             </Link>
                             <Badge
                               variant="outline"
-                              className="shrink-0 capitalize text-[0.65rem]"
+                              className="shrink-0 capitalize text-3xs"
                             >
                               {draftTypeLabel(draft)}
                             </Badge>
@@ -990,7 +990,9 @@ export function NewDocumentDraftPage({
       active="artifacts"
       title="New document"
     >
-      <section className={`${pagePad} mx-auto w-full max-w-4xl space-y-7`}>
+      <section
+        className={`${pagePad} mx-auto w-full max-w-4xl flex flex-col gap-7`}
+      >
         <nav
           aria-label="Breadcrumb"
           className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
@@ -1008,7 +1010,7 @@ export function NewDocumentDraftPage({
           <span className="text-foreground/80">New document</span>
         </nav>
 
-        <header className="space-y-1.5 border-b border-border/80 pb-5">
+        <header className="flex flex-col gap-1.5 border-b border-border/80 pb-5">
           <h1 className={pageTitle}>New document</h1>
           {ready && canCreateDraft && (
             <p className="max-w-[68ch] text-sm text-muted-foreground">
@@ -1042,7 +1044,7 @@ export function NewDocumentDraftPage({
           />
         ) : (
           <>
-            <div className="space-y-3">
+            <div className="flex flex-col gap-3">
               {templates.length > 0 && (
                 <>
                   <p className="text-xs font-medium text-muted-foreground">
@@ -1115,7 +1117,7 @@ export function NewDocumentDraftPage({
             <form
               noValidate
               onChange={markEdited}
-              className={`space-y-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
+              className={`flex flex-col gap-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!validPath || !canCreateDraft || create.isPending) return;
