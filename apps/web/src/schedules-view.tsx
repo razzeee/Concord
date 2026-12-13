@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
+import {
+  ACTIVE_SCHEDULE_RUN_STATUSES,
+  type ScheduleTriggerKind,
+} from "@concord/contracts";
 import { ScheduleDisclosures } from "@/components/schedule-disclosures";
 import { ScheduleWebhook } from "@/components/schedule-webhook";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -78,7 +81,8 @@ import { cn } from "@/lib/utils";
 type ScheduleItem = GetApiWorkspacesWorkspaceIdSchedules200SchedulesItem;
 type RunItem = GetApiWorkspacesWorkspaceIdSchedulesScheduleId200RunsItem;
 
-type CadencePreset = "hourly" | "daily" | "weekly" | "custom" | "once";
+type CadencePreset =
+  "hourly" | "daily" | "weekly" | "custom" | "once" | "webhook";
 
 const COMMON_TIMEZONES = [
   "UTC",
@@ -329,9 +333,9 @@ function inferPresetFromSchedule(
       runAtLocal: toDatetimeLocalValue(null, tz),
     };
   }
-  if (schedule.triggerKind === "once") {
+  if (schedule.triggerKind !== "recurring") {
     return {
-      preset: "once",
+      preset: schedule.triggerKind,
       minute: "00",
       hour: "02",
       weekday: "1",
@@ -427,6 +431,7 @@ function buildCronFromPreset(
     case "custom":
       return customCron.trim();
     case "once":
+    case "webhook":
       return "";
   }
 }
@@ -669,7 +674,7 @@ export function SchedulesView({
       <div className="min-w-0">
         <h1 className={pageTitle}>Schedules</h1>
         <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-          Recurring and one-off AI maintenance runs in shared Workbench threads.
+          Start Runs in shared Workbench threads at a set time or by webhook.
         </p>
       </div>
       {canManage && hasPrimaryRepo ? (
@@ -758,8 +763,9 @@ export function SchedulesView({
             </EmptyMedia>
             <EmptyTitle>No schedules yet</EmptyTitle>
             <EmptyDescription>
-              Define a recurring or one-off Schedule for nightly test cleanup,
-              canonical context drift checks, or periodic repository audits.
+              Define a recurring, one-off or webhook Schedule for nightly test
+              cleanup, canonical context drift checks, or periodic repository
+              audits.
             </EmptyDescription>
           </EmptyHeader>
           {canManage ? (
@@ -1589,8 +1595,8 @@ function ScheduleFormDialog({
   const createMutation = usePostApiWorkspacesWorkspaceIdSchedules();
   const updateMutation = usePatchApiWorkspacesWorkspaceIdSchedulesScheduleId();
 
-  const effectiveTriggerKind: "recurring" | "once" =
-    preset === "once" ? "once" : "recurring";
+  const effectiveTriggerKind: ScheduleTriggerKind =
+    preset === "once" || preset === "webhook" ? preset : "recurring";
   const effectiveCron =
     effectiveTriggerKind === "recurring"
       ? buildCronFromPreset(preset, minute, hour, weekday, customCron)
@@ -1851,30 +1857,36 @@ function ScheduleFormDialog({
                 <NativeSelect
                   id="schedule-cadence"
                   value={preset}
-                  onChange={(e) => setPreset(e.target.value as CadencePreset)}
+                  onChange={(e) => {
+                    setPreview(null);
+                    setPreset(e.target.value as CadencePreset);
+                  }}
                 >
                   <option value="hourly">Hourly</option>
                   <option value="daily">Daily</option>
                   <option value="weekly">Weekly</option>
                   <option value="custom">Custom cron</option>
                   <option value="once">One-off</option>
+                  <option value="webhook">Webhook only</option>
                 </NativeSelect>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="schedule-timezone">Timezone (IANA)</Label>
-                <NativeSelect
-                  id="schedule-timezone"
-                  value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
-                >
-                  {timezoneOptions.map((tz) => (
-                    <option key={tz} value={tz}>
-                      {tz}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </div>
+              {preset !== "webhook" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="schedule-timezone">Timezone (IANA)</Label>
+                  <NativeSelect
+                    id="schedule-timezone"
+                    value={timezone}
+                    onChange={(e) => setTimezone(e.target.value)}
+                  >
+                    {timezoneOptions.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+              )}
             </div>
 
             {preset === "hourly" && (
@@ -1967,6 +1979,12 @@ function ScheduleFormDialog({
                   <div className="font-medium text-foreground">
                     {preview.cadenceSummary}
                   </div>
+                  {preset === "webhook" && (
+                    <p>
+                      After saving, open Webhook delivery to configure and
+                      activate the trigger.
+                    </p>
+                  )}
                   <div className="space-y-0.5 font-mono text-[11px] text-muted-foreground">
                     {preview.nextRuns.map((iso) => (
                       <div key={iso}>{formatInTimezone(iso, timezone)}</div>
@@ -1976,9 +1994,7 @@ function ScheduleFormDialog({
               ) : preview?.error ? (
                 <div className="text-destructive">{preview.error}</div>
               ) : (
-                <div className="text-muted-foreground">
-                  Calculating upcoming run times…
-                </div>
+                <div className="text-muted-foreground">Checking schedule…</div>
               )}
             </div>
           </div>

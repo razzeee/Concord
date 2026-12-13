@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useWorkspaceToolEvents } from "@/hooks/use-workspace-tool-events";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -35,21 +36,7 @@ export function ScheduleDisclosures({
         onError: () => void refetch(),
       },
     });
-  useEffect(() => {
-    const stream = new EventSource(
-      concord.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId),
-      { withCredentials: true },
-    );
-    const refresh = () => void refetch();
-    for (const event of [
-      "workspace.schedule_disclosures_changed",
-      "workspace.web_search_changed",
-      "workspace.remote_catalog_changed",
-    ])
-      stream.addEventListener(event, refresh);
-    stream.onopen = refresh;
-    return () => stream.close();
-  }, [workspaceId, refetch]);
+  useWorkspaceToolEvents(workspaceId, "disclosures", refetch);
   const tool = data?.tools.find((entry) => entry.name === name);
   const preview =
     change.data?.version === data?.version ? change.data : undefined;

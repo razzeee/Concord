@@ -878,15 +878,24 @@ export async function inspectLifecycle(
     head,
     reviews,
     comments: [...comments],
-    conflicts: false,
+    conflicts:
+      pull.mergeable == null ? (previous?.conflicts ?? false) : !pull.mergeable,
     checks: null,
   };
+  if (!terminal) {
+    const { statuses, partial } = await provider.checks(head);
+    if (statuses.some(checkFailed)) cursor.checks = "failed";
+    else if (
+      !partial &&
+      statuses.length &&
+      statuses.every((s) => s.status === "success" || s.status === "warning")
+    )
+      cursor.checks = "passed";
+  }
   if (!previous) return { cursor, outcome: null };
   const changes: string[] = [];
   if (head !== previous.head)
     changes.push(`Head changed from ${previous.head} to ${head}`);
-  cursor.conflicts =
-    pull.mergeable == null ? previous.conflicts : !pull.mergeable;
   if (cursor.conflicts && !previous.conflicts) changes.push("Merge conflicts");
   for (const id of cursor.comments.slice(previous.comments.length))
     changes.push(`New comment #${id}`);
@@ -896,14 +905,6 @@ export async function inspectLifecycle(
     if (!(id in reviews)) changes.push(`Review #${id} withdrawn`);
   if (terminal)
     return `${terminal}: ${pull.html_url} at ${head}${changes.length ? `. ${changes.join("; ")}` : ""}`;
-  const { statuses, partial } = await provider.checks(head);
-  if (statuses.some(checkFailed)) cursor.checks = "failed";
-  else if (
-    !partial &&
-    statuses.length &&
-    statuses.every((s) => s.status === "success" || s.status === "warning")
-  )
-    cursor.checks = "passed";
   if (
     cursor.checks &&
     (head !== previous.head || cursor.checks !== previous.checks)

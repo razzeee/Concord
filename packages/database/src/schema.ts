@@ -3135,6 +3135,7 @@ export const webhookReceipts = pgTable(
       .notNull()
       .references(() => workspaceSchedules.id, { onDelete: "cascade" }),
     deliveryId: text("delivery_id").notNull(),
+    runId: uuid("run_id").references(() => workspaceScheduleRuns.id),
     digest: text("digest").notNull(),
     outcome: text("outcome")
       .$type<ScheduleWebhookReceipt["outcome"]>()

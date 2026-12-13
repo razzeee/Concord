@@ -3518,13 +3518,11 @@ export async function createApp(options: AppOptions) {
               "stale_search",
               "Search settings changed. Refresh and review them again.",
             );
-          await tx
-            .insert(sessionEvents)
-            .values({
-              workspaceId,
-              type: "workspace.web_search_changed",
-              payload: { version: row.version },
-            });
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "workspace.web_search_changed",
+            payload: { version: row.version },
+          });
           await recordAudit(tx, {
             workspaceId,
             actorId: user.id,

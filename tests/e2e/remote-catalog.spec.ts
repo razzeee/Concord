@@ -156,10 +156,8 @@ test("an administrator can review a read and enable or withdraw scoped access", 
   });
   await page.goto("/library/settings");
   const search = page
-    .locator("section")
-    .filter({
-      has: page.getByRole("heading", { name: "Web search", exact: true }),
-    });
+    .getByRole("heading", { name: "Web search", exact: true })
+    .locator("xpath=ancestor::section[1]");
   await expect(search.getByText("Disabled", { exact: true })).toBeVisible();
   for (const action of ["Enable Tavily", "Replace key"]) {
     const key = search.getByLabel("Tavily API key");

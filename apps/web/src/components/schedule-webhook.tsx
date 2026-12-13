@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ScheduleWebhookChange } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,9 +63,7 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
     ),
     window.location.origin,
   );
-  async function change(
-    action: "select" | "rotate" | "revoke" | "activate" | "pause",
-  ) {
+  async function change(action: ScheduleWebhookChange["action"]) {
     setPending(true);
     setKey(undefined);
     setFailed(false);
@@ -170,7 +169,10 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
                   value={text}
                   disabled={pending}
                   onChange={(event) =>
-                    setDraft({ version, text: event.target.value })
+                    setDraft({
+                      version: draft?.version ?? version,
+                      text: event.target.value,
+                    })
                   }
                 />
                 <p>
@@ -215,8 +217,10 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
               </p>
               <p>
                 Set X-Concord-Signature to the lowercase hex HMAC-SHA256 of{" "}
-                <code>timestamp.deliveryID.rawBody</code>. Use the signing key
-                as text and include both periods.
+                <code>
+                  {active ? "deliver" : "preview"}.timestamp.deliveryID.rawBody
+                </code>
+                . Use the signing key as text and include all three periods.
               </p>
             </div>
           </details>
@@ -265,26 +269,32 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
         <div>
           <p className="font-medium">Recent deliveries</p>
           <ul className="mt-1 max-h-60 divide-y overflow-y-auto">
-            {receipts.map(({ deliveryId, outcome, reason, receivedAt }) => (
-              <li key={deliveryId ?? receivedAt} className="grid gap-1 py-2">
-                <div className="flex flex-wrap justify-between gap-1">
-                  <span className="font-medium">
-                    {
+            {receipts.map(
+              ({ deliveryId, runId, outcome, reason, receivedAt }) => (
+                <li key={deliveryId ?? receivedAt} className="grid gap-1 py-2">
+                  <div className="flex flex-wrap justify-between gap-1">
+                    <span className="font-medium">
                       {
-                        accepted: "Accepted",
-                        skipped: "Skipped",
-                        rejected: "Rejected",
-                      }[outcome]
-                    }
-                  </span>
-                  <time className="text-muted-foreground" dateTime={receivedAt}>
-                    {new Date(receivedAt).toLocaleString()}
-                  </time>
-                </div>
-                {deliveryId && <code>{deliveryId}</code>}
-                {reason && <span>{reason}</span>}
-              </li>
-            ))}
+                        {
+                          accepted: "Accepted",
+                          skipped: "Skipped",
+                          rejected: "Rejected",
+                        }[outcome]
+                      }
+                    </span>
+                    <time
+                      className="text-muted-foreground"
+                      dateTime={receivedAt}
+                    >
+                      {new Date(receivedAt).toLocaleString()}
+                    </time>
+                  </div>
+                  {deliveryId && <code>{deliveryId}</code>}
+                  {runId && <code>Run {runId}</code>}
+                  {reason && <span>{reason}</span>}
+                </li>
+              ),
+            )}
           </ul>
         </div>
       )}

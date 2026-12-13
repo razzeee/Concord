@@ -1,9 +1,17 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { recordAudit } from "@concord/audit";
+import { ExtensionHttpError } from "./extension-http-error.js";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { loadWorkspaceAccess } from "@concord/auth";
 import { decideWorkspaceAction } from "@concord/policy";
 import {
   ACTIVE_SCHEDULE_RUN_STATUSES,
+  scheduleWebhookChangeSchema,
   type ScheduleWebhookReceipt,
 } from "@concord/contracts";
 import {
@@ -23,10 +31,7 @@ import { redactWorkbenchCredentials } from "./workbench-text.js";
 type Db = ReturnType<typeof createDatabase>["db"];
 type Schedule = typeof workspaceSchedules.$inferSelect;
 
-export async function webhookPolicy(
-  db: Pick<Db, "select">,
-  schedule: Schedule,
-) {
+async function webhookPolicy(db: Pick<Db, "select">, schedule: Schedule) {
   const [profile] = schedule.agentProfileId
     ? await db
         .select({
@@ -81,7 +86,7 @@ export async function webhookPolicy(
   return { approval, disabledTools: profile?.disabledTools ?? [] };
 }
 
-export async function readWebhookSettings(db: Db, schedule: Schedule) {
+async function readWebhookSettings(db: Db, schedule: Schedule) {
   const policy = await webhookPolicy(db, schedule);
   const recent = await db
     .select()
@@ -90,8 +95,9 @@ export async function readWebhookSettings(db: Db, schedule: Schedule) {
     .orderBy(desc(webhookReceipts.receivedAt))
     .limit(20);
   const receipts: ScheduleWebhookReceipt[] = recent.map(
-    ({ deliveryId, outcome, reason, receivedAt }) => ({
+    ({ deliveryId, runId, outcome, reason, receivedAt }) => ({
       deliveryId,
+      runId,
       outcome,
       reason,
       receivedAt: receivedAt.toISOString(),
@@ -100,6 +106,7 @@ export async function readWebhookSettings(db: Db, schedule: Schedule) {
   if (schedule.webhookRejectedAt)
     receipts.push({
       deliveryId: null,
+      runId: null,
       outcome: "rejected",
       reason: "Invalid signature or timestamp",
       receivedAt: schedule.webhookRejectedAt.toISOString(),
@@ -181,7 +188,7 @@ export async function deliverWebhook(
       scheduleId,
       schedule.webhookSalt,
     );
-    if (!signedSample(request, key)) {
+    if (!signedSample(request, key, "deliver")) {
       await tx
         .update(workspaceSchedules)
         .set({ webhookRejectedAt: new Date() })
@@ -199,7 +206,10 @@ export async function deliverWebhook(
           eq(webhookReceipts.deliveryId, deliveryId),
         ),
       );
-    if (prior) return prior.digest === digest ? prior.outcome : 409;
+    if (prior)
+      return prior.digest === digest
+        ? { outcome: prior.outcome, runId: prior.runId }
+        : 409;
     const preview = webhookPreview(request.body, schedule.webhookFields);
     let reason = preview
       ? await webhookBlock(tx, schedule)
@@ -209,21 +219,27 @@ export async function deliverWebhook(
         reason = "Tool access unavailable";
     }
     const outcome = !preview ? "rejected" : reason ? "skipped" : "accepted";
+    let runId = null;
+    if (preview && !reason) {
+      const [run] = await tx
+        .insert(workspaceScheduleRuns)
+        .values({
+          workspaceId,
+          scheduleId,
+          triggerSource: "webhook",
+          triggeredByUserId: schedule.createdByUserId,
+          scheduledFor: new Date(),
+          status: "queued",
+          webhookInput: preview.input,
+          webhookVersion: schedule.webhookVersion,
+        })
+        .returning({ id: workspaceScheduleRuns.id });
+      runId = run!.id;
+    }
     await tx
       .insert(webhookReceipts)
-      .values({ scheduleId, deliveryId, digest, reason, outcome });
-    if (preview && !reason)
-      await tx.insert(workspaceScheduleRuns).values({
-        workspaceId,
-        scheduleId,
-        triggerSource: "webhook",
-        triggeredByUserId: schedule.createdByUserId,
-        scheduledFor: new Date(),
-        status: "queued",
-        webhookInput: preview.input,
-        webhookVersion: schedule.webhookVersion,
-      });
-    return outcome;
+      .values({ scheduleId, deliveryId, digest, reason, outcome, runId });
+    return { outcome, runId };
   });
 }
 
@@ -238,7 +254,11 @@ export function signingKey(
     .digest("hex");
 }
 
-export function signedSample(request: FastifyRequest, key: string) {
+export function signedSample(
+  request: FastifyRequest,
+  key: string,
+  purpose: "deliver" | "preview",
+) {
   const timestamp = request.headers["x-concord-timestamp"];
   const delivery = request.headers["x-concord-delivery"];
   const signature = request.headers["x-concord-signature"];
@@ -255,7 +275,7 @@ export function signedSample(request: FastifyRequest, key: string) {
   )
     return false;
   const expected = createHmac("sha256", key)
-    .update(`${timestamp}.${delivery}.`)
+    .update(`${purpose}.${timestamp}.${delivery}.`)
     .update(request.rawBody)
     .digest();
   return timingSafeEqual(expected, Buffer.from(signature, "hex"));
@@ -290,5 +310,94 @@ export function webhookPreview(body: unknown, fields: string[]) {
     receivedAt: new Date().toISOString(),
     sample: JSON.stringify(sample, null, 2),
     input: JSON.stringify(input, null, 2),
+  };
+}
+
+export async function scheduleWebhookSettings(
+  db: Db,
+  schedule: typeof workspaceSchedules.$inferSelect,
+  actorId: string,
+  request: FastifyRequest,
+  encryptionKey: string,
+) {
+  const { id, workspaceId } = schedule;
+  const target = and(
+    eq(workspaceSchedules.workspaceId, workspaceId),
+    eq(workspaceSchedules.id, id),
+  );
+
+  if (request.method === "GET") return readWebhookSettings(db, schedule);
+  const input = scheduleWebhookChangeSchema.parse(request.body);
+  const stale = new ExtensionHttpError(
+    409,
+    "webhook_changed",
+    "Review the current webhook settings.",
+  );
+  if (input.version !== schedule.webhookVersion) throw stale;
+  const version = input.version + 1;
+  const salt =
+    input.action === "rotate"
+      ? randomBytes(32).toString("hex")
+      : input.action === "revoke"
+        ? null
+        : schedule.webhookSalt;
+  const fields =
+    input.action === "select"
+      ? [...new Set(input.fields)]
+      : input.action === "revoke"
+        ? []
+        : schedule.webhookFields;
+  const saved = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select()
+      .from(workspaceSchedules)
+      .where(target)
+      .for("update");
+    if (!current || current.webhookVersion !== input.version) throw stale;
+    if (
+      input.action === "activate" &&
+      (current.status !== "active" ||
+        input.approval !== (await webhookPolicy(tx, current)).approval)
+    )
+      throw stale;
+    const [updated] = await tx
+      .update(workspaceSchedules)
+      .set({
+        webhookSalt: salt,
+        webhookVersion: version,
+        webhookFields: fields,
+        webhookApproval: input.action === "activate" ? input.approval : null,
+        webhookPreview:
+          input.action === "activate" || input.action === "pause"
+            ? current.webhookPreview
+            : null,
+      })
+      .where(and(target, eq(workspaceSchedules.webhookVersion, input.version)))
+      .returning();
+    if (!updated) throw stale;
+    await recordAudit(tx, {
+      workspaceId,
+      actorId,
+      action: `schedule.webhook_${input.action}`,
+      targetType: "schedule",
+      targetId: id,
+      requestId: request.id,
+      outcome: "succeeded",
+      metadata: { version },
+    });
+    return updated;
+  });
+  return {
+    ...(await readWebhookSettings(db, saved)),
+    ...(salt && input.action === "rotate"
+      ? {
+          signingKey: signingKey(
+            encryptionKey,
+            schedule.workspaceId,
+            schedule.id,
+            salt,
+          ),
+        }
+      : {}),
   };
 }

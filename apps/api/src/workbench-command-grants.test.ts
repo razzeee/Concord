@@ -1903,7 +1903,7 @@ describe.skipIf(!url)(
           updated_at: "now",
           merged: false,
           head: { sha: baseRevision },
-          mergeable: true,
+          mergeable: false,
           pull_request: {},
         };
         try {
@@ -2031,6 +2031,8 @@ describe.skipIf(!url)(
             expect([...methods]).toEqual(["GET"]);
             return;
           }
+          pull.mergeable = true;
+          await sweep();
           open.mockRestore();
           await session.close();
           await app.close();
@@ -2058,13 +2060,13 @@ describe.skipIf(!url)(
                 ),
             );
           expect(messages.map((item: { text: string }) => item.text)).toEqual([
-            expect.stringContaining("Checks passed"),
             expect.stringContaining("REQUEST_CHANGES"),
           ]);
-          expect(messages[1].text).toContain("Head changed");
-          expect(messages[1].text).toContain("Merge conflicts");
-          expect(messages[1].text.match(/New comment #5/g)).toHaveLength(1);
-          expect(messages[1].text).not.toContain("private comment");
+          expect(messages[0].text).toContain("Checks passed");
+          expect(messages[0].text).toContain("Head changed");
+          expect(messages[0].text).toContain("Merge conflicts");
+          expect(messages[0].text.match(/New comment #5/g)).toHaveLength(1);
+          expect(messages[0].text).not.toContain("private comment");
           expect(await store.cancel(requestId)).toEqual({ cancelled: true });
           expect(await store.list()).toContainEqual(
             expect.objectContaining({ id: requestId, outcome: "Cancelled" }),
