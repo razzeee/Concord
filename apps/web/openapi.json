@@ -24605,6 +24605,27 @@
                         "additionalProperties": false
                       }
                     },
+                    "linkedPullRequests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "number": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 2147483647
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "number",
+                          "url"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "commandGrants": {
                       "type": "array",
                       "items": {
@@ -24680,6 +24701,7 @@
                     "diff",
                     "commands",
                     "viewers",
+                    "linkedPullRequests",
                     "commandGrants",
                     "canApproveCommands"
                   ],

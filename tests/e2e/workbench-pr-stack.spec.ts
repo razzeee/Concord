@@ -21,6 +21,8 @@ test("participants share the PR order and see stale guides", async ({
     baseBranch: "main",
     applicationConnectionId: crypto.randomUUID(),
     applicationSourceGeneration: 1,
+    pullRequestNumber: 8,
+    pullRequestUrl: "https://forge.test/billing/checkout/pulls/8",
     updatedAt: new Date().toISOString(),
   };
   let version = 0;
@@ -97,6 +99,10 @@ test("participants share the PR order and see stale guides", async ({
       }
       const detail = {
         thread,
+        linkedPullRequests: numbers.map((number) => ({
+          number,
+          url: `${pullRequestsUrl}/${number}`,
+        })),
         view: {
           busy: false,
           items: [],
@@ -121,16 +127,27 @@ test("participants share the PR order and see stale guides", async ({
           },
         ],
         [root]: [thread],
+        [`/api/workspaces/${workspaceId}/pull-requests`]: { pullRequests: [] },
         [`${root}/1`]: detail,
         [`${root}/${thread.id}`]: detail,
       };
       await route.fulfill({ json: responses[path] ?? [] });
     });
     await p.goto("/billing/workbench/1");
-    await p.getByRole("button", { name: "PR stack" }).click();
+    await expect(
+      p.getByRole("link", { name: "PR #8", exact: true }),
+    ).toHaveAttribute("href", thread.pullRequestUrl);
+    await expect(p.getByRole("button", { name: /linked PRs/ })).toHaveCount(0);
   }
+  const threadActions = page.getByRole("button", { name: "Thread actions" });
+  await threadActions.click();
+  await page.getByRole("menuitem", { name: "Linked pull requests" }).click();
   await page.getByLabel("PR number").fill("9");
   await page.getByLabel("PR number").press("Enter");
+  await peer.getByRole("button", { name: "2 linked PRs" }).click();
+  await expect(
+    peer.getByRole("dialog", { name: "Linked pull requests" }),
+  ).toBeVisible();
   await peer.getByRole("button", { name: "Move PR #9 up" }).click();
   await expect(
     page.getByRole("dialog").getByRole("link").first(),
@@ -164,5 +181,14 @@ test("participants share the PR order and see stale guides", async ({
   await expect(
     peer.getByRole("button", { name: "Refresh guide for PR #8" }),
   ).toBeEnabled();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(threadActions).toBeFocused();
+  await peer.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(
+    peer.getByRole("link", { name: "PR #8", exact: true }),
+  ).toBeVisible();
+  await expect(peer.getByRole("button", { name: "2 linked PRs" })).toHaveCount(
+    0,
+  );
   await peer.close();
 });

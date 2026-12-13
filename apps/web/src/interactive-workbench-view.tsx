@@ -73,6 +73,7 @@ import {
   GitMergeIcon,
   GitPullRequestIcon,
   HelpCircleIcon,
+  ImagesIcon,
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
   PencilIcon,
@@ -960,6 +961,20 @@ export function InteractiveWorkbenchPanel({
   } | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
+  const [reviewDialog, setReviewDialog] = useState<{
+    threadId: string;
+    kind: "evidence" | "pullRequests";
+  }>();
+  const reviewDialogFromMenu = useRef(false);
+  const threadActionsRef = useRef<HTMLButtonElement>(null);
+  function openReviewDialog(
+    threadId: string,
+    kind: "evidence" | "pullRequests",
+    fromMenu: boolean,
+  ) {
+    reviewDialogFromMenu.current = fromMenu;
+    setReviewDialog({ threadId, kind });
+  }
   const [newThreadDialogOpen, setNewThreadDialogOpen] = useState(false);
   const [newThreadSeed, setNewThreadSeed] = useState<{
     story?: ThreadStory;
@@ -1460,6 +1475,54 @@ export function InteractiveWorkbenchPanel({
     coding.applications.find((repo) => repo.id === threadSource.connectionId)
       ?.kind;
   const repositoryKind = knownRepositoryKind ?? "primary_application";
+  const canOpenEvidence =
+    canEditRun && thread?.status === "active" && repositoryKind !== "context";
+  const evidence =
+    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence(
+      workspaceId,
+      thread?.id ?? "",
+      {
+        query: {
+          enabled: canOpenEvidence,
+          retry: false,
+          select: (items) => items.length > 0,
+        },
+      },
+    );
+  const hasEvidence = !evidence.isError && evidence.data === true;
+  const canOpenPrStack =
+    canEditRun &&
+    canUseEngineering &&
+    connectionId &&
+    workspace?.actions.includes("delivery.use");
+  const linkedPullRequests = canOpenPrStack
+    ? (accessibleDetail?.linkedPullRequests ?? [])
+    : [];
+  const primaryPullRequestStatus =
+    thread?.status === "merged"
+      ? `Merged${thread.mergeRevision ? ` at ${thread.mergeRevision.slice(0, 8)}` : ""}`
+      : thread?.pullRequestClosed
+        ? "Closed without merge"
+        : thread?.pullRequestClosed === null
+          ? "Status unavailable"
+          : null;
+  const primaryPullRequest =
+    thread?.pullRequestUrl && thread.pullRequestNumber
+      ? {
+          number: thread.pullRequestNumber,
+          url: thread.pullRequestUrl,
+          status: primaryPullRequestStatus,
+        }
+      : undefined;
+  const pullRequestCount =
+    linkedPullRequests.length +
+    Number(
+      primaryPullRequest !== undefined &&
+        !linkedPullRequests.some(
+          (pr) => pr.number === primaryPullRequest.number,
+        ),
+    );
+  const singlePullRequest = primaryPullRequest ?? linkedPullRequests[0];
   const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
     workspaceId,
     omitUndefined({
@@ -3036,22 +3099,35 @@ export function InteractiveWorkbenchPanel({
                     ? ` (${diff.changedFiles.length})`
                     : ""}
                 </Button>
-                {canEditRun &&
-                  thread.status === "active" &&
-                  repositoryKind !== "context" && (
-                    <>
-                      <PreviewDialog
-                        key={`preview-${thread.id}`}
-                        workspaceId={workspaceId}
-                        threadId={thread.id}
-                      />
-                      <EvidenceDialog
-                        key={`evidence-${thread.id}`}
-                        workspaceId={workspaceId}
-                        threadId={thread.id}
-                      />
-                    </>
-                  )}
+                {canOpenEvidence && (
+                  <>
+                    <PreviewDialog
+                      key={`preview-${thread.id}`}
+                      workspaceId={workspaceId}
+                      threadId={thread.id}
+                    />
+                    <EvidenceDialog
+                      key={`evidence-${thread.id}`}
+                      workspaceId={workspaceId}
+                      threadId={thread.id}
+                      showTrigger={hasEvidence}
+                      open={
+                        reviewDialog?.threadId === thread.id &&
+                        reviewDialog.kind === "evidence"
+                      }
+                      onOpenChange={(open) =>
+                        open
+                          ? openReviewDialog(thread.id, "evidence", false)
+                          : setReviewDialog(undefined)
+                      }
+                      finalFocus={() =>
+                        reviewDialogFromMenu.current || !hasEvidence
+                          ? threadActionsRef.current
+                          : null
+                      }
+                    />
+                  </>
+                )}
                 {canPush &&
                 (thread.reviewHandoff
                   ? thread.reviewPushAvailable
@@ -3120,48 +3196,50 @@ export function InteractiveWorkbenchPanel({
                     </span>
                   </Link>
                 ) : null}
-                {canEditRun && thread.status === "active" && (
-                  <WorkbenchImport
-                    key={`import-${thread.id}`}
-                    workspaceId={workspaceId}
-                    threadId={thread.id}
-                    sources={threads.filter(
-                      (t) => t.id !== thread.id && !t.profileRestriction,
-                    )}
-                    onImported={() => void detailQuery.refetch()}
-                  />
-                )}
-                {canEditRun &&
-                  connectionId &&
-                  workspace?.actions.includes("delivery.use") && (
-                    <WorkbenchPrStack
-                      key={`pr-stack-${thread.id}`}
-                      workspaceId={workspaceId}
-                      threadId={thread.id}
-                      active={thread.status === "active"}
-                    />
-                  )}
                 {workspace?.actions.includes("delivery.use") && (
                   <ForgeIssueLinks
                     workspaceId={workspaceId}
                     selection={{ kind: "thread", id: thread.id }}
                   />
                 )}
-                {thread.pullRequestUrl && thread.pullRequestNumber ? (
+                {canOpenPrStack && (
+                  <WorkbenchPrStack
+                    key={`pr-stack-${thread.id}`}
+                    workspaceId={workspaceId}
+                    threadId={thread.id}
+                    active={thread.status === "active"}
+                    open={
+                      reviewDialog?.threadId === thread.id &&
+                      reviewDialog.kind === "pullRequests"
+                    }
+                    onOpenChange={(open) =>
+                      open
+                        ? openReviewDialog(thread.id, "pullRequests", false)
+                        : setReviewDialog(undefined)
+                    }
+                    triggerLabel={
+                      pullRequestCount > 1
+                        ? `${pullRequestCount} linked PRs`
+                        : undefined
+                    }
+                    primaryPullRequest={primaryPullRequest}
+                    finalFocus={() =>
+                      reviewDialogFromMenu.current || pullRequestCount < 2
+                        ? threadActionsRef.current
+                        : null
+                    }
+                  />
+                )}
+                {pullRequestCount === 1 && singlePullRequest ? (
                   <a
-                    href={browserForgeUrl(thread.pullRequestUrl)}
+                    href={browserForgeUrl(singlePullRequest.url)}
                     target="_blank"
                     rel="noreferrer"
                     className="px-1.5 font-mono text-xs text-primary hover:underline"
                   >
-                    PR #{thread.pullRequestNumber}
-                    {thread.status === "merged"
-                      ? ` · Merged${thread.mergeRevision ? ` at ${thread.mergeRevision.slice(0, 8)}` : ""}`
-                      : thread.pullRequestClosed
-                        ? " · Closed without merge"
-                        : thread.pullRequestClosed === null
-                          ? " · Status unavailable"
-                          : ""}
+                    PR #{singlePullRequest.number}
+                    {primaryPullRequest?.status &&
+                      ` · ${primaryPullRequest.status}`}
                   </a>
                 ) : null}
                 {sourceAvailable && canPush && thread.pullRequestNumber ? (
@@ -3239,6 +3317,7 @@ export function InteractiveWorkbenchPanel({
                           <DropdownMenuTrigger
                             render={
                               <Button
+                                ref={threadActionsRef}
                                 type="button"
                                 size="icon-sm"
                                 variant="ghost-muted"
@@ -3252,7 +3331,27 @@ export function InteractiveWorkbenchPanel({
                       </TooltipTrigger>
                       <TooltipContent>Thread actions</TooltipContent>
                     </Tooltip>
-                    <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuContent align="end" className="w-48">
+                      {canOpenEvidence && !hasEvidence && (
+                        <DropdownMenuItem
+                          onClick={() =>
+                            openReviewDialog(thread.id, "evidence", true)
+                          }
+                        >
+                          <ImagesIcon />
+                          Evidence
+                        </DropdownMenuItem>
+                      )}
+                      {canOpenPrStack && pullRequestCount < 2 && (
+                        <DropdownMenuItem
+                          onClick={() =>
+                            openReviewDialog(thread.id, "pullRequests", true)
+                          }
+                        >
+                          <GitPullRequestIcon />
+                          Linked pull requests
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem
                         onClick={() => {
                           setRenameValue(thread.title);
@@ -4367,6 +4466,18 @@ export function InteractiveWorkbenchPanel({
                     isCompacting={compactThread.isPending}
                     modelPicker={modelPicker}
                     permissionModePicker={permissionModePicker}
+                    addContext={
+                      <WorkbenchImport
+                        workspaceId={workspaceId}
+                        threadId={thread.id}
+                        sources={threads.filter(
+                          (source) =>
+                            source.id !== thread.id &&
+                            !source.profileRestriction,
+                        )}
+                        onImported={() => void detailQuery.refetch()}
+                      />
+                    }
                     onSend={submitSendMessage}
                     onAbort={() =>
                       abortRun.mutate({ workspaceId, threadId: activeId ?? "" })

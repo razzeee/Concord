@@ -432,6 +432,7 @@ import {
   createGitForgeOperations,
   encryptRepositoryCredential,
   decryptRepositoryCredential,
+  gitForgePullRequestUrl,
   gitHttpUsername,
   GitForgeRequestError,
   GitForgePreflightError,
@@ -9853,6 +9854,7 @@ export function registerPlatformExtensionRoutes(
         pendingApprovalsByThread,
         commandGrants,
         workspaceSlug,
+        linkedPullRequests,
       ] = await Promise.all([
         readWorktreeDiff(
           openingThread.worktreePath,
@@ -9903,6 +9905,7 @@ export function registerPlatformExtensionRoutes(
         countPendingWorkbenchApprovals(ctx.workspaceId, openingThread.id),
         listThreadCommandGrants(db, ctx.workspaceId, openingThread.id),
         loadWorkspaceSlug(ctx.workspaceId),
+        canAccessPrStack(ctx.access) ? readThreadPullRequestLinks(thread) : [],
       ]);
       const userCanApproveCommands =
         decideWorkspaceAction(
@@ -10044,6 +10047,7 @@ export function registerPlatformExtensionRoutes(
         commands,
         viewers: getThreadViewers(thread.id),
         ...(await sharedTasks(ctx, thread)),
+        linkedPullRequests,
         commandGrants,
         canApproveCommands,
       };
@@ -12792,10 +12796,10 @@ export function registerPlatformExtensionRoutes(
     }),
   );
 
-  function requireStackAccess(access: WorkspaceAccess | null) {
-    if (
-      !access ||
-      !(["engineering.use", "delivery.use"] as const).every(
+  function canAccessPrStack(access: WorkspaceAccess | null) {
+    return (
+      access !== null &&
+      (["engineering.use", "delivery.use"] as const).every(
         (action) =>
           decideWorkspaceAction(
             access.roles,
@@ -12804,12 +12808,62 @@ export function registerPlatformExtensionRoutes(
             access.archived,
           ).outcome === "allow",
       )
-    )
+    );
+  }
+
+  function requireStackAccess(access: WorkspaceAccess | null) {
+    if (!canAccessPrStack(access))
       throw new ExtensionHttpError(
         403,
         "delivery_required",
         "Engineering and Delivery permissions required.",
       );
+  }
+
+  async function readThreadPullRequestLinks(
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    if (!thread.applicationConnectionId || !thread.applicationSourceGeneration)
+      return [];
+    const [stack] = await db
+      .select({
+        items: stacks.items,
+        repository: repositoryConnections.fullName,
+        provider: gitForgeConnections.provider,
+        baseUrl: gitForgeConnections.baseUrl,
+      })
+      .from(stacks)
+      .innerJoin(
+        repositoryConnections,
+        and(
+          eq(repositoryConnections.id, stacks.connectionId),
+          eq(repositoryConnections.workspaceId, thread.workspaceId),
+          eq(repositoryConnections.sourceGeneration, stacks.sourceGeneration),
+          eq(repositoryConnections.gitForgeConnectionId, stacks.forgeId),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .innerJoin(
+        gitForgeConnections,
+        and(
+          eq(gitForgeConnections.id, stacks.forgeId),
+          eq(gitForgeConnections.workspaceId, thread.workspaceId),
+        ),
+      )
+      .where(
+        and(
+          eq(stacks.threadId, thread.id),
+          eq(stacks.connectionId, thread.applicationConnectionId),
+          eq(stacks.sourceGeneration, thread.applicationSourceGeneration),
+        ),
+      );
+    const repository = stack?.repository;
+    if (!repository || !stack.items.length) return [];
+    const provider = parseGitForgeType(stack.provider);
+    return stack.items.map(({ number }) => ({
+      number,
+      url: gitForgePullRequestUrl(provider, stack.baseUrl, repository, number),
+    }));
   }
 
   async function threadStack(

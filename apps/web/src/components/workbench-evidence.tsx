@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CameraIcon, ImagesIcon, VideoIcon } from "lucide-react";
 import {
@@ -153,6 +153,7 @@ function Playback({ workspaceId, threadId, id }: Thread & { id: string }) {
       {frames.data.length > 1 && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Button
+            type="button"
             size="sm"
             onClick={() => {
               if (!next) setIndex(0);
@@ -240,24 +241,41 @@ function History({ workspaceId, threadId }: Thread) {
   );
 }
 
-export function EvidenceDialog(props: Thread) {
+export function EvidenceDialog({
+  open,
+  onOpenChange,
+  showTrigger,
+  finalFocus,
+  ...thread
+}: Thread & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  showTrigger: boolean;
+  finalFocus: () => HTMLElement | null;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   return (
-    <Dialog>
-      <DialogTrigger
-        render={<Button size="compact" variant="ghost" />}
-        aria-label="Exploratory evidence"
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {showTrigger && (
+        <DialogTrigger
+          render={<Button ref={triggerRef} size="compact" variant="ghost" />}
+          aria-label="Exploratory evidence"
+        >
+          <ImagesIcon data-icon="inline-start" />
+          Evidence
+        </DialogTrigger>
+      )}
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto overscroll-contain sm:max-w-4xl"
+        finalFocus={() => finalFocus() ?? triggerRef.current}
       >
-        <ImagesIcon data-icon="inline-start" />
-        Evidence
-      </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Exploratory evidence</DialogTitle>
           <DialogDescription>
             These screenshots and recordings do not count as Browser checks.
           </DialogDescription>
         </DialogHeader>
-        <History {...props} />
+        <History {...thread} />
       </DialogContent>
     </Dialog>
   );

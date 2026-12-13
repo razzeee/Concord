@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ImportIcon } from "lucide-react";
 import { usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports as useImport } from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
+import { InputGroupButton } from "@/components/ui/input-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -62,7 +63,7 @@ export function WorkbenchImport({
       {
         onSuccess: () => {
           setOpen(false);
-          toast.success("Summary imported");
+          toast.success("Excerpts added");
           onImported();
         },
       },
@@ -77,17 +78,23 @@ export function WorkbenchImport({
         setOpen(next);
       }}
     >
-      <DialogTrigger render={<Button size="sm" variant="ghost" />}>
+      <DialogTrigger
+        render={<InputGroupButton size="sm" variant="ghost" />}
+        aria-label="Add context from another thread"
+      >
         <ImportIcon data-icon="inline-start" />
-        Import messages
+        Add context
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            {preview.data ? "Preview summary" : "Import messages"}
+            {preview.data
+              ? "Preview excerpts"
+              : "Add context from another thread"}
           </DialogTitle>
           <DialogDescription>
-            Share excerpts and source links with everyone in this thread.
+            Choose messages to share as excerpts with source links in this
+            thread.
           </DialogDescription>
         </DialogHeader>
         <Field>
@@ -168,8 +175,8 @@ export function WorkbenchImport({
                 {pending
                   ? "Working…"
                   : preview.data
-                    ? "Import summary"
-                    : "Preview summary"}
+                    ? "Add excerpts"
+                    : "Preview excerpts"}
               </Button>
             </>
           )}

@@ -249,15 +249,15 @@ const prGuideSchema = z.object({
   partial: z.boolean(),
 });
 export type PrGuide = z.infer<typeof prGuideSchema>;
+const linkedPullRequestSchema = z.object({ number: prNumber, url: z.string() });
+export const linkedPullRequestsSchema = z.array(linkedPullRequestSchema);
 export const prStackSchema = z.object({
   version: z.int(),
   repository: z.string(),
   pullRequestsUrl: z.string(),
   unavailable: z.string().nullable(),
   items: z.array(
-    z.object({
-      number: prNumber,
-      url: z.string(),
+    linkedPullRequestSchema.extend({
       title: z.string().nullable(),
       unavailable: z.string().nullable(),
       guide: prGuideSchema.nullable(),

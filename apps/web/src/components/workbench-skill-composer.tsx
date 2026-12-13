@@ -182,6 +182,7 @@ export function WorkbenchSkillComposer({
   isCompacting = false,
   modelPicker,
   permissionModePicker,
+  addContext,
   onSend,
   onAbort,
   onCompact,
@@ -207,6 +208,7 @@ export function WorkbenchSkillComposer({
   isCompacting?: boolean;
   modelPicker: ReactNode;
   permissionModePicker?: ReactNode;
+  addContext?: ReactNode;
   onSend: (input: { content: string; mode: "steer" | "follow-up" }) => void;
   onAbort: () => void;
   onCompact?: (instructions?: string) => void;
@@ -589,6 +591,7 @@ export function WorkbenchSkillComposer({
                 Attach files or images (up to 50 MB per file)
               </TooltipContent>
             </Tooltip>
+            {addContext}
             {skills.length > 0 ? (
               <Tooltip>
                 <TooltipTrigger

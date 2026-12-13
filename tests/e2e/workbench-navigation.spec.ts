@@ -334,6 +334,15 @@ for (const theme of ["light", "dark"] as const)
     }
     await expect(page).toHaveURL(/\/billing\/workbench\/1$/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    const evidence = page.getByRole("button", { name: "Exploratory evidence" });
+    await expect(evidence).toHaveCount(0);
+    const threadActions = page.getByRole("button", { name: "Thread actions" });
+    await threadActions.click();
+    await page.getByRole("menuitem", { name: "Evidence" }).click();
+    const history = page.getByRole("dialog", { name: "Exploratory evidence" });
+    await expect(history).toContainText("No one has shared a screenshot");
+    await history.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(threadActions).toBeFocused();
     const preview = page.getByRole("button", { name: "Open preview" });
     await preview.click();
     const dialog = page.getByRole("dialog", { name: "Exploratory preview" });
@@ -406,8 +415,7 @@ for (const theme of ["light", "dark"] as const)
     await dialog.getByRole("button", { name: "Close preview" }).click();
     await fixture.close();
     await expect(dialog).toHaveCount(0);
-    await page.getByRole("button", { name: "Exploratory evidence" }).click();
-    const history = page.getByRole("dialog", { name: "Exploratory evidence" });
+    await evidence.click();
     await expect(history).toContainText("Screenshot by Sam");
     await expect(history).toContainText("cccccccccccc");
     await expect(history).toContainText("dddddddddddd");
