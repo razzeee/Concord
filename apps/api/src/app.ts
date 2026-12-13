@@ -500,6 +500,7 @@ export async function createApp(options: AppOptions) {
     }
     const scheduleRoutes = registerScheduleRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
+      canStartRun: platformExtensions.canStartRun,
       resolveInteractiveContext: platformExtensions.resolveInteractiveContext,
       withRunCancellationAccess: platformExtensions.withRunCancellationAccess,
       countPendingWorkbenchApprovals:

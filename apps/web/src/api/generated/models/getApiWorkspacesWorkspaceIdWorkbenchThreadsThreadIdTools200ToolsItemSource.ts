@@ -11,4 +11,6 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItem
 export const GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItemSource = {
   Workbench: 'Workbench',
   Concord: 'Concord',
+  Repository_skill: 'Repository skill',
+  Workspace_skill: 'Workspace skill',
 } as const;

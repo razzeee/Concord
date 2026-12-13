@@ -22,6 +22,7 @@ export function ThreadTools({
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
+  const [profileId, setProfileId] = useState<string>();
   const query =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools(
       workspaceId,
@@ -36,8 +37,7 @@ export function ThreadTools({
         },
       },
     });
-  const { data } = query;
-  const { refetch } = query;
+  const { data, refetch } = query;
   useEffect(() => {
     if (!open) return;
     const stream = new EventSource(
@@ -49,17 +49,33 @@ export function ThreadTools({
     stream.onopen = refresh;
     return () => stream.close();
   }, [workspaceId, open, refetch]);
-  const tools = data?.tools.filter((tool) =>
-    `${tool.source} ${tool.name} ${tool.reason ?? ""}`
-      .toLowerCase()
-      .includes(filter.trim().toLowerCase()),
-  );
+  const profile =
+    data?.profile?.canEdit && data.profile.id === profileId
+      ? data.profile
+      : undefined;
+  const scope = profile ?? data;
+  const tools = data?.tools
+    .map((tool) =>
+      profile
+        ? {
+            ...tool,
+            disabled: tool.profileDisabled,
+            reason: tool.profileDisabled ? "Disabled by profile" : "Inherited",
+          }
+        : tool,
+    )
+    .filter((tool) =>
+      `${tool.source} ${tool.name} ${tool.reason ?? ""}`
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase()),
+    );
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
         setFilter("");
+        setProfileId(undefined);
         change.reset();
       }}
     >
@@ -69,21 +85,48 @@ export function ThreadTools({
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] grid-cols-1 grid-rows-[auto_auto_minmax(0,1fr)] sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Thread tools</DialogTitle>
+          <DialogTitle>Tools and skills</DialogTitle>
           <DialogDescription>
-            Changes apply to everyone in this thread. Restore a tool to use its
-            inherited setting.
+            {profile
+              ? "Changes apply to every thread and Run that uses this profile."
+              : "Changes apply to everyone in this thread. Restore a setting to inherit the profile's limits."}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
+          {data?.profile?.canEdit && (
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant={profile ? "ghost" : "secondary"}
+                aria-pressed={!profile}
+                onClick={() => setProfileId(undefined)}
+              >
+                This thread
+              </Button>
+              <Button
+                size="sm"
+                className="min-w-0"
+                variant={profile ? "secondary" : "ghost"}
+                aria-pressed={Boolean(profile)}
+                onClick={() => setProfileId(data.profile.id)}
+              >
+                <span className="truncate">Profile: {data.profile.name}</span>
+              </Button>
+            </div>
+          )}
           <Input
-            aria-label="Filter tools"
-            placeholder="Filter tools"
+            aria-label="Filter tools and skills"
+            placeholder="Filter tools and skills"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
           <div role="status" className="text-xs text-muted-foreground">
-            {data?.changedBy ? `Last changed by ${data.changedBy.name}` : null}
+            {scope?.changedBy
+              ? `Last changed by ${scope.changedBy.name}`
+              : null}
+            {!profile && data?.profile?.changedBy && (
+              <div>Profile changed by {data.profile.changedBy.name}</div>
+            )}
           </div>
           {change.isError && (
             <p role="alert">
@@ -100,7 +143,7 @@ export function ThreadTools({
           ) : query.isPending ? (
             "Loading tools…"
           ) : tools?.length === 0 ? (
-            "No matching tools"
+            "No matching tools or skills"
           ) : (
             tools?.map((tool) => (
               <div
@@ -115,27 +158,29 @@ export function ThreadTools({
                     {tool.source} · <span>{tool.reason ?? "Available"}</span>
                   </div>
                 </div>
-                {data?.canEdit && (tool.disabled || !tool.reason) && (
-                  <Button
-                    size="sm"
-                    variant={tool.disabled ? "outline" : "ghost"}
-                    aria-label={`${tool.disabled ? "Restore" : "Disable"} ${tool.name}`}
-                    disabled={change.isPending}
-                    onClick={() =>
-                      change.mutate({
-                        workspaceId,
-                        threadId,
-                        data: {
-                          name: tool.name,
-                          version: data.version,
-                          disabled: !tool.disabled,
-                        },
-                      })
-                    }
-                  >
-                    {tool.disabled ? "Restore" : "Disable"}
-                  </Button>
-                )}
+                {scope?.canEdit &&
+                  (profile || tool.disabled || !tool.reason) && (
+                    <Button
+                      size="sm"
+                      variant={tool.disabled ? "outline" : "ghost"}
+                      aria-label={`${tool.disabled ? "Restore" : "Disable"} ${tool.name}`}
+                      disabled={change.isPending}
+                      onClick={() =>
+                        change.mutate({
+                          workspaceId,
+                          threadId,
+                          data: {
+                            name: tool.name,
+                            version: scope.version,
+                            ...(profile ? { profileId: profile.id } : {}),
+                            disabled: !tool.disabled,
+                          },
+                        })
+                      }
+                    >
+                      {tool.disabled ? "Restore" : "Disable"}
+                    </Button>
+                  )}
               </div>
             ))
           )}

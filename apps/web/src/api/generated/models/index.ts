@@ -723,6 +723,8 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Ite
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200ItemSource';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ChangedBy';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200Profile';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ProfileChangedBy';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItemSource';
 export * from './getHealthLive200';
