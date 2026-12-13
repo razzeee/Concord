@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RepositoryCredential } from "@concord/contracts";
 import {
   createForgejoProvider,
+  createGitForgeOperations,
   createGitForgeProvider,
   decryptRepositoryCredential,
   encryptRepositoryCredential,
@@ -16,6 +17,45 @@ import {
   parseGitForgeType,
   verifyForgejoWebhook,
 } from "./index.js";
+
+describe("Forgejo pull request checks", () => {
+  const sha = "a".repeat(40);
+  const empty = { sha: "", total_count: 0, statuses: null, state: "" };
+
+  function checks(response: unknown) {
+    return createGitForgeOperations(
+      "forgejo",
+      "https://forge.example",
+      "org/repo",
+      "token",
+      async () => Response.json(response),
+    ).checks(sha);
+  }
+
+  it("reports no checks for Forgejo's empty combined status", async () => {
+    await expect(checks(empty)).resolves.toEqual({
+      statuses: [],
+      partial: false,
+    });
+  });
+
+  it("rejects an empty status for a different commit", async () => {
+    await expect(checks({ ...empty, sha: "b".repeat(40) })).rejects.toThrow(
+      "Stale check response",
+    );
+  });
+
+  it("rejects a successful check without a commit SHA", async () => {
+    await expect(
+      checks({
+        sha: "",
+        state: "success",
+        total_count: 1,
+        statuses: [{ context: "build", status: "success" }],
+      }),
+    ).rejects.toThrow();
+  });
+});
 
 describe("createForgejoProvider", () => {
   it.each([

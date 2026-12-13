@@ -143,7 +143,16 @@ export function forgejoOperations(
         total_count: z.int(),
       });
       const statusPath = `commits/${sha}/status?limit=50`;
-      const status = statusSchema.parse(await read(statusPath));
+      const response = await read(statusPath);
+      const emptyStatus = z.object({
+        sha: z.literal(""),
+        state: z.literal(""),
+        total_count: z.literal(0),
+        statuses: z.null(),
+      });
+      if (emptyStatus.safeParse(response).success)
+        return { statuses: [], partial: false };
+      const status = statusSchema.parse(response);
       if (status.sha !== sha) throw new Error("Stale check response");
       const statuses = status.statuses ?? [];
       for (
