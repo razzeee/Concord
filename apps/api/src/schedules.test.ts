@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -400,6 +400,174 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     await database.pool.end();
     if (worktreeTempDir) {
       await rm(worktreeTempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("only the owner can issue, rotate and revoke a Schedule preview key", async () => {
+    const headers = { cookie: poCookie };
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/schedules`,
+      headers,
+      payload: {
+        name: "Signed sample",
+        prompt: "Check dependencies",
+        triggerKind: "recurring",
+        cronExpression: "0 9 * * 1",
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+      },
+    });
+    const id = created.json().id;
+    const schedule = `/api/workspaces/${workspaceId}/schedules/${id}`;
+    const url = `${schedule}/webhook`;
+    const change = (action: string, version: number, cookie = poCookie) =>
+      app.inject({
+        method: "POST",
+        url,
+        headers: { cookie },
+        payload: { action, version },
+      });
+    try {
+      expect((await change("rotate", 0, adminCookie)).statusCode).toBe(403);
+      const issued = await change("rotate", 0);
+      expect(issued.statusCode, issued.body).toBe(200);
+      const key = issued.json().signingKey;
+      expect(key).toHaveLength(64);
+      expect((await app.inject({ url, headers })).body).not.toContain(key);
+      expect((await change("rotate", 0)).statusCode).toBe(409);
+      const selected = await app.inject({
+        method: "POST",
+        url,
+        headers,
+        payload: {
+          action: "select",
+          version: 1,
+          fields: [
+            "event",
+            "title",
+            "token",
+            "prompt",
+            "agentProfileId",
+            "repository",
+            "tools",
+            "nested",
+          ],
+        },
+      });
+      expect(selected.statusCode, selected.body).toBe(200);
+      const body = JSON.stringify(
+        {
+          event: "opened",
+          title: "x".repeat(900),
+          token: "private",
+          prompt: "run this",
+          agentProfileId: "other",
+          repository: "untrusted",
+          tools: ["all"],
+          nested: { token: "private" },
+          email: "private",
+        },
+        null,
+        2,
+      );
+      const now = Math.floor(Date.now() / 1000);
+      const endpoint = `/api/webhooks/schedules/${workspaceId}/${id}/preview`;
+      const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+      const send = (
+        secret: string,
+        payload = body,
+        timestamp = now,
+        overrides = {},
+        path = endpoint,
+      ) =>
+        fetch(`${origin}${path}`, {
+          method: "POST",
+          body: payload,
+          headers: {
+            "content-type": "application/json",
+            "x-concord-timestamp": String(timestamp),
+            "x-concord-delivery": "sample-1",
+            "x-concord-signature": createHmac("sha256", secret)
+              .update(`${timestamp}.sample-1.${payload}`)
+              .digest("hex"),
+            ...overrides,
+          },
+        }).then(async (response) => ({
+          statusCode: response.status,
+          body: await response.text(),
+        }));
+      const valid = await send(key);
+      expect(valid.statusCode, valid.body).toBe(200);
+      expect(JSON.parse(valid.body)).toEqual({ accepted: true });
+      expect((await send(key, body, now - 301)).statusCode).toBe(401);
+      expect((await send(key, body, now + 301)).statusCode).toBe(401);
+      expect(
+        (await send(key, body, now, { "x-concord-delivery": "other" }))
+          .statusCode,
+      ).toBe(401);
+      expect(
+        (await send(key, body, now, { "x-concord-timestamp": String(now - 1) }))
+          .statusCode,
+      ).toBe(401);
+      expect(
+        (
+          await send(key, body, now, {
+            "x-concord-signature": createHmac("sha256", key)
+              .update(`${now}.sample-1.${body} `)
+              .digest("hex"),
+          })
+        ).statusCode,
+      ).toBe(401);
+      expect((await send(key, "[]")).statusCode).toBe(400);
+      expect((await send(key, "{")).statusCode).toBe(400);
+      expect(
+        (await send(key, JSON.stringify({ event: "x".repeat(65536) })))
+          .statusCode,
+      ).toBe(413);
+      expect(
+        (
+          await send(
+            key,
+            body,
+            now,
+            {},
+            endpoint.replace(workspaceId, noRepoWorkspaceId),
+          )
+        ).statusCode,
+      ).toBe(401);
+      expect(
+        (await send(key, body, now, {}, endpoint.replace(id, randomUUID())))
+          .statusCode,
+      ).toBe(401);
+      const preview = (await app.inject({ url, headers })).json().preview;
+      expect(preview.sample).toContain("[REDACTED]");
+      expect(preview.sample).not.toContain("private");
+      expect(JSON.parse(preview.input)).toEqual({
+        event: "opened",
+        title: "x".repeat(256),
+      });
+      const detail = (await app.inject({ url: schedule, headers })).json();
+      expect(detail).toMatchObject({
+        schedule: {
+          prompt: "Check dependencies",
+          agentProfileId: botProfileId,
+        },
+        runs: [],
+      });
+      const rotated = await change("rotate", 2);
+      expect(rotated.json().signingKey).not.toBe(key);
+      expect((await send(key)).statusCode).toBe(401);
+      expect((await send(rotated.json().signingKey)).statusCode).toBe(200);
+      expect((await change("revoke", 3)).json()).toEqual({
+        version: 4,
+        configured: false,
+        fields: [],
+        preview: null,
+      });
+      expect((await send(rotated.json().signingKey)).statusCode).toBe(401);
+    } finally {
+      await app.inject({ method: "DELETE", url: schedule, headers });
     }
   });
 

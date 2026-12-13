@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
 import { ScheduleDisclosures } from "@/components/schedule-disclosures";
+import { ScheduleWebhook } from "@/components/schedule-webhook";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { browserForgeUrl } from "@/lib/git-forge";
 import {
@@ -1010,11 +1011,20 @@ export function SchedulesView({
                   {canManage &&
                     detailSchedule.createdByUserId ===
                       session.data?.user.id && (
-                      <ScheduleDisclosures
-                        key={detailSchedule.id}
-                        workspaceId={workspaceId}
-                        scheduleId={detailSchedule.id}
-                      />
+                      <>
+                        <ScheduleDisclosures
+                          key={detailSchedule.id}
+                          workspaceId={workspaceId}
+                          scheduleId={detailSchedule.id}
+                        />
+                        {!session.data?.impersonation && (
+                          <ScheduleWebhook
+                            key={`webhook-${detailSchedule.id}`}
+                            workspaceId={workspaceId}
+                            scheduleId={detailSchedule.id}
+                          />
+                        )}
+                      </>
                     )}
                   {detailNextRuns.length > 0 && (
                     <div className="space-y-1.5">

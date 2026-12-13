@@ -588,6 +588,79 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await expect(page.getByText("Later run completed")).toBeVisible();
 });
 
+test("owner previews selected webhook fields and can rotate or revoke the key", async ({
+  page,
+}) => {
+  const schedule = await mockSchedules(page, true);
+  schedule.createdByUserId = "viewer-1";
+  await page.route(`**/schedules/${scheduleId}/disclosures`, (route) =>
+    route.fulfill({ json: { version: 0, approved: [], tools: [] } }),
+  );
+  let version = 0;
+  let configured = false;
+  let fields: string[] = [];
+  await page.route(`**/schedules/${scheduleId}/webhook`, (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const input = request.postDataJSON();
+      expect(input.version).toBe(version++);
+      configured = input.action !== "revoke";
+      if (input.action === "select") fields = input.fields;
+      if (!configured) fields = [];
+      return route.fulfill({
+        json: {
+          version,
+          configured,
+          fields,
+          preview: null,
+          signingKey:
+            input.action === "rotate" ? `single-use-${version}` : undefined,
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        version,
+        configured,
+        fields,
+        preview: fields.includes("event")
+          ? {
+              sample: '{\n  "event": "opened",\n  "email": "[REDACTED]"\n}',
+              input: '{\n  "event": "opened"\n}',
+              receivedAt: "2026-12-10T10:00:00Z",
+            }
+          : null,
+      },
+    });
+  });
+  await page.goto(`/acme/schedules?scheduleId=${scheduleId}`);
+  await page.getByText("Webhook preview", { exact: true }).click();
+  await page.getByRole("button", { name: "Create signing key" }).click();
+  await expect(page.getByText("single-use-1")).toBeVisible();
+  await page.getByRole("button", { name: "Hide key" }).click();
+  await page.getByLabel("Event fields").fill("event, title");
+  await page.getByRole("button", { name: "Save fields" }).click();
+  await expect(page.getByText(/REDACTED/)).toBeVisible();
+  await expect(page.getByText(/opened/)).toHaveCount(2);
+  expect(fields).toEqual(["event", "title"]);
+  await page.getByText("How to send a signed sample").click();
+  await expect(page.getByText(/X-Concord-Signature/)).toBeVisible();
+  await expect(
+    page.getByText(
+      `/api/webhooks/schedules/${workspaceId}/${scheduleId}/preview`,
+      { exact: false },
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("single-use-1")).toHaveCount(0);
+  await page.getByRole("button", { name: "Rotate key" }).click();
+  await expect(page.getByText("single-use-3")).toBeVisible();
+  await page.getByRole("button", { name: "Revoke key" }).click();
+  await expect(
+    page.getByRole("button", { name: "Create signing key" }),
+  ).toBeVisible();
+  await expect(page.getByText("single-use-3")).toHaveCount(0);
+});
+
 async function mockSchedules(page: Page, canManage = false) {
   const nowIso = new Date().toISOString();
   const schedule = {

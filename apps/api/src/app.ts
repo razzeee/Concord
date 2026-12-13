@@ -517,6 +517,7 @@ export async function createApp(options: AppOptions) {
       const isRead = method === "GET" || method === "HEAD";
       return (
         (!isRead && routeUrl.startsWith("/api/account/")) ||
+        routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
         (!isRead &&
           /^\/api\/workspaces\/[^/]+\/(?:mcp\/tokens|access-tokens)(?:\/|$)/.test(
             routeUrl,
@@ -568,6 +569,8 @@ export async function createApp(options: AppOptions) {
     app.setErrorHandler((error, request, reply) => {
       const remoteCatalog =
         request.routeOptions.url?.endsWith("/disclosures") ||
+        request.routeOptions.url?.endsWith("/schedules/:scheduleId/webhook") ||
+        request.routeOptions.url?.startsWith("/api/webhooks/schedules/") ||
         request.routeOptions.url?.endsWith("/web-search") ||
         request.routeOptions.url?.includes("/remote-connections");
       if (remoteCatalog) request.log.error("Remote catalog request failed");
