@@ -81,6 +81,7 @@ function gitlab(...responses: Response[]) {
   );
   return {
     send,
+    client,
     run(name: string, args: Record<string, unknown>, reconcile = false) {
       const { input } = forgeInput(name, { ...pin, ...args })!;
       return runForgeTool(name, input, client, "private", reconcile);
@@ -165,15 +166,68 @@ test("GitLab comments cannot run quick actions", async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
+const mr = {
+  ...resource,
+  sha,
+  source_project_id: 42,
+  target_project_id: 7,
+  source_branch: "feature/fix",
+  web_url: `${base}/${project}/-/merge_requests/8`,
+};
+const branchUrl = `${base}/api/v4/projects/42/repository/branches/feature%2Ffix`;
+const branch = (id: string) =>
+  Response.json({ name: mr.source_branch, commit: { id } });
+
+test.each(["before", "during"])(
+  "GitLab waits withhold old checks when the fork advances %s the status read",
+  async (when) => {
+    const next = "b".repeat(40);
+    const { run, send } = gitlab();
+    let head = when === "before" ? next : sha;
+    send.mockImplementation(async (url) => {
+      if (url === branchUrl) return branch(head);
+      if (url === `${root}/merge_requests/8`) return Response.json(mr);
+      head = next;
+      return Response.json([
+        {
+          sha,
+          name: "test",
+          status: "failed",
+          target_url: "https://forge.test/jobs/1",
+        },
+      ]);
+    });
+    expect(
+      await run("wait_for_pull_request", {
+        number: 8,
+        expectedHeadRevision: sha,
+      }),
+    ).toEqual({ headChanged: true, sha: next });
+    expect(send.mock.calls.at(-1)?.[0]).toBe(branchUrl);
+  },
+);
+
+test("GitLab rejects delivery when the fork branch is inaccessible", async () => {
+  const { client, send } = gitlab(
+    Response.json(mr),
+    new Response(null, { status: 404 }),
+  );
+  await expect(
+    runForgeTool(
+      "verify_pull_request_head",
+      { ...pin, number: 8, expectedHeadRevision: sha },
+      client,
+      "private",
+    ),
+  ).rejects.toMatchObject({ status: 404 });
+  expect(send.mock.calls[1]?.[0]).toBe(branchUrl);
+});
+
 test("GitLab waits read checks at the pinned head and reviews include approvals and notes", async () => {
-  const mr = {
-    ...resource,
-    sha,
-    web_url: `${base}/${project}/-/merge_requests/8`,
-  };
   const user = { id: 4, username: "reviewer" };
   const { run, send } = gitlab(
     Response.json(mr),
+    branch(sha),
     Response.json([
       { id: 9, sha, name: "test", status: "failed", target_url: null },
     ]),
@@ -186,6 +240,7 @@ test("GitLab waits read checks at the pinned head and reviews include approvals 
       web_url: `${base}/${project}/-/jobs/9`,
     }),
     Response.json(mr),
+    branch(sha),
     Response.json({ approved_by: [{ user }] }),
     Response.json([
       {
@@ -213,10 +268,10 @@ test("GitLab waits read checks at the pinned head and reviews include approvals 
       },
     ],
   });
-  expect(send.mock.calls[1]?.[0]).toBe(
+  expect(send.mock.calls[2]?.[0]).toBe(
     `${root}/repository/commits/${sha}/statuses?per_page=50&page=1`,
   );
-  expect(send.mock.calls[2]?.[0]).toBe(`${root}/jobs/9`);
+  expect(send.mock.calls[3]?.[0]).toBe(`${root}/jobs/9`);
   expect(await run("list_pull_request_reviews", { number: 8 })).toMatchObject({
     partial: false,
     reviews: [
