@@ -498,6 +498,8 @@ export * from './getApiWorkspacesWorkspaceIdSchedulesScheduleIdDisclosures200Too
 export * from './getApiWorkspacesWorkspaceIdSchedulesScheduleIdParams';
 export * from './getApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200';
 export * from './getApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200Preview';
+export * from './getApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200ReceiptsItem';
+export * from './getApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200ReceiptsItemOutcome';
 export * from './getApiWorkspacesWorkspaceIdSessionAnalytics200';
 export * from './getApiWorkspacesWorkspaceIdSessionAnalytics200ByModelItem';
 export * from './getApiWorkspacesWorkspaceIdSessionAnalytics200HotspotsItem';
@@ -935,6 +937,8 @@ export * from './postApiSystemWorkspacesWorkspaceIdWorktreesCleanup200';
 export * from './postApiSystemWorkspacesWorkspaceIdWorktreesCleanupBody';
 export * from './postApiWebhooksGitForgeWebhookId202';
 export * from './postApiWebhooksPenpotWebhookIdSecretBody';
+export * from './postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver200';
+export * from './postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver200Outcome';
 export * from './postApiWebhooksSchedulesWorkspaceIdScheduleIdPreview200';
 export * from './postApiWorkspaces201';
 export * from './postApiWorkspaces201ActionsItem';
@@ -1547,6 +1551,8 @@ export * from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel2
 export * from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunTriggerSource';
 export * from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200';
 export * from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200Preview';
+export * from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200ReceiptsItem';
+export * from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200ReceiptsItemOutcome';
 export * from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhookBody';
 export * from './postApiWorkspacesWorkspaceIdSkills201';
 export * from './postApiWorkspacesWorkspaceIdSkills201SourceType';

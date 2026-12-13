@@ -82,6 +82,9 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   signingKey,
   signedSample,
+  deliverWebhook,
+  readWebhookSettings,
+  webhookPolicy,
   webhookPreview,
 } from "./schedule-webhook.js";
 import { createReadStream } from "node:fs";
@@ -15259,13 +15262,7 @@ export function registerPlatformExtensionRoutes(
     if (!owner) return;
     const { schedule, workspaceId, user, target, id } = owner;
     reply.header("Cache-Control", "no-store");
-    if (request.method === "GET")
-      return {
-        configured: !!schedule.webhookSalt,
-        version: schedule.webhookVersion,
-        fields: schedule.webhookFields,
-        preview: schedule.webhookPreview,
-      };
+    if (request.method === "GET") return readWebhookSettings(db, schedule);
     const input = scheduleWebhookChangeSchema.parse(request.body);
     const stale = new ExtensionHttpError(
       409,
@@ -15286,19 +15283,35 @@ export function registerPlatformExtensionRoutes(
         : input.action === "revoke"
           ? []
           : schedule.webhookFields;
-    await db.transaction(async (tx) => {
+    const saved = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(workspaceSchedules)
+        .where(target)
+        .for("update");
+      if (!current || current.webhookVersion !== input.version) throw stale;
+      if (
+        input.action === "activate" &&
+        (current.status !== "active" ||
+          input.approval !== (await webhookPolicy(tx, current)).approval)
+      )
+        throw stale;
       const [updated] = await tx
         .update(workspaceSchedules)
         .set({
           webhookSalt: salt,
           webhookVersion: version,
           webhookFields: fields,
-          webhookPreview: null,
+          webhookApproval: input.action === "activate" ? input.approval : null,
+          webhookPreview:
+            input.action === "activate" || input.action === "pause"
+              ? current.webhookPreview
+              : null,
         })
         .where(
           and(target, eq(workspaceSchedules.webhookVersion, input.version)),
         )
-        .returning({ id: workspaceSchedules.id });
+        .returning();
       if (!updated) throw stale;
       await recordAudit(tx, {
         workspaceId,
@@ -15310,12 +15323,10 @@ export function registerPlatformExtensionRoutes(
         outcome: "succeeded",
         metadata: { version },
       });
+      return updated;
     });
     return {
-      version,
-      configured: !!salt,
-      fields,
-      preview: null,
+      ...(await readWebhookSettings(db, saved)),
       ...(salt && input.action === "rotate"
         ? {
             signingKey: signingKey(
@@ -15330,6 +15341,42 @@ export function registerPlatformExtensionRoutes(
   }
   app.get(webhookPath, webhookSettings);
   app.post(webhookPath, webhookSettings);
+  app.post(
+    "/api/webhooks/schedules/:workspaceId/:scheduleId/deliver",
+    { bodyLimit: 65536 },
+    async (request) => {
+      const { workspaceId, scheduleId } = z
+        .object({ workspaceId: idSchema, scheduleId: idSchema })
+        .parse(request.params);
+      const outcome = await deliverWebhook(
+        db,
+        request,
+        workspaceId,
+        scheduleId,
+        options.encryptionKey,
+        canStartRun,
+      );
+      if (outcome === 401)
+        throw new ExtensionHttpError(
+          401,
+          "invalid_delivery",
+          "Check the signing key, timestamp and delivery ID.",
+        );
+      if (outcome === 409)
+        throw new ExtensionHttpError(
+          409,
+          "delivery_conflict",
+          "Delivery ID already used.",
+        );
+      if (outcome === "rejected")
+        throw new ExtensionHttpError(
+          400,
+          "invalid_delivery",
+          "Send a JSON object with up to 32 simple field names.",
+        );
+      return { outcome };
+    },
+  );
   app.post(
     "/api/webhooks/schedules/:workspaceId/:scheduleId/preview",
     { bodyLimit: 65536 },
@@ -15394,6 +15441,7 @@ export function registerPlatformExtensionRoutes(
           and(
             target,
             eq(workspaceSchedules.webhookVersion, schedule.webhookVersion),
+            isNull(workspaceSchedules.webhookApproval),
           ),
         )
         .returning({ id: workspaceSchedules.id });

@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200Preview } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200Preview';
+import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200ReceiptsItem } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200ReceiptsItem';
 
 export type PostApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200 = {
   configured: boolean;
@@ -15,5 +16,10 @@ export type PostApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200 = {
   version: number;
   fields: string[];
   preview: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200Preview;
+  active: boolean;
+  receipts: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook200ReceiptsItem[];
+  disabledTools: string[];
+  /** @nullable */
+  approval: string | null;
   signingKey?: string;
 };

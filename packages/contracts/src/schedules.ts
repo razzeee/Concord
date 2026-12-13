@@ -9,14 +9,34 @@ export const scheduleWebhookPreviewSchema = z.object({
 export type ScheduleWebhookPreview = z.infer<
   typeof scheduleWebhookPreviewSchema
 >;
+export const webhookOutcomeSchema = z.enum(["accepted", "skipped", "rejected"]);
+export const webhookReceiptSchema = z.object({
+  deliveryId: z.string().nullable(),
+  receivedAt: z.iso.datetime(),
+  outcome: webhookOutcomeSchema,
+  reason: z.string().nullable(),
+});
+export type ScheduleWebhookReceipt = z.infer<typeof webhookReceiptSchema>;
 export const scheduleWebhookSettingsSchema = z.object({
   configured: z.boolean(),
   version: z.int(),
   fields: z.array(z.string()),
   preview: scheduleWebhookPreviewSchema.nullable(),
+  active: z.boolean(),
+  receipts: z.array(webhookReceiptSchema),
+  disabledTools: z.array(z.string()),
+  approval: z.string().nullable(),
 });
 export const scheduleWebhookChangeSchema = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.enum(["rotate", "revoke"]), version: z.int() }),
+  z.strictObject({
+    action: z.enum(["rotate", "revoke", "pause"]),
+    version: z.int(),
+  }),
+  z.strictObject({
+    action: z.literal("activate"),
+    version: z.int(),
+    approval: z.string(),
+  }),
   z.strictObject({
     action: z.literal("select"),
     version: z.int(),
@@ -52,7 +72,11 @@ export const ACTIVE_SCHEDULE_RUN_STATUSES: readonly ScheduleRunStatus[] = [
   "waiting_for_attention",
 ];
 
-export const scheduleRunTriggerSourceSchema = z.enum(["scheduled", "manual"]);
+export const scheduleRunTriggerSourceSchema = z.enum([
+  "scheduled",
+  "manual",
+  "webhook",
+]);
 export type ScheduleRunTriggerSource = z.infer<
   typeof scheduleRunTriggerSourceSchema
 >;

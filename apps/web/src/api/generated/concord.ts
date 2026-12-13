@@ -209,6 +209,7 @@ import type {
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanupBody,
   PostApiWebhooksGitForgeWebhookId202,
   PostApiWebhooksPenpotWebhookIdSecretBody,
+  PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver200,
   PostApiWebhooksSchedulesWorkspaceIdScheduleIdPreview200,
   PostApiWorkspaces201,
   PostApiWorkspacesBody,
@@ -10849,6 +10850,77 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhookMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverUrl = (workspaceId: string,
+    scheduleId: string,) => {
+
+
+
+
+  return `/api/webhooks/schedules/${workspaceId}/${scheduleId}/deliver`
+}
+
+export const postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver = async (workspaceId: string,
+    scheduleId: string,
+    postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverBody: unknown, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver200> => {
+
+  return concordFetch<PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver200>(getPostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverUrl(workspaceId,scheduleId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationKey = () => ['postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver'] as const;
+
+export const getPostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver>>, TError,PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver>>, TError,PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver>>, PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationVariables> = (props) => {
+          const {workspaceId,scheduleId,data} = props ?? {};
+
+          return  postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver(workspaceId,scheduleId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver>>>
+    export type PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationBody = unknown
+    export type PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationError = ErrorType<ApiError>
+    export type PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationVariables = {workspaceId: string;scheduleId: string;data: unknown}
+
+    export const usePostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver>>, TError,PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWebhooksSchedulesWorkspaceIdScheduleIdDeliver>>,
+        TError,
+        PostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverMutationOptions(options), queryClient);
     }
 
 export const getPostApiWebhooksSchedulesWorkspaceIdScheduleIdPreviewUrl = (workspaceId: string,
