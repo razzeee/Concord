@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { fetchPublicPage } from "./workbench-fetch.js";
+import { fetchPublicPage, webFetch } from "./workbench-fetch.js";
 
 const url = "https://docs.invalid/start";
 const publicAddress = { address: "93.184.216.34", family: 4 };
@@ -132,7 +132,60 @@ test("reports failures without quoting error bodies, binaries or scripts and bou
   ).toEqual({ status: "unavailable", truncated: false });
 });
 
-test("follows only bounded same-origin HTTPS redirects and pins fresh DNS answers on every hop", async () => {
+test("cross-origin redirects require the exact disclosed destination and fresh approval", async () => {
+  const destination = "https://cdn.invalid/release";
+  const args = { url, redirectUrls: [destination] };
+  const fetchImpl = vi.fn<typeof fetch>(async (target) =>
+    String(target) === url
+      ? new Response(null, {
+          status: 302,
+          headers: { location: destination, "set-cookie": "private=value" },
+        })
+      : new Response("Release"),
+  );
+  const transport = { lookup, fetchImpl };
+  vi.stubEnv(
+    "CONCORD_WEB_FETCH_ALLOWED_ORIGINS",
+    "https://docs.invalid,https://cdn.invalid",
+  );
+  try {
+    expect(webFetch.disclosure!(args)).toContain(destination);
+    const allowed = vi.fn(async () => true);
+    expect(await fetchPublicPage(args, transport, allowed)).toMatchObject({
+      status: "fetched",
+      finalUrl: destination,
+    });
+    expect(allowed).toHaveBeenCalledTimes(2);
+    const headers = new Headers(fetchImpl.mock.calls[1]![1]?.headers);
+    expect(headers.has("authorization")).toBe(false);
+    expect(headers.has("cookie")).toBe(false);
+    fetchImpl.mockClear();
+    expect(await fetchPublicPage({ url }, transport, allowed)).toEqual({
+      status: "blocked",
+    });
+    expect(
+      await fetchPublicPage(
+        { ...args, redirectUrls: [destination + "?extra=1"] },
+        transport,
+        allowed,
+      ),
+    ).toEqual({ status: "blocked" });
+    allowed.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await fetchPublicPage(args, transport, allowed)).toEqual({
+      status: "blocked",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    vi.stubEnv("CONCORD_WEB_FETCH_ALLOWED_ORIGINS", "https://docs.invalid");
+    expect(webFetch.disclosure!(args)).toBeNull();
+    expect(await fetchPublicPage(args, transport, allowed)).toEqual({
+      status: "blocked",
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("follows bounded same-origin HTTPS redirects and pins fresh DNS answers on every hop", async () => {
   const fetchImpl = vi
     .fn<typeof fetch>()
     .mockImplementation(async (target) =>
