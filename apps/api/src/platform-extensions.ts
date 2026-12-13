@@ -8510,7 +8510,7 @@ export function registerPlatformExtensionRoutes(
           });
         },
         tools: [
-          ...reads.map(remoteTool),
+          ...reads.map((read) => remoteTool(read, thread)),
           ...mcpTools.map((tool) =>
             tool.name === "send_workbench_message"
               ? {
@@ -8591,7 +8591,7 @@ export function registerPlatformExtensionRoutes(
               return false;
             if (!templateDigest) return true;
             const tool = read
-              ? remoteTool(read)
+              ? remoteTool(read, thread)
               : localTools.find((entry) => entry.name === toolName);
             const question = tool?.disclosure?.(args);
             return (
@@ -8608,6 +8608,7 @@ export function registerPlatformExtensionRoutes(
               read,
               args,
               {
+                repository: thread,
                 threadId: thread.id,
                 actorId: requesterId,
                 approvedBy,
@@ -10967,6 +10968,10 @@ export function registerPlatformExtensionRoutes(
         !reads.some(
           (read) =>
             read.name === name &&
+            (read.operation.name !== "code_intelligence" ||
+              (binding.applicationConnectionId &&
+                binding.baseRevision &&
+                thread.baseRevision === binding.baseRevision)) &&
             granted(
               read.connection,
               repository.id,
@@ -14603,7 +14608,12 @@ export function registerPlatformExtensionRoutes(
               new Set([schedule.agentProfileId]),
             ),
         )
-        .map(remoteTool),
+        .map((read) =>
+          remoteTool(read, {
+            applicationConnectionId: repo?.id ?? null,
+            baseRevision: repo?.currentRevision ?? null,
+          }),
+        ),
     ];
     const settings = {
       version: schedule.disclosureVersion,
@@ -14770,7 +14780,7 @@ export function registerPlatformExtensionRoutes(
     {
       name: "search_code",
       description:
-        "Search indexed application repository file paths with exact pinned code revision.",
+        "Search indexed application file paths at the pinned revision. Label this fallback as file path search. It cannot verify definitions, references or diagnostics.",
       replay: "safe",
       inputSchema: {
         type: "object",
@@ -16275,7 +16285,21 @@ export function registerPlatformExtensionRoutes(
           source.kind === "workbench"
             ? await threadApplicationRun(db, ctx.workspaceId, source.threadId)
             : await latestApplicationRun(ctx.workspaceId);
-        if (!run) return respond({ revision: null, files: [] });
+        if (!run) {
+          if (source.kind !== "workbench")
+            return respond({ revision: null, files: [] });
+          const thread = await findWorkspaceThread(
+            ctx.workspaceId,
+            source.threadId,
+          );
+          return respond({
+            kind: "file_path_fallback",
+            status: "unavailable",
+            repositoryId: thread.applicationConnectionId,
+            revision: thread.baseRevision,
+            files: [],
+          });
+        }
         const q = typeof args.query === "string" ? args.query.trim() : "";
         const conditions = [eq(indexedApplicationFiles.runId, run.id)];
         if (q) conditions.push(ilike(indexedApplicationFiles.path, `%${q}%`));
@@ -16285,6 +16309,9 @@ export function registerPlatformExtensionRoutes(
           .where(and(...conditions))
           .limit(50);
         return respond({
+          ...(source.kind === "workbench"
+            ? { kind: "file_path_fallback", repositoryId: run.connectionId }
+            : {}),
           revision: run.revision,
           files: files.map((f) => ({
             path: f.path,
