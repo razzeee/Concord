@@ -310,6 +310,7 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
     });
     const cancellationId = crypto.randomUUID();
     let blocked = false;
+    let journalMissing = false;
     const options = {
       checkoutRoot: root,
       token,
@@ -317,6 +318,13 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
       commands: {
         signingKeys: { v1: key },
         claimWorkbench,
+        admission: {
+          assert: async () => {
+            if (journalMissing) throw Error("command_runtime_journal_lost");
+          },
+          admit: async (_db: unknown, _identity: unknown, action: () => void) =>
+            action(),
+        },
         workbench: {
           available: async () => true,
           reconcile: async () => {
@@ -367,10 +375,12 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
       },
     };
     let app = await createRunnerAppWithRuntimeStub(options);
-    const post = (cancel = false) => {
+    const post = (cancel = false, recover = false) => {
       const route = cancel
         ? `/commands/executions/${id}/cancel`
-        : "/commands/workbench-executions";
+        : recover
+          ? "/commands/workbench-executions/recover"
+          : "/commands/workbench-executions";
       const binding = cancel
         ? {
             version: "command-cancellation-v1",
@@ -396,6 +406,10 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
       });
     };
     try {
+      expect((await post(false, true)).json()).toEqual({
+        error: { code: "workbench_operation_missing" },
+      });
+      expect(claimWorkbench).not.toHaveBeenCalled();
       const first = post().then((response) => response.statusCode);
       if (phase === "cancellation") {
         await launched;
@@ -404,6 +418,11 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
       expect(await first).toBe(phase === "denial" ? 200 : 500);
       await app.close();
       app = await createRunnerAppWithRuntimeStub(options);
+      journalMissing = true;
+      expect((await post(false, true)).json()).toEqual({
+        error: { code: "workbench_journal_unavailable" },
+      });
+      journalMissing = false;
       if (phase === "denial") {
         expect((await post()).json()).toMatchObject({
           version: "command-not-started-v1",
@@ -416,7 +435,7 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
       } else if (phase === "cleanup") {
         expect((await post()).statusCode).toBe(503);
         blocked = false;
-        const restored = await post();
+        const restored = await post(false, true);
         expect(restored.json()).toMatchObject({
           state: "cancelled",
           cleanup: "completed",
@@ -428,6 +447,9 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
         });
       } else {
         expect((await post(true)).statusCode).toBe(503);
+        expect((await post(false, true)).json()).toEqual({
+          error: { code: "workbench_dispatch_unconfirmed" },
+        });
         expect((await post()).statusCode).toBe(409);
       }
       expect(claimWorkbench).toHaveBeenCalledTimes(1);

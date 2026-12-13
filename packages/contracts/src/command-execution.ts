@@ -448,6 +448,9 @@ export const commandReceiptSchema = z
       .extend({ canRespond: z.boolean(), canAnswer: z.boolean() })
       .optional(),
     capture: workbenchCaptureSchema.optional(),
+    waiting: z.boolean().optional(),
+    waitCancelledBy: z.string().optional(),
+    cancellationRequestedBy: z.string().optional(),
     id: z.string().uuid(),
     requestedByUserId: z.string().uuid(),
     generation: z.number().int().positive(),
@@ -476,6 +479,7 @@ export const commandReceiptSchema = z
     execution: z
       .object({
         id: z.string().uuid(),
+        operationId: z.string().uuid(),
         state: z.enum([
           "queued",
           "running",

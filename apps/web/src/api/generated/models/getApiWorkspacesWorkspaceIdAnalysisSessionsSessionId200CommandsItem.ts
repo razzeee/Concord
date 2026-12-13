@@ -20,6 +20,9 @@ export type GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem 
   requestedSecretName?: string;
   privateRequest?: GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemPrivateRequest;
   capture?: GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemCapture;
+  waiting?: boolean;
+  waitCancelledBy?: string;
+  cancellationRequestedBy?: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */

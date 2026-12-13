@@ -9355,7 +9355,13 @@ export async function createApp(options: AppOptions) {
             cancelledCommandIds = cancelledCommands
               .filter((cmd) => cmd.agentEventIdentity.startsWith("workbench:"))
               .map((cmd) => cmd.id);
-          } else await requestCommandCancellation(tx, workspaceId, sessionId);
+          } else
+            await requestCommandCancellation(
+              tx,
+              workspaceId,
+              sessionId,
+              user.id,
+            );
           const sequence = await nextAnalysisEventSequence(
             tx,
             workspaceId,

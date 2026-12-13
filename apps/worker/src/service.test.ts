@@ -88,6 +88,7 @@ import {
 import { verifyCommandPreparationAuthority } from "@concord/commands/execution";
 import type {
   CommandExecutionRequest,
+  WorkbenchExecutionRequest,
   CommandSourcePreparation,
 } from "@concord/contracts";
 import {
@@ -142,7 +143,9 @@ const unexpectedPreparation = {
   },
 };
 
-function completedCommandResult(body: CommandExecutionRequest) {
+function completedCommandResult(
+  body: CommandExecutionRequest | WorkbenchExecutionRequest,
+) {
   const artifact = (name: string) => ({
     bucket: "concord-results",
     key: `${body.objectPrefix}/${name}`,
@@ -164,7 +167,10 @@ function completedCommandResult(body: CommandExecutionRequest) {
     signal: null,
     limits: commandLimits,
     runtime: {
-      kind: "rootless-podman",
+      kind:
+        body.version === "workbench-execution-v1"
+          ? "qemu-kvm"
+          : "rootless-podman",
       imageDigest: `sha256:${"a".repeat(64)}`,
     },
     stdout: {
@@ -3234,7 +3240,7 @@ integration("workspace worker durability", () => {
     },
   );
 
-  test("a queued Workbench command reports an unavailable executor without launching", async () => {
+  async function queuedWorkbenchCommand() {
     const { session, attempt, codeRevision, contextRun } =
       await createQueuedAnalysis();
     await database.db
@@ -3339,6 +3345,80 @@ integration("workspace worker durability", () => {
     const payload = sender.send.mock.calls.find(
       ([queue]) => queue === "command-execute",
     )![1];
+    return { payload, command, sender };
+  }
+
+  test("a lost Workbench response recovers the original receipt without another execution request", async () => {
+    const { payload } = await queuedWorkbenchCommand();
+    const runner = {
+      available: vi.fn(),
+      execute: vi.fn(),
+      cancel: vi.fn(),
+      prepare: vi.fn(),
+      failPreparation: vi.fn(),
+      workbenchAvailable: async () => true,
+      executeWorkbench: vi.fn(async (body: WorkbenchExecutionRequest) => {
+        const claim = await verifyExecutionAuthority(
+          database.db,
+          body.policyDecisionId,
+          body.executionOperationId,
+          commandBodyDigest(JSON.stringify(body)),
+          true,
+        );
+        expect(claim?.verified).toBe(true);
+        throw new Error("lost response");
+      }),
+      recoverWorkbench: vi
+        .fn()
+        .mockRejectedValue(new Error("workbench_dispatch_unconfirmed")),
+    };
+    const processJob = () =>
+      processCommandExecution(database.db, payload, runner);
+    await expect(processJob()).rejects.toThrow("lost response");
+    await expect(processJob()).rejects.toThrow(
+      "workbench_dispatch_unconfirmed",
+    );
+    const [receipt] = await readCommandReceipts(
+      database.db,
+      workspaceId,
+      payload.analysisSessionId,
+    );
+    expect(receipt?.execution).toMatchObject({
+      operationId: payload.operationId,
+      state: "running",
+      result: null,
+    });
+    expect(
+      receipt?.audit.filter(
+        (event) => event.action === "command.dispatch_unconfirmed",
+      ),
+    ).toHaveLength(1);
+    const body = runner.executeWorkbench.mock.calls[0]![0];
+    expect(runner.recoverWorkbench).toHaveBeenCalledWith(body);
+    runner.recoverWorkbench.mockResolvedValueOnce(completedCommandResult(body));
+    await processJob();
+    await processJob();
+    expect(runner.executeWorkbench).toHaveBeenCalledTimes(1);
+    expect(runner.recoverWorkbench).toHaveBeenCalledTimes(2);
+    expect(
+      await readCommandReceipts(
+        database.db,
+        workspaceId,
+        payload.analysisSessionId,
+      ),
+    ).toMatchObject([
+      {
+        status: "completed",
+        execution: {
+          operationId: payload.operationId,
+          result: { exitCode: 0 },
+        },
+      },
+    ]);
+  });
+
+  test("a queued Workbench command reports an unavailable executor without launching", async () => {
+    const { payload, command, sender } = await queuedWorkbenchCommand();
     await database.db
       .update(jobOutbox)
       .set({ dispatchedAt: new Date(Date.now() - 16 * 60_000) })
