@@ -39,28 +39,21 @@ function validateMetadata(
   }
 }
 
-export async function discoverCatalog(
-  current: {
-    id: string;
-    endpoint: string;
-    operations: CatalogOperation[];
-    status: string;
-    checkedAt: Date | null;
-  },
+const unauthenticated = new Error("Authentication required");
+
+function remoteSession(
+  endpoint: string,
   token: string | undefined,
-  reserved: ReadonlySet<string>,
   checkAccess: () => Promise<void>,
+  signal: AbortSignal,
 ) {
-  const { id, endpoint } = current;
-  const signal = AbortSignal.timeout(10000);
   const headers = new Headers({
     accept: "application/json, text/event-stream",
     "content-type": "application/json",
   });
   if (token) headers.set("authorization", `Bearer ${token}`);
-  const unauthenticated = new Error("Authentication required");
   async function send(method: string, requestId?: number, params?: object) {
-    if (method !== "initialize") await checkAccess();
+    await checkAccess();
     const response = await fetchPinnedExternalUrl(
       endpoint,
       {
@@ -69,7 +62,12 @@ export async function discoverCatalog(
         signal,
         body: JSON.stringify({ jsonrpc: "2.0", method, id: requestId, params }),
       },
-      {},
+      {
+        async fetchImpl(target, init) {
+          await checkAccess();
+          return fetch(target, init);
+        },
+      },
     );
     if (!response.ok || requestId === undefined) {
       await response.body?.cancel();
@@ -115,19 +113,46 @@ export async function discoverCatalog(
           result: z.unknown(),
         })
         .safeParse(JSON.parse(message));
-      if (rpc.success) return rpc.data.result;
+      if (rpc.success) {
+        if (method === "initialize")
+          headers.set(
+            "mcp-protocol-version",
+            initialized.parse(rpc.data.result).protocolVersion,
+          );
+        return rpc.data.result;
+      }
     }
     throw new Error("Missing MCP response");
   }
+  return send;
+}
+
+export async function discoverCatalog(
+  current: {
+    id: string;
+    endpoint: string;
+    operations: CatalogOperation[];
+    status: string;
+    checkedAt: Date | null;
+  },
+  token: string | undefined,
+  reserved: ReadonlySet<string>,
+  checkAccess: () => Promise<void>,
+  session = remoteSession(
+    current.endpoint,
+    token,
+    checkAccess,
+    AbortSignal.timeout(10000),
+  ),
+) {
+  const { id } = current;
+  const send = session;
   try {
-    const hello = initialized.parse(
-      await send("initialize", 1, {
-        protocolVersion: "2025-11-25",
-        capabilities: {},
-        clientInfo: { name: "Concord", version: "1" },
-      }),
-    );
-    headers.set("mcp-protocol-version", hello.protocolVersion);
+    await send("initialize", 1, {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "Concord", version: "1" },
+    });
     await send("notifications/initialized");
     const operations: CatalogOperation[] = [];
     let changed = current.status === "changed";
@@ -174,4 +199,110 @@ export async function discoverCatalog(
       operations: [],
     };
   }
+}
+
+const field = z.strictObject({
+  type: z.enum([
+    "string",
+    "number",
+    "integer",
+    "boolean",
+    "array",
+    "object",
+    "null",
+  ]),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  properties: z.record(z.string(), z.unknown()).optional(),
+  additionalProperties: z.boolean().optional(),
+  required: z.array(z.string()).optional(),
+  items: z.unknown().optional(),
+  enum: z.array(z.string()).optional(),
+  minimum: z.number().optional(),
+  maximum: z.number().optional(),
+  minLength: z.int().nonnegative().optional(),
+  maxLength: z.int().nonnegative().optional(),
+  minItems: z.int().nonnegative().optional(),
+  maxItems: z.int().nonnegative().optional(),
+});
+
+function reviewedSchema(schema: unknown): Record<string, unknown> {
+  const {
+    description: _description,
+    title: _title,
+    properties,
+    items,
+    ...rest
+  } = field.parse(schema);
+  if (rest.required?.some((name) => !Object.hasOwn(properties ?? {}, name)))
+    throw new Error("Missing required field contract");
+  if (rest.enum && rest.type !== "string") throw new Error("Unsupported enum");
+  if (rest.type === "array" && !items) throw new Error("Missing item contract");
+  return {
+    ...rest,
+    ...(properties
+      ? {
+          properties: Object.fromEntries(
+            Object.entries(properties).map(([name, value]) => [
+              name,
+              reviewedSchema(value),
+            ]),
+          ),
+        }
+      : {}),
+    ...(items ? { items: reviewedSchema(items) } : {}),
+  };
+}
+
+export function contracts(operation: CatalogOperation) {
+  const inputSchema = reviewedSchema(operation.inputSchema);
+  const input = z.fromJSONSchema(inputSchema);
+  const output = operation.outputSchema
+    ? z.fromJSONSchema(reviewedSchema(operation.outputSchema))
+    : null;
+  return { inputSchema, input, output };
+}
+
+export async function callReviewedRead(
+  current: Parameters<typeof discoverCatalog>[0],
+  token: string | undefined,
+  operation: CatalogOperation,
+  args: Record<string, unknown>,
+  checkAccess: () => Promise<void>,
+  signal: AbortSignal,
+) {
+  const { input, output } = contracts(operation);
+  validateMetadata(args, token);
+  input.parse(args);
+  const send = remoteSession(current.endpoint, token, checkAccess, signal);
+  const catalog = await discoverCatalog(
+    current,
+    token,
+    new Set(),
+    checkAccess,
+    send,
+  );
+  if (
+    catalog.status !== "disabled" ||
+    !catalog.operations.some(
+      (op) => op.approved && op.identity === operation.identity,
+    )
+  )
+    return { status: catalog.status };
+  const result = await send("tools/call", 6, {
+    name: operation.name,
+    arguments: args,
+  });
+  validateMetadata(result, token);
+  const parsed = z
+    .object({
+      isError: z.literal(false).optional(),
+      content: z.array(z.object({ type: z.literal("text"), text: z.string() })),
+      structuredContent: z.unknown().optional(),
+    })
+    .parse(result);
+  const evidence = output
+    ? output.parse(parsed.structuredContent)
+    : parsed.content.map((item) => item.text);
+  return { status: "received", evidence };
 }

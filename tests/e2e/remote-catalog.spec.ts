@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("an administrator can review and withdraw a read operation without enabling it", async ({
+test("an administrator can review a read and enable or withdraw scoped access", async ({
   page,
 }) => {
   const workspaceId = "10000000-0000-4000-8000-000000000042";
@@ -21,7 +21,9 @@ test("an administrator can review and withdraw a read operation without enabling
     credentialRef: null,
     rotatedAt: null,
     status: "disabled",
-    affectedProfiles: [],
+    affectedProfiles: [] as string[],
+    repositoryIds: [] as string[],
+    profileIds: [] as string[],
     checkedAt: null as string | null,
     operations: [] as (typeof operation)[],
   };
@@ -62,7 +64,6 @@ test("an administrator can review and withdraw a read operation without enabling
           },
         ],
       });
-    if (path.endsWith("/repositories")) return route.fulfill({ json: [] });
     if (path.endsWith("/web-search")) {
       if (request.method() === "PUT") {
         const body = request.postDataJSON();
@@ -81,6 +82,27 @@ test("an administrator can review and withdraw a read operation without enabling
         },
       });
     }
+    if (path.endsWith("/repositories"))
+      return route.fulfill({
+        json: [
+          {
+            id,
+            kind: "primary_application",
+            url: "https://git.example.test/library/catalog",
+          },
+        ],
+      });
+    if (path.endsWith("/agents"))
+      return route.fulfill({
+        json: [
+          {
+            id,
+            scope: "workspace_bot",
+            enabled: true,
+            name: "Documentation reviewer",
+          },
+        ],
+      });
     if (path.endsWith("/command-access-policy"))
       return route.fulfill({ json: { destinations: [], secretNames: [] } });
     if (path.endsWith("/remote-connections")) {
@@ -102,6 +124,17 @@ test("an administrator can review and withdraw a read operation without enabling
       } else if (body.action === "review") {
         expect(body).toMatchObject({ access: "public", confirmReadOnly: true });
         operation.approved = body.operations.includes(identity);
+      } else if (body.action === "enable") {
+        expect(body).toMatchObject({ repositoryIds: [id], profileIds: [id] });
+        connection.profileIds = [id];
+        connection.affectedProfiles = [id];
+        connection.repositoryIds = [id];
+        connection.status = "enabled";
+      } else if (body.action === "disable") {
+        connection.status = "disabled";
+        connection.profileIds = [];
+        connection.affectedProfiles = [];
+        connection.repositoryIds = [];
       } else if (body.action === "remove") {
         created = false;
         return route.fulfill({ json: { deleted: true } });
@@ -148,6 +181,23 @@ test("an administrator can review and withdraw a read operation without enabling
     await expect(
       page.getByText("Disabled", { exact: true }).first(),
     ).toBeVisible();
+    if (approved) {
+      const enable = page.getByRole("button", { name: "Enable connection" });
+      await expect(enable).toBeDisabled({ timeout: 2000 });
+      await page.getByRole("checkbox", { name: /git.example.test/ }).click();
+      await page
+        .getByRole("checkbox", { name: "Documentation reviewer" })
+        .press("Space");
+      await enable.click();
+      await expect(
+        page.getByText("Enabled", { exact: true }).first(),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Profiles: Documentation reviewer"),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Disable connection" }).click();
+      await expect(enable).toBeDisabled();
+    }
   }
   await page.getByRole("button", { name: "Remove connection" }).click();
   await expect(page.getByText(connection.origin)).toHaveCount(0);

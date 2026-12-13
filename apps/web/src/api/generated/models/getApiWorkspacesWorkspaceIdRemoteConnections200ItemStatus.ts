@@ -10,6 +10,7 @@ export type GetApiWorkspacesWorkspaceIdRemoteConnections200ItemStatus = typeof G
 
 export const GetApiWorkspacesWorkspaceIdRemoteConnections200ItemStatus = {
   disabled: 'disabled',
+  enabled: 'enabled',
   changed: 'changed',
   unreachable: 'unreachable',
   unauthenticated: 'unauthenticated',

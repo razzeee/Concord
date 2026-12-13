@@ -46,6 +46,7 @@ export function ThreadTools({
     );
     const refresh = () => void refetch();
     stream.addEventListener("workspace.web_search_changed", refresh);
+    stream.addEventListener("workspace.remote_catalog_changed", refresh);
     stream.onopen = refresh;
     return () => stream.close();
   }, [workspaceId, open, refetch]);
@@ -155,7 +156,8 @@ export function ThreadTools({
                     {tool.name}
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    {tool.source} · <span>{tool.reason ?? "Available"}</span>
+                    {tool.origin ?? tool.source} ·{" "}
+                    <span>{tool.reason ?? "Available"}</span>
                   </div>
                 </div>
                 {scope?.canEdit &&

@@ -122,6 +122,14 @@ function Connection({
 }) {
   const { id, version, operations, credentialRef } = row;
   const approved = operations.filter((op) => op.approved);
+  const enabled = row.status === "enabled";
+  const repositories =
+    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
+  const profiles = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId, {
+    query: { enabled: approved.length > 0 },
+  });
+  const [profileIds, setProfiles] = useState(row.profileIds);
+  const [repositoryIds, setRepositories] = useState(row.repositoryIds);
   const [selected, setSelected] = useState(() =>
     approved.map((op) => op.identity),
   );
@@ -164,8 +172,10 @@ function Connection({
       <header className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="font-semibold">{row.origin}</h3>
-          <Badge variant="secondary">Disabled</Badge>
-          {row.status !== "disabled" && (
+          <Badge variant="secondary">
+            {row.status === "enabled" ? "Enabled" : "Disabled"}
+          </Badge>
+          {row.status !== "disabled" && row.status !== "enabled" && (
             <Badge variant="outline">
               {
                 {
@@ -183,7 +193,13 @@ function Connection({
             {row.checkedAt ? <RelativeTime iso={row.checkedAt} /> : "Never"}
           </span>
           <span>{approved.length} approved</span>
-          <span>Profiles: {row.affectedProfiles.join(", ") || "None"}</span>
+          <span>
+            Profiles:{" "}
+            {profiles.data
+              ?.filter((p) => row.affectedProfiles.includes(p.id))
+              .map((p) => p.name)
+              .join(", ") || "None"}
+          </span>
         </div>
         <p className="text-xs text-muted-foreground">
           {credentialRef ? (
@@ -209,7 +225,7 @@ function Connection({
             })
           }
         >
-          Test connection
+          {enabled ? "Disable and test" : "Test connection"}
         </Button>
         <Button
           disabled={busy}
@@ -297,7 +313,7 @@ function Connection({
                 <Checkbox
                   id={op.identity}
                   checked={selected.includes(op.identity)}
-                  disabled={busy}
+                  disabled={busy || enabled}
                   onCheckedChange={(checked) => {
                     setConfirmed(false);
                     setSelected((prev) =>
@@ -328,38 +344,129 @@ function Connection({
               </details>
             </div>
           ))}
-          <Field orientation="horizontal">
-            <Checkbox
-              id={`confirm-${id}`}
-              checked={confirmed}
-              disabled={busy}
-              onCheckedChange={(value) => setConfirmed(Boolean(value))}
-            />
-            <FieldLabel htmlFor={`confirm-${id}`}>
-              {credentialRef
-                ? "I verified that the token and selected operations only allow reads."
-                : "I verified that the selected operations are public and only read data."}
-            </FieldLabel>
-          </Field>
-          <Button
-            className="self-start"
-            disabled={busy || !confirmed}
-            onClick={() =>
-              update.mutate({
-                workspaceId,
-                connectionId: id,
-                data: {
-                  action: "review",
-                  version,
-                  access: credentialRef ? "read-only" : "public",
-                  operations: selected,
-                  confirmReadOnly: true,
+          {!enabled && (
+            <>
+              <Field orientation="horizontal">
+                <Checkbox
+                  id={`confirm-${id}`}
+                  checked={confirmed}
+                  disabled={busy}
+                  onCheckedChange={(value) => setConfirmed(Boolean(value))}
+                />
+                <FieldLabel htmlFor={`confirm-${id}`}>
+                  {credentialRef
+                    ? "I verified that the token and selected operations only allow reads."
+                    : "I verified that the selected operations are public and only read data."}
+                </FieldLabel>
+              </Field>
+              <Button
+                className="self-start"
+                disabled={busy || !confirmed}
+                onClick={() =>
+                  update.mutate({
+                    workspaceId,
+                    connectionId: id,
+                    data: {
+                      action: "review",
+                      version,
+                      access: credentialRef ? "read-only" : "public",
+                      operations: selected,
+                      confirmReadOnly: true,
+                    },
+                  })
+                }
+              >
+                Save review
+              </Button>
+            </>
+          )}
+          {approved.length > 0 && (row.status === "disabled" || enabled) && (
+            <div className="flex flex-col gap-3 border-t pt-3">
+              <p className="font-medium">Access to approved reads</p>
+              {[
+                {
+                  title: "Application repositories",
+                  items: repositories.data
+                    ?.filter((repo) => repo.kind !== "context")
+                    .map((repo) => ({ id: repo.id, name: repo.url })),
+                  ids: repositoryIds,
+                  set: setRepositories,
                 },
-              })
-            }
-          >
-            Save review
-          </Button>
+                {
+                  title: "Workspace profiles",
+                  items: profiles.data?.filter(
+                    (profile) =>
+                      profile.enabled && profile.scope === "workspace_bot",
+                  ),
+                  ids: profileIds,
+                  set: setProfiles,
+                },
+              ].map(({ title, items, ids, set }) => (
+                <fieldset key={title} className="space-y-2">
+                  <legend className="text-xs text-muted-foreground">
+                    {title}
+                  </legend>
+                  {items?.length ? (
+                    items.map((item) => (
+                      <Field key={item.id} orientation="horizontal">
+                        <Checkbox
+                          id={`${id}-${title.split(" ")[0]}-${item.id}`}
+                          checked={ids.includes(item.id)}
+                          disabled={enabled || busy}
+                          onCheckedChange={(value) =>
+                            set(
+                              value
+                                ? [...ids, item.id]
+                                : ids.filter((key) => key !== item.id),
+                            )
+                          }
+                        />
+                        <FieldLabel
+                          htmlFor={`${id}-${title.split(" ")[0]}-${item.id}`}
+                        >
+                          {item.name}
+                        </FieldLabel>
+                      </Field>
+                    ))
+                  ) : (
+                    <p>None available</p>
+                  )}
+                </fieldset>
+              ))}
+              <p className="text-xs text-muted-foreground">
+                Disabling stops new requests and hides pending results. It
+                cannot retract data already sent.
+              </p>
+              <Button
+                className="self-start"
+                disabled={
+                  busy ||
+                  (!enabled &&
+                    (!profileIds.length ||
+                      !repositoryIds.length ||
+                      confirmed ||
+                      selected.length !== approved.length ||
+                      approved.some((op) => !selected.includes(op.identity))))
+                }
+                onClick={() =>
+                  update.mutate({
+                    workspaceId,
+                    connectionId: id,
+                    data: enabled
+                      ? { action: "disable", version }
+                      : {
+                          action: "enable",
+                          version,
+                          profileIds,
+                          repositoryIds,
+                        },
+                  })
+                }
+              >
+                {enabled ? "Disable connection" : "Enable connection"}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </article>

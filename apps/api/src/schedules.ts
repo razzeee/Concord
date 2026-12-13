@@ -1724,6 +1724,8 @@ export function registerScheduleRoutes(
               cronExpression: nextCron,
               runAt: nextRunAtValue,
               timezone: nextTimezone,
+              disclosures: [],
+              disclosureVersion: sql`${workspaceSchedules.disclosureVersion} + 1`,
               agentProfileId: nextAgentProfileId,
               modelOverride:
                 body.modelOverride !== undefined

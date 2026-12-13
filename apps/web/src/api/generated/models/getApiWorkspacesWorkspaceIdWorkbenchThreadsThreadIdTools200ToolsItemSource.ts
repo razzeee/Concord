@@ -9,6 +9,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItem
 
 
 export const GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItemSource = {
+  Remote: 'Remote',
   Workbench: 'Workbench',
   Concord: 'Concord',
   Repository_skill: 'Repository skill',

@@ -5,7 +5,7 @@ import {
 } from "./workbench-actions.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { loadEnabledAgentProfiles } from "./agent-profiles.js";
-import { discoverCatalog } from "./remote-catalog.js";
+import { contracts, discoverCatalog } from "./remote-catalog.js";
 import { piDurableAdapterName } from "@concord/agents";
 import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
 import { reportException } from "@concord/reporting/node";
@@ -567,6 +567,7 @@ export async function createApp(options: AppOptions) {
 
     app.setErrorHandler((error, request, reply) => {
       const remoteCatalog =
+        request.routeOptions.url?.endsWith("/disclosures") ||
         request.routeOptions.url?.endsWith("/web-search") ||
         request.routeOptions.url?.includes("/remote-connections");
       if (remoteCatalog) request.log.error("Remote catalog request failed");
@@ -3390,7 +3391,9 @@ export async function createApp(options: AppOptions) {
         credentialRef: row.credentialRef,
         rotatedAt: row.rotatedAt?.toISOString() ?? null,
         operations: row.operations,
-        affectedProfiles: [],
+        repositoryIds: row.repositories.map((repo) => repo.id),
+        profileIds: row.profileIds,
+        affectedProfiles: row.profileIds,
       };
     }
 
@@ -3616,7 +3619,66 @@ export async function createApp(options: AppOptions) {
           eq(remoteConnections.version, current.version),
         );
         let changes: Partial<typeof remoteConnections.$inferInsert> = {};
-        if (input.action === "rotate") {
+        if (input.action === "enable") {
+          const [repositories, profiles] = await Promise.all([
+            db
+              .select({
+                id: repositoryConnections.id,
+                generation: repositoryConnections.sourceGeneration,
+              })
+              .from(repositoryConnections)
+              .where(
+                and(
+                  eq(repositoryConnections.workspaceId, workspaceId),
+                  inArray(repositoryConnections.id, input.repositoryIds),
+                  inArray(repositoryConnections.kind, [
+                    "application",
+                    "primary_application",
+                  ]),
+                  isNull(repositoryConnections.deletedAt),
+                ),
+              ),
+            db
+              .select({ id: workspaceAgentProfiles.id })
+              .from(workspaceAgentProfiles)
+              .where(
+                and(
+                  eq(workspaceAgentProfiles.workspaceId, workspaceId),
+                  inArray(workspaceAgentProfiles.id, input.profileIds),
+                  eq(workspaceAgentProfiles.enabled, true),
+                  eq(workspaceAgentProfiles.scope, "workspace_bot"),
+                ),
+              ),
+          ]);
+          if (
+            current.status !== "disabled" ||
+            !current.operations.some((op) => op.approved) ||
+            repositories.length !== input.repositoryIds.length ||
+            profiles.length !== input.profileIds.length
+          )
+            throw new HttpError(
+              400,
+              "invalid_grants",
+              "Choose reviewed reads, application repositories and enabled workspace profiles.",
+            );
+          try {
+            current.operations.filter((op) => op.approved).forEach(contracts);
+          } catch {
+            throw new HttpError(
+              400,
+              "unsupported_contract",
+              "Choose operations with supported input and output contracts.",
+            );
+          }
+          changes = {
+            status: "enabled",
+            repositories,
+            profileIds: profiles.map((profile) => profile.id),
+          };
+        } else if (input.action === "disable") {
+          if (current.status !== "enabled") throw stale;
+          changes = { status: "disabled" };
+        } else if (input.action === "rotate") {
           changes = {
             ...catalogSecret(input.credential ?? undefined),
             status: "disabled",
@@ -3684,7 +3746,12 @@ export async function createApp(options: AppOptions) {
           }
           const [row] = await tx
             .update(remoteConnections)
-            .set({ ...changes, version: current.version + 1 })
+            .set({
+              repositories: [],
+              profileIds: [],
+              ...changes,
+              version: current.version + 1,
+            })
             .where(condition)
             .returning();
           if (!row) throw stale;

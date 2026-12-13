@@ -238,6 +238,35 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         },
       });
     }
+    if (path.endsWith("/disclosures")) {
+      const request = method === "POST" ? route.request().postDataJSON() : null;
+      const preview = request?.action === "preview";
+      if (preview)
+        expect(request.args).toEqual({ url: "https://docs.example.org/notes" });
+      if (request?.action === "approve")
+        expect(request.digest).toBe("a".repeat(64));
+      if (request && !preview) disclosureVersion++;
+      return route.fulfill({
+        json: {
+          version: disclosureVersion,
+          approved: disclosureVersion === 1 ? ["web_fetch"] : [],
+          tools: [
+            {
+              name: "web_fetch",
+              description: "Fetch a public page",
+              inputSchema: { type: "object" },
+            },
+          ],
+          ...(preview
+            ? {
+                question:
+                  "Send only this URL to https://docs.example.org? https://docs.example.org/notes",
+                digest: "a".repeat(64),
+              }
+            : {}),
+        },
+      });
+    }
     if (path === `/api/workspaces/${workspaceId}/schedules/${scheduleId}`) {
       if (method === "PATCH") {
         const body = route.request().postDataJSON() as {
@@ -428,6 +457,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await page.goto(`/acme/schedules`);
   await page.getByRole("button", { name: "New schedule" }).first().click();
 
+  let disclosureVersion = 0;
   const botSelect = page.getByLabel("Workspace bot profile");
   await expect(botSelect).toContainText("Maintainer Bot");
   await expect(botSelect).not.toContainText("Private Personal Agent");
@@ -447,6 +477,16 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       page.getByRole("button", { name: "Back to schedules" }),
     ).toBeVisible();
   }
+  await page.getByText("External requests", { exact: true }).click();
+  await page
+    .getByLabel("Fixed fields as JSON")
+    .fill('{"url":"https://docs.example.org/notes"}');
+  await page.getByRole("button", { name: "Preview request" }).click();
+  await expect(page.getByText(/Send only this URL/)).toBeVisible();
+  await page.getByRole("button", { name: "Approve for Runs" }).click();
+  await expect(page.getByText("Approved: web_fetch")).toBeVisible();
+  await page.getByRole("button", { name: "Clear approvals" }).click();
+  await expect(page.getByText("No approved requests")).toBeVisible();
   await page.getByRole("button", { name: "Run now" }).click();
 
   const answerLink = page.getByRole("link", { name: "Answer in Workbench" });
