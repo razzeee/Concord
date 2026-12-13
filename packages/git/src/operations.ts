@@ -29,6 +29,33 @@ export const pullMetadataChange = z.discriminatedUnion("field", [
     value: z.enum(["open", "closed"]),
   }),
 ]);
+const reviewBody = z.string().trim().min(1).max(4000);
+const commentId = z
+  .string()
+  .min(1)
+  .max(255)
+  .regex(/^[^\p{C}]+$/u);
+export const publishedReview = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("reply"), commentId, body: reviewBody }),
+  z.strictObject({ action: z.enum(["resolve", "reopen"]), commentId }),
+  z.strictObject({
+    action: z.literal("line"),
+    path: z
+      .string()
+      .min(1)
+      .max(1024)
+      .regex(/^[^\p{C}]+$/u),
+    line: z.int().positive(),
+    side: z.enum(["base", "head"]),
+    body: reviewBody,
+  }),
+  z.strictObject({
+    action: z.literal("submit"),
+    decision: z.enum(["comment", "approve", "request_changes"]),
+    body: reviewBody,
+  }),
+]);
+type PublishedReview = z.infer<typeof publishedReview>;
 export const pull = issue.extend({
   head: z.object({ sha: commitShaSchema }),
   merged: z.boolean(),
@@ -98,6 +125,18 @@ export interface GitForgeOperations {
   job(jobId: number): Promise<{ url: string; sha?: string | undefined }>;
   log(jobId: number): Promise<Response>;
   getPull(number: number): Promise<Versioned<Pull> & { diffBaseSha?: string }>;
+  publication?: {
+    actions: PublishedReview["action"][];
+    commentVersion(number: number, commentId: string): Promise<string | null>;
+    publishIfCurrent(request: {
+      number: number;
+      head: string;
+      commentVersion: string | null;
+      review: PublishedReview;
+      requestId: string;
+    }): Promise<void>;
+    published(number: number, requestId: string): Promise<boolean>;
+  };
   metadata?: {
     fields: z.infer<typeof pullMetadataChange>["field"][];
     changeIfCurrent(

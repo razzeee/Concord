@@ -28,8 +28,8 @@ import {
 } from "./workbench-handoff.js";
 import {
   forgeTools,
-  metadataApproval,
-  metadataPrefix,
+  approveForgeChange,
+  forgeConfirmationPrefix,
   forgeInput,
   callForge,
   executeForgeTool,
@@ -11491,8 +11491,10 @@ export function registerPlatformExtensionRoutes(
 
       const body = postWorkbenchMessageSchema.parse(request.body ?? {});
       const message = body.content?.trim();
-      let approve;
-      if (message?.startsWith(metadataPrefix)) {
+      const confirmation = message?.startsWith(forgeConfirmationPrefix)
+        ? message
+        : undefined;
+      if (confirmation) {
         if (
           (ctx.patScopes && !ctx.patScopes.includes("workbench:approve")) ||
           decideWorkspaceAction(
@@ -11507,16 +11509,11 @@ export function registerPlatformExtensionRoutes(
             "role_forbidden",
             "You need Delivery and approval access to confirm this change.",
           );
-        approve = await metadataApproval(
-          db,
-          { threadId: thread.id, actorId: ctx.user.id },
-          message,
-        );
-        if (!approve)
+        if (body.finding || body.images?.length || body.attachmentIds?.length)
           throw new ExtensionHttpError(
             409,
             "invalid_confirmation",
-            "This confirmation is invalid or already used. Request a new preview.",
+            "Send the confirmation alone in a separate message.",
           );
       }
       const result = await submitWorkbenchMessage(
@@ -11525,8 +11522,8 @@ export function registerPlatformExtensionRoutes(
         body,
         request.id,
         request.cookies[sessionCookieName],
+        confirmation,
       );
-      await approve?.();
       return reply.code(202).send(result);
     }),
   );
@@ -11600,6 +11597,7 @@ export function registerPlatformExtensionRoutes(
         "role_forbidden",
         "Your workspace role does not allow this action.",
       );
+    return access;
   }
 
   async function requireCurrentJournalAccess(
@@ -11636,7 +11634,7 @@ export function registerPlatformExtensionRoutes(
     profileId: string,
     sessionToken?: string,
   ) {
-    await requireCurrentEngineeringAccess(tx, ctx, sessionToken);
+    const access = await requireCurrentEngineeringAccess(tx, ctx, sessionToken);
     const current = await findWorkspaceThread(ctx.workspaceId, thread.id, tx);
     assertThreadActive(current);
     if (
@@ -11673,6 +11671,7 @@ export function registerPlatformExtensionRoutes(
         true,
         tx,
       );
+    return access;
   }
 
   async function submitWorkbenchMessage(
@@ -11681,6 +11680,7 @@ export function registerPlatformExtensionRoutes(
     body: z.infer<typeof postWorkbenchMessageSchema>,
     auditRequestId: string,
     sessionToken?: string,
+    confirmation?: string,
   ) {
     const content = body.content?.trim() ?? "";
     const images = body.images ?? [];
@@ -11922,21 +11922,49 @@ export function registerPlatformExtensionRoutes(
           images,
           nextModel,
           claimedAttachments,
-          target && finding
+          confirmation || (target && finding)
             ? ({ prepareModel, submit }) =>
                 db.transaction(async (tx) => {
-                  await requireCurrentThreadAccess(
+                  const access = await requireCurrentThreadAccess(
                     tx,
                     ctx,
                     thread,
                     resolved.profile.id,
                     sessionToken,
                   );
-                  await resolveFindingRequest(ctx, target, finding, {
-                    tx,
-                    thread,
-                    prepareModel,
-                  });
+                  if (confirmation) {
+                    if (
+                      decideWorkspaceAction(
+                        access.roles,
+                        access.capabilities,
+                        "delivery.use",
+                        access.archived,
+                      ).outcome !== "allow"
+                    )
+                      throw new ExtensionHttpError(
+                        403,
+                        "role_forbidden",
+                        "You need Delivery access to confirm this change.",
+                      );
+                    if (
+                      !(await approveForgeChange(
+                        tx,
+                        { threadId: thread.id, actorId: ctx.user.id },
+                        confirmation,
+                      ))
+                    )
+                      throw new ExtensionHttpError(
+                        409,
+                        "invalid_confirmation",
+                        "This confirmation is invalid or already used. Request a new preview.",
+                      );
+                    await prepareModel();
+                  } else if (target && finding)
+                    await resolveFindingRequest(ctx, target, finding, {
+                      tx,
+                      thread,
+                      prepareModel,
+                    });
                   return submit();
                 })
             : undefined,
