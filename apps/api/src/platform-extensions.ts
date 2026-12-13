@@ -2,6 +2,12 @@ import { inspectLinkedPull } from "./workbench-pr-guide.js";
 import { webFetch, fetchPublicPage, runWebRequest } from "./workbench-fetch.js";
 import { webSearch, runWebSearch } from "./workbench-web-search.js";
 import {
+  enabledReads,
+  granted,
+  remoteTool,
+  runApprovedRead,
+} from "./approved-reads.js";
+import {
   followupTools,
   accessChanged,
   followupSchemas,
@@ -43,6 +49,7 @@ import {
 } from "./workbench-pull-request.js";
 import {
   workbenchActions,
+  workbenchRequestThread,
   linkedSearchResults,
   workbenchDetailPage,
   pinnedDetailPage,
@@ -199,6 +206,7 @@ import {
   workbenchSearchQuerySchema,
   workbenchThreadEntriesQuerySchema,
   changeThreadToolSchema,
+  scheduleDisclosureSchema,
   workbenchPermissionModeSchema,
   workbenchSkillSummarySchema,
   workspaceAccessTokenSchema,
@@ -261,6 +269,8 @@ import {
   workspaceAgentSkills,
   workspaceMemberships,
   workspaceSchedules,
+  workspaceScheduleRuns,
+  sessionEvents,
   workspaces,
   webSearchSettings,
 } from "@concord/database";
@@ -310,6 +320,7 @@ import { workbenchSignals } from "./workbench-signals.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
+  refreshInteractiveCatalog,
   commitAndPushWorktree,
   createInteractiveReportLogger,
   getActiveWorkbenchProfileId,
@@ -8398,7 +8409,55 @@ export function registerPlatformExtensionRoutes(
     const loadStoryContextRun = storyRevision
       ? (id: string) => retainedContextRun(id, storyRevision)
       : undefined;
+    const reads = await enabledReads(db, workspaceId);
+    async function scheduleApproval(
+      name: string,
+      args: Record<string, unknown>,
+      question: string,
+    ) {
+      if (
+        !thread.startedBySchedule ||
+        !thread.scheduleId ||
+        !thread.scheduleRunId ||
+        !thread.applicationConnectionId
+      )
+        return;
+      const [row] = await db
+        .select({ schedule: workspaceSchedules })
+        .from(workspaceSchedules)
+        .innerJoin(
+          workspaceScheduleRuns,
+          eq(workspaceScheduleRuns.scheduleId, workspaceSchedules.id),
+        )
+        .where(
+          and(
+            eq(workspaceSchedules.workspaceId, workspaceId),
+            eq(workspaceSchedules.id, thread.scheduleId),
+            eq(workspaceSchedules.agentProfileId, thread.agentProfileId),
+            eq(workspaceScheduleRuns.id, thread.scheduleRunId),
+            eq(workspaceScheduleRuns.threadId, thread.id),
+            inArray(workspaceScheduleRuns.status, [
+              "queued",
+              "running",
+              "waiting_for_attention",
+            ]),
+          ),
+        );
+      if (!row?.schedule.createdByUserId) return;
+      const digest = await disclosureDigest(
+        row.schedule,
+        thread.applicationConnectionId,
+        thread.applicationSourceGeneration ?? 1,
+        name,
+        args,
+        question,
+      );
+      if (row.schedule.disclosures.some((entry) => entry.digest === digest))
+        return { owner: row.schedule.createdByUserId, digest };
+      return undefined;
+    }
     const baseConfig = {
+      catalogRevision: catalogRevision(reads),
       threadExport: threadExportContext(thread),
       storageDir: thread.storagePath,
       onReport: createInteractiveReportLogger(app.log, {
@@ -8439,8 +8498,9 @@ export function registerPlatformExtensionRoutes(
         defaultStoryPath: thread.storyPath,
       }),
       mcp: {
+        scheduleApproval,
         toolRestrictions: (actor: InteractiveMcpActor, profileId?: string) =>
-          threadToolRestrictions(thread, actor, profileId),
+          threadToolRestrictions(thread, actor, profileId, reads),
         ...childWaitStore(db, thread.id, () => notifyThreadUpdated(thread.id)),
         async subscribeToThread(threadId: string, wake: () => void) {
           const child = await getCachedInteractiveSession(threadId);
@@ -8450,6 +8510,7 @@ export function registerPlatformExtensionRoutes(
           });
         },
         tools: [
+          ...reads.map(remoteTool),
           ...mcpTools.map((tool) =>
             tool.name === "send_workbench_message"
               ? {
@@ -8470,6 +8531,7 @@ export function registerPlatformExtensionRoutes(
           args: Record<string, unknown>,
           actor?: InteractiveMcpActor,
           approvedBy?: string,
+          templateDigest?: string,
         ) => {
           const mcpError = (text: string) => ({
             content: [{ type: "text" as const, text }],
@@ -8518,6 +8580,51 @@ export function registerPlatformExtensionRoutes(
               "Workspace membership is required to call Concord MCP tools.",
             );
           }
+          const read = reads.find((entry) => entry.name === toolName);
+          const allowed = async () => {
+            if (
+              actor?.kind !== "user" ||
+              (await threadToolRestrictions(thread, actor, undefined, reads))(
+                toolName,
+              )
+            )
+              return false;
+            if (!templateDigest) return true;
+            const tool = read
+              ? remoteTool(read)
+              : localTools.find((entry) => entry.name === toolName);
+            const question = tool?.disclosure?.(args);
+            return (
+              !!question &&
+              (await scheduleApproval(toolName, args, question))?.digest ===
+                templateDigest
+            );
+          };
+          if (read) {
+            if (!approvedBy || actor?.kind !== "user")
+              return mcpError("Participant approval required");
+            const data = await runApprovedRead(
+              db,
+              read,
+              args,
+              {
+                threadId: thread.id,
+                actorId: requesterId,
+                approvedBy,
+                runId: thread.scheduleRunId,
+                encryptionKey: options.encryptionKey,
+                store: options.commandArtifacts,
+              },
+              allowed,
+            );
+            if (!(await allowed()))
+              return mcpError(
+                "Remote access changed. Sent data cannot be retracted.",
+              );
+            return {
+              content: [{ type: "text" as const, text: JSON.stringify(data) }],
+            };
+          }
           const result = await executeMcpTool(
             {
               user: actorUser,
@@ -8538,15 +8645,16 @@ export function registerPlatformExtensionRoutes(
                 ? {
                     approval: {
                       approvedBy,
-                      allowed: async () =>
-                        !(await threadToolRestrictions(thread, actor))(
-                          toolName,
-                        ),
+                      allowed,
                     },
                   }
                 : {}),
             },
           );
+          if (approvedBy && !(await allowed()))
+            return mcpError(
+              "External access changed. Sent data cannot be retracted.",
+            );
           if (!result.ok) {
             return mcpError(result.message);
           }
@@ -10669,10 +10777,22 @@ export function registerPlatformExtensionRoutes(
     binding: typeof interactiveThreads.$inferSelect,
     actor: InteractiveMcpActor,
     selectedProfileId?: string,
+    registered?: Awaited<ReturnType<typeof enabledReads>>,
   ) {
+    const reads = await enabledReads(db, binding.workspaceId);
+    const active = registered
+      ? reads.filter((read) =>
+          registered.some(
+            (entry) =>
+              entry.name === read.name &&
+              entry.connection.version === read.connection.version,
+          ),
+        )
+      : reads;
     const current = await localToolRestrictions(
       binding,
       actor,
+      active,
       selectedProfileId,
     );
     const inherited: Array<(name: string) => string | null> = [];
@@ -10692,6 +10812,7 @@ export function registerPlatformExtensionRoutes(
           userId: authority.userId,
           ...(authority.patId ? { patId: authority.patId } : {}),
         },
+        active,
         authority.profileId,
         !authority.operation,
       );
@@ -10715,6 +10836,7 @@ export function registerPlatformExtensionRoutes(
   async function localToolRestrictions(
     binding: typeof interactiveThreads.$inferSelect,
     actor: InteractiveMcpActor,
+    reads: Awaited<ReturnType<typeof enabledReads>>,
     selectedProfileId?: string,
     requireScheduleAccess = false,
   ) {
@@ -10751,6 +10873,7 @@ export function registerPlatformExtensionRoutes(
         : [],
       db
         .select({
+          id: repositoryConnections.id,
           generation: repositoryConnections.sourceGeneration,
           createdAt: repositoryConnections.createdAt,
           fullName: repositoryConnections.fullName,
@@ -10823,11 +10946,13 @@ export function registerPlatformExtensionRoutes(
       "Agent profile unavailable",
     );
     const limits = new Set([...profile.disabledTools, ...thread.disabledTools]);
+    const profiles = new Set([profile.id]);
     for (const id of new Set([
       selectedProfileId,
       getActiveWorkbenchProfileId(thread.id),
     ])) {
       if (!id || id === profile.id) continue;
+      profiles.add(id);
       const other = await resolveAuthorizedAgentProfile(
         workspaceId,
         userId,
@@ -10837,6 +10962,20 @@ export function registerPlatformExtensionRoutes(
       for (const name of other.disabledTools) limits.add(name);
     }
     return (name: string) => {
+      if (
+        name.startsWith("remote_") &&
+        !reads.some(
+          (read) =>
+            read.name === name &&
+            granted(
+              read.connection,
+              repository.id,
+              repository.generation,
+              profiles,
+            ),
+        )
+      )
+        return "Remote access unavailable";
       if (name.startsWith("skill:") && limits.has("skill"))
         return "Skill tool disabled";
       if (thread.disabledTools.includes(name)) return "Disabled in this thread";
@@ -10897,6 +11036,12 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
+  function catalogRevision(reads: Awaited<ReturnType<typeof enabledReads>>) {
+    return reads
+      .map((read) => `${read.name}:${read.connection.version}`)
+      .sort()
+      .join(",");
+  }
   const toolPath =
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/tools";
   app.get(toolPath, async (request, reply) => {
@@ -10955,7 +11100,20 @@ export function registerPlatformExtensionRoutes(
         },
         canEdit,
         tools: [
-          ...(handle.tools ?? []),
+          ...(handle.tools ?? []).filter(
+            (tool) => !tool.name.startsWith("remote_"),
+          ),
+          ...(await enabledReads(db, ctx.workspaceId))
+            .filter((read) =>
+              [null, "Disabled in this thread", "Disabled by profile"].includes(
+                restriction(read.name),
+              ),
+            )
+            .map((read) => ({
+              name: read.name,
+              source: "Remote" as const,
+              origin: new URL(read.connection.endpoint).origin,
+            })),
           ...(await threadSkills(current)).map((skill) => ({
             name: `skill:${skill.id}`,
             source:
@@ -11005,7 +11163,15 @@ export function registerPlatformExtensionRoutes(
         );
       if (
         !target.disabledTools.includes(name) &&
-        !handle.tools?.some((tool) => tool.name === name) &&
+        !(name.startsWith("remote_")
+          ? !(
+              await threadToolRestrictions(current, {
+                kind: "user",
+                userId: ctx.user.id,
+                ...(ctx.patId ? { patId: ctx.patId } : {}),
+              })
+            )(name)
+          : handle.tools?.some((tool) => tool.name === name)) &&
         !(
           name.startsWith("skill:") &&
           (await threadSkills(current)).some(
@@ -11504,11 +11670,15 @@ export function registerPlatformExtensionRoutes(
     return { provider, model, nextModel, modelUpdate };
   }
 
-  function openMutationSession(
+  async function openMutationSession(
     ctx: { workspaceId: string; user: { id: string } },
     selection: Awaited<ReturnType<typeof resolveMutationProfile>>,
     model: string | null,
   ) {
+    await refreshInteractiveCatalog(
+      selection.thread.id,
+      catalogRevision(await enabledReads(db, ctx.workspaceId)),
+    );
     return getOrOpenInteractiveSession(selection.thread.id, () =>
       resolveInteractiveContext(
         ctx.workspaceId,
@@ -14333,6 +14503,194 @@ export function registerPlatformExtensionRoutes(
     },
     ...fileTools,
   ];
+  async function searchVersion(workspaceId: string) {
+    const [row] = await db
+      .select({ version: webSearchSettings.version })
+      .from(webSearchSettings)
+      .where(
+        and(
+          eq(webSearchSettings.workspaceId, workspaceId),
+          eq(webSearchSettings.provider, "tavily"),
+        ),
+      );
+    return row?.version;
+  }
+  async function disclosureDigest(
+    schedule: typeof workspaceSchedules.$inferSelect,
+    repo: string,
+    generation: number,
+    name: string,
+    args: Record<string, unknown>,
+    question: string,
+  ) {
+    const providerVersion =
+      name === webSearch.name
+        ? await searchVersion(schedule.workspaceId)
+        : null;
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          schedule.id,
+          schedule.createdByUserId,
+          schedule.agentProfileId,
+          repo,
+          generation,
+          name,
+          args,
+          question,
+          providerVersion,
+        ]),
+      )
+      .digest("hex");
+  }
+  const disclosuresPath =
+    "/api/workspaces/:workspaceId/schedules/:scheduleId/disclosures";
+  async function disclosureSettings(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const { workspaceId, access, user } = ctx;
+    const id = idSchema.parse(
+      (request.params as { scheduleId: string }).scheduleId,
+    );
+    const target = and(
+      eq(workspaceSchedules.workspaceId, workspaceId),
+      eq(workspaceSchedules.id, id),
+    );
+    const [schedule] = await db.select().from(workspaceSchedules).where(target);
+    if (
+      !schedule ||
+      schedule.createdByUserId !== user.id ||
+      decideWorkspaceAction(
+        access.roles,
+        access.capabilities,
+        "schedules.manage",
+        access.archived,
+      ).outcome !== "allow" ||
+      workbenchRequestThread(request)
+    )
+      throw new ExtensionHttpError(
+        403,
+        "owner_required",
+        "Only the Schedule owner can approve external requests.",
+      );
+    requireWritableWorkspace(access);
+    const [repo] = await db
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          eq(repositoryConnections.kind, "primary_application"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      );
+    const reads = await enabledReads(db, workspaceId);
+    const available = [
+      webFetch,
+      ...((await searchVersion(workspaceId)) ? [webSearch] : []),
+      ...reads
+        .filter(
+          (read) =>
+            repo &&
+            schedule.agentProfileId &&
+            granted(
+              read.connection,
+              repo.id,
+              repo.sourceGeneration,
+              new Set([schedule.agentProfileId]),
+            ),
+        )
+        .map(remoteTool),
+    ];
+    const settings = {
+      version: schedule.disclosureVersion,
+      approved: schedule.disclosures.map((entry) => entry.name),
+      tools: available.map(({ name, description, inputSchema }) => ({
+        name,
+        description,
+        inputSchema,
+      })),
+    };
+    if (request.method === "GET") return settings;
+    const input = scheduleDisclosureSchema.parse(request.body);
+    const stale = new ExtensionHttpError(
+      409,
+      "disclosure_changed",
+      "Review the current request before approving it.",
+    );
+    if (input.version !== settings.version) throw stale;
+    let disclosures: typeof schedule.disclosures = [];
+    if (input.action !== "clear") {
+      const question = available
+        .find((tool) => tool.name === input.name)
+        ?.disclosure?.(input.args);
+      if (
+        !repo ||
+        !question ||
+        question.length > 4000 ||
+        redactToolSecrets(question) !== question
+      )
+        throw new ExtensionHttpError(
+          400,
+          "invalid_disclosure",
+          "Check the destination and request fields.",
+        );
+      const digest = await disclosureDigest(
+        schedule,
+        repo.id,
+        repo.sourceGeneration,
+        input.name,
+        input.args,
+        question,
+      );
+      if (input.action === "preview") return { ...settings, digest, question };
+      if (input.digest !== digest) throw stale;
+      disclosures = [
+        ...schedule.disclosures.filter((entry) => entry.name !== input.name),
+        { name: input.name, digest },
+      ];
+    }
+    const version = settings.version + 1;
+    await db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(workspaceSchedules)
+        .set({ disclosureVersion: version, disclosures })
+        .where(
+          and(target, eq(workspaceSchedules.disclosureVersion, input.version)),
+        )
+        .returning();
+      if (!updated) throw stale;
+      await tx.insert(sessionEvents).values({
+        workspaceId,
+        type: "workspace.schedule_disclosures_changed",
+        payload: { scheduleId: id, version },
+      });
+      await recordAudit(tx, {
+        workspaceId,
+        actorId: user.id,
+        action: `schedule.disclosure_${input.action}`,
+        targetType: "schedule",
+        targetId: id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: {
+          version,
+          operation: input.action === "clear" ? null : input.name,
+        },
+      });
+    });
+    return {
+      ...settings,
+      version,
+      approved: disclosures.map((entry) => entry.name),
+    };
+  }
+  app.get(disclosuresPath, disclosureSettings);
+  app.post(disclosuresPath, disclosureSettings);
+
   const mcpTools: readonly InteractiveMcpTool[] = [
     {
       name: "capture_preview_screenshot",

@@ -2596,6 +2596,11 @@ export function terminalChildOutcome(status: {
 }
 
 export interface InteractiveMcpBridge {
+  scheduleApproval?(
+    name: string,
+    args: Record<string, unknown>,
+    question: string,
+  ): Promise<{ owner: string; digest: string } | undefined>;
   toolRestrictions?(
     actor: InteractiveMcpActor,
     profileId?: string,
@@ -2619,6 +2624,7 @@ export interface InteractiveMcpBridge {
     args: Record<string, unknown>,
     actor?: InteractiveMcpActor,
     approvedBy?: string,
+    templateDigest?: string,
   ): Promise<{
     content: Array<{ type: "text"; text: string }>;
     isError?: boolean;
@@ -2847,17 +2853,29 @@ export function createConcordMcpExtension(
             }
             if (child) await subscribe?.(api.taskId);
             let approvedBy: string | undefined;
+            let templateDigest: string | undefined;
             if (tool.disclosure) {
-              const approval = await requestDisclosure(
-                actor?.kind === "user" ? tool.disclosure(input) : null,
-                api,
-                context,
-              );
+              const question =
+                actor?.kind === "user" ? tool.disclosure(input) : null;
+              const template =
+                question && !(await api.memo<string>("disclosure", context))
+                  ? await mcp.scheduleApproval?.(tool.name, input, question)
+                  : undefined;
+              templateDigest = template?.digest;
+              const approval =
+                template?.owner ??
+                (await requestDisclosure(question, api, context));
               if (typeof approval !== "string") return approval;
               approvedBy = approval;
             }
             const result = approvedBy
-              ? await mcp.callTool(tool.name, input, actor, approvedBy)
+              ? await mcp.callTool(
+                  tool.name,
+                  input,
+                  actor,
+                  approvedBy,
+                  templateDigest,
+                )
               : await mcp.callTool(tool.name, input, actor);
             let childOutcome: ChildWaitOutcome = "Failed";
             if (waiting && !result.isError) {

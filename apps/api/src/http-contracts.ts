@@ -1048,6 +1048,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
     workbenchThreadListQuerySchema,
   ),
   "GET /schedules": read(c.scheduleListResponseSchema),
+  "GET /schedules/:scheduleId/disclosures": read(c.disclosureSettingsSchema),
+  "POST /schedules/:scheduleId/disclosures": response(
+    200,
+    c.disclosureSettingsSchema,
+    c.scheduleDisclosureSchema,
+  ),
   "POST /schedules/preview": response(
     200,
     c.previewScheduleTimingResponseSchema,

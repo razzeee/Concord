@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
+import { ScheduleDisclosures } from "@/components/schedule-disclosures";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { browserForgeUrl } from "@/lib/git-forge";
 import {
@@ -29,6 +30,7 @@ import {
   getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfiniteQueryKey,
   useDeleteApiWorkspacesWorkspaceIdSchedulesScheduleId,
   useGetApiWorkspacesWorkspaceIdAgents,
+  useGetApiSession,
   useGetApiWorkspacesWorkspaceIdSchedules,
   useGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfinite,
   useGetApiWorkspacesWorkspaceIdSkills,
@@ -455,6 +457,7 @@ export function SchedulesView({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const session = useGetApiSession();
   const listQuery = useGetApiWorkspacesWorkspaceIdSchedules(workspaceId, {
     query: { refetchInterval: 15_000 },
   });
@@ -1004,6 +1007,15 @@ export function SchedulesView({
                     </div>
                   </div>
 
+                  {canManage &&
+                    detailSchedule.createdByUserId ===
+                      session.data?.user.id && (
+                      <ScheduleDisclosures
+                        key={detailSchedule.id}
+                        workspaceId={workspaceId}
+                        scheduleId={detailSchedule.id}
+                      />
+                    )}
                   {detailNextRuns.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">

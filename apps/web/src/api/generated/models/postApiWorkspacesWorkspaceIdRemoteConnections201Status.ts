@@ -10,6 +10,7 @@ export type PostApiWorkspacesWorkspaceIdRemoteConnections201Status = typeof Post
 
 export const PostApiWorkspacesWorkspaceIdRemoteConnections201Status = {
   disabled: 'disabled',
+  enabled: 'enabled',
   changed: 'changed',
   unreachable: 'unreachable',
   unauthenticated: 'unauthenticated',

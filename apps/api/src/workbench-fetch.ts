@@ -182,14 +182,19 @@ export async function runWebRequest(
     threadId: string;
     actorId: string;
     approvedBy: string;
-    operation: "web_search" | "web_fetch";
+    operation: "web_search" | "web_fetch" | "remote_read";
+    remote?: { connectionId: string; operation: string; runId: string | null };
     version?: number;
   },
-  run: () => Promise<{ status: string }>,
+  run: (requestId: string) => Promise<{ status: string }>,
 ) {
   const { workspaceId, threadId, actorId, approvedBy, operation, version } =
     scope;
-  const metadata = { approvedBy, ...(version ? { version } : {}) };
+  const metadata = {
+    approvedBy,
+    ...scope.remote,
+    ...(version ? { version } : {}),
+  };
   const action = `workbench.${operation}`;
   const event = {
     workspaceId,
@@ -211,6 +216,9 @@ export async function runWebRequest(
           eq(auditEvents.workspaceId, workspaceId),
           eq(auditEvents.actorId, actorId),
           eq(auditEvents.action, `${action}_started`),
+          scope.remote
+            ? sql`${auditEvents.metadata}->>'connectionId' = ${scope.remote.connectionId}`
+            : undefined,
           sql`${auditEvents.createdAt} > now() - interval '1 minute'`,
         ),
       )
@@ -224,7 +232,9 @@ export async function runWebRequest(
     });
     return true;
   });
-  const result = reserved ? await run() : { status: "rate_limited" };
+  const result = reserved
+    ? await run(event.requestId)
+    : { status: "rate_limited" };
   await db.transaction((tx) =>
     recordAudit(tx, {
       ...event,

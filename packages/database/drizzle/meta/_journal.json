@@ -253,6 +253,13 @@
       "when": 1797047175417,
       "tag": "0035_web_search",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797047175418,
+      "tag": "0036_approved_calls",
+      "breakpoints": true
     }
   ]
 }

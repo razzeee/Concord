@@ -14,6 +14,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItem
   name: string;
   disabled: boolean;
   profileDisabled: boolean;
+  origin?: string;
   source: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsItemSource;
   /** @nullable */
   reason: string | null;

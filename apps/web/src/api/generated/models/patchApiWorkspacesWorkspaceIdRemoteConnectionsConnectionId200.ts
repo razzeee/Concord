@@ -14,7 +14,11 @@ export type PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId200 = {
      * @exclusiveMinimum 0
      */
   version: number;
-  status: 'disabled' | 'changed' | 'unreachable' | 'unauthenticated';
+  status: 'disabled' | 'enabled' | 'changed' | 'unreachable' | 'unauthenticated';
+  /** @items.pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  repositoryIds: string[];
+  /** @items.pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  profileIds: string[];
   checkedAt: string | null;
   credentialRef: string | null;
   rotatedAt: string | null;

@@ -317,6 +317,11 @@ export const webSearchSettings = pgTable("web_search_settings", {
 });
 
 export const remoteConnections = pgTable("remote_connections", {
+  repositories: jsonb("repositories")
+    .$type<{ id: string; generation: number }[]>()
+    .notNull()
+    .default([]),
+  profileIds: uuid("profile_ids").array().notNull().default([]),
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id")
     .notNull()
@@ -2758,6 +2763,11 @@ const toolAuthorities = () =>
 export const workspaceSchedules = pgTable(
   "workspace_schedules",
   {
+    disclosureVersion: integer("disclosure_version").notNull().default(0),
+    disclosures: jsonb("disclosures")
+      .$type<{ name: string; digest: string }[]>()
+      .notNull()
+      .default([]),
     toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")

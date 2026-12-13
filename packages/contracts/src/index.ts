@@ -3057,7 +3057,9 @@ export const threadToolsSchema = z.object({
   tools: z.array(
     changeThreadToolSchema.omit({ version: true, profileId: true }).extend({
       profileDisabled: z.boolean(),
+      origin: z.string().optional(),
       source: z.enum([
+        "Remote",
         "Workbench",
         "Concord",
         "Repository skill",

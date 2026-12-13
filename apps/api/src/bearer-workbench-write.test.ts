@@ -94,6 +94,7 @@ describe.skipIf(!url)(
     let fakeLlmServer: Server | null = null;
     let fakeLlmUrl = "";
     let lastModelInput = "";
+    const logs: string[] = [];
     let guestWrite = false;
     const guestCalls: { name: string; arguments: object }[] = [];
     const verificationToken = randomUUID();
@@ -490,7 +491,13 @@ describe.skipIf(!url)(
         gitForgeProviderFactory: () => {
           throw new Error("unused");
         },
-        logger: false,
+        logger: {
+          stream: {
+            write: (line) => {
+              logs.push(line);
+            },
+          },
+        },
       });
 
       _ownerCookie = `${sessionCookieName}=${(await createSession(database.db, ownerId)).token}`;
@@ -2275,6 +2282,509 @@ describe.skipIf(!url)(
       },
     );
 
+    test.each(["disable", "rotate", "test"])(
+      "approved reads suppress results after %s during a call",
+      { timeout: 20000 },
+      async (action) => {
+        logs.length = 0;
+        const base = `/api/workspaces/${workspaceId}`;
+        const headers = { cookie: _ownerCookie, origin: "http://web.test" };
+        const endpoint = "https://1.1.1.1/private-docs";
+        const created = await app.inject({
+          method: "POST",
+          url: `${base}/remote-connections`,
+          headers,
+          payload: { endpoint, credential: "dedicated-reader" },
+        });
+        expect(created.statusCode, created.body).toBe(201);
+        const connection = created.json().id;
+        const change = (version: number, action: string, extra = {}) =>
+          app.inject({
+            method: "PATCH",
+            url: `${base}/remote-connections/${connection}`,
+            headers,
+            payload: { version, action, ...extra },
+          });
+        const original = globalThis.fetch;
+        const tool = {
+          name: "docs",
+          inputSchema: {
+            type: "object",
+            properties: { query: { type: "string" } },
+            required: ["query"],
+            additionalProperties: false,
+          },
+          outputSchema: {
+            type: "object",
+            properties: { title: { type: "string" } },
+            required: ["title"],
+          },
+        };
+        const requests: Request[] = [];
+        let revoke = false;
+        let changed = false;
+        let revokedStatus = 0;
+        let aborted = false;
+        let invalidOutput = false;
+        const spy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async (target, init) => {
+            if (String(target) !== endpoint) return original(target, init);
+            const request = new Request(target, init);
+            const { id, method } = await request.clone().json();
+            if (method === "tools/call") {
+              requests.push(request);
+              if (revoke) {
+                changed = true;
+                revokedStatus = (
+                  await change(
+                    4,
+                    action,
+                    action === "rotate"
+                      ? { credential: "replacement-reader" }
+                      : {},
+                  )
+                ).statusCode;
+                await new Promise<void>((resolve) => {
+                  if (request.signal.aborted) return resolve();
+                  request.signal.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  });
+                  setTimeout(resolve, 1200);
+                });
+                aborted = request.signal.aborted;
+              }
+              return Response.json({
+                jsonrpc: "2.0",
+                id,
+                result: {
+                  content: [],
+                  structuredContent: invalidOutput
+                    ? { title: 123, private: "invalid remote data" }
+                    : { title: "Remote release" },
+                },
+              });
+            }
+            if (changed && method === "tools/list")
+              return Response.json({
+                jsonrpc: "2.0",
+                id,
+                result: {
+                  tools: [{ ...tool, outputSchema: { type: "object" } }],
+                },
+              });
+            if (method === "notifications/initialized")
+              return new Response(null, { status: 202 });
+            return Response.json({
+              jsonrpc: "2.0",
+              id,
+              result:
+                method === "initialize"
+                  ? {
+                      protocolVersion: "2025-06-18",
+                      capabilities: { tools: {} },
+                    }
+                  : { tools: [tool] },
+            });
+          });
+        try {
+          const checked = await change(1, "test");
+          const reviewed = await change(2, "review", {
+            access: "read-only",
+            confirmReadOnly: true,
+            operations: [checked.json().operations[0].identity],
+          });
+          expect(reviewed.statusCode, reviewed.body).toBe(200);
+          const grants = {
+            repositoryIds: [repoId],
+            profileIds: [_botProfileId],
+          };
+          expect(
+            (
+              await change(3, "enable", {
+                ...grants,
+                repositoryIds: [randomUUID()],
+              })
+            ).statusCode,
+          ).toBe(400);
+          expect(
+            (
+              await change(3, "enable", {
+                ...grants,
+                profileIds: [engineerPersonalProfileId],
+              })
+            ).statusCode,
+          ).toBe(400);
+          const enabled = await change(3, "enable", grants);
+          expect(enabled.statusCode, enabled.body).toBe(200);
+          expect(enabled.json()).toMatchObject({
+            status: "enabled",
+            ...grants,
+          });
+          expect((await change(3, "disable")).statusCode).toBe(409);
+          const root = `${base}/workbench/threads`;
+          const participant = {
+            cookie: engineerCookie,
+            origin: headers.origin,
+          };
+          if (action === "disable") {
+            const address = app.server.listening
+              ? `http://127.0.0.1:${app.addresses()[0]!.port}`
+              : await app.listen({ host: "127.0.0.1", port: 0 });
+            const stream = await fetch(`${address}${base}/events`, {
+              headers: participant,
+              signal: AbortSignal.timeout(5000),
+            });
+            const reader = stream
+              .body!.pipeThrough(new TextDecoderStream())
+              .getReader();
+            try {
+              let events = "";
+              const updates = () =>
+                events
+                  .split("\n\n")
+                  .slice(0, -1)
+                  .filter((event) =>
+                    event.includes("event: workspace.remote_catalog_changed"),
+                  )
+                  .map(
+                    (event) => JSON.parse(event.split("data: ")[1]!).payload,
+                  );
+              while (
+                !updates().some(
+                  (update) =>
+                    update.connectionId === connection && update.version === 4,
+                )
+              ) {
+                const chunk = await reader.read();
+                if (chunk.done) break;
+                events += chunk.value;
+              }
+              expect(updates()).toContainEqual({
+                connectionId: connection,
+                version: 4,
+              });
+              expect(events).not.toMatch(/private-docs|dedicated-reader/);
+            } finally {
+              await reader.cancel();
+            }
+            const other = await app.inject({
+              method: "POST",
+              url: root,
+              headers: participant,
+              payload: { agentProfileId: secondBotProfileId },
+            });
+            const otherId = other.json().id;
+            try {
+              const inventory = await app.inject({
+                url: `${root}/${otherId}/tools`,
+                headers: participant,
+              });
+              expect(inventory.statusCode).toBe(200);
+              expect(inventory.body).not.toContain("https://1.1.1.1");
+            } finally {
+              await workbench.closeInteractiveSession(otherId);
+            }
+          }
+          const started = await app.inject({
+            method: "POST",
+            url: root,
+            headers: participant,
+            payload: { agentProfileId: _botProfileId },
+          });
+          const { id } = started.json();
+          try {
+            const inventory = async () =>
+              (
+                await app.inject({
+                  url: `${root}/${id}/tools`,
+                  headers: participant,
+                })
+              )
+                .json()
+                .tools.filter((entry: { name: string }) =>
+                  entry.name.startsWith("remote_"),
+                );
+            const tools = await inventory();
+            expect(tools).toHaveLength(1);
+            const name = tools[0].name;
+            const args = { query: "version 5" };
+            const invoke = disclosureRequest(
+              id,
+              name,
+              args,
+              "https://1.1.1.1",
+              () => requests.length,
+            );
+            expect(await invoke("deny")).toContain("declined");
+            expect(await invoke("allow")).toContain("Remote release");
+            expect(await invoke("allow", true)).toContain("untrusted");
+            expect(requests).toHaveLength(2);
+            for (const request of requests) {
+              expect((await request.json()).params).toEqual({
+                name: "docs",
+                arguments: args,
+              });
+              expect(request.headers.get("authorization")).toBe(
+                "Bearer dedicated-reader",
+              );
+              expect(request.headers.has("cookie")).toBe(false);
+              expect(request.redirect).toBe("error");
+            }
+            if (action === "rotate") {
+              await scheduledRead(name, args, "https://1.1.1.1");
+              expect(requests).toHaveLength(3);
+            }
+            if (action === "test") {
+              invalidOutput = true;
+              const rejected = await invoke("allow");
+              expect(rejected).toContain("unavailable");
+              expect(rejected).not.toContain("invalid remote data");
+              invalidOutput = false;
+            }
+            revoke = true;
+            expect(await invoke("allow", true)).not.toContain("Remote release");
+            expect(revokedStatus).toBe(200);
+            expect(aborted).toBe(true);
+            expect(await inventory()).toHaveLength(0);
+            if (action === "disable") {
+              revoke = false;
+              changed = false;
+              expect((await change(5, "enable", grants)).statusCode).toBe(200);
+              expect((await inventory())[0]?.name).toBe(name);
+              expect(await invoke("allow")).toContain("Remote release");
+              expect(await invoke("allow")).toContain("Remote release");
+              expect(await invoke("allow")).toContain("rate_limited");
+              expect(requests).toHaveLength(5);
+              expect((await change(6, "disable")).statusCode).toBe(200);
+              tool.inputSchema.required = ["notDeclared"];
+              const invalid = await change(7, "test");
+              expect(invalid.json().status).toBe("changed");
+              expect(
+                (
+                  await change(8, "review", {
+                    access: "read-only",
+                    confirmReadOnly: true,
+                    operations: [checked.json().operations[0].identity],
+                  })
+                ).statusCode,
+              ).toBe(200);
+              expect((await change(9, "enable", grants)).statusCode).toBe(400);
+            }
+            const audits = await database.db
+              .select()
+              .from(auditEvents)
+              .where(eq(auditEvents.targetId, id));
+            expect(audits).toContainEqual(
+              expect.objectContaining({
+                actorId: engineerId,
+                workspaceId,
+                action: "workbench.remote_read",
+                outcome: "revoked",
+                metadata: expect.objectContaining({
+                  version: 4,
+                  operation: `mcp:${connection}:docs`,
+                  approvedBy: teammateId,
+                  durationMs: expect.any(Number),
+                }),
+              }),
+            );
+            expect(JSON.stringify(audits)).not.toMatch(
+              /Remote release|version 5|private-docs|dedicated-reader/,
+            );
+            expect(logs.join("")).toContain("/remote-connections");
+            expect(logs.join("")).not.toMatch(
+              /Remote release|version 5|private-docs|dedicated-reader|invalid remote data/,
+            );
+          } finally {
+            guestCalls.length = 0;
+            await workbench.closeInteractiveSession(id);
+          }
+        } finally {
+          spy.mockRestore();
+        }
+      },
+    );
+
+    async function scheduledRead(
+      name: string,
+      args: Record<string, string>,
+      destination: string,
+    ) {
+      const base = `/api/workspaces/${workspaceId}/schedules`;
+      const headers = { cookie: teammateCookie, origin: "http://web.test" };
+      const schedule = await app.inject({
+        method: "POST",
+        url: base,
+        headers,
+        payload: {
+          name: `Docs ${randomUUID()}`,
+          prompt: "Check release notes",
+          triggerKind: "recurring",
+          cronExpression: "0 9 * * 1",
+          timezone: "UTC",
+          agentProfileId: _botProfileId,
+        },
+      });
+      expect(schedule.statusCode, schedule.body).toBe(201);
+      const path = `${base}/${schedule.json().id}`;
+      const template = { name, args, version: 0 };
+      const submit = (payload: object, cookie = teammateCookie) =>
+        app.inject({
+          method: "POST",
+          url: `${path}/disclosures`,
+          headers: { ...headers, cookie },
+          payload,
+        });
+      if (name === "web_fetch") {
+        const options = await app.inject({
+          url: `${path}/disclosures`,
+          headers,
+        });
+        expect(
+          options.json().tools.map((tool: { name: string }) => tool.name),
+        ).not.toContain("web_search");
+      }
+      const preview = await submit({ action: "preview", ...template });
+      expect(preview.statusCode, preview.body).toBe(200);
+      expect(preview.json().question).toContain(destination);
+      const approval = {
+        action: "approve",
+        ...template,
+        digest: preview.json().digest,
+      };
+      expect((await submit(approval, engineerCookie)).statusCode).toBe(403);
+      if (name === "web_fetch")
+        expect(
+          (await submit({ ...approval, args: { url: `${destination}/other` } }))
+            .statusCode,
+        ).toBe(409);
+      expect((await submit(approval)).statusCode).toBe(200);
+      expect((await submit(approval)).statusCode).toBe(409);
+      let id: string | undefined;
+      try {
+        guestCalls.push(
+          { name: "tool_search", arguments: { query: name } },
+          { name, arguments: args },
+        );
+        const run = await app.inject({
+          method: "POST",
+          url: `${path}/run-now`,
+          headers,
+        });
+        expect(run.statusCode, run.body).toBe(201);
+        id = run.json().threadId;
+        await vi.waitFor(
+          async () =>
+            expect(
+              (await app.inject({ url: path, headers })).json().runs[0],
+            ).toMatchObject({ status: "completed", worktreeCleaned: true }),
+          { timeout: 10000, interval: 300 },
+        );
+        expect((await submit({ action: "clear", version: 1 })).statusCode).toBe(
+          200,
+        );
+      } finally {
+        guestCalls.length = 0;
+        if (id) await workbench.closeInteractiveSession(id);
+      }
+    }
+
+    test("only the Schedule owner can approve an exact public fetch for Runs", async () => {
+      const url = "https://93.184.216.34/notes";
+      const original = globalThis.fetch;
+      const requests: string[] = [];
+      const spy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (target, init) => {
+          if (!String(target).startsWith("https://93.184.216.34"))
+            return original(target, init);
+          requests.push(String(target));
+          return new Response("Scheduled release");
+        });
+      try {
+        await scheduledRead("web_fetch", { url }, url);
+        expect(requests).toEqual([url]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    function disclosureRequest(
+      id: string,
+      name: string,
+      args: Record<string, string>,
+      destination: string,
+      requestCount: () => number,
+    ) {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      return async (decision: "allow" | "deny", composed = false) => {
+        const session = (await workbench.getCachedInteractiveSession(id))!;
+        const before = new Set(
+          (await session.snapshot()).items.map((item) => item.id),
+        );
+        const count = requestCount();
+        if (composed)
+          guestCalls.push({
+            name: "codemode",
+            arguments: {
+              code: `return await tools.${name}(${JSON.stringify(args)})`,
+            },
+          });
+        else
+          guestCalls.push(
+            { name: "tool_search", arguments: { query: name } },
+            { name, arguments: args },
+          );
+        const prompt = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/messages`,
+          headers,
+          payload: { content: "Look up the release", requestId: randomUUID() },
+        });
+        expect(prompt.statusCode, prompt.body).toBe(202);
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        const pending = await vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            const [question] = view.pendingQuestions;
+            expect(question?.questions[0]?.question).toContain(destination);
+            for (const value of Object.values(args))
+              expect(question?.questions[0]?.question).toContain(value);
+            return question!;
+          },
+          { timeout: 5000 },
+        );
+        expect(requestCount()).toBe(count);
+        const answer = await app.inject({
+          method: "POST",
+          url: `${root}/${id}/questions/${pending.taskId}/respond`,
+          headers: { ...headers, cookie: teammateCookie },
+          payload: {
+            kind: "answered",
+            answers: [{ id: "disclosure", values: [decision] }],
+          },
+        });
+        expect(answer.statusCode, answer.body).toBe(200);
+        return vi.waitFor(
+          async () => {
+            const view = await handle.snapshot();
+            expect(view.busy).toBe(false);
+            const result = view.items.find(
+              (item) =>
+                !before.has(item.id) &&
+                item.kind === "tool_result" &&
+                item.toolName === (composed ? "codemode" : name),
+            );
+            expect(result).toBeDefined();
+            return result!.text;
+          },
+          { timeout: 5000 },
+        );
+      };
+    }
+
     test(
       "public fetch and web search require separate disclosures and quotas",
       { timeout: 30000 },
@@ -2288,7 +2798,6 @@ describe.skipIf(!url)(
           payload: { agentProfileId: _botProfileId },
         });
         const { id } = started.json();
-        const handle = (await workbench.getCachedInteractiveSession(id))!;
         const url = "https://93.184.216.34/releases?version=5";
         const search = {
           query: "Version 5 changes",
@@ -2355,74 +2864,13 @@ describe.skipIf(!url)(
           composed = false,
           name = "web_fetch",
         ) {
-          const before = new Set(
-            (await handle.snapshot()).items.map((item) => item.id),
-          );
-          const count = requests.length + searches.length;
-          const args = name === "web_fetch" ? { url } : search;
-          if (composed)
-            guestCalls.push({
-              name: "codemode",
-              arguments: {
-                code: `return await tools.${name}(${JSON.stringify(args)})`,
-              },
-            });
-          else
-            guestCalls.push(
-              { name: "tool_search", arguments: { query: name } },
-              { name, arguments: args },
-            );
-          const prompt = await app.inject({
-            method: "POST",
-            url: `${root}/${id}/messages`,
-            headers,
-            payload: {
-              content: "Look up the release",
-              requestId: randomUUID(),
-            },
-          });
-          expect(prompt.statusCode, prompt.body).toBe(202);
-          const pending = await vi.waitFor(
-            async () => {
-              const view = await handle.snapshot();
-              const [question] = view.pendingQuestions;
-              const text = question?.questions[0]?.question;
-              if (name === "web_fetch") expect(text).toContain(url);
-              else {
-                expect(text).toContain("https://api.tavily.com");
-                expect(text).toContain(search.query);
-                expect(text).toContain(search.domain);
-              }
-              return question!;
-            },
-            { timeout: 5000 },
-          );
-          expect(requests.length + searches.length).toBe(count);
-          const answer = await app.inject({
-            method: "POST",
-            url: `${root}/${id}/questions/${pending.taskId}/respond`,
-            headers: { ...headers, cookie: teammateCookie },
-            payload: {
-              kind: "answered",
-              answers: [{ id: "disclosure", values: [decision] }],
-            },
-          });
-          expect(answer.statusCode, answer.body).toBe(200);
-          return vi.waitFor(
-            async () => {
-              const view = await handle.snapshot();
-              expect(view.busy).toBe(false);
-              const result = view.items.find(
-                (item) =>
-                  !before.has(item.id) &&
-                  item.kind === "tool_result" &&
-                  item.toolName === (composed ? "codemode" : name),
-              );
-              expect(result).toBeDefined();
-              return result!.text;
-            },
-            { timeout: 5000 },
-          );
+          return disclosureRequest(
+            id,
+            name,
+            name === "web_fetch" ? { url } : search,
+            name === "web_fetch" ? url : "https://api.tavily.com",
+            () => requests.length + searches.length,
+          )(decision, composed);
         }
         try {
           expect(await tools()).toContainEqual(
@@ -2452,12 +2900,14 @@ describe.skipIf(!url)(
             "Unverified snippet",
           );
           expect(searches).toHaveLength(3);
+          await scheduledRead("web_search", search, "https://api.tavily.com");
+          expect(searches).toHaveLength(4);
           lookup.mockImplementationOnce(async () => {
             await settings(2);
             return [{ address: "93.184.216.34", family: 4 }];
           });
           await request("allow", false, "web_search");
-          expect(searches).toHaveLength(3);
+          expect(searches).toHaveLength(4);
           expect(await tools()).toContainEqual(
             expect.objectContaining({
               name: "web_search",
