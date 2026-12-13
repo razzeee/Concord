@@ -1,0 +1,52 @@
+import { z } from "zod";
+
+const credential = z
+  .string()
+  .regex(/^(?!concord_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$/)
+  .max(4096);
+export const createRemoteConnectionSchema = z.strictObject({
+  endpoint: z.string().min(1).max(2048),
+  credential: credential.optional(),
+});
+
+const contract = z.object({ type: z.literal("object") }).catchall(z.unknown());
+export const remoteOperationSchema = z.object({
+  name: z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/),
+  description: z.string().max(4096).optional(),
+  inputSchema: contract,
+  outputSchema: contract.optional(),
+});
+export const catalogOperationSchema = remoteOperationSchema.extend({
+  identity: z.string(),
+  approved: z.boolean(),
+});
+export type CatalogOperation = z.infer<typeof catalogOperationSchema>;
+export const remoteConnectionSchema = z.object({
+  id: z.uuid(),
+  origin: z.string(),
+  version: z.number().int().positive(),
+  status: z.enum(["disabled", "changed", "unreachable", "unauthenticated"]),
+  checkedAt: z.iso.datetime().nullable(),
+  credentialRef: z.uuid().nullable(),
+  rotatedAt: z.iso.datetime().nullable(),
+  operations: z.array(catalogOperationSchema),
+  affectedProfiles: z.array(z.string()),
+});
+export type RemoteConnection = z.infer<typeof remoteConnectionSchema>;
+const edit = z.strictObject({
+  version: z.number().int().positive(),
+});
+export const changeRemoteConnectionSchema = z.discriminatedUnion("action", [
+  edit.extend({ action: z.literal("test") }),
+  edit.extend({
+    action: z.literal("rotate"),
+    credential: credential.nullable(),
+  }),
+  edit.extend({ action: z.literal("remove") }),
+  edit.extend({
+    action: z.literal("review"),
+    operations: z.array(z.string().max(180)).max(100),
+    access: z.enum(["public", "read-only"]),
+    confirmReadOnly: z.literal(true),
+  }),
+]);

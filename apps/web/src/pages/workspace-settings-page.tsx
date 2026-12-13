@@ -34,6 +34,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { RelativeTime } from "@/components/relative-time";
+import { RemoteCatalog } from "./remote-catalog";
 import { formatWorkbenchPermissionMode } from "@/components/workbench-permission-mode-picker";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -473,6 +474,15 @@ export function WorkspaceSettingsPage({
             workspaceId={workspaceId}
             isArchived={isArchived}
           />
+        ) : null}
+
+        {canSetup && !isArchived ? (
+          <SettingsSection
+            title="Remote MCP connections"
+            description="Test a server and review its read operations. Tests request the catalog without running tools. Connections stay disabled after review."
+          >
+            <RemoteCatalog key={workspaceId} workspaceId={workspaceId} />
+          </SettingsSection>
         ) : null}
 
         <SettingsSection

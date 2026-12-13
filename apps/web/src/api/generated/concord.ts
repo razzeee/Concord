@@ -99,6 +99,7 @@ import type {
   GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200,
   GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams,
   GetApiWorkspacesWorkspaceIdPullRequestsParams,
+  GetApiWorkspacesWorkspaceIdRemoteConnections200Item,
   GetApiWorkspacesWorkspaceIdRepositories200Item,
   GetApiWorkspacesWorkspaceIdRepositoriesKindRevisions200Item,
   GetApiWorkspacesWorkspaceIdSchedules200,
@@ -152,6 +153,8 @@ import type {
   PatchApiWorkspacesWorkspaceIdDraftsDraftIdBody,
   PatchApiWorkspacesWorkspaceIdMembersMemberId200,
   PatchApiWorkspacesWorkspaceIdMembersMemberIdBody,
+  PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId200,
+  PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdBody,
   PatchApiWorkspacesWorkspaceIdSchedulesScheduleId200,
   PatchApiWorkspacesWorkspaceIdSchedulesScheduleIdBody,
   PatchApiWorkspacesWorkspaceIdSkillsSkillId200,
@@ -284,6 +287,8 @@ import type {
   PostApiWorkspacesWorkspaceIdPenpotWebhook200,
   PostApiWorkspacesWorkspaceIdPullRequestsNumberMerge200,
   PostApiWorkspacesWorkspaceIdPullRequestsNumberMergeBody,
+  PostApiWorkspacesWorkspaceIdRemoteConnections201,
+  PostApiWorkspacesWorkspaceIdRemoteConnectionsBody,
   PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202,
   PostApiWorkspacesWorkspaceIdRequirementsStableIdImpact200,
   PostApiWorkspacesWorkspaceIdRequirementsStableIdImpactBody,
@@ -13988,6 +13993,240 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiSystemWorkspacesWorkspaceIdProvisioningRetryMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdRemoteConnectionsUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/remote-connections`
+}
+
+export const getApiWorkspacesWorkspaceIdRemoteConnections = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdRemoteConnections200Item[]> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdRemoteConnections200Item[]>(getGetApiWorkspacesWorkspaceIdRemoteConnectionsUrl(workspaceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdRemoteConnectionsQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'remote-connections'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdRemoteConnectionsQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdRemoteConnectionsQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>> = ({ signal }) => getApiWorkspacesWorkspaceIdRemoteConnections(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdRemoteConnectionsQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>>
+export type GetApiWorkspacesWorkspaceIdRemoteConnectionsQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdRemoteConnections<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdRemoteConnections<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdRemoteConnections<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdRemoteConnections<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdRemoteConnections>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdRemoteConnectionsQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdRemoteConnectionsUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/remote-connections`
+}
+
+export const postApiWorkspacesWorkspaceIdRemoteConnections = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdRemoteConnectionsBody: PostApiWorkspacesWorkspaceIdRemoteConnectionsBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdRemoteConnections201> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdRemoteConnections201>(getPostApiWorkspacesWorkspaceIdRemoteConnectionsUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdRemoteConnectionsBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdRemoteConnectionsMutationKey = () => ['postApiWorkspacesWorkspaceIdRemoteConnections'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdRemoteConnectionsMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdRemoteConnections>>, TError,PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdRemoteConnections>>, TError,PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdRemoteConnectionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdRemoteConnections>>, PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdRemoteConnections(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdRemoteConnections>>>
+    export type PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationBody = PostApiWorkspacesWorkspaceIdRemoteConnectionsBody
+    export type PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdRemoteConnectionsBody}
+
+    export const usePostApiWorkspacesWorkspaceIdRemoteConnections = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdRemoteConnections>>, TError,PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdRemoteConnections>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdRemoteConnectionsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdRemoteConnectionsMutationOptions(options), queryClient);
+    }
+
+export const getPatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdUrl = (workspaceId: string,
+    connectionId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/remote-connections/${connectionId}`
+}
+
+export const patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId = async (workspaceId: string,
+    connectionId: string,
+    patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdBody: PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdBody, options?: Parameters<typeof concordFetch>[1]): Promise<PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId200> => {
+
+  return concordFetch<PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId200>(getPatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdUrl(workspaceId,connectionId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdBody)
+  }
+);}
+
+
+
+
+
+export const getPatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationKey = () => ['patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId'] as const;
+
+export const getPatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId>>, TError,PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId>>, TError,PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationVariables, TContext> => {
+
+const mutationKey = getPatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId>>, PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationVariables> = (props) => {
+          const {workspaceId,connectionId,data} = props ?? {};
+
+          return  patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId(workspaceId,connectionId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationResult = NonNullable<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId>>>
+    export type PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationBody = PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdBody
+    export type PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationError = ErrorType<ApiError>
+    export type PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationVariables = {workspaceId: string;connectionId: string;data: PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdBody}
+
+    export const usePatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId>>, TError,PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId>>,
+        TError,
+        PatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionIdMutationOptions(options), queryClient);
     }
 
 export const getGetApiWorkspacesWorkspaceIdCommandAccessPolicyUrl = (workspaceId: string,) => {
