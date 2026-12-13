@@ -69,7 +69,7 @@ In the API environment, set `CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS` to a
 
 ## Workbench public fetch
 
-By default, a participant can approve one request to a public HTTPS URL. To limit destinations, set `CONCORD_WEB_FETCH_ALLOWED_ORIGINS` in the API environment or Compose `.env` to a comma-separated list of exact origins, such as `https://docs.example.org,https://news.example.org:8443`. Leave off paths and trailing slashes. Redirects must stay on the approved origin. Private addresses remain blocked.
+A participant can approve a single public HTTPS URL or a batch of up to three exact URLs. Each URL counts toward the fetch rate limit. To limit destinations, set `CONCORD_WEB_FETCH_ALLOWED_ORIGINS` in the API environment or Compose `.env` to a comma-separated list of exact origins, such as `https://docs.example.org,https://news.example.org:8443`. Leave off paths and trailing slashes. A redirect to another origin requires approval for its exact URL. Private addresses remain blocked.
 
 ## Sentry and GlitchTip
 

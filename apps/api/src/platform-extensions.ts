@@ -4,7 +4,7 @@ import {
   scheduleDisclosures,
 } from "./schedule-disclosures.js";
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
-import { webFetch, fetchPublicPage, runWebRequest } from "./workbench-fetch.js";
+import { webFetch, runWebFetch } from "./workbench-fetch.js";
 import { webSearch, runWebSearch } from "./workbench-web-search.js";
 import {
   enabledReads,
@@ -16636,11 +16636,7 @@ export function registerPlatformExtensionRoutes(
           };
           if (toolName === webFetch.name)
             return respond(
-              await runWebRequest(
-                db,
-                { ...scope, operation: "web_fetch" },
-                () => fetchPublicPage(args, {}, approval.allowed),
-              ),
+              await runWebFetch(db, args, scope, approval.allowed),
             );
           return respond(
             await runWebSearch(

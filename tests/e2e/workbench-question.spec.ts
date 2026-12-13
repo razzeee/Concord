@@ -91,7 +91,7 @@ for (const theme of ["light", "dark"] as const)
                             id: "disclosure",
                             header: "External request",
                             question:
-                              "Send only this URL to https://docs.example.org? https://docs.example.org/releases?version=5",
+                              "Fetch these 2 URLs together?\nhttps://docs.example.org/releases?version=5\nhttps://docs.example.org/releases/changelog.txt",
                             options: [
                               { label: "Decline", value: "deny" },
                               { label: "Allow once", value: "allow" },
@@ -262,6 +262,13 @@ for (const theme of ["light", "dark"] as const)
     await dock.getByRole("button", { name: "Dismiss" }).click();
     await expect(dock).toContainText(
       "https://docs.example.org/releases?version=5",
+    );
+    await expect(dock.getByText(/Fetch these 2 URLs together/)).toHaveCSS(
+      "white-space",
+      "pre-wrap",
+    );
+    await expect(dock).toContainText(
+      "https://docs.example.org/releases/changelog.txt",
     );
     expect(responses[1]).toEqual({ kind: "dismissed" });
     const delegate = dock.getByRole("button", {

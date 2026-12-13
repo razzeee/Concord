@@ -3720,7 +3720,7 @@ describe.skipIf(!url)(
     function disclosureRequest(
       id: string,
       name: string,
-      args: Record<string, string | number>,
+      args: Record<string, unknown>,
       destination: string,
       requestCount: () => number,
       cookie = engineerCookie,
@@ -3759,8 +3759,12 @@ describe.skipIf(!url)(
             const view = await handle.snapshot();
             const [question] = view.pendingQuestions;
             expect(question?.questions[0]?.question).toContain(destination);
-            for (const value of Object.values({ ...args, ...extraFields }))
-              expect(question?.questions[0]?.question).toContain(String(value));
+            for (const value of Object.values({ ...args, ...extraFields })) {
+              if (typeof value === "string" || typeof value === "number")
+                expect(question?.questions[0]?.question).toContain(
+                  String(value),
+                );
+            }
             return question!;
           },
           { timeout: 5000 },
@@ -3820,6 +3824,60 @@ describe.skipIf(!url)(
         );
       };
     }
+
+    test("one disclosure covers a batch of exact public fetch URLs", async () => {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie: teammateCookie, origin: "http://web.test" };
+      const started = await app.inject({
+        method: "POST",
+        url: root,
+        headers,
+        payload: { agentProfileId: _botProfileId },
+      });
+      expect(started.statusCode, started.body).toBe(201);
+      const { id } = started.json();
+      const first = "https://93.184.216.34/first.txt";
+      const second = "https://93.184.216.34/second.txt";
+      const fetched: string[] = [];
+      const original = globalThis.fetch;
+      const spy = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (target, init) => {
+          if (!String(target).startsWith("https://93.184.216.34/"))
+            return original(target, init);
+          fetched.push(String(target));
+          return String(target) === first
+            ? new Response("First file")
+            : Response.json({ name: "Second  file" });
+        });
+      const batch = disclosureRequest(
+        id,
+        "web_fetch",
+        { requests: [{ url: first }, { url: second }] },
+        first,
+        () => fetched.length,
+        teammateCookie,
+        { second },
+      );
+      try {
+        expect(await batch("deny")).toContain("declined");
+        expect(fetched).toEqual([]);
+        const result = JSON.parse(await batch("allow"));
+        expect(result.results).toMatchObject([
+          { url: first, status: "fetched", excerpt: "First file" },
+          {
+            url: second,
+            status: "fetched",
+            excerpt: '{"name":"Second  file"}',
+          },
+        ]);
+        expect(fetched.toSorted()).toEqual([first, second]);
+      } finally {
+        spy.mockRestore();
+        guestCalls.length = 0;
+        await workbench.closeInteractiveSession(id);
+      }
+    });
 
     test(
       "public fetch and web search require separate disclosures and quotas",
