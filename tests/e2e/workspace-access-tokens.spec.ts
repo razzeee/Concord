@@ -126,7 +126,7 @@ test("member can open Connections from settings to create, inspect, copy, and re
         expiresAt?: string | null;
       };
       const next = {
-        id: "30000000-0000-4000-8000-000000000003",
+        id: crypto.randomUUID(),
         workspaceId,
         userId: member.id,
         userName: member.name,
@@ -233,6 +233,24 @@ test("member can open Connections from settings to create, inspect, copy, and re
 
   await expect(newRow.getByText("Revoked", { exact: true })).toBeVisible();
   await expect(newRow.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+
+  await section.getByLabel("Token label").fill("Progress subscriber");
+  const milestones = section.getByRole("checkbox", {
+    name: "workbench:milestones",
+  });
+  await milestones.press("Space");
+  await expect(milestones).toBeChecked();
+  await section.getByRole("checkbox", { name: "workbench:read" }).click();
+  await expect(milestones).not.toBeChecked();
+  await milestones.press("Space");
+  await expect(
+    section.getByRole("checkbox", { name: "workbench:read" }),
+  ).not.toBeChecked();
+  await section.getByRole("button", { name: "Create token" }).click();
+  const subscriber = section.locator("li", { hasText: "Progress subscriber" });
+  await expect(subscriber.getByText("workbench:milestones")).toBeVisible();
+  await expect(subscriber.getByText("workbench:read")).toHaveCount(0);
+  await expect(section.getByText("Last-Event-ID")).toBeVisible();
 
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 1,

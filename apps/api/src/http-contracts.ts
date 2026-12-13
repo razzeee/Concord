@@ -1161,6 +1161,18 @@ export const workspaceContracts: Record<string, HttpContract> = {
     z.array(c.workbenchSkillSummarySchema),
   ),
   "GET /workbench/threads/:threadId/stream": stream,
+  "GET /workbench/milestones/:resource/:resourceId": {
+    ...stream,
+    response: {
+      200: {
+        ...sse,
+        description:
+          "Use a workbench:milestones token and resource thread or run. The first milestone gives the current state. Send Last-Event-ID to resume after a saved event. If the cursor is outside the last 100 events, reconnect without it after HTTP 410 and replace local state.",
+      },
+      401: c.errorSchema,
+      410: c.errorSchema,
+    },
+  },
   "POST /workbench/threads/:threadId/questions/:taskId/respond": response(
     200,
     object({ responded: boolean }),

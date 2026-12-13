@@ -13,6 +13,8 @@ import {
   workspaceAccessTokens,
   workspaceAgentProfiles,
   workspaceMemberships,
+  workspaceSchedules,
+  workspaceScheduleRuns,
   workspaces,
 } from "@concord/database";
 import {
@@ -38,6 +40,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
   let engineerCookie = "";
   let workspaceId = "";
   let otherWorkspaceId = "";
+  let address = "";
 
   beforeAll(async () => {
     await migrateDatabase(url!);
@@ -100,6 +103,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
       logger: false,
     });
 
+    address = await app.listen({ port: 0, host: "127.0.0.1" });
     const ownerSession = await createSession(database.db, ownerId);
     ownerCookie = `${sessionCookieName}=${ownerSession.token}`;
     const engineerSession = await createSession(database.db, engineerId);
@@ -107,6 +111,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
   });
 
   afterAll(async () => {
+    app?.server.closeAllConnections();
     await app?.close();
     await database.pool.end();
   });
@@ -403,6 +408,11 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
       });
       expect(detailRes.statusCode).toBe(200);
       expect(detailRes.json().thread.id).toBe(thread!.id);
+      const milestones = await fetch(
+        `${address}/api/workspaces/${workspaceId}/workbench/milestones/thread/${thread!.id}`,
+        { headers: { authorization: `Bearer ${pat.secret}` } },
+      );
+      expect(milestones.status).toBe(403);
 
       const imageRes = await app.inject({
         method: "GET",
@@ -411,7 +421,6 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
       });
       expect(imageRes.statusCode).toBe(404);
 
-      const address = await app.listen({ port: 0, host: "127.0.0.1" });
       const abortController = new AbortController();
       const sseRes = await fetch(
         `${address}/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}/stream`,
@@ -437,6 +446,203 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
+  });
+
+  async function subscriber() {
+    const response = await fetch(
+      `${address}/api/workspaces/${workspaceId}/access-tokens`,
+      {
+        method: "POST",
+        headers: { cookie: engineerCookie, "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Progress",
+          scopes: ["workbench:milestones"],
+        }),
+      },
+    );
+    expect(response.status).toBe(201);
+    const { secret, token } = await response.json();
+    const headers = { authorization: `Bearer ${secret}` };
+    return {
+      headers,
+      connect: (
+        resource: string,
+        cursor?: string,
+        workspace = workspaceId,
+        signal = AbortSignal.timeout(6000),
+      ) =>
+        fetch(
+          `${address}/api/workspaces/${workspace}/workbench/milestones/${resource}`,
+          {
+            headers: { ...headers, ...(cursor && { "Last-Event-ID": cursor }) },
+            signal,
+          },
+        ),
+      revoke: () =>
+        fetch(
+          `${address}/api/workspaces/${workspaceId}/access-tokens/${token.id}`,
+          {
+            method: "DELETE",
+            headers: { cookie: engineerCookie },
+          },
+        ),
+    };
+  }
+
+  test("milestone-only subscribers see one thread state without history and lose the open stream on revocation", async () => {
+    const mixed = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/access-tokens`,
+      headers: { cookie: engineerCookie },
+      payload: {
+        name: "Mixed token",
+        scopes: ["workbench:read", "workbench:milestones"],
+      },
+    });
+    expect(mixed.statusCode).toBe(400);
+    const client = await subscriber();
+    const [profile] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
+        workspaceId,
+        scope: "workspace_bot",
+        name: "Progress",
+        provider: "openai",
+        model: "gpt-4o-mini",
+        createdByUserId: ownerId,
+      })
+      .returning();
+    const [thread] = await database.db
+      .insert(interactiveThreads)
+      .values({
+        workspaceId,
+        createdByUserId: engineerId,
+        agentProfileId: profile!.id,
+        title: "Private prompt",
+        branch: "private",
+        worktreePath: "private",
+        storagePath: "private",
+      })
+      .returning();
+    const resource = `thread/${thread!.id}`;
+    expect(
+      (await client.connect(resource, undefined, otherWorkspaceId)).status,
+    ).toBe(401);
+    expect(
+      (
+        await fetch(
+          `${address}/api/workspaces/${workspaceId}/workbench/threads`,
+          { headers: client.headers },
+        )
+      ).status,
+    ).toBe(403);
+    const response = await client.connect(resource);
+    expect(response.status).toBe(200);
+    const reader = response
+      .body!.pipeThrough(new TextDecoderStream())
+      .getReader();
+    const first = await reader.read();
+    expect(first.value).toMatch(/^id: [\da-f-]+\nevent: milestone\ndata: /);
+    const event = JSON.parse(first.value!.split("data: ")[1]!);
+    expect(event).toEqual({
+      id: first.value!.split("\n")[0]!.slice(4),
+      resource: "thread",
+      resourceId: thread!.id,
+      state: "active",
+      time: expect.stringMatching(/Z$/),
+    });
+    expect((await client.revoke()).status).toBe(204);
+    await database.db
+      .update(interactiveThreads)
+      .set({ status: "archived" })
+      .where(eq(interactiveThreads.id, thread!.id));
+    expect(await reader.read()).toEqual({ done: true, value: undefined });
+    expect((await client.connect(resource, event.id)).status).toBe(401);
+  });
+
+  test("Run milestones resume after the last processed event and resynchronize from current state", async () => {
+    const client = await subscriber();
+    const [schedule] = await database.db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId,
+        name: "Private",
+        prompt: "Private input",
+        triggerKind: "once",
+        runAt: new Date(),
+        timezone: "UTC",
+      })
+      .returning();
+    const [run] = await database.db
+      .insert(workspaceScheduleRuns)
+      .values({
+        workspaceId,
+        scheduleId: schedule!.id,
+        triggerSource: "scheduled",
+        scheduledFor: new Date(),
+        status: "queued",
+        statusReason: "https://private.test",
+      })
+      .returning();
+    const resource = `run/${run!.id}`;
+    async function read(count: number, cursor?: string) {
+      const controller = new AbortController();
+      const response = await client.connect(
+        resource,
+        cursor,
+        workspaceId,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+      );
+      expect(response.status).toBe(200);
+      const reader = response
+        .body!.pipeThrough(new TextDecoderStream())
+        .getReader();
+      let buffer = "";
+      try {
+        while (buffer.split("\n\n").length <= count) {
+          const chunk = await reader.read();
+          expect(chunk.done).toBe(false);
+          buffer += chunk.value;
+        }
+        return buffer
+          .trim()
+          .split("\n\n")
+          .map((frame) => JSON.parse(frame.split("data: ")[1]!));
+      } finally {
+        controller.abort();
+      }
+    }
+    const [initial] = await read(1);
+    expect(initial.state).toBe("queued");
+    for (const status of ["running", "running", "completed"] as const) {
+      await database.db
+        .update(workspaceScheduleRuns)
+        .set({ status })
+        .where(eq(workspaceScheduleRuns.id, run!.id));
+    }
+    const events = await read(2, initial.id);
+    expect(events).toEqual(
+      ["running", "completed"].map((state) => ({
+        id: expect.any(String),
+        resource: "run",
+        resourceId: run!.id,
+        state,
+        time: expect.stringMatching(/Z$/),
+      })),
+    );
+    expect(await read(1, events[0].id)).toEqual([events[1]]);
+    await database.db.transaction(async (tx) => {
+      for (let i = 0; i < 100; i++) {
+        await tx
+          .update(workspaceScheduleRuns)
+          .set({ status: i % 2 === 0 ? "running" : "waiting_for_attention" })
+          .where(eq(workspaceScheduleRuns.id, run!.id));
+      }
+    });
+    const expired = await client.connect(resource, initial.id);
+    expect(expired.status).toBe(410);
+    expect((await expired.json()).error.code).toBe("cursor_expired");
+    expect(await read(1)).toMatchObject([{ state: "waiting_for_attention" }]);
   });
 
   test("bearer auth fails closed on revoked, expired, missing scope, cross-workspace, removed member, deactivated user, missing capability, and archived workspace", async () => {
