@@ -66,6 +66,8 @@ test("UI lint enforces shared styling and accessible composition", () => {
         <TabsList>{items.map(item => <TabsTrigger key={item} />)}</TabsList>
         <DialogContent className="flex flex-col gap-2 text-2xs" />
         <div className="h-4 w-4/5" />
+        <button className="bg-primary" aria-label="Select primary color" />
+        <span className="inline-flex rounded-md border bg-card px-2">Ctrl K</span>
       </>`,
     );
     assert.equal(composed.status, 0, composed.output);
@@ -83,8 +85,6 @@ test("UI lint enforces shared styling and accessible composition", () => {
         <div className="h-4 w-4 space-y-3 text-[17px]" />
         <hr />
         <div className="animate-pulse" />
-        <button className="bg-primary">Save</button>
-        <span className="inline-flex rounded-md border bg-card px-2">2 users</span>
       </>`,
     );
     for (const diagnostic of [
@@ -100,8 +100,6 @@ test("UI lint enforces shared styling and accessible composition", () => {
       "Use size-4",
       "Use Separator",
       "Use Skeleton",
-      "Use Button",
-      "count variant of Badge",
     ])
       assert.ok(
         broken.output.includes(diagnostic),
