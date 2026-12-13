@@ -140,6 +140,7 @@ import {
   workbenchWaitLimits,
   workbenchWaitResultSchema,
   childWaitPurposeSchema,
+  ACTIVE_SCHEDULE_RUN_STATUSES,
   contextDraftPreviewSchema,
   browserCheckConfirmationSchema,
   legacyBrowserCheckIdSchema,
@@ -338,6 +339,14 @@ import {
   removeSessionWorktree,
   syncAnalysisSessionToAgentsView,
 } from "./interactive-workbench.js";
+import {
+  awaitingResult,
+  resultRequest,
+  resultSchema,
+  resultTools,
+  readResult,
+  submitResult,
+} from "./workbench-results.js";
 import { withThreadStorage } from "./thread-storage.js";
 import {
   approvePendingWorkbenchCommands,
@@ -8132,6 +8141,14 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
+  function settledChild(
+    thread: typeof interactiveThreads.$inferSelect,
+    view: InteractiveThreadView,
+  ) {
+    const status = childStatus(view);
+    return status === "Finished" && awaitingResult(thread) ? null : status;
+  }
+
   async function resolveInteractiveContext(
     workspaceId: string,
     userId: string,
@@ -8505,8 +8522,13 @@ export function registerPlatformExtensionRoutes(
         async subscribeToThread(threadId: string, wake: () => void) {
           const child = await getCachedInteractiveSession(threadId);
           if (!child) return;
+          const target = await loadWorkspaceWorkbenchThread(
+            workspaceId,
+            threadId,
+          );
+          if (!target) return;
           return child.subscribe((view) => {
-            if (childStatus(view)) wake();
+            if (settledChild(target, view)) wake();
           });
         },
         tools: [
@@ -8521,7 +8543,10 @@ export function registerPlatformExtensionRoutes(
                 }
               : tool,
           ),
-          ...localTools,
+          ...localTools.filter(
+            (tool) =>
+              tool.name !== "submit_workbench_result" || thread.resultSchema,
+          ),
           ...followupTools,
           ...forgeTools,
           ...Array.from(workbenchActions.values(), (a) => a.definition),
@@ -8663,7 +8688,11 @@ export function registerPlatformExtensionRoutes(
             toolName === "wait_for_pull_request"
               ? workbenchWaitResultSchema.parse(result.data)
               : null;
-          let text = JSON.stringify(status ?? result.data, null, 2);
+          let text = JSON.stringify(
+            status ?? result.data,
+            null,
+            toolName.endsWith("_workbench_result") ? 0 : 2,
+          );
           if (
             status &&
             Buffer.byteLength(redactToolSecrets(text)) >
@@ -9353,6 +9382,7 @@ export function registerPlatformExtensionRoutes(
       clientRequestId?: string | undefined;
       parentThreadId?: string;
       inheritedAgentProfileId?: string;
+      resultSchema?: Record<string, unknown> | undefined;
       inheritedModelOverride?: string | null;
     },
     requestId: string,
@@ -9570,6 +9600,7 @@ export function registerPlatformExtensionRoutes(
             agentProfileId: profile.id,
             modelOverride,
             parentThreadId: body.parentThreadId ?? null,
+            resultSchema: body.resultSchema,
             toolAuthorities:
               body.parentThreadId && body.inheritedAgentProfileId
                 ? [
@@ -14486,6 +14517,7 @@ export function registerPlatformExtensionRoutes(
     ...readPage,
   });
   const localTools: InteractiveMcpTool[] = [
+    ...resultTools,
     webFetch,
     webSearch,
     {
@@ -14949,6 +14981,7 @@ export function registerPlatformExtensionRoutes(
       inputSchema: {
         type: "object",
         properties: {
+          resultSchema: z.toJSONSchema(resultSchema),
           prompt: {
             type: "string",
             description:
@@ -15382,6 +15415,7 @@ export function registerPlatformExtensionRoutes(
     .strict();
   const startWorkbenchThreadArgsSchema = z
     .object({
+      resultSchema: resultSchema.optional(),
       repositoryId: idSchema.optional(),
       prompt: z.string(),
       title: z.string().optional(),
@@ -15920,6 +15954,40 @@ export function registerPlatformExtensionRoutes(
             ).outcome !== "allow"
           )
             return fail(-32001, "engineering.use permission required");
+        }
+        if (
+          toolName === "submit_workbench_result" ||
+          toolName === "get_workbench_result"
+        ) {
+          const submitting = toolName === "submit_workbench_result";
+          const target = await findWorkspaceThread(
+            ctx.workspaceId,
+            submitting ? source.threadId : resultRequest.parse(args).threadId,
+          );
+          const thread = submitting
+            ? await checkJournalProfiles(ctx, target)
+            : await requireReadableJournalThread(ctx, target);
+          if (!thread.resultSchema)
+            return fail(-32602, "No structured result was requested.");
+          if (!submitting) return respond({ result: await readResult(thread) });
+          assertThreadActive(thread);
+          if (thread.startedBySchedule && awaitingResult(thread)) {
+            const [active] = await db
+              .select({ id: workspaceScheduleRuns.id })
+              .from(workspaceScheduleRuns)
+              .where(
+                and(
+                  eq(workspaceScheduleRuns.threadId, thread.id),
+                  inArray(
+                    workspaceScheduleRuns.status,
+                    ACTIVE_SCHEDULE_RUN_STATUSES,
+                  ),
+                ),
+              );
+            if (!active) return fail(-32602, "This Run is no longer active.");
+          }
+          const outcome = await submitResult(thread, ctx.user.id, args);
+          return outcome.error ? fail(-32602, outcome.error) : respond(outcome);
         }
         if (toolName === webFetch.name || toolName === webSearch.name) {
           const approval = source.approval;
@@ -16731,7 +16799,7 @@ export function registerPlatformExtensionRoutes(
         const handle = await readThreadSession(ctx, thread, (handle) => handle);
         const snapshot =
           source.kind === "workbench" ? await handle.snapshot() : null;
-        if (snapshot && !childStatus(snapshot)) {
+        if (snapshot && !settledChild(thread, snapshot)) {
           return respond({
             waiting: true,
             threadId: thread.id,
@@ -16762,7 +16830,7 @@ export function registerPlatformExtensionRoutes(
               handle
                 .subscribe((view) => {
                   latestView = view;
-                  if (childStatus(view)) {
+                  if (settledChild(thread, view)) {
                     finish(view, false);
                   }
                 })
@@ -16822,6 +16890,7 @@ export function registerPlatformExtensionRoutes(
             ),
           },
           timedOut: waited.timedOut,
+          ...(thread.resultSchema ? { result: await readResult(thread) } : {}),
           busy: waited.view.busy,
           waitingForQuestion: waited.view.pendingQuestions.length > 0,
           pendingQuestions: waited.view.pendingQuestions,
@@ -17204,7 +17273,7 @@ export function registerPlatformExtensionRoutes(
             await loadWorkspaceSlug(ctx.workspaceId),
             child.number,
           );
-          const status = childStatus(view);
+          const status = settledChild(child, view);
           return status ? `${status}: ${link}` : null;
         }
         if (watch.lifecycle) {
