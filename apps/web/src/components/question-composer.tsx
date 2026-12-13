@@ -249,7 +249,9 @@ export function QuestionComposer({
           <legend className="break-words pt-2 text-sm font-medium">
             {q.header}
           </legend>
-          <p className="mb-1 break-words text-sm">{q.question}</p>
+          <p className="mb-1 text-sm whitespace-pre-wrap wrap-anywhere">
+            {q.question}
+          </p>
           {canDelegate && pending.factual ? (
             <Button
               type="button"

@@ -5,6 +5,30 @@ const url = "https://docs.invalid/start";
 const publicAddress = { address: "93.184.216.34", family: 4 };
 const lookup = async () => [publicAddress];
 
+test("batch disclosure lists the exact URLs and their associated redirects", () => {
+  vi.stubEnv("CONCORD_WEB_FETCH_ALLOWED_ORIGINS", "https://docs.invalid");
+  try {
+    const next = "https://docs.invalid/end?version=5";
+    const readme = "https://docs.invalid/readme";
+    const requests = [{ url, redirectUrls: [next] }, { url: readme }];
+    expect(webFetch.disclosure!({ requests })).toBe(
+      `Fetch these 2 URLs together?\n${url}\n  Allowed redirect: ${next}\n${readme}`,
+    );
+    expect(webFetch.disclosure!({ url, requests })).toBeNull();
+    expect(webFetch.disclosure!({ requests: [requests[0]] })).toBeNull();
+    expect(
+      webFetch.disclosure!({ requests: [...requests, ...requests] }),
+    ).toBeNull();
+    expect(
+      webFetch.disclosure!({
+        requests: [{ url }, { url: "https://other.invalid/" }],
+      }),
+    ).toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 test("an operator can narrow public destinations without allowing credentials or private addresses", async () => {
   vi.stubEnv(
     "CONCORD_WEB_FETCH_ALLOWED_ORIGINS",
