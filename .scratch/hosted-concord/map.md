@@ -4,7 +4,7 @@ Label: `wayfinder:map`
 
 ## Destination
 
-Settle the decisions needed to specify a sustainable free hosted Concord pilot and the conditions for opening registration. The specification must cover upgrades and migration in both directions with self-hosted Concord.
+Settle the decisions needed to specify a sustainable free hosted Concord pilot and the conditions for opening registration. Preserve existing self-hosted upgrades, backups and recovery.
 
 ## Notes
 
@@ -56,6 +56,7 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 
 ## Out of scope
 
+- [Workspace export, import and moves between installations](issues/08-portability.md). These are deferred and do not block public registration.
 - Building the service, changing the license or opening registration during wayfinding.
 - Operating a public Git host, managed Penpot or subsidized inference for the pilot.
 - Cloud-specific editions and feature restrictions for self-hosters.

@@ -1,7 +1,7 @@
 # What evidence permits public registration?
 
 Type: grilling
-Blocked by: 05, 06, 08, 11
+Blocked by: 05, 06, 11
 
 ## Question
 
