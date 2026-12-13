@@ -42,10 +42,11 @@ const branch = z.object({
   commit: z.object({ id: commitShaSchema }),
 });
 const mergeRequest = resource
-  .extend({ sha: commitShaSchema })
+  .extend({ sha: commitShaSchema, has_conflicts: z.boolean().optional() })
   .transform((row) => ({
     ...summary(row),
     merged: row.state === "merged",
+    mergeable: row.has_conflicts === undefined ? undefined : !row.has_conflicts,
     head: { sha: row.sha },
   }));
 const author = z.object({ username: z.string() });
@@ -248,6 +249,7 @@ export function gitLabOperations(
       }
       return { statuses, partial: false };
     },
+    reviewsIncludeComments: true,
     async *reviews(number) {
       const path = targetPath(number, "pull_request");
       const approvals = await read(`${path}/approvals`).catch((error) => {

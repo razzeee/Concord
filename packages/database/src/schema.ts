@@ -2887,6 +2887,14 @@ export const workbenchIssueLinks = pgTable(
   ],
 );
 
+export type PullRequestCursor = {
+  head: string;
+  reviews: Record<string, string>;
+  comments: number[];
+  conflicts: boolean;
+  checks: "passed" | "failed" | null;
+};
+
 export const workbenchWatches = pgTable(
   "workbench_watches",
   {
@@ -2898,6 +2906,11 @@ export const workbenchWatches = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     target: jsonb("target").$type<WorkbenchWatchTarget>().notNull(),
+    lifecycle: jsonb("lifecycle").$type<{
+      sequence: number;
+      current: PullRequestCursor;
+      pending?: PullRequestCursor;
+    }>(),
     parkedTaskId: text("parked_task_id"),
     retrying: boolean("retrying").notNull().default(false),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

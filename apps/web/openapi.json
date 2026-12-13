@@ -24408,7 +24408,10 @@
                               "Finished",
                               "Failed",
                               "Timed out",
-                              "Wait ended"
+                              "Wait ended",
+                              "Merged",
+                              "Closed",
+                              "Access changed"
                             ]
                           },
                           "cancelledBy": {

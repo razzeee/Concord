@@ -12,6 +12,7 @@ import { redactWorkbenchCredentials, readPage } from "./workbench-text.js";
 import {
   workbenchForgeRequests as requests,
   type createDatabase,
+  type PullRequestCursor,
 } from "@concord/database";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -752,6 +753,75 @@ export async function callForge(
 
 function checkFailed(item: ForgeCheck) {
   return item.status === "failure" || item.status === "error";
+}
+
+export async function inspectLifecycle(
+  provider: GitForgeOperations,
+  number: number,
+  previous?: PullRequestCursor,
+) {
+  const { value: pull } = await provider.getPull(number);
+  const terminal = pull.merged
+    ? "Merged"
+    : pull.state === "closed"
+      ? "Closed"
+      : null;
+  if (terminal && !previous) return `${terminal}: ${pull.html_url}`;
+  const head = pull.head.sha;
+  const reviews: Record<string, string> = {};
+  const comments = new Set(previous?.comments);
+  for await (const batch of provider.reviews(number)) {
+    if (batch.partial) throw new Error("Review decisions are unavailable.");
+    for (const review of batch.items) {
+      if (provider.reviewsIncludeComments && review.state === "COMMENT")
+        comments.add(review.id);
+      else reviews[review.id] = review.dismissed ? "DISMISSED" : review.state;
+    }
+  }
+  if (!provider.reviewsIncludeComments)
+    for await (const batch of provider.allComments(number, "pull_request"))
+      for (const comment of batch) comments.add(comment.id);
+  const cursor: PullRequestCursor = {
+    head,
+    reviews,
+    comments: [...comments],
+    conflicts: false,
+    checks: null,
+  };
+  if (!previous) return { cursor, outcome: null };
+  const changes: string[] = [];
+  if (head !== previous.head)
+    changes.push(`Head changed from ${previous.head} to ${head}`);
+  cursor.conflicts =
+    pull.mergeable == null ? previous.conflicts : !pull.mergeable;
+  if (cursor.conflicts && !previous.conflicts) changes.push("Merge conflicts");
+  for (const id of cursor.comments.slice(previous.comments.length))
+    changes.push(`New comment #${id}`);
+  for (const [id, state] of Object.entries(reviews))
+    if (previous.reviews[id] !== state) changes.push(`Review #${id}: ${state}`);
+  for (const id of Object.keys(previous.reviews))
+    if (!(id in reviews)) changes.push(`Review #${id} withdrawn`);
+  if (terminal)
+    return `${terminal}: ${pull.html_url} at ${head}${changes.length ? `. ${changes.join("; ")}` : ""}`;
+  const { statuses, partial } = await provider.checks(head);
+  if (statuses.some(checkFailed)) cursor.checks = "failed";
+  else if (
+    !partial &&
+    statuses.length &&
+    statuses.every((s) => s.status === "success" || s.status === "warning")
+  )
+    cursor.checks = "passed";
+  if (
+    cursor.checks &&
+    (head !== previous.head || cursor.checks !== previous.checks)
+  )
+    changes.push(`Checks ${cursor.checks}`);
+  return {
+    cursor,
+    outcome: changes.length
+      ? `${changes.join("; ")} at ${head}: ${pull.html_url}`
+      : null,
+  };
 }
 
 export async function inspectPullRequest(

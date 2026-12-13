@@ -297,6 +297,7 @@ export const workbenchWatchTargetSchema = z.discriminatedUnion("kind", [
   workbenchIssueSchema.extend({
     kind: z.literal("pull_request"),
     expectedHeadRevision: commitShaSchema,
+    endCondition: z.enum(["checks", "lifecycle"]).optional(),
     reviewDigest: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -322,7 +323,14 @@ export const workbenchWaitSchema = z.strictObject({
   childTitle: z.string().optional(),
   purpose: childWaitPurposeSchema,
   actorName: z.string(),
-  outcome: childWaitOutcomeSchema.optional(),
+  outcome: z
+    .enum([
+      ...childWaitOutcomeSchema.options,
+      "Merged",
+      "Closed",
+      "Access changed",
+    ])
+    .optional(),
   cancelledBy: z.string().optional(),
   label: z.string().optional(),
   actorId: idSchema,

@@ -5,6 +5,7 @@ import {
   forgeInput,
   forgeTools,
   inspectPullRequest,
+  inspectLifecycle,
 } from "./workbench-forge.js";
 import { followupTools } from "./workbench-followups.js";
 import { redactWorkbenchCredentials } from "./workbench-text.js";
@@ -97,6 +98,34 @@ test("disabled GitLab merge requests explain why guides are unavailable and link
     pullRequestsUnavailable: expect.stringMatching(/disabled/),
     pullRequestsUrl: `${base}/${project}/-/merge_requests`,
   });
+});
+
+test("GitLab lifecycle reconciliation includes missed decisions and notes when the merge request closes", async () => {
+  const note = {
+    id: 3,
+    body: "review",
+    created_at: "now",
+    system: false,
+    author: { username: "reviewer" },
+  };
+  const { client, send } = gitlab(
+    Response.json({ ...resource, sha, state: "merged", has_conflicts: false }),
+    Response.json({ approved_by: [{ user: { id: 3, username: "reviewer" } }] }),
+    Response.json([note, note]),
+  );
+  const outcome = await inspectLifecycle(client, 8, {
+    head: sha,
+    checks: "passed",
+    conflicts: false,
+    comments: [],
+    reviews: {},
+  });
+  expect(outcome).toMatch(/^Merged: /);
+  expect(outcome).toContain("Review #3: APPROVED");
+  expect(String(outcome).match(/New comment #3/g)).toHaveLength(1);
+  expect(send.mock.calls.every(([, init]) => init?.method === "GET")).toBe(
+    true,
+  );
 });
 
 test("GitLab repository capabilities and issue links respect subgroups and disabled features", async () => {
