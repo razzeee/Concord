@@ -5,7 +5,7 @@ Blocked by: 06, 07, 12
 
 ## Question
 
-How can operators rehearse recovery at each intermediate migration without losing writes or requiring hosted infrastructure?
+How can operators preserve writes across intermediate migrations and verify recovery for destructive or irreversible changes without hosted infrastructure?
 
 Define the export, restore and reauthorization boundary for Git revisions, drafts, attachments, skills, conversations, pending approvals and scheduled work. What proves an old Compose installation can upgrade and restore without a cloud account or new registration path?
 

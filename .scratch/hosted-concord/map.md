@@ -12,7 +12,7 @@ Use [the hosted service decision](https://github.com/razzeee/Concord-context/blo
 
 Use `grilling` and `domain-modeling` for interviews. Follow the [tracker](../../docs/agents/issue-tracker.md) and [glossary map](../../GLOSSARY-MAP.md). Keep open questions here and publish settled product decisions and resulting Stories in Concord-context.
 
-Apply [production compatibility and on-premises feature parity](https://github.com/razzeee/Concord-context/blob/main/context/product/requirements/rollout-parity.md) to every decision and resulting delivery step, including intermediate migrations. Each step needs hosted and on-premises acceptance checks, stop conditions and a tested recovery path before promotion. No product feature may depend on a hosted entitlement.
+Apply [production compatibility and on-premises feature parity](https://github.com/razzeee/Concord-context/blob/main/context/product/requirements/rollout-parity.md) to every decision and resulting delivery step, including intermediate migrations. Each implementation ticket identifies affected workflows, regression tests, on-premises checks, stop conditions and any migration or recovery work. Ordinary changes need no recovery rehearsal while production has one user. Reassess before inviting external users. No product feature may depend on a hosted entitlement.
 
 ## Decisions so far
 
@@ -31,6 +31,8 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 - [What stays on a personal runner?](issues/07-private-execution.md) Keep execution journals and local credentials on runners. Synchronize collaboration history and usage. Preserve existing instance runners.
 
 - [Which license and funding model support parity?](issues/10-funding.md) Target AGPL-3.0-or-later after review. The maintainers fund the pilot without accepting money.
+
+- [What can the shared installation retain and operate?](issues/11-shared-service.md) Isolate workspaces on one Compose host. Protect interactive work, verify backups and match recovery checks to data risk.
 
 - [Which federation choices must the pilot preserve?](issues/13-federation.md) Reserve stable identities and links, and keep public revision and withdrawal records separate from Git history.
 
