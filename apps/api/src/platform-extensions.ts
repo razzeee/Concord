@@ -1,4 +1,5 @@
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
+import { webFetch, runPublicFetch } from "./workbench-fetch.js";
 import {
   followupTools,
   accessChanged,
@@ -8466,6 +8467,7 @@ export function registerPlatformExtensionRoutes(
           toolName: string,
           args: Record<string, unknown>,
           actor?: InteractiveMcpActor,
+          approvedBy?: string,
         ) => {
           const mcpError = (text: string) => ({
             content: [{ type: "text" as const, text }],
@@ -8526,7 +8528,22 @@ export function registerPlatformExtensionRoutes(
             toolName,
             args,
             `workbench:${thread.id}`,
-            { kind: "workbench", threadId: thread.id, actor: actorUser },
+            {
+              kind: "workbench",
+              threadId: thread.id,
+              actor: actorUser,
+              ...(approvedBy && actor?.kind === "user"
+                ? {
+                    approval: {
+                      approvedBy,
+                      allowed: async () =>
+                        !(await threadToolRestrictions(thread, actor))(
+                          toolName,
+                        ),
+                    },
+                  }
+                : {}),
+            },
           );
           if (!result.ok) {
             return mcpError(result.message);
@@ -14115,6 +14132,7 @@ export function registerPlatformExtensionRoutes(
     ...readPage,
   });
   const localTools: InteractiveMcpTool[] = [
+    webFetch,
     {
       name: "list_handoff_sources",
       description:
@@ -14801,7 +14819,12 @@ export function registerPlatformExtensionRoutes(
 
   type McpExecutionSource =
     | { kind: "http" }
-    | { kind: "workbench"; threadId: string; actor: SessionUser };
+    | {
+        kind: "workbench";
+        threadId: string;
+        actor: SessionUser;
+        approval?: { approvedBy: string; allowed: () => Promise<boolean> };
+      };
 
   const listWorkbenchThreadsArgsSchema = z
     .object({
@@ -15342,6 +15365,23 @@ export function registerPlatformExtensionRoutes(
             ).outcome !== "allow"
           )
             return fail(-32001, "engineering.use permission required");
+        }
+        if (toolName === webFetch.name) {
+          if (!source.approval)
+            return fail(-32001, "Participant approval required");
+          return respond(
+            await runPublicFetch(
+              db,
+              args,
+              {
+                workspaceId: ctx.workspaceId,
+                threadId: source.threadId,
+                actorId: ctx.user.id,
+                approvedBy: source.approval.approvedBy,
+              },
+              source.approval.allowed,
+            ),
+          );
         }
         if (followupTools.some((tool) => tool.name === toolName))
           return await executeFollowup(ctx, source, toolName, args, requestId);

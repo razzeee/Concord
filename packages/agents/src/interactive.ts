@@ -43,6 +43,7 @@ import {
   type SessionEnd,
   type SignalResult,
   type TaskId,
+  type ToolExecutionApi,
   type ToolTaskInput,
   type WatchEnd,
   defineTool,
@@ -1552,14 +1553,15 @@ function extractPendingQuestions(
   live: Record<string, unknown> | undefined,
 ): PendingQuestion[] {
   const pendingQuestions: PendingQuestion[] = [];
-  const rawTools = (live?.tools ?? {}) as Record<
-    string,
-    Record<string, unknown>
-  >;
-  if (rawTools && typeof rawTools === "object") {
-    for (const t of Object.values(rawTools)) {
-      if (!t || typeof t !== "object") continue;
-      if (t.name === "question" && t.status === "sleeping") {
+  for (const slots of [live?.tools, live?.nestedTools]) {
+    if (!slots || typeof slots !== "object") continue;
+    for (const slot of Object.values(slots)) {
+      const t = asUnknownRecord(slot);
+      if (
+        t.status === "sleeping" &&
+        (t.name === "question" ||
+          asUnknownRecord(t.details).disclosure === true)
+      ) {
         const pending = pendingQuestionSchema.safeParse(t.details);
         if (pending.success) pendingQuestions.push(pending.data);
       }
@@ -2570,6 +2572,7 @@ export type InteractiveMcpActor =
   | { kind: "none" };
 
 export interface InteractiveMcpTool {
+  disclosure?(args: Record<string, unknown>): string | null;
   requestIdentity?: boolean;
   name: string;
   description: string;
@@ -2607,6 +2610,7 @@ export interface InteractiveMcpBridge {
     name: string,
     args: Record<string, unknown>,
     actor?: InteractiveMcpActor,
+    approvedBy?: string,
   ): Promise<{
     content: Array<{ type: "text"; text: string }>;
     isError?: boolean;
@@ -2698,6 +2702,65 @@ const childSettled = defineSignal({
   schema: { type: "boolean" },
 });
 
+async function requestDisclosure(
+  question: string | null,
+  api: ToolExecutionApi,
+  context: Context,
+) {
+  const blocked = {
+    isError: true,
+    output: [{ type: "text" as const, text: "External request blocked." }],
+  };
+  if (
+    !question ||
+    question.length > 4000 ||
+    redactToolSecrets(question) !== question
+  )
+    return blocked;
+  const previous = await api.memo<string>("disclosure", context);
+  if (previous !== undefined && previous !== question) return blocked;
+  const response = await api.readSignal(questionSignal, "response", context);
+  if (response?.kind !== "value") {
+    if (!previous) await api.memo("disclosure", question, context);
+    await api.details(
+      {
+        disclosure: true,
+        questions: [
+          {
+            id: "disclosure",
+            header: "External request",
+            question,
+            options: [
+              { label: "Decline", value: "deny" },
+              { label: "Allow once", value: "allow" },
+            ],
+          },
+        ],
+        taskId: String(api.taskId),
+        createdAt: new Date(api.now()).toISOString(),
+      },
+      context,
+    );
+    return {
+      kind: "sleep" as const,
+      signals: [questionSignal.key("response")],
+    };
+  }
+  const answer = workbenchQuestionSignalSchema.parse(response.value);
+  if (
+    previous &&
+    answer.kind === "answered" &&
+    answer.author &&
+    answer.answers[0]?.id === "disclosure" &&
+    answer.answers[0].values[0] === "allow"
+  )
+    return answer.author.id;
+  return {
+    isError: true,
+    output: [{ type: "text" as const, text: "External request declined." }],
+  };
+}
+
 export function createConcordMcpExtension(
   mcp: InteractiveMcpBridge,
   resolveActor?: () => Promise<InteractiveMcpActor>,
@@ -2749,6 +2812,7 @@ export function createConcordMcpExtension(
               tool.name === "send_workbench_message" ||
               tool.name === "watch_workbench_task" ||
               tool.requestIdentity ||
+              tool.disclosure ||
               waiting
             ) {
               actor =
@@ -2761,7 +2825,7 @@ export function createConcordMcpExtension(
                   (await resolveActor?.()) ?? { kind: "none" as const },
                   context,
                 ));
-              if (!waiting && input.requestId === undefined)
+              if (!waiting && !tool.disclosure && input.requestId === undefined)
                 input = {
                   ...input,
                   requestId: await api.memo(
@@ -2774,7 +2838,19 @@ export function createConcordMcpExtension(
               actor = await resolveActor?.();
             }
             if (child) await subscribe?.(api.taskId);
-            const result = await mcp.callTool(tool.name, input, actor);
+            let approvedBy: string | undefined;
+            if (tool.disclosure) {
+              const approval = await requestDisclosure(
+                actor?.kind === "user" ? tool.disclosure(input) : null,
+                api,
+                context,
+              );
+              if (typeof approval !== "string") return approval;
+              approvedBy = approval;
+            }
+            const result = approvedBy
+              ? await mcp.callTool(tool.name, input, actor, approvedBy)
+              : await mcp.callTool(tool.name, input, actor);
             let childOutcome: ChildWaitOutcome = "Failed";
             if (waiting && !result.isError) {
               const status = workbenchWaitResultSchema.parse(
