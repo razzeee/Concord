@@ -4009,6 +4009,7 @@ export function InteractiveWorkbenchPanel({
 
                             if (turn.item.kind === "question") {
                               const author = turn.item.author;
+                              const delegation = turn.item.delegation;
                               return (
                                 <MessageScrollerItem
                                   key={turn.item.id}
@@ -4018,7 +4019,9 @@ export function InteractiveWorkbenchPanel({
                                   <Message>
                                     <MessageContent className="gap-2">
                                       <MessageHeader className="gap-1.5">
-                                        {author?.name ?? "Participant"} answered
+                                        {delegation
+                                          ? `${delegation.parentProfileName} answered for ${delegation.initiator.name}`
+                                          : `${author?.name ?? "Participant"} answered`}
                                         {turn.item.timestamp ? (
                                           <RelativeTime
                                             iso={turn.item.timestamp}
@@ -4027,6 +4030,25 @@ export function InteractiveWorkbenchPanel({
                                       </MessageHeader>
                                       <Bubble variant="secondary">
                                         <BubbleContent className="flex flex-col gap-3">
+                                          {delegation ? (
+                                            <Link
+                                              to="/$workspaceSlug/workbench/$threadNumber"
+                                              params={{
+                                                workspaceSlug,
+                                                threadNumber: String(
+                                                  delegation.parentNumber,
+                                                ),
+                                              }}
+                                              search={{
+                                                message: delegation.source,
+                                              }}
+                                              preload={false}
+                                              className="text-xs underline"
+                                            >
+                                              Source in thread{" "}
+                                              {delegation.parentNumber}
+                                            </Link>
+                                          ) : null}
                                           {turn.item.questionAnswers?.map(
                                             ({ prompt, answer }, index) => (
                                               <dl
@@ -4303,6 +4325,10 @@ export function InteractiveWorkbenchPanel({
                           workspaceId={workspaceId}
                           threadId={thread.id}
                           pending={pendingQuestion}
+                          canDelegate={
+                            !!thread.hasClarificationSource &&
+                            thread.createdBy?.id === currentUserId
+                          }
                           attached={
                             threadCommands.length > 0 ||
                             (detailQuery.data?.commandGrants?.length ?? 0) > 0

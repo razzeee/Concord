@@ -183,7 +183,7 @@ import {
   findingDecisionRequiresNote,
   findingWorkbenchQuerySchema,
   findingRequestSchema,
-  questionResponseSchema,
+  questionActionSchema,
   importAgentSkillSchema,
   mcpTokenSchema,
   patchWorkbenchThreadSchema,
@@ -8149,7 +8149,18 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
-      if (wait)
+      const [started] = await db
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            eq(auditEvents.targetId, thread.id),
+            eq(auditEvents.action, "workbench.thread_started"),
+          ),
+        )
+        .limit(1);
+      if (wait || started)
         throw new ExtensionHttpError(
           409,
           "missing_wait_journal",
@@ -9353,6 +9364,7 @@ export function registerPlatformExtensionRoutes(
       clientRequestId?: string | undefined;
       parentThreadId?: string;
       inheritedAgentProfileId?: string;
+      clarificationSource?: string | undefined;
       inheritedModelOverride?: string | null;
     },
     requestId: string,
@@ -9578,6 +9590,9 @@ export function registerPlatformExtensionRoutes(
                       threadId: body.parentThreadId,
                       profileId: body.inheritedAgentProfileId,
                       operation: "start_workbench_thread",
+                      ...(body.clarificationSource
+                        ? { clarificationSource: body.clarificationSource }
+                        : {}),
                       ...(ctx.patId ? { patId: ctx.patId } : {}),
                     },
                   ]
@@ -9879,6 +9894,12 @@ export function registerPlatformExtensionRoutes(
           scheduleName,
           scheduleRunId: thread.scheduleRunId ?? null,
           parentThreadId: thread.parentThreadId ?? null,
+          hasClarificationSource:
+            !!thread.parentThreadId &&
+            thread.toolAuthorities.some(
+              (a) =>
+                a.threadId === thread.parentThreadId && a.clarificationSource,
+            ),
           title: thread.title,
           storyArtifactId: thread.storyArtifactId,
           storyPath: thread.storyPath,
@@ -12329,6 +12350,110 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
+  async function parentClarification(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+    taskId: string,
+  ) {
+    const authority = thread.toolAuthorities.find(
+      (a) =>
+        a.threadId === thread.parentThreadId &&
+        a.operation === "start_workbench_thread" &&
+        a.userId === ctx.user.id,
+    );
+    if (
+      !thread.parentThreadId ||
+      thread.createdByUserId !== ctx.user.id ||
+      !authority?.clarificationSource ||
+      thread.startedBySchedule ||
+      ctx.patId
+    )
+      throw new ExtensionHttpError(
+        403,
+        "delegation_forbidden",
+        "Only the participant who started this child can use a parent citation.",
+      );
+    const parent = await checkJournalProfiles(
+      ctx,
+      await findWorkspaceThread(ctx.workspaceId, thread.parentThreadId),
+    );
+    if (
+      !hasWaitJournal(thread.storagePath) ||
+      !hasWaitJournal(parent.storagePath)
+    )
+      throw new ExtensionHttpError(409, "missing_wait_journal", missingJournal);
+    const restricted = await threadToolRestrictions(thread, {
+      kind: "user",
+      userId: ctx.user.id,
+    });
+    if (
+      parent.agentProfileId !== authority.profileId ||
+      parent.startedBySchedule ||
+      restricted("question")
+    )
+      throw new ExtensionHttpError(
+        403,
+        "delegation_forbidden",
+        "The parent agent no longer has access.",
+      );
+    const { profile } = await resolveMutationProfile(ctx, parent);
+    const source = authority.clarificationSource;
+    const entryId = source.split(".")[0]!;
+    const page = await readInteractiveEntryContext(
+      parent.storagePath,
+      Number(entryId),
+      async () => undefined,
+    );
+    const evidence = page?.items.find((i) => i.id === entryId);
+    const handle = await getOrOpenInteractiveSession(thread.id, () =>
+      resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+    );
+    const pending = (await handle.snapshot()).pendingQuestions.find(
+      (p) => p.taskId === taskId,
+    );
+    if (!pending)
+      throw new ExtensionHttpError(
+        409,
+        "question_closed",
+        "Question no longer awaits a response",
+      );
+    const question = pending.questions[0]!;
+    const fact = evidence?.questionAnswers?.[0];
+    if (
+      !pending.factual ||
+      parent.applicationConnectionId !== thread.applicationConnectionId ||
+      parent.applicationSourceGeneration !==
+        thread.applicationSourceGeneration ||
+      page?.linkId !== source ||
+      evidence?.kind !== "question" ||
+      !evidence.factual ||
+      evidence.delegation ||
+      evidence.author?.id !== ctx.user.id ||
+      !fact ||
+      fact.prompt !== question.question ||
+      !question.options.some((o) => o.label === fact.answer)
+    )
+      throw new ExtensionHttpError(
+        409,
+        "insufficient_evidence",
+        "The citation does not answer this question. Answer it yourself.",
+      );
+    return {
+      response: {
+        kind: "answered" as const,
+        answers: [{ id: question.id, values: [fact.answer] }],
+      },
+      delegation: {
+        parentThreadId: parent.id,
+        parentNumber: parent.number,
+        parentProfileId: profile.id,
+        parentProfileName: profile.name,
+        initiator: actorFromUser(ctx.user),
+        source,
+      },
+    };
+  }
+
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond",
     serializeThreadMutation(async (request, reply) => {
@@ -12375,10 +12500,12 @@ export function registerPlatformExtensionRoutes(
           "thread_closed",
           "Thread is no longer active",
         );
-      const response = questionResponseSchema.parse(request.body);
+      const response = questionActionSchema.parse(request.body);
       const taskId = (request.params as { taskId: string }).taskId;
       const outcome = await signals.respondToQuestion(thread, taskId, {
-        response,
+        ...(response.kind === "delegate"
+          ? await parentClarification(ctx, thread, taskId)
+          : { response }),
         actor: actorFromUser(ctx.user),
         requestId: request.id,
       });
@@ -14954,6 +15081,11 @@ export function registerPlatformExtensionRoutes(
             description:
               "Initial prompt to submit to the new Workbench thread.",
           },
+          clarificationSource: {
+            type: "string",
+            description:
+              "Optional linkId from search_workbench_threads for the initiating participant's factual Structured question answer in this parent. Cite it to propose the same answer to the child. The participant must authorize each reuse.",
+          },
           title: { type: "string" },
           ...mcpStorySelection,
           repositoryId: {
@@ -15382,6 +15514,7 @@ export function registerPlatformExtensionRoutes(
     .strict();
   const startWorkbenchThreadArgsSchema = z
     .object({
+      clarificationSource: workbenchMessageLinkSchema.optional(),
       repositoryId: idSchema.optional(),
       prompt: z.string(),
       title: z.string().optional(),

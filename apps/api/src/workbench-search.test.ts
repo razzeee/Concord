@@ -857,6 +857,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           thread.id,
           async () => ({
             storageDir: thread.storagePath,
+            catalogRevision: "",
             worktreeDir: thread.worktreePath,
             agentProfileId: personalAgentId,
             provider: "fixture",

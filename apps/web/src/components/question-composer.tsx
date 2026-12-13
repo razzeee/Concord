@@ -4,7 +4,7 @@ import {
   omitUndefined,
   questionOptionValue,
   type PendingQuestion,
-  type QuestionResponse,
+  type QuestionAction,
 } from "@concord/contracts";
 import { usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond } from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ export function QuestionComposer({
   workspaceId,
   threadId,
   pending,
+  canDelegate,
   attached,
   queue,
   modelPicker,
@@ -33,6 +34,7 @@ export function QuestionComposer({
   workspaceId: string;
   threadId: string;
   pending: PendingQuestion;
+  canDelegate: boolean;
   attached: boolean;
   refresh: () => void;
   stop: () => void;
@@ -63,7 +65,7 @@ export function QuestionComposer({
   const locked = mutation.isPending || mutation.isSuccess;
   const q = pending.questions[step]!;
   const answer = answers[step]!;
-  function respond(data: QuestionResponse) {
+  function respond(data: QuestionAction) {
     if (!locked)
       mutation.mutate({
         workspaceId,
@@ -248,6 +250,16 @@ export function QuestionComposer({
             {q.header}
           </legend>
           <p className="mb-1 break-words text-sm">{q.question}</p>
+          {canDelegate && pending.factual ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => respond({ kind: "delegate" })}
+            >
+              Let parent agent answer once
+            </Button>
+          ) : null}
           {q.options.map((o, i) => (
             <label
               key={questionOptionValue(o)}

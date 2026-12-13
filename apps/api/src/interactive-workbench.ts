@@ -804,9 +804,9 @@ function wrapManagedHandle(
       touch();
       return raw.findSubmission(actorId, requestId);
     },
-    respond(taskId, response, author) {
+    respond(...args) {
       touch();
-      return raw.respond(taskId, response, author);
+      return raw.respond(...args);
     },
     async signalChild(taskId, key) {
       touch();

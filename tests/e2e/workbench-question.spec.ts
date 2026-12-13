@@ -10,6 +10,8 @@ for (const theme of ["light", "dark"] as const)
       id: "04fbd4a1-9fd9-46e1-a763-9199692081d7",
       number: 1,
       title: "Review tax rounding",
+      createdBy: { id: "engineer", name: "Engineer", email: "eng@example.com" },
+      hasClarificationSource: true,
       status: "active",
       branch: "rounding",
       baseBranch: "main",
@@ -39,32 +41,64 @@ for (const theme of ["light", "dark"] as const)
     let includeQuestion = true;
     let queuedInputs = 0;
     const view = () => ({
-      busy: task < 4,
-      items: [],
+      busy: task < 5,
+      items:
+        task === 5
+          ? [
+              {
+                id: "10",
+                kind: "question",
+                text: "pnpm",
+                questionAnswers: [
+                  {
+                    prompt: "Which package manager does this project use?",
+                    answer: "pnpm",
+                  },
+                ],
+                delegation: {
+                  parentProfileName: "Researcher",
+                  parentNumber: 2,
+                  source: `5.${"a".repeat(64)}`,
+                  initiator: { name: "Engineer" },
+                },
+              },
+            ]
+          : [],
       activeTools: [],
       streamingText: "",
       queuedInputs,
       pendingQuestions:
-        includeQuestion && task < 4
+        includeQuestion && task < 5
           ? [
               {
                 taskId: String(task),
+                factual: task === 4,
                 createdAt: thread.updatedAt,
                 questions:
-                  task === 3
+                  task === 4
                     ? [
                         {
-                          id: "disclosure",
-                          header: "External request",
+                          id: "package-manager",
+                          header: "Package manager",
                           question:
-                            "Send only this URL to https://docs.example.org? https://docs.example.org/releases?version=5",
-                          options: [
-                            { label: "Decline", value: "deny" },
-                            { label: "Allow once", value: "allow" },
-                          ],
+                            "Which package manager does this project use?",
+                          options: [{ label: "npm" }, { label: "pnpm" }],
                         },
                       ]
-                    : questions,
+                    : task === 3
+                      ? [
+                          {
+                            id: "disclosure",
+                            header: "External request",
+                            question:
+                              "Send only this URL to https://docs.example.org? https://docs.example.org/releases?version=5",
+                            options: [
+                              { label: "Decline", value: "deny" },
+                              { label: "Allow once", value: "allow" },
+                            ],
+                          },
+                        ]
+                      : questions,
               },
             ]
           : [],
@@ -230,9 +264,22 @@ for (const theme of ["light", "dark"] as const)
       "https://docs.example.org/releases?version=5",
     );
     expect(responses[1]).toEqual({ kind: "dismissed" });
+    const delegate = dock.getByRole("button", {
+      name: "Let parent agent answer once",
+    });
+    await expect(delegate).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await dock.getByRole("radio", { name: /Allow once/ }).press("Space");
+    await expect(delegate).toBeVisible();
+    await delegate.press("Enter");
     await expect(dock).toHaveCount(0);
+    expect(responses[3]).toEqual({ kind: "delegate" });
+    await expect(
+      page.getByText("Researcher answered for Engineer"),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Source in thread 2" }),
+    ).toHaveAttribute("href", /workbench\/2\?message=5\./);
     expect(responses[2]).toEqual({
       kind: "answered",
       answers: [{ id: "disclosure", values: ["allow"] }],
