@@ -11,6 +11,24 @@ export const issue = z.object({
   updated_at: z.string(),
   pull_request: z.unknown().optional(),
 });
+const memberChange = z.strictObject({
+  field: z.enum(["labels", "reviewers"]),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .regex(/^[^\p{C}]+$/u),
+  action: z.enum(["add", "remove"]),
+});
+export const pullMetadataChange = z.discriminatedUnion("field", [
+  memberChange,
+  z.strictObject({ field: z.literal("draft"), value: z.boolean() }),
+  z.strictObject({
+    field: z.literal("state"),
+    value: z.enum(["open", "closed"]),
+  }),
+]);
 export const pull = issue.extend({
   head: z.object({ sha: commitShaSchema }),
   merged: z.boolean(),
@@ -54,7 +72,11 @@ export const comment = z.object({
 export type ForgeCheck = z.infer<typeof check>;
 export type ForgeReview = z.infer<typeof review>;
 type Issue = z.infer<typeof issue>;
-type Pull = z.infer<typeof pull>;
+type Pull = z.infer<typeof pull> & {
+  labels?: string[];
+  reviewers?: string[];
+  draft?: boolean;
+};
 type Run = z.infer<typeof workflow>;
 type Comment = z.infer<typeof comment>;
 type Versioned<T> = { value: T; etag?: string | null };
@@ -73,6 +95,15 @@ export interface GitForgeOperations {
   job(jobId: number): Promise<{ url: string; sha?: string | undefined }>;
   log(jobId: number): Promise<Response>;
   getPull(number: number): Promise<Versioned<Pull>>;
+  metadata?: {
+    fields: z.infer<typeof pullMetadataChange>["field"][];
+    changeIfCurrent(
+      number: number,
+      head: string,
+      version: string,
+      change: z.infer<typeof pullMetadataChange>,
+    ): Promise<void>;
+  };
   checks(sha: string): Promise<{ statuses: ForgeCheck[]; partial: boolean }>;
   reviews(
     number: number,
