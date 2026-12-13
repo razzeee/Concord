@@ -27,6 +27,7 @@ import { createGitLabProvider, gitLabWebhookAdapter } from "./gitlab.js";
 import { gitLabOperations } from "./gitlab-operations.js";
 import { forgejoOperations } from "./forgejo-operations.js";
 import { repositoryLocation, type GitForgeOperations } from "./operations.js";
+export { pullMetadataChange } from "./operations.js";
 export type {
   GitForgeOperations,
   ForgeCheck,

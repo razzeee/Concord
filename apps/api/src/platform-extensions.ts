@@ -26,10 +26,13 @@ import {
 } from "./workbench-handoff.js";
 import {
   forgeTools,
+  metadataApproval,
+  metadataPrefix,
   forgeInput,
   callForge,
   executeForgeTool,
   inspectPullRequest,
+  inspectLifecycle,
 } from "./workbench-forge.js";
 import {
   pendingPullRequest,
@@ -5405,7 +5408,7 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  function forgeClient({
+  function forgeOperations({
     forge,
     fullName,
   }: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>) {
@@ -5419,6 +5422,10 @@ export function registerPlatformExtensionRoutes(
       fullName,
       token,
     );
+    return { operations, token };
+  }
+  function forgeClient(repository: Parameters<typeof forgeOperations>[0]) {
+    const { operations, token } = forgeOperations(repository);
     return (name: string, input: Record<string, unknown>, reconcile = false) =>
       callForge(name, input, operations, token, reconcile);
   }
@@ -11164,6 +11171,35 @@ export function registerPlatformExtensionRoutes(
       const { ctx, thread } = access;
 
       const body = postWorkbenchMessageSchema.parse(request.body ?? {});
+      const message = body.content?.trim();
+      let approve;
+      if (message?.startsWith(metadataPrefix)) {
+        if (
+          (ctx.patScopes && !ctx.patScopes.includes("workbench:approve")) ||
+          decideWorkspaceAction(
+            ctx.access.roles,
+            ctx.access.capabilities,
+            "delivery.use",
+            ctx.access.archived,
+          ).outcome !== "allow"
+        )
+          throw new ExtensionHttpError(
+            403,
+            "role_forbidden",
+            "You need Delivery and approval access to confirm this change.",
+          );
+        approve = await metadataApproval(
+          db,
+          { threadId: thread.id, actorId: ctx.user.id },
+          message,
+        );
+        if (!approve)
+          throw new ExtensionHttpError(
+            409,
+            "invalid_confirmation",
+            "This confirmation is invalid or already used. Request a new preview.",
+          );
+      }
       const result = await submitWorkbenchMessage(
         ctx,
         thread,
@@ -11171,6 +11207,7 @@ export function registerPlatformExtensionRoutes(
         request.id,
         request.cookies[sessionCookieName],
       );
+      await approve?.();
       return reply.code(202).send(result);
     }),
   );
@@ -14344,7 +14381,29 @@ export function registerPlatformExtensionRoutes(
           return fail(-32004, "Analysis unavailable.");
       } else if (!delivery || !(await canReadWatchTarget(ctx, target)))
         return fail(-32001, "Select an accessible repository.");
-      const created = await watches.create(target, timeoutMinutes, watchId);
+      let baseline;
+      if (
+        target.kind === "pull_request" &&
+        target.endCondition === "lifecycle"
+      ) {
+        const existing = watchId && (await watches.find(watchId, target));
+        if (existing) return respond(existing);
+        const repository = await deliveryRepository(ctx.workspaceId, target);
+        if (!repository)
+          return fail(-32001, "Select an accessible repository.");
+        const initial = await inspectLifecycle(
+          forgeOperations(repository).operations,
+          target.number,
+        );
+        if (typeof initial === "string") return fail(-32602, initial);
+        baseline = { ...initial.cursor, head: target.expectedHeadRevision };
+      }
+      const created = await watches.create(
+        target,
+        timeoutMinutes,
+        watchId,
+        baseline,
+      );
       notifyThreadUpdated(threadId);
       return respond(created);
     }
@@ -15946,6 +16005,7 @@ export function registerPlatformExtensionRoutes(
           watch.threadId,
           watch.actorId,
           watch.outcome,
+          ...(watch.lifecycle ? [watch.lifecycle.sequence] : []),
         ]),
       )
       .digest("hex");
@@ -15981,6 +16041,28 @@ export function registerPlatformExtensionRoutes(
           );
           const status = childStatus(view);
           return status ? `${status}: ${link}` : null;
+        }
+        if (watch.lifecycle) {
+          try {
+            const repository = await deliveryRepository(
+              ctx.workspaceId,
+              target,
+            );
+            if (!repository) return accessChanged;
+            return await inspectLifecycle(
+              forgeOperations(repository).operations,
+              target.number,
+              watch.lifecycle.current,
+            );
+          } catch (error) {
+            if (
+              error instanceof DeliveryError ||
+              (error instanceof GitForgeRequestError &&
+                [401, 403, 404].includes(error.status))
+            )
+              return accessChanged;
+            throw error;
+          }
         }
         const repository = await deliveryRepository(ctx.workspaceId, target);
         if (!repository) return "Repository unavailable";
@@ -16027,7 +16109,8 @@ export function registerPlatformExtensionRoutes(
         }
         return withThreadMutation(watch.threadId, async () => {
           const ctx = await watchContext(watch);
-          if (!ctx) return { delivered: false } as const;
+          if (!ctx || outcome === accessChanged)
+            return { delivered: false } as const;
           requireWaitJournal(ctx.thread.storagePath);
           const target = watch.target;
           if (target.kind === "pull_request" && outcome !== "Timed out") {
@@ -16038,7 +16121,12 @@ export function registerPlatformExtensionRoutes(
             if (!repository) return { delivered: false } as const;
             const current = await forgeClient(repository)(
               "verify_pull_request_head",
-              target,
+              watch.lifecycle
+                ? {
+                    ...target,
+                    expectedHeadRevision: watch.lifecycle.pending?.head,
+                  }
+                : target,
             );
             if (
               !current ||
