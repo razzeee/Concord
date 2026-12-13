@@ -30,6 +30,8 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 
 - [What stays on a personal runner?](issues/07-private-execution.md) Keep execution journals and local credentials on runners. Synchronize collaboration history and usage. Preserve existing instance runners.
 
+- [Which license and funding model support parity?](issues/10-funding.md) Target AGPL-3.0-or-later after review. The maintainers fund the pilot without accepting money.
+
 - [Which federation choices must the pilot preserve?](issues/13-federation.md) Reserve stable identities and links, and keep public revision and withdrawal records separate from Git history.
 
 - [How can contributors propose document and design changes without Git access?](issues/14-proposal-support.md) Separate public suggestions from workspace drafts. Editable designs require more isolation than an in-place Penpot copy provides.
@@ -53,3 +55,4 @@ Apply [production compatibility and on-premises feature parity](https://github.c
 - Cloud-specific editions and feature restrictions for self-hosters.
 - Implementing federation during the pilot. Preserve compatible identifiers and publication boundaries now.
 - Private execution mode and encrypted private multiplayer during the pilot.
+- Donations, sponsorships, commercial offerings, billing and public funding dashboards.
