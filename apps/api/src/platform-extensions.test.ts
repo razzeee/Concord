@@ -612,7 +612,6 @@ describe.skipIf(!url)(
       let mergeOnHost = false;
       const mergeTargets: string[] = [];
       let rejectMerge = true;
-      let partialDiff = true;
       let merged = false;
       let currentBlob = "changed";
       let rejectWrite = false;
@@ -632,8 +631,6 @@ describe.skipIf(!url)(
               },
             }),
           );
-        if (req.url?.endsWith("/pulls/7.diff"))
-          return void res.end(partialDiff ? "x".repeat(1_000_001) : "diff");
         if (req.url?.endsWith("/merge")) {
           mergeTargets.push(req.url);
           let payload = "";
@@ -798,9 +795,6 @@ describe.skipIf(!url)(
         expect((await merge(409, true)).error.code).toBe(
           "pull_request_not_merged",
         );
-        expect((await merge(409)).error.code).toBe("partial_diff");
-        expect(mergeTargets).toHaveLength(0);
-        partialDiff = false;
         expect((await merge(502)).error.code).toBe("git_forge_merge_failed");
         rejectMerge = false;
         head = "d".repeat(40);

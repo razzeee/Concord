@@ -482,13 +482,10 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       const confirm = page.getByRole("button", {
         name: hostMerged ? "Record merge receipt" : "Confirm merge",
       });
-      const acknowledge = page.getByRole("checkbox", {
-        name: /I reviewed the full diff/,
-      });
-      if (scenario === "editor") {
-        await expect(confirm).toBeDisabled();
-        await acknowledge.check();
-      }
+      if (scenario === "editor")
+        await expect(page.getByRole("dialog")).toContainText(
+          "This diff may omit changes",
+        );
       await expect(confirm).toBeEnabled();
       if (scenario === "editor") {
         head = "d".repeat(40);
@@ -500,8 +497,6 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
           .getByRole("button", { name: "Inspect new revision" })
           .click();
         await expect(page.getByRole("dialog")).toContainText(head);
-        await expect(confirm).toBeDisabled();
-        await acknowledge.check();
       }
       await confirm.click();
       const receipt = page.locator('[data-slot="toast"]');
