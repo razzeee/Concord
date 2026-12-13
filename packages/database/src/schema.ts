@@ -2771,6 +2771,11 @@ export const interactiveThreads = pgTable(
     }),
     scheduleRunId: uuid("schedule_run_id"),
     startedBySchedule: boolean("started_by_schedule").notNull().default(false),
+    disabledTools: text("disabled_tools").array().notNull().default([]),
+    toolVersion: integer("tool_version").notNull().default(0),
+    toolsChangedBy: uuid("tools_changed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
     parentThreadId: uuid("parent_thread_id").references(
       (): AnyPgColumn => interactiveThreads.id,
       { onDelete: "set null" },

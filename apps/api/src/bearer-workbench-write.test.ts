@@ -1776,6 +1776,269 @@ describe.skipIf(!url)(
       }
     });
 
+    test("participants restrict a shared thread without overwriting newer tool choices", async () => {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const start = async () => {
+        const response = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        expect(response.statusCode, response.body).toBe(201);
+        return `${root}/${response.json().id}`;
+      };
+      const thread = await start();
+      const url = `${thread}/tools`;
+      const read = async (target = thread) => {
+        const response = await app.inject({
+          url: `${target}/tools`,
+          headers: { authorization: `Bearer ${writeToken}` },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json();
+      };
+      const name = "workspace_overview";
+      const change = (version: number, disabled: boolean) =>
+        app.inject({
+          method: "PATCH",
+          url,
+          headers: { ...headers, cookie: teammateCookie },
+          payload: { version, name, disabled },
+        });
+      const inherited = {
+        name,
+        source: "Concord",
+        reason: null,
+        disabled: false,
+      };
+      expect((await read()).tools).toContainEqual(
+        expect.objectContaining(inherited),
+      );
+      expect((await read()).tools).toContainEqual(
+        expect.objectContaining({
+          name: "list_penpot_designs",
+          reason: "Design disabled",
+        }),
+      );
+      const forbidden = await app.inject({
+        method: "PATCH",
+        url,
+        headers: { authorization: `Bearer ${readToken}` },
+        payload: { name, version: 0, disabled: true },
+      });
+      expect(forbidden.statusCode).toBe(403);
+      expect((await change(0, true)).statusCode).toBe(204);
+      expect(await read()).toMatchObject({
+        version: 1,
+        changedBy: { id: teammateId },
+        tools: expect.arrayContaining([
+          expect.objectContaining({
+            name,
+            disabled: true,
+            reason: "Disabled in this thread",
+          }),
+        ]),
+      });
+      expect((await change(0, false)).statusCode).toBe(409);
+      expect((await read(await start())).tools).toContainEqual(
+        expect.objectContaining(inherited),
+      );
+      expect((await change(1, false)).statusCode).toBe(204);
+      expect((await read()).tools).toContainEqual(
+        expect.objectContaining(inherited),
+      );
+    });
+
+    test(
+      "a discovered tool disappears from search and fails in direct and composed web and ACP calls",
+      { timeout: 30000 },
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        const { id } = started.json();
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        const name = "workspace_overview";
+        const call = async (
+          tool: string,
+          args: Record<string, unknown>,
+          token?: string,
+        ) => {
+          const before = (await handle.snapshot()).items.length;
+          guestCalls.push({ name: tool, arguments: args });
+          const response = await app.inject({
+            method: "POST",
+            url: `${root}/${id}/messages`,
+            headers: token ? { authorization: `Bearer ${token}` } : headers,
+            payload: {
+              content: "Inspect the workspace",
+              requestId: randomUUID(),
+            },
+          });
+          expect(response.statusCode, response.body).toBe(202);
+          return vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              expect(view.busy).toBe(false);
+              const result = view.items
+                .slice(before)
+                .find(
+                  (item) =>
+                    item.kind === "tool_result" && item.toolName === tool,
+                );
+              if (result?.kind !== "tool_result")
+                throw new Error("Missing tool result");
+              return result;
+            },
+            { timeout: 5000 },
+          );
+        };
+        const restrict = async (disabled: boolean, version: number) => {
+          const response = await app.inject({
+            method: "PATCH",
+            url: `${root}/${id}/tools`,
+            headers: { ...headers, cookie: teammateCookie },
+            payload: { name, version, disabled },
+          });
+          expect(response.statusCode, response.body).toBe(204);
+        };
+        try {
+          expect((await call("tool_search", { query: name })).text).toContain(
+            name,
+          );
+          const declaration = expect.objectContaining({
+            function: expect.objectContaining({ name }),
+          });
+          expect(JSON.parse(lastModelInput).tools).toContainEqual(declaration);
+          expect((await call(name, {})).isError).toBe(false);
+          await restrict(true, 0);
+          for (const token of [undefined, writeToken]) {
+            expect((await call(name, {}, token)).isError).toBe(true);
+            expect(JSON.parse(lastModelInput).tools).not.toContainEqual(
+              declaration,
+            );
+            expect(
+              (
+                await call(
+                  "codemode",
+                  { code: "return await tools.workspace_overview({})" },
+                  token,
+                )
+              ).isError,
+            ).toBe(true);
+            expect(
+              (await call("tool_search", { query: name }, token)).text,
+            ).not.toContain(name);
+          }
+          await restrict(false, 1);
+          expect((await call(name, {}, writeToken)).isError).toBe(false);
+        } finally {
+          guestCalls.length = 0;
+          await workbench.closeInteractiveSession(id);
+        }
+      },
+    );
+
+    test(
+      "revoking a scoped token while a question waits suppresses its answer at delivery",
+      { timeout: 20000 },
+      async () => {
+        const base = `/api/workspaces/${workspaceId}`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const issued = await app.inject({
+          method: "POST",
+          url: `${base}/access-tokens`,
+          headers,
+          payload: {
+            name: "question",
+            scopes: ["workbench:write", "workbench:read"],
+          },
+        });
+        const { token, secret } = issued.json();
+        const root = `${base}/workbench/threads`;
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        const { id } = started.json();
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        try {
+          guestCalls.push({
+            name: "question",
+            arguments: {
+              questions: [
+                {
+                  id: "color",
+                  header: "Color",
+                  question: "Which color?",
+                  options: [{ label: "Blue" }],
+                },
+              ],
+            },
+          });
+          const prompt = await app.inject({
+            method: "POST",
+            url: `${root}/${id}/messages`,
+            headers: { authorization: `Bearer ${secret}` },
+            payload: { content: "Ask for a color", requestId: randomUUID() },
+          });
+          expect(prompt.statusCode, prompt.body).toBe(202);
+          const task = await vi.waitFor(
+            async () => {
+              const [pending] = (await handle.snapshot()).pendingQuestions;
+              expect(pending).toBeDefined();
+              return pending!.taskId;
+            },
+            { timeout: 5000 },
+          );
+          const revoke = await app.inject({
+            method: "DELETE",
+            url: `${base}/access-tokens/${token.id}`,
+            headers,
+          });
+          expect(revoke.statusCode, revoke.body).toBe(204);
+          const answer = await app.inject({
+            method: "POST",
+            url: `${root}/${id}/questions/${task}/respond`,
+            headers: { ...headers, cookie: teammateCookie },
+            payload: {
+              kind: "answered",
+              answers: [{ id: "color", values: ["Blue"] }],
+            },
+          });
+          expect(answer.statusCode, answer.body).toBe(200);
+          await vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              expect(view.busy).toBe(false);
+              expect(view.items).toContainEqual(
+                expect.objectContaining({
+                  kind: "tool_result",
+                  toolName: "question",
+                  isError: true,
+                  text: "Workbench write access required",
+                }),
+              );
+            },
+            { timeout: 5000 },
+          );
+          expect(JSON.parse(lastModelInput).tools ?? []).toEqual([]);
+        } finally {
+          guestCalls.length = 0;
+          await workbench.closeInteractiveSession(id);
+        }
+      },
+    );
+
     test("searches Workbench messages with a Workbench read token", async () => {
       const url = `/api/workspaces/${workspaceId}/workbench/search?q=sprocket`;
       const accepted = await app.inject({

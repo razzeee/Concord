@@ -24,7 +24,9 @@ function security(path: string, method?: string): Record<string, string[]>[] {
   if (
     (method === "GET" &&
       (path.includes("/workbench/threads") || path.endsWith("/agents"))) ||
-    (method === "PATCH" && path.endsWith("/workbench/threads/:threadId")) ||
+    (method === "PATCH" &&
+      (path.endsWith("/workbench/threads/:threadId") ||
+        path.endsWith("/workbench/threads/:threadId/tools"))) ||
     (method === "POST" &&
       ((path.includes("/workbench/threads") &&
         (path.endsWith("/workbench/threads") ||
