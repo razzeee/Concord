@@ -4,6 +4,20 @@ const credential = z
   .string()
   .regex(/^(?!concord_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$/)
   .max(4096);
+export const webSearchSettingsSchema = z.object({
+  version: z.int().nonnegative(),
+  provider: z.literal("tavily").nullable(),
+  credentialRef: z.uuid().nullable(),
+  rotatedAt: z.iso.datetime().nullable(),
+});
+export const changeWebSearchSchema = z.union([
+  z.strictObject({
+    version: z.int().nonnegative(),
+    provider: z.literal("tavily"),
+    credential,
+  }),
+  z.strictObject({ version: z.int().nonnegative(), provider: z.null() }),
+]);
 export const createRemoteConnectionSchema = z.strictObject({
   endpoint: z.string().min(1).max(2048),
   credential: credential.optional(),

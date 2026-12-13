@@ -129,6 +129,46 @@ describe.skipIf(!databaseUrl)("Remote MCP catalog", () => {
     await database.pool.end();
   });
 
+  test("only administrators can select, rotate or disable a workspace search provider", async () => {
+    const endpoint = url.replace("remote-connections", "web-search");
+    const read = () =>
+      app.inject({ method: "GET", url: endpoint, headers: { cookie } });
+    const save = (version: number, key: string | null, session = cookie) =>
+      app.inject({
+        method: "PUT",
+        url: endpoint,
+        headers: { cookie: session },
+        payload: key
+          ? { version, provider: "tavily", credential: key }
+          : { version, provider: null },
+      });
+    expect((await read()).json()).toEqual({
+      version: 0,
+      provider: null,
+      credentialRef: null,
+      rotatedAt: null,
+    });
+    expect((await save(0, credential, engineer)).statusCode).toBe(403);
+    const first = await save(0, credential);
+    expect(first.json()).toMatchObject({
+      version: 1,
+      provider: "tavily",
+      credentialRef: expect.any(String),
+      rotatedAt: expect.any(String),
+    });
+    expect(first.body).not.toContain(credential);
+    expect((await read()).json()).toEqual(first.json());
+    expect((await save(0, null)).statusCode).toBe(409);
+    expect((await save(1, "replacement")).json().credentialRef).not.toBe(
+      first.json().credentialRef,
+    );
+    expect((await save(2, null)).json()).toMatchObject({
+      version: 3,
+      provider: null,
+      credentialRef: null,
+    });
+  });
+
   test("only administrators can save a disabled connection and see its reference", async () => {
     const payload = { endpoint, credential };
     expect(

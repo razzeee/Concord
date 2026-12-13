@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import dns from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
@@ -2273,137 +2275,257 @@ describe.skipIf(!url)(
       },
     );
 
-    test("public fetch waits for a participant before sending the disclosed URL", async () => {
-      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
-      const headers = { cookie: engineerCookie, origin: "http://web.test" };
-      const started = await app.inject({
-        method: "POST",
-        url: root,
-        headers,
-        payload: { agentProfileId: _botProfileId },
-      });
-      const { id } = started.json();
-      const handle = (await workbench.getCachedInteractiveSession(id))!;
-      const url = "https://93.184.216.34/releases?version=5";
-      const requests: Request[] = [];
-      const original = globalThis.fetch;
-      const spy = vi
-        .spyOn(globalThis, "fetch")
-        .mockImplementation(async (target, init) => {
-          if (!String(target).startsWith("https://93.184.216.34/"))
-            return original(target, init);
-          requests.push(new Request(target, init));
-          return new Response(
-            "<title>Release notes</title><p>Version 5 ships today.</p><script>hidden()</script>",
-            { headers: { "content-type": "text/html" } },
-          );
+    test(
+      "public fetch and web search require separate disclosures and quotas",
+      { timeout: 30000 },
+      async () => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
         });
-      async function request(decision: "allow" | "deny", composed = false) {
-        const before = (await handle.snapshot()).items.length;
-        const count = requests.length;
-        if (composed)
-          guestCalls.push({
-            name: "codemode",
-            arguments: {
-              code: `return await tools.web_fetch({url:${JSON.stringify(url)}})`,
+        const { id } = started.json();
+        const handle = (await workbench.getCachedInteractiveSession(id))!;
+        const url = "https://93.184.216.34/releases?version=5";
+        const search = {
+          query: "Version 5 changes",
+          domain: "docs.example.org",
+        };
+        const settings = (version: number, credential?: string) =>
+          app.inject({
+            method: "PUT",
+            url: `/api/workspaces/${workspaceId}/web-search`,
+            headers: { ...headers, cookie: _ownerCookie },
+            payload: credential
+              ? { version, provider: "tavily", credential }
+              : { version, provider: null },
+          });
+        const tools = async () =>
+          (
+            await app.inject({
+              method: "GET",
+              url: `${root}/${id}/tools`,
+              headers,
+            })
+          ).json().tools;
+        const resolver: {
+          lookup: (
+            host: string,
+            options: { all: true },
+          ) => Promise<{ address: string; family: number }[]>;
+        } = dns;
+        const lookup = vi
+          .spyOn(resolver, "lookup")
+          .mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+        syncBuiltinESMExports();
+        const searches: Request[] = [];
+        const requests: Request[] = [];
+        const original = globalThis.fetch;
+        const spy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async (target, init) => {
+            if (String(target) === "https://api.tavily.com/search") {
+              searches.push(new Request(target, init));
+              if (searches.length === 2)
+                return new Response(null, { status: 503 });
+              if (searches.length === 3) await settings(1, "new-search-key");
+              return Response.json({
+                results: [
+                  {
+                    title: "Release",
+                    url: "https://docs.example.org/release",
+                    content: "Unverified snippet",
+                  },
+                ],
+              });
+            }
+            if (!String(target).startsWith("https://93.184.216.34/"))
+              return original(target, init);
+            requests.push(new Request(target, init));
+            return new Response(
+              "<title>Release notes</title><p>Version 5 ships today.</p><script>hidden()</script>",
+              { headers: { "content-type": "text/html" } },
+            );
+          });
+        async function request(
+          decision: "allow" | "deny",
+          composed = false,
+          name = "web_fetch",
+        ) {
+          const before = new Set(
+            (await handle.snapshot()).items.map((item) => item.id),
+          );
+          const count = requests.length + searches.length;
+          const args = name === "web_fetch" ? { url } : search;
+          if (composed)
+            guestCalls.push({
+              name: "codemode",
+              arguments: {
+                code: `return await tools.${name}(${JSON.stringify(args)})`,
+              },
+            });
+          else
+            guestCalls.push(
+              { name: "tool_search", arguments: { query: name } },
+              { name, arguments: args },
+            );
+          const prompt = await app.inject({
+            method: "POST",
+            url: `${root}/${id}/messages`,
+            headers,
+            payload: {
+              content: "Look up the release",
+              requestId: randomUUID(),
             },
           });
-        else
-          guestCalls.push(
-            { name: "tool_search", arguments: { query: "web_fetch" } },
-            { name: "web_fetch", arguments: { url } },
+          expect(prompt.statusCode, prompt.body).toBe(202);
+          const pending = await vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              const [question] = view.pendingQuestions;
+              const text = question?.questions[0]?.question;
+              if (name === "web_fetch") expect(text).toContain(url);
+              else {
+                expect(text).toContain("https://api.tavily.com");
+                expect(text).toContain(search.query);
+                expect(text).toContain(search.domain);
+              }
+              return question!;
+            },
+            { timeout: 5000 },
           );
-        const prompt = await app.inject({
-          method: "POST",
-          url: `${root}/${id}/messages`,
-          headers,
-          payload: { content: "Look up the release", requestId: randomUUID() },
-        });
-        expect(prompt.statusCode, prompt.body).toBe(202);
-        const pending = await vi.waitFor(
-          async () => {
-            const view = await handle.snapshot();
-            const [question] = view.pendingQuestions;
-            expect(question?.questions[0]?.question).toContain(url);
-            return question!;
-          },
-          { timeout: 5000 },
-        );
-        expect(requests).toHaveLength(count);
-        const answer = await app.inject({
-          method: "POST",
-          url: `${root}/${id}/questions/${pending.taskId}/respond`,
-          headers: { ...headers, cookie: teammateCookie },
-          payload: {
-            kind: "answered",
-            answers: [{ id: "disclosure", values: [decision] }],
-          },
-        });
-        expect(answer.statusCode, answer.body).toBe(200);
-        return vi.waitFor(
-          async () => {
-            const view = await handle.snapshot();
-            expect(view.busy).toBe(false);
-            const result = view.items
-              .slice(before)
-              .find(
+          expect(requests.length + searches.length).toBe(count);
+          const answer = await app.inject({
+            method: "POST",
+            url: `${root}/${id}/questions/${pending.taskId}/respond`,
+            headers: { ...headers, cookie: teammateCookie },
+            payload: {
+              kind: "answered",
+              answers: [{ id: "disclosure", values: [decision] }],
+            },
+          });
+          expect(answer.statusCode, answer.body).toBe(200);
+          return vi.waitFor(
+            async () => {
+              const view = await handle.snapshot();
+              expect(view.busy).toBe(false);
+              const result = view.items.find(
                 (item) =>
+                  !before.has(item.id) &&
                   item.kind === "tool_result" &&
-                  item.toolName === (composed ? "codemode" : "web_fetch"),
+                  item.toolName === (composed ? "codemode" : name),
               );
-            expect(result).toBeDefined();
-            return result!.text;
-          },
-          { timeout: 5000 },
-        );
-      }
-      try {
-        const result = await request("allow");
-        expect(result).toContain("Version 5 ships today.");
-        expect(result).not.toContain("hidden");
-        expect(JSON.parse(result)).toMatchObject({
-          title: "Release notes",
-          finalUrl: url,
-          truncated: false,
-          source: "https://93.184.216.34",
-          retrievedAt: expect.any(String),
-        });
-        expect(requests).toHaveLength(1);
-        expect(requests[0]?.url).toBe(url);
-        expect(requests[0]?.method).toBe("GET");
-        expect(requests[0]?.body).toBeNull();
-        expect(Array.from(requests[0]!.headers.keys())).toEqual([]);
-        expect(await request("deny", true)).toContain("declined");
-        expect(requests).toHaveLength(1);
-        expect(await request("allow", true)).toContain("Version 5");
-        for (let i = 2; i < 5; i++)
-          expect(await request("allow")).toContain("Version 5");
-        expect(await request("allow")).toContain("rate_limited");
-        expect(requests).toHaveLength(5);
-        const audits = await database.db
-          .select()
-          .from(auditEvents)
-          .where(eq(auditEvents.targetId, id));
-        expect(audits).toContainEqual(
-          expect.objectContaining({
-            action: "workbench.web_fetch",
-            actorId: engineerId,
-            workspaceId,
-            outcome: "fetched",
-            metadata: expect.objectContaining({
-              approvedBy: teammateId,
-              durationMs: expect.any(Number),
+              expect(result).toBeDefined();
+              return result!.text;
+            },
+            { timeout: 5000 },
+          );
+        }
+        try {
+          expect(await tools()).toContainEqual(
+            expect.objectContaining({
+              name: "web_search",
+              reason: expect.any(String),
             }),
-          }),
-        );
-        expect(JSON.stringify(audits)).not.toContain(url);
-        expect(JSON.stringify(audits)).not.toContain("Version 5");
-      } finally {
-        spy.mockRestore();
-        guestCalls.length = 0;
-        await workbench.closeInteractiveSession(id);
-      }
-    });
+          );
+          expect((await settings(0, "search-key")).statusCode).toBe(200);
+          expect(await tools()).toContainEqual(
+            expect.objectContaining({ name: "web_search", reason: null }),
+          );
+          expect(await request("deny", true, "web_search")).toContain(
+            "declined",
+          );
+          expect(searches).toHaveLength(0);
+          expect(await request("allow", false, "web_search")).toContain(
+            "untrusted_search_snippet",
+          );
+          expect(searches[0]?.headers.get("authorization")).toBe(
+            "Bearer search-key",
+          );
+          expect(await request("allow", true, "web_search")).toContain(
+            "unavailable",
+          );
+          expect(await request("allow", false, "web_search")).not.toContain(
+            "Unverified snippet",
+          );
+          expect(searches).toHaveLength(3);
+          lookup.mockImplementationOnce(async () => {
+            await settings(2);
+            return [{ address: "93.184.216.34", family: 4 }];
+          });
+          await request("allow", false, "web_search");
+          expect(searches).toHaveLength(3);
+          expect(await tools()).toContainEqual(
+            expect.objectContaining({
+              name: "web_search",
+              reason: expect.any(String),
+            }),
+          );
+          const result = await request("allow");
+          expect(result).toContain("Version 5 ships today.");
+          expect(result).not.toContain("hidden");
+          expect(JSON.parse(result)).toMatchObject({
+            title: "Release notes",
+            finalUrl: url,
+            truncated: false,
+            source: "https://93.184.216.34",
+            retrievedAt: expect.any(String),
+          });
+          expect(requests).toHaveLength(1);
+          expect(requests[0]?.url).toBe(url);
+          expect(requests[0]?.method).toBe("GET");
+          expect(requests[0]?.body).toBeNull();
+          expect(Array.from(requests[0]!.headers.keys())).toEqual([]);
+          expect(await request("deny", true)).toContain("declined");
+          expect(requests).toHaveLength(1);
+          expect(await request("allow", true)).toContain("Version 5");
+          for (let i = 2; i < 5; i++)
+            expect(await request("allow")).toContain("Version 5");
+          expect(await request("allow")).toContain("rate_limited");
+          expect(requests).toHaveLength(5);
+          const audits = await database.db
+            .select()
+            .from(auditEvents)
+            .where(eq(auditEvents.targetId, id));
+          expect(audits).toContainEqual(
+            expect.objectContaining({
+              action: "workbench.web_fetch",
+              actorId: engineerId,
+              workspaceId,
+              outcome: "fetched",
+              metadata: expect.objectContaining({
+                approvedBy: teammateId,
+                durationMs: expect.any(Number),
+              }),
+            }),
+          );
+          expect(JSON.stringify(audits)).not.toContain(url);
+          expect(JSON.stringify(audits)).not.toContain(search.query);
+          expect(JSON.stringify(audits)).not.toContain("search-key");
+          expect(JSON.stringify(audits)).not.toContain("Unverified snippet");
+          expect(audits).toContainEqual(
+            expect.objectContaining({
+              action: "workbench.web_search",
+              outcome: "searched",
+              metadata: expect.objectContaining({
+                version: 1,
+                approvedBy: teammateId,
+              }),
+            }),
+          );
+          expect(JSON.stringify(audits)).not.toContain("Version 5");
+        } finally {
+          lookup.mockRestore();
+          syncBuiltinESMExports();
+          spy.mockRestore();
+          guestCalls.length = 0;
+          await workbench.closeInteractiveSession(id);
+        }
+      },
+    );
 
     test.each(["token", "profile", "archive"])(
       "revocation by %s while a question waits suppresses its answer at delivery",

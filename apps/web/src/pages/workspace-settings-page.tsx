@@ -98,6 +98,104 @@ function SettingsSection({
   );
 }
 
+function WebSearchSettings({ workspaceId }: { workspaceId: string }) {
+  const { data, error, refetch } =
+    concord.useGetApiWorkspacesWorkspaceIdWebSearch(workspaceId);
+  const [saving, setSaving] = useState(false);
+  async function save(credential: string | null) {
+    if (!data) return;
+    setSaving(true);
+    try {
+      await concord.putApiWorkspacesWorkspaceIdWebSearch(
+        workspaceId,
+        credential === null
+          ? { provider: null, version: data.version }
+          : { provider: "tavily", credential, version: data.version },
+      );
+      toast({
+        title:
+          credential === null
+            ? "Web search disabled"
+            : data.provider
+              ? "Tavily key replaced"
+              : "Web search enabled",
+      });
+    } catch {
+      toast({
+        title:
+          "Could not save web search settings. Review the current settings and try again.",
+      });
+    } finally {
+      await refetch();
+      setSaving(false);
+    }
+  }
+  return (
+    <SettingsSection
+      title="Web search"
+      description="A participant approves each query and optional domain before Workbench sends them to https://api.tavily.com. Agents can fetch public pages without a search key."
+      badge={
+        data ? (
+          <Badge variant={data.provider ? "secondary" : "outline"}>
+            {data.provider ? "Enabled" : "Disabled"}
+          </Badge>
+        ) : null
+      }
+    >
+      {error ? (
+        <Button variant="outline" onClick={() => void refetch()}>
+          Retry loading search settings
+        </Button>
+      ) : data ? (
+        <form
+          key={data.version}
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save(
+              String(new FormData(event.currentTarget).get("credential")),
+            );
+          }}
+        >
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="tavily-key">Tavily API key</FieldLabel>
+              <Input
+                id="tavily-key"
+                name="credential"
+                type="password"
+                autoComplete="new-password"
+                required
+                disabled={saving}
+              />
+              {data.rotatedAt && (
+                <p className="text-xs text-muted-foreground">
+                  Key updated <RelativeTime iso={data.rotatedAt} />
+                </p>
+              )}
+            </Field>
+          </FieldGroup>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={saving}>
+              {data.provider ? "Replace key" : "Enable Tavily"}
+            </Button>
+            {data.provider && (
+              <Button
+                variant="outline"
+                type="button"
+                disabled={saving}
+                onClick={() => void save(null)}
+              >
+                Disable search
+              </Button>
+            )}
+          </div>
+        </form>
+      ) : null}
+    </SettingsSection>
+  );
+}
+
 export function WorkspaceSettingsPage({
   workspaceId,
 }: {
@@ -485,6 +583,9 @@ export function WorkspaceSettingsPage({
           </SettingsSection>
         ) : null}
 
+        {canSetup && !isArchived ? (
+          <WebSearchSettings key={workspaceId} workspaceId={workspaceId} />
+        ) : null}
         <SettingsSection
           title="Workspace access tokens"
           description="Connect external clients to Workbench with a scoped token."

@@ -175,18 +175,22 @@ export async function fetchPublicPage(
   }
 }
 
-export async function runPublicFetch(
+export async function runWebRequest(
   db: ReturnType<typeof createDatabase>["db"],
-  args: Record<string, unknown>,
   scope: {
     workspaceId: string;
     threadId: string;
     actorId: string;
     approvedBy: string;
+    operation: "web_search" | "web_fetch";
+    version?: number;
   },
-  allowed: () => Promise<boolean>,
+  run: () => Promise<{ status: string }>,
 ) {
-  const { workspaceId, threadId, actorId, approvedBy } = scope;
+  const { workspaceId, threadId, actorId, approvedBy, operation, version } =
+    scope;
+  const metadata = { approvedBy, ...(version ? { version } : {}) };
+  const action = `workbench.${operation}`;
   const event = {
     workspaceId,
     actorId,
@@ -197,7 +201,7 @@ export async function runPublicFetch(
   const started = Date.now();
   const reserved = await db.transaction(async (tx) => {
     await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`web-fetch:${workspaceId}:${actorId}`},0))`,
+      sql`select pg_advisory_xact_lock(hashtextextended(${`${operation}:${workspaceId}:${actorId}`},0))`,
     );
     const recent = await tx
       .select({ id: auditEvents.id })
@@ -206,7 +210,7 @@ export async function runPublicFetch(
         and(
           eq(auditEvents.workspaceId, workspaceId),
           eq(auditEvents.actorId, actorId),
-          eq(auditEvents.action, "workbench.web_fetch_started"),
+          eq(auditEvents.action, `${action}_started`),
           sql`${auditEvents.createdAt} > now() - interval '1 minute'`,
         ),
       )
@@ -214,21 +218,19 @@ export async function runPublicFetch(
     if (recent.length >= 5) return false;
     await recordAudit(tx, {
       ...event,
-      action: "workbench.web_fetch_started",
+      action: `${action}_started`,
       outcome: "started",
-      metadata: { approvedBy },
+      metadata,
     });
     return true;
   });
-  const result = reserved
-    ? await fetchPublicPage(args, {}, allowed)
-    : { status: "rate_limited" };
+  const result = reserved ? await run() : { status: "rate_limited" };
   await db.transaction((tx) =>
     recordAudit(tx, {
       ...event,
-      action: "workbench.web_fetch",
+      action,
       outcome: result.status,
-      metadata: { approvedBy, durationMs: Date.now() - started },
+      metadata: { ...metadata, durationMs: Date.now() - started },
     }),
   );
   return result;

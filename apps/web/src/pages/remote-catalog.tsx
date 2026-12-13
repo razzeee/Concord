@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { RemoteConnection } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { RelativeTime } from "@/components/relative-time";
@@ -10,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 
 export function RemoteCatalog({ workspaceId }: { workspaceId: string }) {
+  const client = useQueryClient();
   const { data, refetch, error } =
     concord.useGetApiWorkspacesWorkspaceIdRemoteConnections(workspaceId);
   const [saving, setSaving] = useState(false);
@@ -20,9 +22,18 @@ export function RemoteCatalog({ workspaceId }: { workspaceId: string }) {
     );
     const refresh = () => void refetch();
     stream.addEventListener("workspace.remote_catalog_changed", refresh);
-    stream.onopen = refresh;
+    const refreshSearch = () =>
+      void client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdWebSearchQueryKey(workspaceId),
+      });
+    stream.addEventListener("workspace.web_search_changed", refreshSearch);
+    stream.onopen = () => {
+      refresh();
+      refreshSearch();
+    };
     return () => stream.close();
-  }, [workspaceId, refetch]);
+  }, [workspaceId, refetch, client]);
   return (
     <div className="flex flex-col gap-4">
       <form
