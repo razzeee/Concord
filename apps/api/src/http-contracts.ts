@@ -1216,6 +1216,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.postWorkbenchMessageSchema,
   ),
   "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),
+  "POST /workbench/threads/:threadId/commands/:commandId/cancel-wait": read(
+    object({ cancelled: boolean }),
+  ),
   "POST /workbench/threads/:threadId/waits/:watchId/cancel": read(
     object({ cancelled: boolean }),
   ),
