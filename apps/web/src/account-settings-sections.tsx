@@ -4,13 +4,53 @@ import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AdminUserOidcIdentity, Session } from "@concord/contracts";
-import { KeyRoundIcon, LaptopIcon, Link2Icon, PenToolIcon } from "lucide-react";
+import {
+  KeyRoundIcon,
+  LaptopIcon,
+  TerminalIcon,
+  Link2Icon,
+} from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+
+import {
+  CodeBlock,
+  CodeBlockHeader,
+  CodeBlockTitle,
+  CodeBlockContent,
+  CodeBlockActions,
+  CodeBlockCopyButton,
+} from "@/components/ui/code-block";
+
+function RunnerCommand({ id }: { id?: string }) {
+  const command = id
+    ? `node scripts/personal-runner.mjs connect ${id}`
+    : `pnpm --filter @concord/contracts build &&\nnode scripts/personal-runner.mjs pair '${window.location.origin.replaceAll("'", "'\\''")}'`;
+  return (
+    <CodeBlock className="bg-muted/50">
+      <CodeBlockHeader>
+        <CodeBlockTitle>
+          <TerminalIcon />
+          Linux terminal
+        </CodeBlockTitle>
+        <CodeBlockActions>
+          <CodeBlockCopyButton
+            value={command}
+            size="icon-sm"
+            title="Copy command"
+          />
+        </CodeBlockActions>
+      </CodeBlockHeader>
+      <CodeBlockContent wrap className="wrap-anywhere">
+        {command}
+      </CodeBlockContent>
+    </CodeBlock>
+  );
+}
 
 const runnerStatus = {
   https: "Connected via HTTPS",
@@ -37,84 +77,152 @@ export function AccountRunnersSection() {
   });
   return (
     <section
-      className="flex flex-col gap-2.5"
+      className="flex min-w-0 flex-col gap-5"
       aria-labelledby="account-runners-heading"
     >
-      <h3
-        id="account-runners-heading"
-        className="flex items-center gap-1.5 text-sm font-semibold"
-      >
-        <LaptopIcon className="size-3.5 text-muted-foreground" /> Personal
-        runners
-      </h3>
-      <p className="text-xs text-muted-foreground">
-        Enter the code from your Linux CLI within five minutes. Only pair a
-        device you control.
-      </p>
-      <form
-        className="flex flex-wrap items-end gap-2.5"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          const form = event.currentTarget;
-          const code = String(new FormData(form).get("code")).trim();
-          setError(null);
-          setPairing(true);
-          try {
-            await concord.postApiAccountRunners({ code });
-            form.reset();
-            toast({ title: "Runner paired" });
-            await runners.refetch();
-          } catch (err) {
-            setError(
-              err instanceof Error ? err.message : "Could not pair this runner",
-            );
-          } finally {
-            setPairing(false);
-          }
-        }}
-      >
-        <Field className="min-w-40 flex-1">
-          <FieldLabel
-            htmlFor="runner-code"
-            className="text-xs text-muted-foreground"
+      <div className="flex flex-col gap-1.5">
+        <h2 id="account-runners-heading" className="text-xl font-semibold">
+          Personal runners
+        </h2>
+        <p className="text-sm leading-6 text-muted-foreground">
+          Connect a Linux device you control. Pairing alone doesn’t grant
+          workspace access or permission to run commands.
+        </p>
+      </div>
+      <div className="grid min-w-0 gap-6 rounded-lg border bg-card p-4 sm:p-6">
+        <div className="grid min-w-0 gap-3">
+          <h3 className="flex items-center gap-2.5 text-sm font-semibold">
+            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-xs text-primary">
+              1
+            </span>
+            Run this on your Linux device
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            Open the Concord source directory with dependencies installed. Run
+            this command and leave the terminal open.
+          </p>
+          {window.location.protocol === "https:" ||
+          ["localhost", "127.0.0.1", "[::1]"].includes(
+            window.location.hostname,
+          ) ? (
+            <RunnerCommand />
+          ) : (
+            <Alert>
+              <AlertDescription>
+                Open Concord over HTTPS to pair a runner.
+              </AlertDescription>
+            </Alert>
+          )}
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium text-primary">
+              First time using the CLI?
+            </summary>
+            <p className="mt-2 leading-6 text-muted-foreground">
+              Get the Concord source for your installation from your
+              administrator. Install Node.js 26 and pnpm 10, then run{" "}
+              <code>pnpm install</code> in the project directory before running
+              the command above.
+            </p>
+          </details>
+        </div>
+        <div className="grid min-w-0 gap-3 border-t pt-5">
+          <h3 className="flex items-center gap-2.5 text-sm font-semibold">
+            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-xs text-primary">
+              2
+            </span>
+            Enter the pairing code
+          </h3>
+          <p className="text-sm text-muted-foreground" id="runner-code-help">
+            Paste the 32-character code from your terminal within five minutes.
+            If it expires, run the command again.
+          </p>
+          <form
+            className="flex min-w-0 flex-wrap items-end gap-2.5"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const code = String(new FormData(form).get("code")).trim();
+              setError(null);
+              setPairing(true);
+              try {
+                await concord.postApiAccountRunners({ code });
+                form.reset();
+                toast({ title: "Runner paired" });
+                await runners.refetch();
+              } catch (err) {
+                setError(
+                  err instanceof Error
+                    ? err.message
+                    : "Could not pair this runner",
+                );
+              } finally {
+                setPairing(false);
+              }
+            }}
           >
-            Pairing code
-          </FieldLabel>
-          <Input
-            id="runner-code"
-            name="code"
-            autoComplete="one-time-code"
-            required
-            pattern="[a-f0-9]{32}"
-            disabled={pairing}
-          />
-        </Field>
-        <Button type="submit" size="sm" disabled={pairing}>
-          Pair runner
-        </Button>
-      </form>
+            <Field className="min-w-40 flex-1">
+              <FieldLabel htmlFor="runner-code" className="sr-only">
+                Pairing code
+              </FieldLabel>
+              <Input
+                id="runner-code"
+                placeholder="Pairing code"
+                aria-describedby="runner-code-help"
+                autoCapitalize="none"
+                spellCheck={false}
+                name="code"
+                autoComplete="one-time-code"
+                required
+                pattern="[a-f0-9]{32}"
+                disabled={pairing}
+              />
+            </Field>
+            <Button type="submit" disabled={pairing}>
+              {pairing ? "Pairing..." : "Pair runner"}
+            </Button>
+          </form>
+        </div>
+      </div>
+      {runners.data?.length ? (
+        <div className="flex flex-col gap-1">
+          <h3 className="font-semibold">Paired devices</h3>
+          <p className="text-sm text-muted-foreground">
+            Compare the first eight characters of the Runner ID in your terminal
+            with the ID below.
+          </p>
+        </div>
+      ) : null}
       {error || runners.error ? (
         <Alert variant="destructive">
           <AlertDescription>{error ?? runners.error?.message}</AlertDescription>
         </Alert>
       ) : null}
       {runners.data?.length ? (
-        <ul className="flex flex-col gap-3">
+        <ul className="divide-y border-y">
           {runners.data.map(({ id, name, state }) => (
             <li
               key={id}
-              className="flex flex-wrap items-center justify-between gap-2"
+              className="flex flex-wrap items-center justify-between gap-3 py-4"
             >
-              <div className="min-w-0">
-                <p className="text-sm font-medium wrap-anywhere">
-                  {name}{" "}
-                  <span className="text-xs text-muted-foreground">
-                    {id.slice(0, 8)}
-                  </span>
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {runners.isError ? "Status unavailable" : runnerStatus[state]}
-                </p>
+              <div className="flex min-w-0 items-center gap-3">
+                <LaptopIcon className="size-5 shrink-0 text-muted-foreground" />
+                <div className="min-w-0 flex flex-col gap-1">
+                  <p className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold wrap-anywhere">
+                    {name}
+                    <span className="text-xs font-normal text-muted-foreground">
+                      ID {id.slice(0, 8)}
+                    </span>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {!runners.isError &&
+                      (state === "websocket" || state === "https") && (
+                        <span className="me-1.5 inline-block size-2 rounded-full bg-success" />
+                      )}
+                    {runners.isError
+                      ? "Status unavailable"
+                      : runnerStatus[state]}
+                  </p>
+                </div>
               </div>
               {state === "revoked" ? null : confirmId === id ? (
                 <div className="flex gap-2">
@@ -145,6 +253,18 @@ export function AccountRunnersSection() {
                 >
                   Revoke
                 </Button>
+              )}
+              {state === "offline" && confirmId !== id && (
+                <details className="w-full min-w-0 text-sm">
+                  <summary className="cursor-pointer font-medium text-primary">
+                    Reconnect this runner
+                  </summary>
+                  <p className="my-2 text-muted-foreground">
+                    Run this from the Concord directory on the original device,
+                    using the same Linux account.
+                  </p>
+                  <RunnerCommand id={id} />
+                </details>
               )}
             </li>
           ))}
@@ -185,9 +305,12 @@ export function AccountProfileSection({
       className="flex flex-col gap-3"
       aria-labelledby="account-profile-heading"
     >
-      <h3 id="account-profile-heading" className="text-sm font-semibold">
+      <h2 id="account-profile-heading" className="text-xl font-semibold">
         Profile
-      </h3>
+      </h2>
+      <p className="text-sm text-muted-foreground wrap-anywhere">
+        {user.email}
+      </p>
       <form
         className="flex flex-wrap items-end gap-2.5"
         onSubmit={(event) => {
@@ -560,13 +683,9 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
       aria-labelledby="account-penpot-heading"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3
-          id="account-penpot-heading"
-          className="flex items-center gap-1.5 text-sm font-semibold"
-        >
-          <PenToolIcon className="size-3.5 text-muted-foreground" />
+        <h2 id="account-penpot-heading" className="text-xl font-semibold">
           Penpot account
-        </h3>
+        </h2>
         {penpotQuery.isSuccess ? (
           account ? (
             <Badge

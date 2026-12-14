@@ -1,4 +1,7 @@
 import * as concord from "@/api/generated/concord";
+import { Link } from "@tanstack/react-router";
+import { useDocumentTitle, pagePad, pageTitle } from "@/lib/page-primitives";
+import { RouteNotFound } from "@/components/error-page";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -11,6 +14,12 @@ import {
   type UpdateThemePreference,
 } from "@concord/contracts";
 import {
+  ArrowLeftIcon,
+  UserRoundIcon,
+  PaletteIcon,
+  ShieldCheckIcon,
+  LaptopIcon,
+  PenToolIcon,
   CameraIcon,
   CopyIcon,
   DownloadIcon,
@@ -27,13 +36,6 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
@@ -106,16 +108,22 @@ function downloadThemeJson(theme: CustomTheme) {
   URL.revokeObjectURL(url);
 }
 
-export function AccountSettingsDialog({
-  open,
-  onOpenChange,
+const sections = [
+  { id: "profile", label: "Profile", icon: UserRoundIcon },
+  { id: "appearance", label: "Appearance", icon: PaletteIcon },
+  { id: "security", label: "Sign-in", icon: ShieldCheckIcon },
+  { id: "runners", label: "Runners", icon: LaptopIcon },
+  { id: "penpot", label: "Penpot", icon: PenToolIcon },
+] as const;
+
+export function AccountSettingsPage({
+  section,
   user,
   isImpersonating = false,
   onPreviewTheme,
   onOpenThemeEditor,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  section: string;
   user: Session["user"];
   isImpersonating?: boolean;
   onPreviewTheme: (next: UpdateThemePreference | null) => void;
@@ -132,7 +140,7 @@ export function AccountSettingsDialog({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const identitiesQuery = concord.useGetApiAccountIdentities({
-    query: { enabled: open },
+    query: { enabled: section === "security" },
   });
 
   const patchSessionUser = useCallback(
@@ -239,185 +247,219 @@ export function AccountSettingsDialog({
     activeConfig.darkThemeId !== "default";
   const customThemeIds = activeConfig.customThemes.map((t) => t.id);
 
+  const current = sections.find((item) => item.id === section);
+  useDocumentTitle(current?.label, "Account settings");
+  if (!current) return <RouteNotFound />;
   return (
-    <>
-      <Dialog
-        open={open}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) {
-            setSourceImage(null);
-            setLocalError(null);
-            setConfirmDeleteId(null);
-          }
-          onOpenChange(nextOpen);
-        }}
+    <main
+      aria-labelledby="account-settings-heading"
+      className={`mx-auto max-w-5xl ${pagePad}`}
+    >
+      <Link
+        to="/"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
       >
-        <DialogContent className="flex max-h-[88dvh] flex-col overflow-hidden sm:max-w-2xl">
-          <DialogHeader className="shrink-0">
-            <DialogTitle>Account settings</DialogTitle>
-            <DialogDescription>
-              {user.name} · {user.email}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex flex-1 flex-col gap-5 overflow-y-auto pr-1 pt-2">
-            {isImpersonating ? (
-              <Alert>
-                <AlertTitle>Read-only while impersonating</AlertTitle>
-                <AlertDescription>
-                  Account profile, security, credential, and appearance changes
-                  are disabled during an impersonation session.
-                </AlertDescription>
-              </Alert>
-            ) : null}
-
-            {localError ? (
-              <Alert variant="destructive">
-                <AlertTitle>Could not update account</AlertTitle>
-                <AlertDescription>{localError}</AlertDescription>
-              </Alert>
-            ) : null}
-
-            <fieldset
-              disabled={isImpersonating}
-              className="m-0 flex flex-col gap-5 border-0 p-0"
-            >
-              <AccountProfileSection
-                key={open ? "profile-open" : "profile-closed"}
-                user={user}
-                onPatchUser={patchSessionUser}
-                onError={setLocalError}
-              />
-
-              <Separator />
-
-              <section
-                className="flex flex-col gap-3"
-                aria-labelledby="account-avatar-heading"
+        <ArrowLeftIcon className="size-3.5" />
+        Workspaces
+      </Link>
+      <h1 id="account-settings-heading" className={`${pageTitle} mt-4 mb-6`}>
+        Account settings
+      </h1>
+      <div className="grid items-start gap-6 md:grid-cols-[13rem_minmax(0,1fr)] md:gap-10">
+        <aside className="min-w-0 md:sticky md:top-20">
+          <div className="mb-4 hidden items-center gap-2.5 border-b pb-4 md:flex">
+            <Avatar className="size-9 shrink-0">
+              {user.avatarUrl && <AvatarImage src={user.avatarUrl} alt="" />}
+              <AvatarFallback>{initials}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{user.name}</p>
+              <p
+                className="truncate text-xs text-muted-foreground"
+                title={user.email}
               >
-                <h3
-                  id="account-avatar-heading"
-                  className="text-sm font-semibold"
-                >
-                  Avatar
-                </h3>
+                {user.email}
+              </p>
+            </div>
+          </div>
+          <nav
+            aria-label="Account settings"
+            className="grid grid-cols-3 gap-1 border-b pb-3 md:flex md:flex-col md:border-0"
+          >
+            {sections.map(({ id, label, icon: Icon }) => (
+              <Link
+                key={id}
+                to="/-/settings/$section"
+                params={{ section: id }}
+                className="flex items-center justify-center gap-2.5 rounded-md px-1 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary md:justify-start md:px-3"
+              >
+                <Icon className="hidden size-4 md:block" />
+                {label}
+              </Link>
+            ))}
+          </nav>
+        </aside>
+        <div className="flex min-w-0 flex-col gap-5">
+          {isImpersonating ? (
+            <Alert>
+              <AlertTitle>Read-only while impersonating</AlertTitle>
+              <AlertDescription>
+                Account profile, security, credential, and appearance changes
+                are disabled during an impersonation session.
+              </AlertDescription>
+            </Alert>
+          ) : null}
 
-                {sourceImage ? (
-                  <div className="flex flex-col gap-3">
-                    <div className="relative h-64 w-full overflow-hidden rounded-lg border bg-muted">
-                      <Cropper
-                        image={sourceImage}
-                        crop={crop}
-                        zoom={zoom}
-                        aspect={1}
-                        cropShape="round"
-                        showGrid={false}
-                        onCropChange={setCrop}
-                        onZoomChange={setZoom}
-                        onCropComplete={onCropComplete}
-                      />
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <ZoomInIcon className="size-4 shrink-0 text-muted-foreground" />
-                      <Slider
-                        aria-label="Zoom avatar"
-                        min={1}
-                        max={3}
-                        step={0.05}
-                        value={zoom}
-                        onValueChange={(next) =>
-                          setZoom(Array.isArray(next) ? (next[0] ?? 1) : next)
-                        }
-                        className="flex-1"
-                      />
-                    </div>
-                    <div className="flex items-center justify-end gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={updateAvatar.isPending}
-                        onClick={() => setSourceImage(null)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={updateAvatar.isPending || !croppedAreaPixels}
-                        onClick={() => void handleSaveCrop()}
-                      >
-                        {updateAvatar.isPending ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : null}
-                        {updateAvatar.isPending ? "Saving..." : "Save avatar"}
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-4">
-                    <Avatar className="size-14">
-                      {user.avatarUrl ? (
-                        <AvatarImage src={user.avatarUrl} alt={user.name} />
-                      ) : null}
-                      <AvatarFallback className="bg-primary/10 text-base font-semibold text-primary">
-                        {initials}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="hidden"
-                        onChange={handleFileSelect}
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={updateAvatar.isPending}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <CameraIcon data-icon="inline-start" />
-                        {user.avatarUrl ? "Change image" : "Upload image"}
-                      </Button>
-                      {user.avatarUrl ? (
+          {localError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not update account</AlertTitle>
+              <AlertDescription>{localError}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <fieldset
+            disabled={isImpersonating}
+            className="m-0 flex min-w-0 flex-col gap-6 border-0 p-0"
+          >
+            {section === "profile" && (
+              <>
+                <AccountProfileSection
+                  user={user}
+                  onPatchUser={patchSessionUser}
+                  onError={setLocalError}
+                />
+
+                <Separator />
+
+                <section
+                  className="flex flex-col gap-3"
+                  aria-labelledby="account-avatar-heading"
+                >
+                  <h3
+                    id="account-avatar-heading"
+                    className="text-sm font-semibold"
+                  >
+                    Avatar
+                  </h3>
+
+                  {sourceImage ? (
+                    <div className="flex flex-col gap-3">
+                      <div className="relative h-64 w-full overflow-hidden rounded-lg border bg-muted">
+                        <Cropper
+                          image={sourceImage}
+                          crop={crop}
+                          zoom={zoom}
+                          aspect={1}
+                          cropShape="round"
+                          showGrid={false}
+                          onCropChange={setCrop}
+                          onZoomChange={setZoom}
+                          onCropComplete={onCropComplete}
+                        />
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <ZoomInIcon className="size-4 shrink-0 text-muted-foreground" />
+                        <Slider
+                          aria-label="Zoom avatar"
+                          min={1}
+                          max={3}
+                          step={0.05}
+                          value={zoom}
+                          onValueChange={(next) =>
+                            setZoom(Array.isArray(next) ? (next[0] ?? 1) : next)
+                          }
+                          className="flex-1"
+                        />
+                      </div>
+                      <div className="flex items-center justify-end gap-2">
                         <Button
                           type="button"
                           size="sm"
-                          variant="ghost-destructive"
-
+                          variant="outline"
                           disabled={updateAvatar.isPending}
-                          onClick={() =>
-                            updateAvatar.mutate({
-                              data: { avatarDataUrl: null },
-                            })
-                          }
+                          onClick={() => setSourceImage(null)}
                         >
-                          <Trash2Icon data-icon="inline-start" />
-                          Remove
+                          Cancel
                         </Button>
-                      ) : null}
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            updateAvatar.isPending || !croppedAreaPixels
+                          }
+                          onClick={() => void handleSaveCrop()}
+                        >
+                          {updateAvatar.isPending ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : null}
+                          {updateAvatar.isPending ? "Saving..." : "Save avatar"}
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                )}
-              </section>
+                  ) : (
+                    <div className="flex items-center gap-4">
+                      <Avatar className="size-14">
+                        {user.avatarUrl ? (
+                          <AvatarImage src={user.avatarUrl} alt={user.name} />
+                        ) : null}
+                        <AvatarFallback className="bg-primary/10 text-base font-semibold text-primary">
+                          {initials}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={handleFileSelect}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={updateAvatar.isPending}
+                          onClick={() => fileInputRef.current?.click()}
+                        >
+                          <CameraIcon data-icon="inline-start" />
+                          {user.avatarUrl ? "Change image" : "Upload image"}
+                        </Button>
+                        {user.avatarUrl ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost-destructive"
 
-              <Separator />
-
+                            disabled={updateAvatar.isPending}
+                            onClick={() =>
+                              updateAvatar.mutate({
+                                data: { avatarDataUrl: null },
+                              })
+                            }
+                          >
+                            <Trash2Icon data-icon="inline-start" />
+                            Remove
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+            {section === "appearance" && (
               <section
                 className="flex flex-col gap-4"
                 aria-labelledby="account-theme-heading"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex flex-col gap-0.5">
-                    <h3
+                    <h2
                       id="account-theme-heading"
-                      className="text-sm font-semibold"
+                      className="text-xl font-semibold"
                     >
                       Appearance
-                    </h3>
+                    </h2>
                     <p className="text-xs text-muted-foreground">
                       Choose how Concord looks on this account. Syncs across
                       devices.
@@ -499,10 +541,8 @@ export function AccountSettingsDialog({
                 </div>
 
                 <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Color presets
-                    </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-semibold">Color presets</h4>
                     <span className="text-2xs text-muted-foreground">
                       Use Sun / Moon to pair separate light and dark themes
                     </span>
@@ -538,7 +578,7 @@ export function AccountSettingsDialog({
 
                 <div className="flex flex-col gap-2.5 pt-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    <h4 className="text-sm font-semibold">
                       Custom themes ({activeConfig.customThemes.length}/
                       {MAX_CUSTOM_THEMES})
                     </h4>
@@ -565,7 +605,6 @@ export function AccountSettingsDialog({
                           activeConfig.customThemes.length >= MAX_CUSTOM_THEMES
                         }
                         onClick={() => {
-                          onOpenChange(false);
                           onOpenThemeEditor(null);
                         }}
                       >
@@ -662,7 +701,6 @@ export function AccountSettingsDialog({
                                     variant="ghost"
                                     aria-label={`Edit ${custom.name}`}
                                     onClick={() => {
-                                      onOpenChange(false);
                                       onOpenThemeEditor(custom);
                                     }}
                                   >
@@ -721,43 +759,34 @@ export function AccountSettingsDialog({
                   )}
                 </div>
               </section>
+            )}
+            {section === "security" && (
+              <>
+                <h2 className="text-xl font-semibold">Sign-in</h2>
+                <AccountPasswordSection
+                  hasLocalPassword={
+                    identitiesQuery.data?.hasLocalPassword ?? false
+                  }
+                  loading={identitiesQuery.isPending}
+                  error={identitiesQuery.error}
+                />
 
-              <Separator />
+                <Separator />
 
-              <AccountPasswordSection
-                key={open ? "password-open" : "password-closed"}
-                hasLocalPassword={
-                  identitiesQuery.data?.hasLocalPassword ?? false
-                }
-                loading={identitiesQuery.isPending}
-                error={identitiesQuery.error}
-              />
-
-              <Separator />
-
-              <AccountIdentitiesSection
-                identities={identitiesQuery.data?.oidcIdentities ?? []}
-                loading={identitiesQuery.isPending}
-                loaded={identitiesQuery.isSuccess}
-                error={identitiesQuery.error}
-                onRetry={() => void identitiesQuery.refetch()}
-              />
-
-              <Separator />
-
-              {open && <AccountRunnersSection />}
-
-              <Separator />
-
-              <AccountPenpotSection
-                key={open ? "penpot-open" : "penpot-closed"}
-                open={open}
-              />
-            </fieldset>
-          </div>
-        </DialogContent>
-      </Dialog>
-
+                <AccountIdentitiesSection
+                  identities={identitiesQuery.data?.oidcIdentities ?? []}
+                  loading={identitiesQuery.isPending}
+                  loaded={identitiesQuery.isSuccess}
+                  error={identitiesQuery.error}
+                  onRetry={() => void identitiesQuery.refetch()}
+                />
+              </>
+            )}
+            {section === "runners" && <AccountRunnersSection />}
+            {section === "penpot" && <AccountPenpotSection open />}
+          </fieldset>
+        </div>
+      </div>
       <ThemeImportDialog
         open={importOpen}
         onOpenChange={setImportOpen}
@@ -768,6 +797,6 @@ export function AccountSettingsDialog({
           accountTheme.saveCustomTheme(theme, { apply: true })
         }
       />
-    </>
+    </main>
   );
 }

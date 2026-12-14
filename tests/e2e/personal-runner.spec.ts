@@ -25,8 +25,17 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
   expect(login.ok()).toBe(true);
   await page.goto("/");
   await openAccountSettings(page);
+  await page.getByRole("link", { name: "Runners", exact: true }).click();
+  await expect(page).toHaveURL(/\/-\/settings\/runners$/);
+  await page.reload();
   const section = page.getByRole("region", { name: "Personal runners" });
-  await expect(section).toBeAttached();
+  await expect(section).toContainText(
+    `node scripts/personal-runner.mjs pair '${baseURL}'`,
+  );
+  await page.screenshot({
+    path: testInfo.outputPath("setup.png"),
+    scale: "css",
+  });
   const home = await mkdtemp(join(tmpdir(), "concord-device-"));
   const device = spawn(
     process.execPath,
@@ -44,6 +53,7 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
   device.stdout.on("data", (chunk) => (output += chunk));
   try {
     await expect.poll(() => output.includes("Pairing code: ")).toBe(true);
+    expect(output).toContain(`${baseURL}/-/settings/runners`);
     const code = output.match(/Pairing code: ([a-f0-9]{32})/)![1]!;
     await section.getByLabel("Pairing code").fill(code);
     await section.getByRole("button", { name: "Pair runner" }).click();

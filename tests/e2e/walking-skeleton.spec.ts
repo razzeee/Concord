@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openAccountSettings, signOut } from "./account-menu";
+import { openAppearance, signOut } from "./account-menu";
 import { selectComboboxOption } from "./combobox";
 import { expectContrast } from "./contrast";
 import { workspaceNavigation } from "./workspace-navigation";
@@ -49,7 +49,7 @@ test("account theme persists, follows the system, and resets on sign-out", async
     }),
   ).toBeOK();
   await page.reload();
-  await openAccountSettings(page);
+  await openAppearance(page);
   const dark = page.getByRole("button", { name: "Use dark theme" });
   await dark.click();
   await expect(dark).toHaveAttribute("aria-pressed", "true");
@@ -86,7 +86,6 @@ test("account theme persists, follows the system, and resets on sign-out", async
   );
   await expect(page.locator("html")).toHaveClass(/dark/);
 
-  await openAccountSettings(page);
   const system = page.getByRole("button", { name: "Use system theme" });
   await system.click();
   await page.emulateMedia({ colorScheme: "dark" });
@@ -114,7 +113,6 @@ test("account theme persists, follows the system, and resets on sign-out", async
     ),
   ).toBe(false);
 
-  await page.keyboard.press("Escape");
   await signOut(page);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.locator("html")).not.toHaveClass(/dark/);
@@ -127,11 +125,10 @@ test("account theme persists, follows the system, and resets on sign-out", async
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await openAccountSettings(page);
+  await openAppearance(page);
   const reset = page.getByRole("button", { name: "Use system theme" });
   await reset.click();
   await expect(reset).toHaveAttribute("aria-pressed", "true");
-  await page.keyboard.press("Escape");
   await signOut(page);
 });
 
@@ -152,12 +149,12 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(
     page.getByRole("heading", { name: "Workspaces", exact: true }),
   ).toBeVisible();
-  await openAccountSettings(page);
+  await openAppearance(page);
   const darkTheme = page.getByRole("button", { name: "Use dark theme" });
   await darkTheme.click();
   await expect(darkTheme).toHaveAttribute("aria-pressed", "true");
 
-  await page.keyboard.press("Escape");
+  await page.goBack();
   const newWorkspace = page.getByRole("button", {
     name: "New workspace",
     expanded: false,
@@ -312,11 +309,11 @@ test("administrator creates a workspace and replays its durable activity", async
     "return `Receipt ${receiptId}`;",
   );
   for (const theme of ["light", "dark"]) {
-    await openAccountSettings(page);
+    await openAppearance(page);
     const choice = page.getByRole("button", { name: `Use ${theme} theme` });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.press("Escape");
+    await page.goBack();
     await expectContrast(page.getByLabel("Source code"));
     await page.screenshot({
       path: testInfo.outputPath(`source-${theme}.png`),
@@ -408,11 +405,11 @@ test("administrator creates a workspace and replays its durable activity", async
     page.getByRole("alert").filter({ hasText: "Not authoritative" }),
   ).toContainText("../requirements/deleted.md");
   for (const theme of ["light", "dark"]) {
-    await openAccountSettings(page);
+    await openAppearance(page);
     const choice = page.getByRole("button", { name: `Use ${theme} theme` });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.press("Escape");
+    await page.goBack();
     await expectContrast(page.locator(".markdown-body p").first());
     await expectContrast(
       page.getByRole("link", { name: "the checkout requirement" }).first(),
@@ -485,11 +482,10 @@ test("administrator creates a workspace and replays its durable activity", async
   await productOwner.click();
   await expect(productOwner).toBeChecked();
 
-  await openAccountSettings(page);
+  await openAppearance(page);
   const systemTheme = page.getByRole("button", { name: "Use system theme" });
   await systemTheme.click();
   await expect(systemTheme).toHaveAttribute("aria-pressed", "true");
-  await page.keyboard.press("Escape");
   await signOut(page);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.getByLabel("Email").fill(memberEmail);
@@ -694,14 +690,14 @@ test("owner publishes a context draft through Forgejo review", async ({
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   await expect(page).toHaveURL(/\/drafts\/\d+$/);
 
-  await page.getByLabel("Markdown body").fill("Reviewed through Forgejo.\n");
   const confirmation = page.getByRole("dialog", { name: "Check changes" });
   for (const theme of ["dark", "light"]) {
-    await openAccountSettings(page);
+    await openAppearance(page);
     const choice = page.getByRole("button", { name: `Use ${theme} theme` });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.press("Escape");
+    await page.goBack();
+    await page.getByLabel("Markdown body").fill("Reviewed through Forgejo.\n");
     await page.getByRole("button", { name: "Request review" }).click();
     await confirmation.getByText("Exact Git diff").click();
     await expect(confirmation.locator("pre")).toContainText(

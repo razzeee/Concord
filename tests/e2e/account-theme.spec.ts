@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openAccountSettings, signOut } from "./account-menu";
+import { openAppearance, signOut } from "./account-menu";
 import { expectContrast } from "./contrast";
 
 test.beforeEach(async ({ page, baseURL }) => {
@@ -27,7 +27,7 @@ test.beforeEach(async ({ page, baseURL }) => {
     ).ok(),
   ).toBe(true);
   await page.goto("/");
-  await openAccountSettings(page);
+  await openAppearance(page);
   await expect(
     page.getByRole("button", { name: "Use light theme" }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -88,7 +88,7 @@ test("theme choices and account screens have readable text, controls, and keyboa
       await choice.evaluate((element) => element.matches(":focus-visible")),
     ).toBe(true);
     await expectContrast(choice, "border-top-color", 3);
-    await page.keyboard.press("Escape");
+    await page.goBack();
     await expectContrast(page.getByRole("button", { name: "Account menu" }));
     await expectContrast(
       page.getByRole("heading", { name: "Workspaces", exact: true }),
@@ -113,7 +113,7 @@ test("theme choices and account screens have readable text, controls, and keyboa
       page.getByRole("dialog").locator('[data-slot="dialog-description"]'),
     );
     await page.keyboard.press("Escape");
-    if (theme === "dark") await openAccountSettings(page);
+    if (theme === "dark") await openAppearance(page);
   }
   await signOut(page);
   for (const theme of ["light", "dark"] as const) {
@@ -146,7 +146,7 @@ test("a failed theme save announces the failure, restores the saved choice, and 
   const dark = page.getByRole("button", { name: "Use dark theme" });
   await dark.click();
   const alert = page
-    .getByRole("dialog", { name: "Account settings" })
+    .getByRole("main", { name: "Account settings" })
     .getByRole("alert");
   await expect(alert).toContainText("Could not update account");
   await expect(alert).toContainText("Theme storage unavailable");
@@ -163,7 +163,6 @@ test("a failed theme save announces the failure, restores the saved choice, and 
   await expect(alert).toHaveCount(0);
   await expect(dark).toBeEnabled();
   await page.reload();
-  await openAccountSettings(page);
   await expect(dark).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -325,7 +324,7 @@ test("a pending theme save stays selected during refresh and failure restores th
     window.dispatchEvent(new Event("visibilitychange")),
   );
   await expect(
-    page.getByRole("dialog", { name: "Account settings" }).getByRole("alert"),
+    page.getByRole("main", { name: "Account settings" }).getByRole("alert"),
   ).toContainText("Could not update account");
   await expect(
     page.getByRole("button", { name: "Use system theme" }),
@@ -348,11 +347,10 @@ test("navigation does not replace a pending theme choice with the cached session
     const dark = page.getByRole("button", { name: "Use dark theme" });
     await dark.click();
     await expect(dark).toBeDisabled();
-    await page.keyboard.press("Escape");
     await page.getByRole("link", { name: "Concord", exact: true }).click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     release();
-    await openAccountSettings(page);
+    await openAppearance(page);
     await expect(dark).toBeEnabled();
     await expect(dark).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("html")).toHaveClass(/dark/);
@@ -448,7 +446,6 @@ test("users can create a custom theme with live preview and import a VS Code JSO
     "ocean-studio",
   );
 
-  await openAccountSettings(page);
   await page.getByRole("button", { name: "Import theme" }).click();
   await page.getByLabel("Theme JSON").fill(`{
     // VS Code JSONC sample

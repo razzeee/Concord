@@ -84,7 +84,7 @@ async function pair(address, name = hostname()) {
     flag: "wx",
   });
   console.log(
-    `Runner ID: ${id}\nOpen ${origin} and enter this code in Account settings under Personal runners within five minutes.\nPairing code: ${code}`,
+    `Runner ID: ${id}\nOpen ${origin}/-/settings/runners and enter this code within five minutes.\nPairing code: ${code}`,
   );
   return { origin, id, privateKey };
 }
