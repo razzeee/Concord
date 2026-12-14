@@ -8275,6 +8275,12 @@ integration("walking-skeleton API", () => {
   });
 
   test("an incomplete story can rebase after another publication, finish, and publish", async () => {
+    await database.db.insert(jobOutbox).values(
+      Array.from({ length: 25 }, () => ({
+        queue: "analysis-session",
+        payload: { workspaceId: crypto.randomUUID() },
+      })),
+    );
     const cookie = await signIn();
     const workspaceId = (
       await app.inject({

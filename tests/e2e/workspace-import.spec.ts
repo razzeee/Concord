@@ -857,26 +857,29 @@ test.describe("Workspace Import", () => {
         }
         if (path === `${BASE}/imports/stories` && req.method() === "POST") {
           const body = req.postDataJSON() as Record<string, unknown>;
+          const queued = body.repository === "acme/cancel-me";
           const created = {
-            id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            id: queued
+              ? "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+              : "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
             workspaceId: WORKSPACE_ID,
             kind: "stories",
             provider: body.provider,
-            status: "running",
-            stage: "fetching_issues",
+            status: queued ? "queued" : "running",
+            stage: queued ? "queued" : "fetching_issues",
             canCancel: true,
             sourceConfig: {
               repository: body.repository,
               baseUrl: body.baseUrl,
             },
-            progress: { fetchedCount: 12 },
+            progress: queued ? {} : { fetchedCount: 12 },
             summary: null,
             warnings: [],
             errorCode: null,
             errorMessage: null,
             createdByUserId: "00000000-0000-4000-8000-000000000001",
             createdAt: new Date().toISOString(),
-            startedAt: new Date().toISOString(),
+            startedAt: queued ? null : new Date().toISOString(),
             finishedAt: null,
             cancelRequestedAt: null,
             applicationIndexStatus: null,
@@ -905,7 +908,7 @@ test.describe("Workspace Import", () => {
           pollCount += 1;
           const runningStory = imports.find(
             (i) =>
-              i.id === "dddddddd-dddd-4ddd-8ddd-dddddddddddd" &&
+              i.id === "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" &&
               i.status === "running",
           );
           if (runningStory && pollCount >= 3) {
@@ -1018,7 +1021,11 @@ test.describe("Workspace Import", () => {
     await page.locator("#story-repo").fill("acme/cancel-me");
     await page.locator("#story-token").fill("ghp_cancel_token");
     await page.getByRole("button", { name: "Start story import" }).click();
-    await expect(page.getByText(/A story import is running/)).toBeVisible();
+    await expect(page.getByText(/A story import is queued/)).toBeVisible();
+    const receipt = page.getByTestId(
+      "import-run-dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    );
+    await expect(receipt).toContainText("Waiting for a worker");
     await expect(page.locator("#story-token")).toHaveCount(0);
     const cancelBtn = page.getByRole("button", { name: "Cancel" }).first();
     await expect(cancelBtn).toBeVisible();
