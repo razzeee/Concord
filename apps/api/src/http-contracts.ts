@@ -277,6 +277,17 @@ export const publicContracts: Record<string, HttpContract> = {
     body: jsonObject,
   },
   "HEAD /api/webhooks/penpot/:webhookId/:secret": noContent,
+  "GET /api/auth/signup": read(c.signupOptionsSchema),
+  "POST /api/auth/signup/request": response(
+    204,
+    z.null(),
+    c.requestSignupSchema,
+  ),
+  "POST /api/auth/signup/verify": response(
+    204,
+    z.null(),
+    c.acceptInvitationSchema,
+  ),
   "POST /api/auth/invitations/accept": response(
     204,
     z.null(),
@@ -284,7 +295,10 @@ export const publicContracts: Record<string, HttpContract> = {
   ),
   "POST /api/auth/login": response(200, c.sessionSchema, c.loginSchema),
   "GET /api/auth/options": read(c.loginOptionsSchema),
-  "GET /api/auth/oidc/start": response(302, z.null()),
+  "GET /api/auth/oidc/start": {
+    ...response(302, z.null()),
+    querystring: c.oidcStartSchema,
+  },
   "GET /api/auth/oidc/callback": response(302, z.null()),
   "POST /api/auth/logout": noContent,
   "GET /api/session": read(c.sessionSchema),
@@ -374,6 +388,12 @@ export const publicContracts: Record<string, HttpContract> = {
   ),
   "DELETE /api/admin/invitations/:invitationId": noContent,
   "GET /api/admin/auth/registration": read(c.registrationPolicySchema),
+  "GET /api/admin/auth/signup": read(c.invitationPolicySchema),
+  "PUT /api/admin/auth/signup": response(
+    204,
+    z.null(),
+    c.invitationPolicySchema,
+  ),
   "PUT /api/admin/auth/registration": response(
     200,
     c.registrationPolicySchema,

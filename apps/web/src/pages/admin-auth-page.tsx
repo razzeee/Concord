@@ -142,6 +142,44 @@ function InvitationForm() {
   );
 }
 
+function SignupSettings() {
+  const policy = concord.useGetApiAdminAuthSignup({
+    query: { refetchInterval: 10_000 },
+  });
+  const save = concord.usePutApiAdminAuthSignup({
+    mutation: {
+      onSettled: async () => {
+        await policy.refetch();
+      },
+    },
+  });
+  if (policy.error) return <ErrorAlert message={policy.error.message} />;
+  if (!policy.data) return <Skeleton className="h-16 w-full" />;
+  const { paused, revision } = policy.data;
+  return (
+    <div className="flex w-full flex-wrap items-center justify-between gap-3 border-t pt-4">
+      <div className="max-w-[62ch]">
+        <h3 className="text-sm font-semibold">
+          {paused ? "Public signup paused" : "Public signup"}
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {paused
+            ? "People can still sign in and accept invitations. Resume to allow new signup requests."
+            : "Anyone can create an account with a verified email address. Pausing invalidates pending signup links."}
+        </p>
+      </div>
+      <Button
+        variant="outline"
+        disabled={save.isPending}
+        onClick={() => save.mutate({ data: { paused: !paused, revision } })}
+      >
+        {paused ? "Resume signup" : "Pause signup"}
+      </Button>
+      {save.error ? <ErrorAlert message={save.error.message} /> : null}
+    </div>
+  );
+}
+
 function RegistrationSettings() {
   const client = useQueryClient();
   const policy = concord.useGetApiAdminAuthRegistration({
@@ -172,8 +210,8 @@ function RegistrationSettings() {
           Registration
         </FieldLabel>
         <p className="mt-1 text-xs text-muted-foreground">
-          Public signup is unavailable. Administrators and configured OIDC
-          providers can still create accounts.
+          Administrators and configured OIDC providers can create accounts in
+          any mode.
         </p>
         {source === "environment" ? (
           <p className="mt-2 text-xs">The deployment sets this mode.</p>
@@ -185,7 +223,11 @@ function RegistrationSettings() {
         disabled={source !== "database" || save.isPending}
         onChange={(event) => {
           const value = event.currentTarget.value;
-          if (value === "closed" || value === "invitation-only") {
+          if (
+            value === "closed" ||
+            value === "invitation-only" ||
+            value === "public"
+          ) {
             save.mutate({ data: { mode: value, revision } });
           }
         }}
@@ -194,8 +236,10 @@ function RegistrationSettings() {
         <NativeSelectOption value="invitation-only">
           Invitation only
         </NativeSelectOption>
+        <NativeSelectOption value="public">Public</NativeSelectOption>
       </NativeSelect>
-      {mode === "invitation-only" ? <InvitationForm /> : null}
+      {mode === "public" ? <SignupSettings /> : null}
+      {mode !== "closed" ? <InvitationForm /> : null}
       {source === "unavailable" ? (
         <ErrorAlert message="Concord could not read the registration setting. Registration is closed." />
       ) : null}

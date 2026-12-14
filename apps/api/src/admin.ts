@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createTransport } from "nodemailer";
 import { recordAudit } from "@concord/audit";
+import { readPolicy, requireSignup } from "./registration.js";
 import { isLastOrganizationOwner } from "./organization-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
@@ -24,7 +25,7 @@ import {
   idSchema,
   linkOidcIdentitySchema,
   normalizeThemeConfig,
-  registrationModeSchema,
+  requestSignupSchema,
   registrationPolicySchema,
   saveRegistrationPolicySchema,
   saveAdminOidcProviderSchema,
@@ -39,6 +40,8 @@ import {
   invitationPolicy,
   oidcProviders,
   registrationPolicy,
+  signupPolicy,
+  signupVerifications,
   users,
   type createDatabase,
 } from "@concord/database";
@@ -187,47 +190,164 @@ export function registerAdminRoutes(
     });
   }
 
-  async function readPolicy(executor: Pick<Database, "select"> = db) {
-    if (options.registrationMode !== undefined) {
-      return registrationPolicySchema.parse({
-        source: "environment",
-        mode: registrationModeSchema
-          .catch("closed")
-          .parse(options.registrationMode),
-        revision: 0,
-      });
-    }
-    try {
-      const [row] = await executor
-        .select()
-        .from(registrationPolicy)
-        .limit(1)
-        .for("share");
-      return registrationPolicySchema.parse({
-        mode: row ? row.mode : "closed",
-        revision: row ? row.revision : 0,
-        source: "database",
-      });
-    } catch {
-      return registrationPolicySchema.parse({
-        mode: "closed",
-        revision: 0,
-        source: "unavailable",
-      });
-    }
-  }
-
   app.get("/api/admin/auth/registration", async (request, reply) => {
     if (!(await requireAdministrator(request, reply))) return;
-    return readPolicy();
+    return readPolicy(db, options.registrationMode);
+  });
+
+  app.get("/api/admin/auth/signup", async (request, reply) => {
+    if (!(await requireAdministrator(request, reply))) return;
+    const [policy] = await db
+      .select({ paused: signupPolicy.paused, revision: signupPolicy.revision })
+      .from(signupPolicy)
+      .where(eq(signupPolicy.singleton, 1));
+    if (!policy)
+      throw new AdminHttpError(
+        503,
+        "signup_unavailable",
+        "Concord could not read the signup setting.",
+      );
+    return policy;
+  });
+
+  app.put("/api/admin/auth/signup", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const { paused, revision } = invitationPolicySchema.parse(request.body);
+    await db.transaction(async (tx) => {
+      const [saved] = await tx
+        .update(signupPolicy)
+        .set({ paused, revision: revision + 1 })
+        .where(eq(signupPolicy.revision, revision))
+        .returning();
+      if (!saved)
+        throw new AdminHttpError(
+          409,
+          "signup_policy_changed",
+          "Signup changed. Check the current setting and try again.",
+        );
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: actor.id,
+        action: paused ? "admin.signup_paused" : "admin.signup_resumed",
+        targetType: "signup_policy",
+        targetId: "singleton",
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { revision: revision + 1 },
+      });
+    });
+    return reply.code(204).send();
+  });
+
+  app.post("/api/auth/signup/request", async (request, reply) => {
+    const { email, version } = requestSignupSchema.parse(request.body);
+    await requireSignup(db, options.registrationMode, version);
+    if (
+      !options.smtpUrl ||
+      !/^smtps?:\/\//.test(options.smtpUrl) ||
+      !options.smtpFrom
+    )
+      throw new AdminHttpError(
+        503,
+        "smtp_unavailable",
+        "Email verification is unavailable. Contact your administrator.",
+      );
+    const token = randomBytes(32).toString("base64url");
+    const link = new URL(`/login#verify=${token}`, options.webOrigin);
+    const [existing] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${email}`);
+    try {
+      await createTransport(options.smtpUrl).sendMail({
+        from: options.smtpFrom,
+        to: email,
+        subject: "Your Concord account",
+        text: existing
+          ? `You already have an account at ${link.host}. Sign in at ${link.origin}/login.`
+          : `Verify your email address and create your Concord account at ${link.host}.\n\n${link.href}\n\nThis link expires in 30 minutes. If you did not request it, ignore this message.`,
+      });
+    } catch {
+      throw new AdminHttpError(
+        503,
+        "delivery_failed",
+        "Concord could not send the email. Try again later.",
+      );
+    }
+    if (!existing)
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(signupVerifications)
+          .where(sql`${signupVerifications.expiresAt} <= clock_timestamp()`);
+        await tx.insert(signupVerifications).values({
+          email,
+          version,
+          tokenHash: createHash("sha256").update(token).digest("hex"),
+          expiresAt: sql`clock_timestamp() + interval '30 minutes'`,
+        });
+        await requireSignup(tx, options.registrationMode, version);
+      });
+    return reply.code(204).send();
+  });
+
+  app.post("/api/auth/signup/verify", async (request, reply) => {
+    const { email, name, password, token } = acceptInvitationSchema.parse(
+      request.body,
+    );
+    const invalid = new AdminHttpError(
+      400,
+      "invalid_verification",
+      "Check your email address or request a new link.",
+    );
+    const matches = and(
+      eq(signupVerifications.email, email),
+      eq(
+        signupVerifications.tokenHash,
+        createHash("sha256").update(token).digest("hex"),
+      ),
+      sql`${signupVerifications.expiresAt} > clock_timestamp()`,
+    );
+    const [pending] = await db
+      .select()
+      .from(signupVerifications)
+      .where(matches);
+    if (!pending) throw invalid;
+    await requireSignup(db, options.registrationMode, pending.version);
+    const passwordHash = await hashPassword(password);
+    await db.transaction(async (tx) => {
+      const [claimed] = await tx
+        .delete(signupVerifications)
+        .where(matches)
+        .returning();
+      if (!claimed) throw invalid;
+      const [user] = await tx
+        .insert(users)
+        .values({ email, name, passwordHash })
+        .onConflictDoNothing()
+        .returning({ id: users.id });
+      if (!user) throw invalid;
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: user.id,
+        action: "account.signup_verified",
+        targetType: "user",
+        targetId: user.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: {},
+      });
+      await requireSignup(tx, options.registrationMode, claimed.version);
+    });
+    return reply.code(204).send();
   });
 
   async function requireInvitations(
     executor: Pick<Database, "select">,
     expected?: string,
   ) {
-    const registration = await readPolicy(executor);
-    if (registration.mode !== "invitation-only") {
+    const registration = await readPolicy(executor, options.registrationMode);
+    if (registration.mode === "closed") {
       throw new AdminHttpError(
         403,
         "registration_closed",

@@ -45,12 +45,13 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
     await migrateDatabase(databaseUrl!);
     await new Promise<void>((resolve) => smtp.listen(0, "127.0.0.1", resolve));
   });
-  async function startApp() {
+  async function startApp(registrationMode?: string) {
     const addr = smtp.server.address();
     if (!addr || typeof addr === "string") throw new Error("No SMTP listener");
     app = await createApp({
       databaseUrl: databaseUrl!,
       webOrigin: origin,
+      registrationMode,
       cookieSecure: true,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
       smtpUrl: `smtp://127.0.0.1:${addr.port}`,
@@ -64,7 +65,7 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
       },
     });
   }
-  beforeEach(startApp);
+  beforeEach(() => startApp());
   afterEach(async () => {
     await app?.close();
   });
@@ -174,15 +175,129 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
     expect(mail[0]).toContain(`To: ${email}`);
     expect(logs + sent.body).not.toContain(token());
   });
-  function token() {
+  async function signupOptions() {
+    return (await app.inject({ url: "/api/auth/signup" })).json();
+  }
+  test("deployment shutdown invalidates pending requests even after reopening", async () => {
+    await mode("public");
+    const { version } = await signupOptions();
+    expect((await signup(version)).statusCode).toBe(204);
+    await app.close();
+    await startApp("closed");
+    expect(await signupOptions()).toEqual({ version: null });
+    expect((await verify()).statusCode).toBe(403);
+    await app.close();
+    await startApp();
+    expect((await signup(version)).statusCode).toBe(403);
+    expect((await verify()).statusCode).toBe(403);
+    expect((await signup((await signupOptions()).version)).statusCode).toBe(
+      204,
+    );
+    await database.db.execute(
+      sql`update signup_verifications set expires_at = now()`,
+    );
+    expect((await verify()).statusCode).toBe(400);
+  });
+  function signup(version: string, address = email) {
+    return post("/api/auth/signup/request", { email: address, version });
+  }
+  function verify(address = email) {
+    return post("/api/auth/signup/verify", {
+      token: token("verify"),
+      email: address,
+      name: "Guest",
+      password,
+    });
+  }
+  test("public signup requires a single-use mailbox link and grants no access", async () => {
+    expect(await signupOptions()).toEqual({ version: null });
+    await mode("public");
+    const { version } = await signupOptions();
+    expect(version).toBeTruthy();
+    expect((await signup(version, admin)).statusCode).toBe(204);
+    expect(mail[0]).not.toContain("#verify");
+    expect((await signup(version)).statusCode).toBe(204);
+    expect(mail).toHaveLength(2);
+    expect(
+      (await post("/api/auth/login", { email, password })).statusCode,
+    ).toBe(401);
+    expect((await verify(admin)).statusCode).toBe(400);
+    expect((await accept(email, token("verify"))).statusCode).toBe(400);
+    const results = await Promise.all([verify(), verify()]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([204, 400]);
+    expect(results.every((r) => !r.headers["set-cookie"])).toBe(true);
+    const headers = { cookie: await login(email) };
+    expect(
+      (await app.inject({ url: "/api/session", headers })).json().user
+        .isAdministrator,
+    ).toBe(false);
+    expect(
+      (await app.inject({ url: "/api/workspaces", headers })).json(),
+    ).toEqual([]);
+    expect(logs).not.toContain(token("verify"));
+  });
+  function token(kind = "invite") {
     const value = mail
       .at(-1)
       ?.replace(/=\r\n/g, "")
       .replaceAll("=3D", "=")
-      .match(/https:\/\/concord\.example\.org\/login#invite=([\w-]{43})/)?.[1];
+      .split(`https://concord.example.org/login#${kind}=`)[1]
+      ?.match(/^[\w-]{43}/)?.[0];
     if (!value) throw new Error("Missing invitation link");
     return value;
   }
+  test("stopping public signup invalidates forms, deliveries and in-flight verification independently of invitations", async () => {
+    await mode("public");
+    const { version } = await signupOptions();
+    const url = "/api/admin/auth/signup";
+    const { revision } = (
+      await app.inject({ url, headers: { cookie } })
+    ).json();
+    const stop = (paused: boolean, revision: number, session = cookie) =>
+      app.inject({
+        method: "PUT",
+        url,
+        headers: { origin, cookie: session },
+        payload: { paused, revision },
+      });
+    expect((await stop(true, revision, "")).statusCode).toBe(401);
+    const invites = (await pending()).json();
+    expect((await pause(true, invites.revision)).statusCode).toBe(204);
+    expect((await signup(version)).statusCode).toBe(204);
+    expect((await pause(false, invites.revision + 1)).statusCode).toBe(204);
+    const denied = await pauseDuringWrite(
+      verify,
+      () => stop(true, revision),
+      sql`lock table signup_verifications in share mode`,
+    );
+    expect(denied.statusCode).toBe(403);
+    expect(denied.headers["set-cookie"]).toBeUndefined();
+    expect(await signupOptions()).toEqual({ version: null });
+    expect((await signup(version)).statusCode).toBe(403);
+    expect((await stop(false, revision)).statusCode).toBe(409);
+    expect((await stop(false, revision + 1)).statusCode).toBe(204);
+    expect((await verify()).statusCode).toBe(403);
+    expect((await signup(version)).statusCode).toBe(403);
+    duringDelivery = async () => {
+      await mode("invitation-only", 1);
+      await mode("public", 2);
+    };
+    expect((await signup((await signupOptions()).version)).statusCode).toBe(
+      403,
+    );
+    expect((await verify()).statusCode).toBe(400);
+    duringDelivery = undefined;
+    await app.close();
+    await startApp();
+    expect(
+      (await post("/api/auth/login", { email, password })).statusCode,
+    ).toBe(401);
+    cookie = await login(admin);
+    expect((await stop(true, revision + 2)).statusCode).toBe(204);
+    expect((await invite()).statusCode).toBe(204);
+    expect((await accept()).statusCode).toBe(204);
+    expect((await stop(false, revision + 3)).statusCode).toBe(204);
+  });
   function accept(address = email, secret = token()) {
     return post("/api/auth/invitations/accept", {
       token: secret,
@@ -235,10 +350,11 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
   }
   async function pauseDuringWrite(
     send: () => ReturnType<typeof post>,
-    revision: number,
+    stop: () => ReturnType<typeof pause>,
+    lock = sql`lock table account_invitations in share mode`,
   ) {
     const started = await database.db.transaction(async (tx) => {
-      await tx.execute(sql`lock table account_invitations in share mode`);
+      await tx.execute(lock);
       const request = send().then((result) => result);
       await vi.waitFor(
         async () => {
@@ -250,7 +366,7 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
         { timeout: 3000 },
       );
       let status: number | undefined;
-      void pause(true, revision).then((response) => {
+      void stop().then((response) => {
         status = response.statusCode;
       });
       await vi.waitFor(() => expect(status).toBe(204), { timeout: 3000 });
@@ -261,7 +377,9 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
   test("a stop can commit while a delivered invitation waits to be stored", async () => {
     await mode("invitation-only");
     const { revision } = (await pending()).json();
-    expect((await pauseDuringWrite(invite, revision)).statusCode).toBe(403);
+    expect(
+      (await pauseDuringWrite(invite, () => pause(true, revision))).statusCode,
+    ).toBe(403);
     expect((await pause(false, revision + 1)).statusCode).toBe(204);
     expect((await accept()).statusCode).toBe(400);
     expect((await pending()).json().pending).toHaveLength(0);
@@ -278,7 +396,7 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
       headers: { origin, cookie },
     });
     await invite();
-    const denied = await pauseDuringWrite(accept, revision);
+    const denied = await pauseDuringWrite(accept, () => pause(true, revision));
     expect(denied.statusCode).toBe(403);
     expect(denied.headers["set-cookie"]).toBeUndefined();
     await app.close();

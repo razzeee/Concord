@@ -147,7 +147,21 @@ export const oidcEmailDomainSchema = z
     "Email domain must be a valid domain name such as company.com",
   );
 
-export const registrationModeSchema = z.enum(["closed", "invitation-only"]);
+export const registrationModeSchema = z.enum([
+  "closed",
+  "invitation-only",
+  "public",
+]);
+export const signupOptionsSchema = z.object({
+  version: z.string().nullable(),
+  oidc: z.boolean().optional(),
+});
+export const oidcStartSchema = z.object({
+  signup: z.string().min(1).max(100).optional(),
+});
+export const requestSignupSchema = inviteUserSchema.extend({
+  version: z.string().min(1).max(100),
+});
 
 export const saveRegistrationPolicySchema = z
   .object({
