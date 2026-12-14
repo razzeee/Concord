@@ -10950,16 +10950,52 @@ export function registerPlatformExtensionRoutes(
         if (stop) void stop().catch(() => {});
       };
 
-      const sendEvent = (event: string, data: unknown) => {
-        if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
-          cleanup();
-          return;
-        }
+      const finish = () => {
+        cleanup();
+        if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.end();
+      };
+      let pending: string[] = [];
+      let writing = false;
+      let ending = false;
+      const flush = async () => {
+        if (writing || closed) return;
+        writing = true;
         try {
-          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+          while (pending.length && !closed) {
+            await db.transaction(async (tx) => {
+              const access = await requireCurrentWorkspaceActor(
+                tx,
+                ctx,
+                request.cookies[sessionCookieName],
+                "workbench:read",
+              );
+              if (
+                decideWorkspaceAction(
+                  access.roles,
+                  access.capabilities,
+                  "workspace.view",
+                  access.archived,
+                ).outcome !== "allow"
+              )
+                return finish();
+              await requireCurrentJournalAccess(tx, ctx, thread.id);
+              if (closed || reply.raw.destroyed || reply.raw.writableEnded)
+                return finish();
+              reply.raw.write(pending.join(""));
+              pending = [];
+            });
+          }
+          if (ending) finish();
         } catch {
-          cleanup();
+          finish();
+        } finally {
+          writing = false;
         }
+      };
+      const sendEvent = (event: string, data: unknown) => {
+        if (closed || ending) return;
+        pending.push(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        void flush();
       };
 
       const onThreadUpdated = () => {
@@ -10975,10 +11011,7 @@ export function registerPlatformExtensionRoutes(
 
       const endWithStreamError = (message: string, recoverable: boolean) => {
         sendStreamError(message, recoverable);
-        cleanup();
-        if (!reply.raw.writableEnded && !reply.raw.destroyed) {
-          reply.raw.end();
-        }
+        ending = true;
       };
 
       try {
@@ -11055,15 +11088,8 @@ export function registerPlatformExtensionRoutes(
       unregisterViewer = stopViewer;
 
       heartbeat = setInterval(() => {
-        if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
-          cleanup();
-          return;
-        }
-        try {
-          reply.raw.write(": heartbeat\n\n");
-        } catch {
-          cleanup();
-        }
+        pending.push(": heartbeat\n\n");
+        void flush();
       }, 15_000);
 
       request.raw.on("close", cleanup);

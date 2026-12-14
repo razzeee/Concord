@@ -277,7 +277,9 @@ integration("workspace worker durability", () => {
 
   async function createQueuedAnalysis(
     options: { contextUnavailable?: boolean } = {},
+    actor = { workspaceId, userId },
   ) {
+    const { workspaceId, userId } = actor;
     const contextRevision = "d".repeat(40);
     const codeRevision = "e".repeat(40);
     const [contextConnection] = await database.db
@@ -1114,6 +1116,89 @@ integration("workspace worker durability", () => {
       { type: "conversation", role: "assistant", message: "Durable first" },
       { type: "progress", message: "Released later" },
       { type: "lifecycle", status: "completed", message: "Analysis completed" },
+    ]);
+  });
+
+  test("revocation stops in-flight analysis results without interrupting the same revision in another workspace", async () => {
+    const first = await createQueuedAnalysis();
+    const [other] = await database.db
+      .insert(users)
+      .values({
+        name: "Other",
+        email: "other@example.test",
+        passwordHash: "unused",
+      })
+      .returning();
+    const [space] = await database.db
+      .insert(workspaces)
+      .values({
+        name: "Other",
+        slug: "other",
+        capabilities: ["core"],
+      })
+      .returning();
+    const actor = { workspaceId: space!.id, userId: other!.id };
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ ...actor, roles: ["engineer"] });
+    const second = await createQueuedAnalysis({}, actor);
+    const persistReport = vi.fn(async () => {});
+    const processing = processAnalysisSession(
+      database.db,
+      first.job,
+      "revoked",
+      {
+        executionProvenance: defaultAnalysisProvenance,
+        persistReport,
+        async *analyze() {
+          yield {
+            sequence: 1,
+            type: "conversation",
+            role: "assistant",
+            message: "Before removal",
+          };
+          await database.db
+            .delete(workspaceMemberships)
+            .where(eq(workspaceMemberships.workspaceId, workspaceId));
+          yield {
+            sequence: 2,
+            type: "conversation",
+            role: "assistant",
+            message: "After removal",
+          };
+        },
+      },
+    );
+    await Promise.all([
+      processing,
+      processAnalysisSession(database.db, second.job, "independent"),
+    ]);
+    const events = await database.db
+      .select()
+      .from(analysisSessionEvents)
+      .where(eq(analysisSessionEvents.workspaceId, workspaceId))
+      .orderBy(analysisSessionEvents.sequence);
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { status: "running" },
+      { message: "Before removal" },
+      { code: "analysis_access_denied" },
+      { status: "failed" },
+    ]);
+    expect(persistReport).not.toHaveBeenCalled();
+    expect(await database.db.select().from(analysisSessions)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: first.session.id,
+          status: "failed",
+          errorRetryable: false,
+        }),
+        expect.objectContaining({ id: second.session.id, status: "completed" }),
+      ]),
+    );
+    expect(
+      await database.db.select().from(analysisSessionFindings),
+    ).toMatchObject([
+      { workspaceId: space!.id, analysisSessionId: second.session.id },
     ]);
   });
 
