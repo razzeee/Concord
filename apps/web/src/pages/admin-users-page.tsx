@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import type { AdminUser, AdminUserOidcIdentity } from "@concord/contracts";
 import {
   KeyRoundIcon,
+  BanIcon,
   Link2Icon,
   PencilIcon,
   PlusIcon,
@@ -15,14 +16,23 @@ import {
   UnlinkIcon,
   UserCheckIcon,
   UserXIcon,
-  UsersIcon,
+  EllipsisIcon,
+  CirclePauseIcon,
+  LogOutIcon,
 } from "lucide-react";
 import { AdminNav } from "@/components/admin-nav";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ImpersonateUserDialog } from "@/components/impersonate-user-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -35,6 +45,11 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { RelativeTime } from "@/components/relative-time";
@@ -53,7 +68,10 @@ function initialsFor(name: string, email: string): string {
   return source.slice(0, 2).toUpperCase();
 }
 
-type RoleFilter = "all" | "admin" | "oidc" | "deactivated";
+type RoleFilter = "all" | "admin" | "oidc" | "deactivated" | "suspended";
+
+const directoryGrid =
+  "md:grid md:grid-cols-[minmax(0,1fr)_6rem_7rem_8rem_8rem] md:items-center md:gap-3";
 
 function EditUserDialog({
   target,
@@ -151,6 +169,108 @@ function EditUserDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SuspensionDialog({
+  target,
+  onClose,
+  onUpdated,
+}: {
+  target: AdminUser;
+  onClose: () => void;
+  onUpdated: () => Promise<void>;
+}) {
+  const [reason, setReason] = useState("");
+  const action = target.suspended ? "Restore" : "Suspend";
+  const change = concord.usePatchApiAdminUsersUserId({
+    mutation: {
+      onSuccess: async (updated) => {
+        onClose();
+        toast({
+          title: `${updated.suspended ? "Suspended" : "Restored"} ${updated.name}`,
+        });
+        await onUpdated();
+      },
+    },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="break-words pe-6">
+            {action} {target.name}?
+          </DialogTitle>
+          <DialogDescription className="break-all">
+            {target.email}
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="grid gap-3 text-sm leading-5 [&_li]:flex [&_li]:gap-3 [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+          <li>
+            {target.suspended ? <UserCheckIcon /> : <LogOutIcon />}
+            {target.suspended
+              ? "They can sign in again with their current permissions."
+              : "They’ll be signed out on all devices and can’t sign back in."}
+          </li>
+          <li>
+            <KeyRoundIcon />
+            {target.suspended
+              ? "They must reconnect personal Git accounts and get new tokens and command grants."
+              : "Concord disconnects personal Git accounts and revokes tokens and command grants."}
+          </li>
+          <li>
+            <CirclePauseIcon />
+            {target.suspended
+              ? "Schedules stay paused. Cancelled work won’t restart."
+              : "Schedules pause and pending work stops."}
+          </li>
+        </ul>
+        <Field>
+          <FieldLabel htmlFor="suspension-reason">Reason</FieldLabel>
+          <Textarea
+            id="suspension-reason"
+            aria-describedby="reason-help"
+            className="max-h-36"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={500}
+            required
+          />
+          <p id="reason-help" className="text-xs text-muted-foreground">
+            The audit log records this reason. Leave out private details.
+          </p>
+        </Field>
+        {change.error ? <ErrorAlert message={change.error.message} /> : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant={target.suspended ? "default" : "destructive"}
+            disabled={!reason.trim() || change.isPending}
+            onClick={() =>
+              change.mutate({
+                userId: target.id,
+                data: {
+                  suspension: {
+                    suspended: !target.suspended,
+                    reason: reason.trim(),
+                  },
+                },
+              })
+            }
+          >
+            {action} user
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -531,6 +651,9 @@ export function AdminUsersPage() {
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<AdminUser | null>(null);
+  const [suspensionTarget, setSuspensionTarget] = useState<AdminUser | null>(
+    null,
+  );
   const [deactivateTarget, setDeactivateTarget] = useState<AdminUser | null>(
     null,
   );
@@ -592,8 +715,9 @@ export function AdminUsersPage() {
   const activeAdminCount = userList.filter(
     (user) => user.isAdministrator && !user.deactivatedAt,
   ).length;
-  const deactivatedCount = userList.filter((user) =>
-    Boolean(user.deactivatedAt),
+  const suspendedCount = userList.filter((user) => user.suspended).length;
+  const deactivatedCount = userList.filter(
+    (user) => user.deactivatedAt && !user.suspended,
   ).length;
   const oidcLinkedCount = userList.filter(
     (user) => user.oidcIdentities.length > 0,
@@ -601,6 +725,7 @@ export function AdminUsersPage() {
   const showOidcControls = Boolean(configuredOidcIssuer) || oidcLinkedCount > 0;
   const activeRoleFilter: RoleFilter =
     (!showOidcControls && roleFilter === "oidc") ||
+    (suspendedCount === 0 && roleFilter === "suspended") ||
     (deactivatedCount === 0 && roleFilter === "deactivated")
       ? "all"
       : roleFilter;
@@ -611,7 +736,11 @@ export function AdminUsersPage() {
       if (activeRoleFilter === "admin" && !user.isAdministrator) return false;
       if (activeRoleFilter === "oidc" && user.oidcIdentities.length === 0)
         return false;
-      if (activeRoleFilter === "deactivated" && !user.deactivatedAt)
+      if (activeRoleFilter === "suspended" && !user.suspended) return false;
+      if (
+        activeRoleFilter === "deactivated" &&
+        (!user.deactivatedAt || user.suspended)
+      )
         return false;
       if (!q) return true;
       return (
@@ -648,47 +777,24 @@ export function AdminUsersPage() {
     <main className={`mx-auto max-w-5xl ${pagePad}`}>
       <AdminNav showSystemSettings={isAdministrator} />
 
-      <header className="flex flex-col gap-4 pb-7 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <div className="mb-1 text-xs font-medium text-muted-foreground">
-            Admin
-          </div>
-          <h1 className={pageTitle}>Users</h1>
-          <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-            Provision local accounts, reset passwords, and manage administrator
-            access. Configure SSO and automatic user creation in{" "}
-            <Link
-              to="/admin/auth"
-              className="font-medium text-foreground underline underline-offset-4"
-            >
-              Authentication
-            </Link>
-            .
-          </p>
-        </div>
+      <header className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 pb-6">
+        <h1 className={pageTitle}>Users</h1>
         {isAdministrator ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-1">
-            {usersQuery.isSuccess ? (
-              <>
-                <Badge variant="count">
-                  <UsersIcon />
-                  {userList.length} {userList.length === 1 ? "user" : "users"}
-                </Badge>
-                <Badge
-                  variant="count"
-                  className="font-normal text-muted-foreground"
-                >
-                  <ShieldIcon />
-                  {adminCount} {adminCount === 1 ? "admin" : "admins"}
-                </Badge>
-              </>
-            ) : null}
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              New user
-            </Button>
-          </div>
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <PlusIcon data-icon="inline-start" />
+            New user
+          </Button>
         ) : null}
+        <p className="col-span-full text-sm text-muted-foreground">
+          Manage SSO and automatic account creation in{" "}
+          <Link
+            to="/admin/auth"
+            className="font-medium text-foreground underline underline-offset-4"
+          >
+            Authentication
+          </Link>
+          .
+        </p>
       </header>
 
       {session.isSuccess && !isAdministrator ? (
@@ -711,17 +817,22 @@ export function AdminUsersPage() {
           </h2>
 
           {userList.length > 1 ? (
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative w-full sm:max-w-xs">
-                <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <InputGroup className="min-w-0 grow basis-60 sm:max-w-xs">
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+                <InputGroupInput
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="Filter by name, email, or OIDC..."
+                  placeholder={
+                    showOidcControls
+                      ? "Search by name, email, or OIDC"
+                      : "Search by name or email"
+                  }
                   aria-label="Filter users"
-                  className="h-8 pl-8 text-xs"
                 />
-              </div>
+              </InputGroup>
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
@@ -732,6 +843,14 @@ export function AdminUsersPage() {
                           {
                             value: "oidc" as const,
                             label: `OIDC linked (${oidcLinkedCount})`,
+                          },
+                        ]
+                      : []),
+                    ...(suspendedCount > 0
+                      ? [
+                          {
+                            value: "suspended" as const,
+                            label: `Suspended (${suspendedCount})`,
                           },
                         ]
                       : []),
@@ -773,6 +892,15 @@ export function AdminUsersPage() {
               </div>
             ) : (
               <div className="divide-y divide-border/80">
+                <div
+                  aria-hidden="true"
+                  className={`${directoryGrid} hidden bg-muted/50 px-5 py-2.5 text-xs font-medium text-muted-foreground`}
+                >
+                  <span>Account</span>
+                  <span>Role</span>
+                  <span>Created</span>
+                  <span>Access</span>
+                </div>
                 {filteredUsers.map((user) => {
                   const isSelf = user.id === currentUser?.id;
                   const isDeactivated = Boolean(user.deactivatedAt);
@@ -790,140 +918,95 @@ export function AdminUsersPage() {
                   return (
                     <article
                       key={user.id}
-                      className={`flex flex-col gap-3.5 px-5 py-4 ${isDeactivated ? "bg-muted/20 opacity-80" : ""}`}
+                      className="flex flex-col gap-3 px-4 py-4 md:px-5"
                     >
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="flex min-w-0 items-start gap-3">
-                          <Avatar className="mt-0.5 size-8 shrink-0">
+                      <div
+                        className={`${directoryGrid} grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2`}
+                      >
+                        <div className="flex min-w-0 items-center gap-3 max-md:col-span-2">
+                          <Avatar className="size-9 shrink-0">
                             {user.avatarUrl ? (
-                              <AvatarImage
-                                src={user.avatarUrl}
-                                alt={user.name}
-                              />
+                              <AvatarImage src={user.avatarUrl} alt="" />
                             ) : null}
-                            <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
+                            <AvatarFallback className="bg-primary/10 text-xs font-medium text-primary">
                               {initialsFor(user.name, user.email)}
                             </AvatarFallback>
                           </Avatar>
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="truncate text-sm font-medium text-foreground">
+                            <div className="flex items-center gap-2">
+                              <h3
+                                className="truncate text-sm font-semibold"
+                                title={user.name}
+                              >
                                 {user.name}
                               </h3>
-                              {user.isAdministrator ? (
-                                <Badge
-                                  variant="default"
-                                  className="gap-1 text-2xs"
-                                >
-                                  <ShieldCheckIcon className="size-3" />
-                                  Admin
-                                </Badge>
-                              ) : null}
-                              {isDeactivated ? (
-                                <Badge variant="secondary" className="text-2xs">
-                                  Deactivated
-                                </Badge>
-                              ) : null}
                               {isSelf ? (
-                                <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-2xs font-medium text-muted-foreground">
+                                <span className="text-xs text-muted-foreground">
                                   You
                                 </span>
                               ) : null}
                             </div>
-                            <p className="truncate text-xs text-muted-foreground">
+                            <p className="break-all text-xs text-muted-foreground">
                               {user.email}
-                            </p>
-                            <p className="mt-0.5 text-2xs text-muted-foreground">
-                              Created <RelativeTime iso={user.createdAt} />
-                              {user.deactivatedAt ? (
-                                <>
-                                  {" · Deactivated "}
-                                  <RelativeTime iso={user.deactivatedAt} />
-                                </>
-                              ) : null}
                             </p>
                           </div>
                         </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-                          {!user.isAdministrator &&
-                          !isSelf &&
-                          !isDeactivated ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setImpersonateTarget(user)}
-                            >
-                              <UserCheckIcon data-icon="inline-start" />
-                              Impersonate
-                            </Button>
+                        <div className="flex items-center gap-1.5 text-xs font-medium max-md:col-start-1 max-md:row-start-2 max-md:ps-12">
+                          {user.isAdministrator ? (
+                            <>
+                              <ShieldCheckIcon className="size-4 text-primary" />
+                              Admin
+                            </>
+                          ) : (
+                            "User"
+                          )}
+                        </div>
+                        <div className="text-xs text-muted-foreground max-md:row-start-3 max-md:ps-12 max-[380px]:col-span-full min-[380px]:max-md:col-span-2">
+                          <span className="md:sr-only">Created </span>
+                          <RelativeTime iso={user.createdAt} />
+                          {user.deactivatedAt ? (
+                            <span className="block md:hidden">
+                              {user.suspended ? "Suspended " : "Deactivated "}
+                              <RelativeTime iso={user.deactivatedAt} />
+                            </span>
                           ) : null}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setEditTarget(user)}
+                        </div>
+                        <div className="text-xs max-md:col-span-2 max-md:col-start-2 max-md:row-start-2">
+                          <span
+                            className={`flex items-center gap-1.5 font-medium ${user.suspended ? "text-warning" : isDeactivated ? "text-muted-foreground" : ""}`}
                           >
-                            <PencilIcon data-icon="inline-start" />
-                            Edit
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setResetTarget(user)}
-                          >
-                            <KeyRoundIcon data-icon="inline-start" />
-                            Reset password
-                          </Button>
-                          {showOidcControls ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setOidcTarget(user)}
-                            >
-                              <Link2Icon data-icon="inline-start" />
-                              Link OIDC
-                            </Button>
-                          ) : null}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={user.isAdministrator ? "ghost" : "outline"}
-                            disabled={isLastActiveAdmin || isTogglingThisUser}
-                            title={
-                              isLastActiveAdmin
-                                ? "Concord must retain at least one active administrator"
-                                : user.isAdministrator
-                                  ? "Remove administrator role"
-                                  : "Grant administrator role"
-                            }
-                            onClick={() =>
-                              toggleAdmin.mutate({
-                                userId: user.id,
-                                data: {
-                                  isAdministrator: !user.isAdministrator,
-                                },
-                              })
-                            }
-                          >
-                            {user.isAdministrator ? (
-                              <>
-                                <ShieldOffIcon data-icon="inline-start" />
-                                Remove admin
-                              </>
+                            {user.suspended ? (
+                              <BanIcon className="size-3.5" />
                             ) : (
-                              <>
-                                <ShieldIcon data-icon="inline-start" />
-                                Make admin
-                              </>
+                              <span
+                                className={`size-2 rounded-full ${isDeactivated ? "bg-muted-foreground" : "bg-success"}`}
+                              />
                             )}
-                          </Button>
-                          {isDeactivated ? (
+                            {user.suspended
+                              ? "Suspended"
+                              : isDeactivated
+                                ? "Deactivated"
+                                : "Active"}
+                          </span>
+                          {user.deactivatedAt ? (
+                            <div className="mt-1 text-muted-foreground max-md:hidden">
+                              <RelativeTime iso={user.deactivatedAt} />
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="contents md:flex md:items-center md:justify-end md:gap-2">
+                          {user.suspended && !isSelf ? (
                             <Button
-                              type="button"
+                              className="max-[380px]:col-span-full max-[380px]:ms-12 min-[380px]:max-md:col-start-3 min-[380px]:max-md:row-start-3"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setSuspensionTarget(user)}
+                            >
+                              Restore
+                            </Button>
+                          ) : isDeactivated && !user.suspended ? (
+                            <Button
+                              className="max-[380px]:col-span-full max-[380px]:ms-12 min-[380px]:max-md:col-start-3 min-[380px]:max-md:row-start-3"
                               size="sm"
                               variant="outline"
                               disabled={isReactivatingThisUser}
@@ -934,39 +1017,119 @@ export function AdminUsersPage() {
                                 })
                               }
                             >
-                              <UserCheckIcon data-icon="inline-start" />
                               {isReactivatingThisUser
                                 ? "Reactivating..."
                                 : "Reactivate"}
                             </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost-destructive"
-                              disabled={isSelf || isLastActiveAdmin}
-                              title={
-                                isSelf
-                                  ? "You cannot deactivate your own account"
-                                  : isLastActiveAdmin
-                                    ? "Concord must retain at least one active administrator"
-                                    : "Deactivate user"
+                          ) : null}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  className="max-md:col-start-3 max-md:row-start-1 max-md:justify-self-end"
+                                  aria-label={`Actions for ${user.name}`}
+                                  variant="ghost"
+                                  size="icon"
+                                />
                               }
-                              onClick={() => {
-                                toggleDeactivated.reset();
-                                setDeactivateTarget(user);
-                              }}
                             >
-                              <UserXIcon data-icon="inline-start" />
-                              Deactivate
-                            </Button>
-                          )}
+                              <EllipsisIcon />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              className="w-52 [&_[role=menuitem]]:min-h-9"
+                            >
+                              <DropdownMenuItem
+                                onSelect={() => setEditTarget(user)}
+                              >
+                                <PencilIcon />
+                                Edit
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => setResetTarget(user)}
+                              >
+                                <KeyRoundIcon />
+                                Reset password
+                              </DropdownMenuItem>
+                              {showOidcControls ? (
+                                <DropdownMenuItem
+                                  onSelect={() => setOidcTarget(user)}
+                                >
+                                  <Link2Icon />
+                                  Link OIDC
+                                </DropdownMenuItem>
+                              ) : null}
+                              {!user.isAdministrator &&
+                              !isSelf &&
+                              !isDeactivated ? (
+                                <DropdownMenuItem
+                                  onSelect={() => setImpersonateTarget(user)}
+                                >
+                                  <UserCheckIcon />
+                                  Impersonate
+                                </DropdownMenuItem>
+                              ) : null}
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                disabled={
+                                  isLastActiveAdmin || isTogglingThisUser
+                                }
+                                title={
+                                  isLastActiveAdmin
+                                    ? "Concord must retain at least one active administrator"
+                                    : undefined
+                                }
+                                onSelect={() =>
+                                  toggleAdmin.mutate({
+                                    userId: user.id,
+                                    data: {
+                                      isAdministrator: !user.isAdministrator,
+                                    },
+                                  })
+                                }
+                              >
+                                {user.isAdministrator ? (
+                                  <>
+                                    <ShieldOffIcon />
+                                    Remove admin
+                                  </>
+                                ) : (
+                                  <>
+                                    <ShieldIcon />
+                                    Make admin
+                                  </>
+                                )}
+                              </DropdownMenuItem>
+                              {!isDeactivated && !isSelf ? (
+                                <>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    disabled={isLastActiveAdmin}
+                                    onSelect={() => {
+                                      toggleDeactivated.reset();
+                                      setDeactivateTarget(user);
+                                    }}
+                                  >
+                                    <UserXIcon />
+                                    Deactivate
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    variant="destructive"
+                                    disabled={isLastActiveAdmin}
+                                    onSelect={() => setSuspensionTarget(user)}
+                                  >
+                                    <BanIcon />
+                                    Suspend
+                                  </DropdownMenuItem>
+                                </>
+                              ) : null}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </div>
                       </div>
-
                       {user.oidcIdentities.length > 0 ? (
-                        <div className="flex flex-col gap-1.5 sm:pl-11">
-                          <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+                        <div className="flex flex-col gap-1.5 sm:ps-12">
+                          <div className="text-xs font-medium text-muted-foreground">
                             Linked OIDC identities
                           </div>
                           <ul className="flex flex-col gap-1.5">
@@ -1049,6 +1212,13 @@ export function AdminUsersPage() {
         }}
       />
 
+      {suspensionTarget ? (
+        <SuspensionDialog
+          target={suspensionTarget}
+          onClose={() => setSuspensionTarget(null)}
+          onUpdated={refreshUsers}
+        />
+      ) : null}
       <DeactivateUserDialog
         target={deactivateTarget}
         onClose={() => {

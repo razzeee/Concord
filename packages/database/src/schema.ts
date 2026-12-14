@@ -190,11 +190,18 @@ export const users = pgTable(
       .default(DEFAULT_THEME_CONFIG),
     avatarDataUrl: text("avatar_data_url"),
     deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
+    suspended: boolean("suspended").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
-  (table) => [uniqueIndex("users_email_unique").on(sql`lower(${table.email})`)],
+  (table) => [
+    uniqueIndex("users_email_unique").on(sql`lower(${table.email})`),
+    check(
+      "suspended_user_inactive",
+      sql`not ${table.suspended} or ${table.deactivatedAt} is not null`,
+    ),
+  ],
 );
 
 export const accountInvitations = pgTable("account_invitations", {

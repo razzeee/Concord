@@ -331,10 +331,10 @@ describe("createWorkspaceContextLookup", () => {
   test("paginates Penpot briefs and rejects a continuation after the briefs change", async () => {
     const db = createSelectStub([]);
     db.execute.mockReset().mockImplementation(async (query: SQL) => {
-      const { sql, params } = new PgDialect().sqlToQuery(query);
+      const { sql } = new PgDialect().sqlToQuery(query);
       if (sql.includes("repository_access_sources")) return { rows: [] };
       return {
-        rows: params.includes(actor.userId)
+        rows: sql.includes("workspace_memberships")
           ? [{ roles: ["admin"] }]
           : [{ capabilities: ["core", "design"], archivedAt: null }],
       };

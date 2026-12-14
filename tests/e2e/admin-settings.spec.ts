@@ -28,6 +28,77 @@ async function mockSession(page: Page, isAdministrator: boolean) {
   return user;
 }
 
+test("administrators give a reason to suspend and restore a user", async ({
+  page,
+}) => {
+  const admin = await mockSession(page, true);
+  const user = {
+    ...admin,
+    id: "20000000-0000-4000-8000-000000000002",
+    name: "Casey",
+    email: "casey@example.test",
+    isAdministrator: false,
+    createdAt: "2026-03-01T00:00:00Z",
+    oidcIdentities: [],
+    suspended: false,
+    deactivatedAt: null as string | null,
+  };
+  const inactive = {
+    ...user,
+    id: "20000000-0000-4000-8000-000000000003",
+    name: "Sam",
+    email: "sam@example.test",
+    deactivatedAt: "2026-03-02T00:00:00Z",
+  };
+  await page.route("**/api/admin/users", (route) =>
+    route.fulfill({
+      json: { users: [user, inactive], configuredOidcIssuer: null },
+    }),
+  );
+  await page.route(`**/api/admin/users/${user.id}`, (route) => {
+    const { suspension } = route.request().postDataJSON();
+    expect(suspension.reason).toBe("Account review");
+    user.suspended = suspension.suspended;
+    user.deactivatedAt = user.suspended ? new Date().toISOString() : null;
+    return route.fulfill({ json: user });
+  });
+  await page.goto("/admin/users");
+  const row = page.getByRole("article").filter({ hasText: "Casey" });
+  await expect(row).toBeVisible();
+  for (const action of ["Suspend", "Restore"]) {
+    if (action === "Suspend") {
+      await row
+        .getByRole("button", { name: "Actions for Casey" })
+        .press("Enter");
+      await page.getByRole("menuitem", { name: action }).press("Enter");
+    } else {
+      await row.getByRole("button", { name: action, exact: true }).click();
+    }
+    const dialog = page.getByRole("dialog");
+    const confirm = dialog.getByRole("button", { name: action });
+    await expect(confirm).toBeDisabled();
+    await dialog.getByLabel("Reason").fill("Account review");
+    await confirm.click();
+    await expect(dialog).toBeHidden();
+    if (action === "Suspend") {
+      await expect(row.getByText("Suspended", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Deactivated (1)" }).click();
+      await expect(row).toHaveCount(0);
+      await page.getByRole("button", { name: "Suspended (1)" }).click();
+      await expect(page.getByText("Sam", { exact: true })).toHaveCount(0);
+      await expect(row.getByRole("button", { name: "Reactivate" })).toHaveCount(
+        0,
+      );
+    }
+  }
+  await expect(row.getByText("Active", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "All (2)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(row.getByText("Suspended", { exact: true })).toHaveCount(0);
+});
+
 test("administrators can change registration unless the deployment sets it", async ({
   page,
 }) => {

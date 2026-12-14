@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createTransport } from "nodemailer";
 import { recordAudit } from "@concord/audit";
 import { isLastOrganizationOwner } from "./organization-owners.js";
+import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
   createImpersonationSession,
   getSessionContext,
@@ -620,6 +621,7 @@ export function registerAdminRoutes(
           avatarDataUrl: users.avatarDataUrl,
           isAdministrator: users.isAdministrator,
           deactivatedAt: users.deactivatedAt,
+          suspended: users.suspended,
           createdAt: users.createdAt,
         })
         .from(users)
@@ -659,6 +661,7 @@ export function registerAdminRoutes(
         avatarUrl: row.avatarDataUrl ?? null,
         isAdministrator: row.isAdministrator,
         deactivatedAt: row.deactivatedAt?.toISOString() ?? null,
+        suspended: row.suspended,
         createdAt: row.createdAt.toISOString(),
         oidcIdentities: identitiesByUser.get(row.id) ?? [],
       })),
@@ -767,6 +770,7 @@ export function registerAdminRoutes(
             avatarDataUrl: users.avatarDataUrl,
             isAdministrator: users.isAdministrator,
             deactivatedAt: users.deactivatedAt,
+            suspended: users.suspended,
             createdAt: users.createdAt,
           })
           .from(users)
@@ -774,7 +778,22 @@ export function registerAdminRoutes(
           .limit(1);
         if (!target)
           throw new AdminHttpError(404, "user_not_found", "User was not found");
-        if (input.deactivated === true && userId === actor.id) {
+        const suspension = input.suspension;
+        if (
+          (target.suspended && input.deactivated !== undefined) ||
+          (suspension &&
+            (suspension.suspended
+              ? target.deactivatedAt !== null
+              : !target.suspended))
+        ) {
+          throw new AdminHttpError(
+            409,
+            "account_state_changed",
+            "Refresh the user list and check the account status",
+          );
+        }
+        const deactivate = suspension?.suspended ?? input.deactivated;
+        if (deactivate === true && userId === actor.id) {
           throw new AdminHttpError(
             409,
             "cannot_deactivate_self",
@@ -784,7 +803,7 @@ export function registerAdminRoutes(
         const removingActiveAdmin =
           target.isAdministrator &&
           target.deactivatedAt === null &&
-          (input.isAdministrator === false || input.deactivated === true);
+          (input.isAdministrator === false || deactivate === true);
         if (removingActiveAdmin) {
           const admins = await tx.execute<{ count: string }>(
             sql`select count(*)::text as count from ${users} where ${users.isAdministrator} = true and ${users.deactivatedAt} is null`,
@@ -798,9 +817,9 @@ export function registerAdminRoutes(
           }
         }
         const deactivating =
-          input.deactivated === true && target.deactivatedAt === null;
+          deactivate === true && target.deactivatedAt === null;
         const reactivating =
-          input.deactivated === false && target.deactivatedAt !== null;
+          deactivate === false && target.deactivatedAt !== null;
         const nextName = input.name ?? target.name;
         const nextEmail = input.email ?? target.email;
         const nextIsAdministrator =
@@ -811,6 +830,7 @@ export function registerAdminRoutes(
             ? null
             : target.deactivatedAt;
         const updates: Partial<typeof users.$inferInsert> = {};
+        if (suspension) updates.suspended = suspension.suspended;
         if (input.name !== undefined && input.name !== target.name) {
           updates.name = input.name;
         }
@@ -859,15 +879,25 @@ export function registerAdminRoutes(
             newName: nextName,
           });
         }
-        if (updates.email !== undefined)
-          await tx.execute(
-            sql`delete from workspace_invitations where user_id=${userId}`,
-          );
-        if (deactivating) {
-          await revokeUserSessions(tx, userId);
+        if (deactivating)
           await tx.execute(
             sql`delete from workspace_invitations where invited_by=${userId} or user_id=${userId}`,
           );
+        else if (updates.email !== undefined)
+          await tx.execute(
+            sql`delete from workspace_invitations where user_id=${userId}`,
+          );
+        if (deactivating || suspension) await revokeUserSessions(tx, userId);
+        if (suspension) {
+          if (suspension.suspended)
+            await revokeWorkspaceAccess(tx, null, userId, actor.id);
+          await auditUser(
+            suspension.suspended
+              ? "admin.user_suspended"
+              : "admin.user_restored",
+            { reason: suspension.reason },
+          );
+        } else if (deactivating) {
           await auditUser("admin.user_deactivated", { email: nextEmail });
         } else if (reactivating) {
           await auditUser("admin.user_reactivated", { email: nextEmail });
@@ -906,6 +936,7 @@ export function registerAdminRoutes(
           avatarUrl: target.avatarDataUrl ?? null,
           isAdministrator: nextIsAdministrator,
           deactivatedAt: nextDeactivatedAt?.toISOString() ?? null,
+          suspended: suspension?.suspended ?? target.suspended,
           createdAt: target.createdAt.toISOString(),
           oidcIdentities: identities,
         };
@@ -1086,7 +1117,8 @@ export function registerAdminRoutes(
         })
         .from(users)
         .where(eq(users.id, userId))
-        .limit(1);
+        .limit(1)
+        .for("share");
       if (!target) {
         throw new AdminHttpError(404, "user_not_found", "User was not found");
       }

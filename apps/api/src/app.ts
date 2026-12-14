@@ -3045,6 +3045,17 @@ export async function createApp(options: AppOptions) {
       userId: string,
     ) {
       const session = await db.transaction(async (tx) => {
+        const [active] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.id, userId), isNull(users.deactivatedAt)))
+          .for("share");
+        if (!active)
+          throw new HttpError(
+            401,
+            "invalid_credentials",
+            "Email or password is incorrect",
+          );
         await revokeSession(tx, request.cookies[sessionCookieName]);
         return createSession(tx, userId);
       });

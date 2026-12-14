@@ -5,6 +5,8 @@ import {
 } from "@concord/database";
 import { and, eq, inArray, isNull, isNotNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
+import { cancelPendingCommands } from "@concord/commands";
+import { requestCommandCancellation } from "@concord/commands/execution";
 import { accessChanged } from "./workbench-followups.js";
 
 type Transaction = Parameters<
@@ -13,24 +15,27 @@ type Transaction = Parameters<
 
 export async function revokeWorkspaceAccess(
   tx: Transaction,
-  workspaceId: string,
+  workspaceId: string | null,
   userId: string,
   actorId: string,
 ) {
+  const scope =
+    workspaceId === null ? sql`true` : sql`workspace_id=${workspaceId}`;
+  if (workspaceId !== null)
+    await tx.execute(sql`
+      delete from workspace_invitations
+      where workspace_id=${workspaceId} and invited_by=${userId}`);
   await tx.execute(sql`
-    delete from workspace_invitations
-    where workspace_id=${workspaceId} and invited_by=${userId}`);
-  await tx.execute(sql`
-    delete from personal_git_accounts where workspace_id=${workspaceId} and user_id=${userId}`);
+    delete from personal_git_accounts where ${scope} and user_id=${userId}`);
   await tx.execute(sql`
     update workspace_access_tokens set revoked_at=now(), revoked_by_user_id=${actorId}
-    where workspace_id=${workspaceId} and user_id=${userId} and revoked_at is null`);
+    where ${scope} and user_id=${userId} and revoked_at is null`);
   await tx.execute(sql`
     update mcp_tokens set revoked_at=now()
-    where workspace_id=${workspaceId} and user_id=${userId} and revoked_at is null`);
+    where ${scope} and user_id=${userId} and revoked_at is null`);
   await tx.execute(sql`
     update workbench_command_grants set revoked_at=now(), revoked_by_user_id=${actorId}
-    where workspace_id=${workspaceId} and granted_by_user_id=${userId} and revoked_at is null`);
+    where ${scope} and granted_by_user_id=${userId} and revoked_at is null`);
   const stopped = await tx
     .update(workbenchWatches)
     .set({ outcome: accessChanged, nextCheckAt: null })
@@ -39,17 +44,22 @@ export async function revokeWorkspaceAccess(
         eq(workbenchWatches.actorId, userId),
         isNull(workbenchWatches.deliveredAt),
         isNotNull(workbenchWatches.nextCheckAt),
-        inArray(
-          workbenchWatches.threadId,
-          tx
-            .select({ id: interactiveThreads.id })
-            .from(interactiveThreads)
-            .where(eq(interactiveThreads.workspaceId, workspaceId)),
-        ),
+        workspaceId === null
+          ? undefined
+          : inArray(
+              workbenchWatches.threadId,
+              tx
+                .select({ id: interactiveThreads.id })
+                .from(interactiveThreads)
+                .where(eq(interactiveThreads.workspaceId, workspaceId)),
+            ),
       ),
     )
-    .returning({ id: workbenchWatches.id });
-  for (const { id } of stopped) {
+    .returning({
+      id: workbenchWatches.id,
+      workspaceId: sql<string>`(select workspace_id from interactive_threads where id=workbench_watches.thread_id)`,
+    });
+  for (const { id, workspaceId } of stopped) {
     await recordAudit(tx, {
       workspaceId,
       actorId: userId,
@@ -63,21 +73,56 @@ export async function revokeWorkspaceAccess(
   await tx.execute(sql`
     update workspace_schedules set status='paused', pause_reason='Workspace access changed',
       next_run_at=null, updated_at=now()
-    where workspace_id=${workspaceId} and created_by_user_id=${userId} and status='active'`);
+    where ${scope} and created_by_user_id=${userId} and status='active'`);
+  if (workspaceId === null) {
+    await tx.execute(sql`
+      update workspace_schedule_runs r set status='cancelled', status_reason='Workspace access changed',
+        finished_at=now(), updated_at=now()
+      from workspace_schedules s
+      where r.schedule_id=s.id and r.status='queued' and (
+        s.created_by_user_id=${userId} or r.triggered_by_user_id=${userId}
+        or (r.trigger_source='scheduled' and s.updated_by_user_id=${userId})
+      )`);
+  }
   await tx.execute(sql`
     update workspace_imports set cancel_requested_at=now()
-    where workspace_id=${workspaceId} and created_by_user_id=${userId}
+    where ${scope} and created_by_user_id=${userId}
       and status in ('queued','running') and cancel_requested_at is null`);
-  await tx.execute(sql`
+  const cancelled = await tx.execute<{
+    id: string;
+    workspace_id: string;
+    status: string;
+  }>(sql`
     with stopped as (
       update analysis_sessions set cancellation_requested_at=now(),
         cancellation_requested_by_user_id=${actorId}, cancellation_reason='Workspace access changed',
         status=case when status='running' then status else 'cancelled' end,
         completed_at=case when status='running' then null else now() end, updated_at=now()
-      where workspace_id=${workspaceId} and requested_by_user_id=${userId}
+      where ${scope} and requested_by_user_id=${userId}
         and status in ('queued','running','waiting_for_approval') and cancellation_requested_at is null
-      returning id,status,attempt_count
+      returning id,workspace_id,status,attempt_count
+    ), attempts as (
+      update analysis_session_attempts a set status='cancelled', completed_at=now(), updated_at=now()
+      from stopped s where a.analysis_session_id=s.id and a.attempt_number=s.attempt_count and s.status='cancelled'
     )
-    update analysis_session_attempts a set status='cancelled', completed_at=now(), updated_at=now()
-    from stopped s where a.analysis_session_id=s.id and a.attempt_number=s.attempt_count and s.status='cancelled'`);
+    select id,workspace_id,status from stopped`);
+  if (workspaceId === null)
+    for (const session of cancelled.rows) {
+      if (session.status === "running")
+        await requestCommandCancellation(
+          tx,
+          session.workspace_id,
+          session.id,
+          actorId,
+        );
+      else
+        await cancelPendingCommands(
+          tx,
+          session.workspace_id,
+          session.id,
+          actorId,
+          `suspension:${session.id}`,
+          new Date(),
+        );
+    }
 }

@@ -48550,6 +48550,10 @@
                               }
                             ]
                           },
+                          "suspended": {
+                            "default": false,
+                            "type": "boolean"
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time",
@@ -48583,6 +48587,7 @@
                           "name",
                           "isAdministrator",
                           "deactivatedAt",
+                          "suspended",
                           "createdAt",
                           "oidcIdentities"
                         ],
@@ -48755,6 +48760,10 @@
                         }
                       ]
                     },
+                    "suspended": {
+                      "default": false,
+                      "type": "boolean"
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time",
@@ -48788,6 +48797,7 @@
                     "name",
                     "isAdministrator",
                     "deactivatedAt",
+                    "suspended",
                     "createdAt",
                     "oidcIdentities"
                   ],
@@ -48895,6 +48905,24 @@
                   "deactivated": {
                     "type": "boolean"
                   },
+                  "suspension": {
+                    "type": "object",
+                    "properties": {
+                      "suspended": {
+                        "type": "boolean"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "required": [
+                      "suspended",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  },
                   "password": {
                     "type": "string",
                     "minLength": 12,
@@ -48965,6 +48993,10 @@
                         }
                       ]
                     },
+                    "suspended": {
+                      "default": false,
+                      "type": "boolean"
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time",
@@ -48998,6 +49030,7 @@
                     "name",
                     "isAdministrator",
                     "deactivatedAt",
+                    "suspended",
                     "createdAt",
                     "oidcIdentities"
                   ],
