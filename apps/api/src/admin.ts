@@ -16,6 +16,9 @@ import {
   idSchema,
   linkOidcIdentitySchema,
   normalizeThemeConfig,
+  registrationModeSchema,
+  registrationPolicySchema,
+  saveRegistrationPolicySchema,
   saveAdminOidcProviderSchema,
   sessionSchema,
   startImpersonationSchema,
@@ -25,6 +28,7 @@ import {
 import {
   oidcIdentities,
   oidcProviders,
+  registrationPolicy,
   users,
   type createDatabase,
 } from "@concord/database";
@@ -72,6 +76,7 @@ export function registerAdminRoutes(
   app: FastifyInstance,
   db: Database,
   options: {
+    registrationMode?: string | undefined;
     oidc?: OidcOptions | undefined;
     webOrigin: string;
     cookieSecure: boolean;
@@ -151,6 +156,79 @@ export function registerAdminRoutes(
       updatedAt: row.updatedAt.toISOString(),
     });
   }
+
+  app.get("/api/admin/auth/registration", async (request, reply) => {
+    if (!(await requireAdministrator(request, reply))) return;
+    if (options.registrationMode !== undefined) {
+      return registrationPolicySchema.parse({
+        source: "environment",
+        mode: registrationModeSchema
+          .catch("closed")
+          .parse(options.registrationMode),
+        revision: 0,
+      });
+    }
+    try {
+      const [row] = await db.select().from(registrationPolicy).limit(1);
+      return registrationPolicySchema.parse({
+        mode: row ? row.mode : "closed",
+        revision: row ? row.revision : 0,
+        source: "database",
+      });
+    } catch {
+      return registrationPolicySchema.parse({
+        mode: "closed",
+        revision: 0,
+        source: "unavailable",
+      });
+    }
+  });
+
+  app.put("/api/admin/auth/registration", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    if (options.registrationMode !== undefined) {
+      throw new AdminHttpError(
+        409,
+        "registration_managed_by_environment",
+        "The deployment sets the registration mode.",
+      );
+    }
+    const { mode, revision } = saveRegistrationPolicySchema.parse(request.body);
+    return db.transaction(async (tx) => {
+      const next = { mode, revision: revision + 1 };
+      const [saved] =
+        revision === 0
+          ? await tx
+              .insert(registrationPolicy)
+              .values(next)
+              .onConflictDoNothing()
+              .returning()
+          : await tx
+              .update(registrationPolicy)
+              .set(next)
+              .where(eq(registrationPolicy.revision, revision))
+              .returning();
+      if (!saved) {
+        throw new AdminHttpError(
+          409,
+          "registration_policy_changed",
+          "Registration changed. Check the current setting and try again.",
+        );
+      }
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: actor.id,
+        action: "admin.registration_policy_saved",
+        targetType: "registration_policy",
+        targetId: "singleton",
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: next,
+      });
+      return registrationPolicySchema.parse({ ...next, source: "database" });
+    });
+  });
 
   app.get("/api/admin/auth/oidc", async (request, reply) => {
     const actor = await requireAdministrator(request, reply);

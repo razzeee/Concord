@@ -28,6 +28,46 @@ async function mockSession(page: Page, isAdministrator: boolean) {
   return user;
 }
 
+test("administrators can change registration unless the deployment sets it", async ({
+  page,
+}) => {
+  await mockSession(page, true);
+  let policy = { mode: "closed", revision: 0, source: "database" };
+  await page.route("**/api/admin/auth/registration", (route) => {
+    if (route.request().method() === "PUT") {
+      const { mode, revision } = route.request().postDataJSON();
+      expect(revision).toBe(policy.revision);
+      policy = { mode, revision: revision + 1, source: "database" };
+    }
+    return route.fulfill({ json: policy });
+  });
+  await page.route("**/api/admin/auth/oidc", (route) =>
+    route.fulfill({
+      json: {
+        source: "none",
+        enabled: false,
+        autoProvisionUsers: true,
+        allowedEmailDomains: [],
+        callbackUrl: "https://concord.example.org/api/auth/oidc/callback",
+        httpsReady: true,
+      },
+    }),
+  );
+  await page.goto("/admin/auth");
+  const mode = page.getByRole("combobox", { name: "Registration" });
+  await expect(mode).toHaveValue("closed");
+  await mode.selectOption("invitation-only");
+  await expect(mode).toHaveValue("invitation-only");
+  await page.reload();
+  await expect(mode).toHaveValue("invitation-only");
+  await mode.selectOption("closed");
+  await expect(mode).toHaveValue("closed");
+  policy.source = "environment";
+  await page.reload();
+  await expect(mode).toBeDisabled();
+  await expect(mode).toHaveValue("closed");
+});
+
 test("administrators find the build in System settings", async ({ page }) => {
   await mockSession(page, true);
   await page.goto("/");

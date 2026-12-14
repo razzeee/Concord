@@ -11,6 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import {
@@ -20,6 +24,67 @@ import {
   sessionOptions,
   useDocumentTitle,
 } from "@/lib/page-primitives";
+
+function RegistrationSettings() {
+  const client = useQueryClient();
+  const policy = concord.useGetApiAdminAuthRegistration({
+    query: { refetchInterval: 10_000 },
+  });
+  const save = concord.usePutApiAdminAuthRegistration({
+    mutation: {
+      onSuccess: (saved) => {
+        client.setQueryData(
+          concord.getGetApiAdminAuthRegistrationQueryKey(),
+          saved,
+        );
+        toast({ title: "Registration updated" });
+      },
+      onError: () => void policy.refetch(),
+    },
+  });
+  if (policy.error) return <ErrorAlert message={policy.error.message} />;
+  if (!policy.data) return <Skeleton className="mb-6 h-24 w-full" />;
+  const { mode, revision, source } = policy.data;
+  return (
+    <section className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card p-6">
+      <div className="max-w-[62ch]">
+        <FieldLabel
+          htmlFor="registration"
+          className="text-base font-semibold tracking-tight"
+        >
+          Registration
+        </FieldLabel>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Public signup is unavailable. Administrators and configured OIDC
+          providers can still create accounts.
+        </p>
+        {source === "environment" ? (
+          <p className="mt-2 text-xs">The deployment sets this mode.</p>
+        ) : null}
+      </div>
+      <NativeSelect
+        id="registration"
+        value={mode}
+        disabled={source !== "database" || save.isPending}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          if (value === "closed" || value === "invitation-only") {
+            save.mutate({ data: { mode: value, revision } });
+          }
+        }}
+      >
+        <NativeSelectOption value="closed">Closed</NativeSelectOption>
+        <NativeSelectOption value="invitation-only">
+          Invitation only
+        </NativeSelectOption>
+      </NativeSelect>
+      {source === "unavailable" ? (
+        <ErrorAlert message="Concord could not read the registration setting. Registration is closed." />
+      ) : null}
+      {save.error ? <ErrorAlert message={save.error.message} /> : null}
+    </section>
+  );
+}
 
 function OidcConfigForm({
   config,
@@ -294,14 +359,15 @@ export function AdminAuthPage() {
         </div>
         <h1 className={pageTitle}>Authentication</h1>
         <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-          Connect an OpenID Connect identity provider so your team can sign in
-          with SSO and optionally auto-provision new accounts on first login.
+          Choose how people can join and set up single sign-on for your team.
         </p>
       </header>
 
       {session.isSuccess && !isAdministrator ? (
         <ErrorAlert message="Administrator access is required to manage authentication." />
       ) : null}
+
+      {isAdministrator ? <RegistrationSettings /> : null}
 
       {isAdministrator && oidcQuery.error ? (
         <div className="mb-6">

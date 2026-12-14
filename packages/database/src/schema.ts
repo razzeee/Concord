@@ -196,6 +196,23 @@ export const users = pgTable(
   (table) => [uniqueIndex("users_email_unique").on(sql`lower(${table.email})`)],
 );
 
+export const registrationPolicy = pgTable(
+  "registration_policy",
+  {
+    singleton: integer("singleton").primaryKey().default(1),
+    mode: text("mode").notNull(),
+    revision: integer("revision").notNull(),
+  },
+  (table) => [
+    check("registration_policy_singleton_check", sql`${table.singleton} = 1`),
+    check(
+      "registration_policy_mode_check",
+      sql`${table.mode} in ('closed', 'invitation-only')`,
+    ),
+    check("registration_policy_revision_check", sql`${table.revision} > 0`),
+  ],
+);
+
 export const oidcProviders = pgTable(
   "oidc_providers",
   {
@@ -306,6 +323,15 @@ export const workspaces = pgTable(
     ),
   ],
 );
+
+export const workspaceOwners = pgTable("workspace_owners", {
+  workspaceId: uuid("workspace_id")
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id),
+});
 
 export const webSearchSettings = pgTable("web_search_settings", {
   workspaceId: uuid("workspace_id")

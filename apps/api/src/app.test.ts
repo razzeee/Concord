@@ -23,6 +23,7 @@ import { commandBodyDigest } from "@concord/commands/protocol";
 import { commandJobSchema } from "@concord/contracts";
 import {
   auditEvents,
+  backfillWorkspaceOwners,
   analysisSessionAttempts,
   analysisSessionEvents,
   analysisSessionFindings,
@@ -46,8 +47,10 @@ import {
   repositoryConnections,
   repositoryRevisions,
   sessionEvents,
+  sessions,
   users,
   workspaceMemberships,
+  workspaceOwners,
   workspaceAgentProfiles,
   workspaceProvisioning,
   workspaces,
@@ -174,6 +177,151 @@ integration("walking-skeleton API", () => {
       1,
     )[0]!;
   }
+
+  test.each(["closed", "invitation-only", "public"])(
+    "deployment registration mode %s overrides stale administrator writes",
+    async (registrationMode) => {
+      const url = "/api/admin/auth/registration";
+      const headers = { origin, cookie: await signIn() };
+      const restarted = await createApp({
+        databaseUrl: databaseUrl!,
+        webOrigin: origin,
+        cookieSecure: false,
+        repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+        registrationMode,
+        logger: false,
+      });
+      try {
+        expect((await restarted.inject({ url, headers })).json()).toMatchObject(
+          {
+            source: "environment",
+            mode:
+              registrationMode === "invitation-only"
+                ? registrationMode
+                : "closed",
+          },
+        );
+        expect(
+          (
+            await restarted.inject({
+              method: "PUT",
+              url,
+              headers,
+              payload: { mode: "invitation-only", revision: 0 },
+            })
+          ).statusCode,
+        ).toBe(409);
+        expect((await app.inject({ url, headers })).json().revision).toBe(0);
+        await expectNoSignup(restarted);
+        const email = "provisioned@example.com";
+        const created = await restarted.inject({
+          method: "POST",
+          url: "/api/admin/users",
+          headers,
+          payload: { name: "Member", email, password },
+        });
+        expect(created.statusCode).toBe(201);
+        const login = await restarted.inject({
+          method: "POST",
+          url: "/api/auth/login",
+          headers: { origin },
+          payload: { email, password },
+        });
+        expect(login.statusCode).toBe(200);
+        const member = {
+          origin,
+          cookie: `${login.cookies[0]!.name}=${login.cookies[0]!.value}`,
+        };
+        expect((await app.inject({ url, headers: member })).statusCode).toBe(
+          403,
+        );
+        expect(
+          (
+            await app.inject({
+              method: "PUT",
+              url,
+              headers: member,
+              payload: { mode: "invitation-only", revision: 0 },
+            })
+          ).statusCode,
+        ).toBe(403);
+      } finally {
+        await restarted.close();
+      }
+    },
+  );
+
+  async function expectNoSignup(server = app) {
+    for (const url of [
+      "/api/auth/signup",
+      "/api/auth/register",
+      "/api/admin/users",
+    ]) {
+      const response = await server.inject({
+        method: "POST",
+        url,
+        headers: { origin },
+        payload: { name: "Visitor", email: "visitor@example.com", password },
+      });
+      expect(response.statusCode).toBe(url === "/api/admin/users" ? 401 : 404);
+      expect(response.headers["set-cookie"]).toBeUndefined();
+    }
+    expect(await database.db.select().from(users)).toHaveLength(1);
+    expect(await database.db.select().from(sessions)).toHaveLength(1);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(0);
+  }
+
+  test("unreadable registration policy fails closed without blocking sign-in", async () => {
+    await database.db.execute(
+      sql`alter table registration_policy rename to unavailable_policy`,
+    );
+    try {
+      const headers = { origin, cookie: await signIn() };
+      const response = await app.inject({
+        url: "/api/admin/auth/registration",
+        headers,
+      });
+      expect(response.json()).toMatchObject({
+        source: "unavailable",
+        mode: "closed",
+      });
+      await expectNoSignup();
+    } finally {
+      await database.db.execute(
+        sql`alter table unavailable_policy rename to registration_policy`,
+      );
+    }
+  });
+
+  test("registration defaults to closed and rejects stale revisions", async ({
+    onTestFinished,
+  }) => {
+    onTestFinished(async () => {
+      await database.db.execute(sql`truncate registration_policy`);
+    });
+    const url = "/api/admin/auth/registration";
+    const headers = { origin, cookie: await signIn() };
+    const read = () => app.inject({ url, headers });
+    expect((await read()).json()).toEqual({
+      mode: "closed",
+      revision: 0,
+      source: "database",
+    });
+    await expectNoSignup();
+    const save = (mode: string, revision: number) =>
+      app.inject({ method: "PUT", url, headers, payload: { mode, revision } });
+    expect((await save("public", 0)).statusCode).toBe(400);
+    expect((await save("invitation-only", 0)).json()).toMatchObject({
+      mode: "invitation-only",
+      revision: 1,
+    });
+    expect((await save("closed", 0)).statusCode).toBe(409);
+    expect((await read()).json().mode).toBe("invitation-only");
+    await expectNoSignup();
+    expect((await save("closed", 1)).json().mode).toBe("closed");
+    expect((await save("invitation-only", 1)).statusCode).toBe(409);
+    expect((await read()).json().mode).toBe("closed");
+  });
 
   test("bootstrap is idempotent and its administrator can sign in", async () => {
     expect(
@@ -428,6 +576,11 @@ integration("walking-skeleton API", () => {
 
   test("workspace creation commits its owner, audit, activity, and outbox together", async () => {
     const cookie = await signIn();
+    const [creator] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "admin@example.com"))
+      .returning();
     const response = await app.inject({
       method: "POST",
       url: "/api/workspaces",
@@ -481,6 +634,106 @@ integration("walking-skeleton API", () => {
       workspaceId,
       operationId: outbox[0]?.id,
     });
+    expect(await database.db.select().from(workspaceOwners)).toEqual([
+      { workspaceId, userId: creator!.id },
+    ]);
+
+    const rename = (session: string) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/workspaces/${workspaceId}`,
+        headers: { cookie: session, origin },
+        payload: { name: "Personal project" },
+      });
+    expect(
+      (await rename(await signIn("outsider@example.com"))).statusCode,
+    ).toBe(404);
+    expect((await rename(cookie)).statusCode).toBe(200);
+  });
+
+  test("legacy ownership preserves access and survives a repeated backfill", async () => {
+    const admin = await signIn();
+    const viewer = await signIn("viewer@example.com");
+    const outsider = await signIn("outsider@example.com");
+    const accountId = async (cookie: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/session",
+          headers: { cookie },
+        })
+      ).json<{ user: { id: string } }>().user.id;
+    const userId = await accountId(admin);
+    const [legacy] = await database.db
+      .insert(workspaces)
+      .values({ name: "Legacy", slug: "legacy" })
+      .returning();
+    const workspaceId = legacy!.id;
+    await database.db.insert(workspaceMemberships).values([
+      { workspaceId, userId, roles: ["admin", "engineer"] },
+      { workspaceId, userId: await accountId(viewer), roles: ["viewer"] },
+    ]);
+    const list = async (cookie: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/workspaces",
+          headers: { cookie },
+        })
+      ).json();
+    const access = () => Promise.all([admin, viewer, outsider].map(list));
+    const before = await access();
+    expect(before).toMatchObject([
+      [{ id: workspaceId, slug: "legacy", roles: ["admin", "engineer"] }],
+      [{ id: workspaceId, roles: ["viewer"] }],
+      [],
+    ]);
+    await backfillWorkspaceOwners(database.db);
+    await backfillWorkspaceOwners(database.db);
+    expect(await database.db.select().from(workspaceOwners)).toEqual([
+      { workspaceId, userId },
+    ]);
+    expect(await access()).toEqual(before);
+  });
+
+  test("ambiguous legacy ownership reports workspace IDs and blocks the whole backfill", async () => {
+    await signIn();
+    await signIn("second@example.com");
+    const [first, second] = await database.db.select().from(users);
+    const [clear, shared, missing, changed] = await database.db
+      .insert(workspaces)
+      .values(
+        ["clear", "shared", "missing", "changed"].map((slug) => ({
+          slug,
+          name: slug,
+        })),
+      )
+      .returning();
+    await database.db.insert(workspaceMemberships).values([
+      { workspaceId: clear!.id, userId: first!.id, roles: ["admin"] },
+      { workspaceId: shared!.id, userId: first!.id, roles: ["admin"] },
+      { workspaceId: shared!.id, userId: second!.id, roles: ["admin"] },
+      { workspaceId: missing!.id, userId: second!.id, roles: ["viewer"] },
+      { workspaceId: changed!.id, userId: second!.id, roles: ["admin"] },
+    ]);
+    await database.db.insert(auditEvents).values({
+      workspaceId: changed!.id,
+      actorId: first!.id,
+      action: "workspace.created",
+      targetType: "workspace",
+      targetId: changed!.id,
+      requestId: "legacy",
+      outcome: "succeeded",
+    });
+    const before = await database.db.select().from(workspaceMemberships);
+    const blocked = [shared!.id, missing!.id, changed!.id].sort();
+    await expect(backfillWorkspaceOwners(database.db)).rejects.toThrow(
+      `Ambiguous workspace ownership: ${blocked.join(", ")}`,
+    );
+    expect(await database.db.select().from(workspaceOwners)).toEqual([]);
+    expect(await database.db.select().from(workspaceMemberships)).toEqual(
+      before,
+    );
   });
 
   test("only owners enable Forgejo review for the synchronized context repository and can return to direct publication", async () => {

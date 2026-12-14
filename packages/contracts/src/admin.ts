@@ -115,6 +115,19 @@ export const oidcEmailDomainSchema = z
     "Email domain must be a valid domain name such as company.com",
   );
 
+export const registrationModeSchema = z.enum(["closed", "invitation-only"]);
+
+export const saveRegistrationPolicySchema = z
+  .object({
+    mode: registrationModeSchema,
+    revision: z.int().nonnegative(),
+  })
+  .strict();
+
+export const registrationPolicySchema = saveRegistrationPolicySchema.extend({
+  source: z.enum(["database", "environment", "unavailable"]),
+});
+
 export const adminOidcProviderSchema = z
   .object({
     source: z.enum(["none", "environment", "database"]),

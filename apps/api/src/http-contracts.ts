@@ -334,6 +334,12 @@ export const publicContracts: Record<string, HttpContract> = {
     c.workspaceSchema,
     c.createWorkspaceSchema,
   ),
+  "GET /api/admin/auth/registration": read(c.registrationPolicySchema),
+  "PUT /api/admin/auth/registration": response(
+    200,
+    c.registrationPolicySchema,
+    c.saveRegistrationPolicySchema,
+  ),
   "GET /api/admin/auth/oidc": read(c.adminOidcProviderSchema),
   "PUT /api/admin/auth/oidc": response(
     200,
