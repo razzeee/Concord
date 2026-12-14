@@ -126,6 +126,50 @@ describe("repository runner", () => {
     expect(missing.body).toContain("revision_not_found");
   });
 
+  test("reads only requested regular publication attachments at the indexed commit", async () => {
+    const { directory } = await fixtureRepository();
+    const path = "context/product/features/chart.png";
+    const link = "context/product/features/link.png";
+    const large = "context/product/features/large.png";
+    const cwd = { cwd: directory };
+    await writeFile(join(directory, path), Buffer.from([0, 255, 128]));
+    await symlink("chart.png", join(directory, link));
+    await writeFile(join(directory, large), Buffer.alloc(512 * 1024 + 1));
+    await exec("git", ["add", "."], cwd);
+    await exec("git", ["commit", "-m", "attachments"], cwd);
+    const revision = (
+      await exec("git", ["rev-parse", "HEAD"], cwd)
+    ).stdout.trim();
+    await writeFile(join(directory, path), "new bytes");
+    await exec("git", ["commit", "-am", "advance"], cwd);
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    const read = (attachmentPaths: string[]) =>
+      app!.inject({
+        method: "POST",
+        url: "/repositories/snapshot",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { url: directory, revision, attachmentPaths },
+      });
+    expect((await read([path, link, large])).json()).toEqual({
+      revision,
+      files: [],
+      attachments: [{ path, base64: "AP+A" }],
+    });
+    for (const invalid of [
+      "context/product/../private.png",
+      "context/design/chart.png",
+      "context/product/.env",
+      "context/product/*.png",
+    ]) {
+      expect((await read([invalid])).statusCode).toBeGreaterThanOrEqual(400);
+    }
+  });
+
   test("reads the context snapshot from an exact recorded revision", async () => {
     const fixture = await fixtureRepository();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));

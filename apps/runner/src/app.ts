@@ -36,6 +36,7 @@ import {
   projectInstructionNames,
   isRepositoryGuidancePath,
   repositorySnapshotLimits,
+  attachmentLimits,
   skillAdoptionsPath,
 } from "@concord/contracts";
 
@@ -618,11 +619,50 @@ async function readContextSnapshot(
   revision: string,
   credential?: RepositoryCredential,
   guidanceRepositoryId?: string,
+  attachmentPaths?: string[],
 ) {
   const mirror = guidanceRepositoryId
     ? await ensureApplicationMirror(root, guidanceRepositoryId, url)
     : await ensureMirror(root, url);
   await ensureRevision(mirror, url, revision, credential);
+  if (attachmentPaths) {
+    if (guidanceRepositoryId) throw new RepositoryError("invalid_snapshot");
+    const { stdout } = await git([
+      "--git-dir",
+      mirror,
+      "ls-tree",
+      "-lz",
+      revision,
+      "--",
+      ...attachmentPaths,
+    ]);
+    const attachments = [];
+    for (const entry of stdout.split("\0")) {
+      const match = /^100(?:644|755) blob ([0-9a-f]+) +(\d+)\t(.+)$/.exec(
+        entry,
+      );
+      if (
+        !match ||
+        !attachmentPaths.includes(match[3]!) ||
+        Number(match[2]) > attachmentLimits.bytes
+      )
+        continue;
+      const blob = await exec(
+        "git",
+        ["--git-dir", mirror, "cat-file", "blob", match[1]!],
+        {
+          env: gitEnvironment(),
+          encoding: "buffer",
+          maxBuffer: attachmentLimits.bytes,
+        },
+      );
+      attachments.push({
+        path: match[3]!,
+        base64: blob.stdout.toString("base64"),
+      });
+    }
+    return { revision, files: [], attachments };
+  }
   const { stdout } = await git([
     "--git-dir",
     mirror,
@@ -984,6 +1024,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
         input.revision,
         input.credential,
         input.guidanceRepositoryId,
+        input.attachmentPaths,
       ),
     );
   });

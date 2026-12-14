@@ -36,6 +36,7 @@
     "nodemailer": "^10.6.7",
     "openid-client": "^6.9.1",
     "parse5": "8.1.1",
+    "sharp": "^0.35.6",
     "unicode-case-folding": "^2.1.0",
     "zod": "^4.5.4"
   },

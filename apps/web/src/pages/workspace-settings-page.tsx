@@ -15,11 +15,13 @@ import {
 import type {
   Capability,
   GitForgeConnection,
+  PublicationPreview,
   RepositoryConnection,
   Workspace,
 } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -617,6 +619,15 @@ export function WorkspaceSettingsPage({
           save={savePublicationMode}
         />
 
+        {canSetup &&
+        !isArchived &&
+        workspace?.capabilities.includes("product") ? (
+          <PublicationPreviewSection
+            key={`preview-${workspaceId}`}
+            workspaceId={workspaceId}
+          />
+        ) : null}
+
         <WorkbenchPermissionsSection
           workspaceId={workspaceId}
           workspace={workspace}
@@ -788,6 +799,203 @@ export function WorkspaceSettingsPage({
         </SettingsSection>
       </section>
     </WorkspaceShell>
+  );
+}
+
+function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
+  const [choices, setChoices] = useState<PublicationPreview["choices"]>([]);
+  const preview = concord.usePostApiWorkspacesWorkspaceIdPublicationPreview({
+    mutation: {
+      gcTime: 0,
+      onSuccess: (result) => setChoices(result.choices),
+      onError: () => setChoices([]),
+    },
+  });
+  const result = preview.data;
+  const selected = choices
+    .filter((choice) => choice.selected)
+    .map((choice) => choice.id);
+  const confirmed = Boolean(result && preview.variables?.data.approval);
+  return (
+    <SettingsSection
+      title="Public preview"
+      badge={<Badge variant="secondary">Private</Badge>}
+      description="Check what visitors would see. This preview does not publish anything or change access to Git."
+    >
+      <div className="flex flex-col items-start gap-4 text-sm wrap-anywhere">
+        {preview.error ? <RequestErrorAlert error={preview.error} /> : null}
+        {!result && !choices.length ? (
+          <Button
+            variant="outline"
+            disabled={preview.isPending}
+            onClick={() => preview.mutate({ workspaceId, data: {} })}
+          >
+            Preview as a visitor
+          </Button>
+        ) : null}
+        {choices.length ? (
+          <FieldGroup>
+            <p>
+              {result?.publicContext
+                ? "Clear any public documents you want to exclude."
+                : "Choose published documents to preview from private context."}
+            </p>
+            {choices.map((choice) => (
+              <Field key={choice.id} orientation="horizontal">
+                <Checkbox
+                  id={`preview-${choice.id}`}
+                  checked={choice.selected}
+                  disabled={preview.isPending}
+                  onCheckedChange={(checked) => {
+                    const selection = checked
+                      ? [...selected, choice.id]
+                      : selected.filter((id) => id !== choice.id);
+                    preview.mutate({ workspaceId, data: { selection } });
+                  }}
+                />
+                <FieldLabel htmlFor={`preview-${choice.id}`}>
+                  {choice.title}
+                </FieldLabel>
+              </Field>
+            ))}
+          </FieldGroup>
+        ) : result ? (
+          <p>No published product documents are available.</p>
+        ) : null}
+        {preview.isPending ? (
+          <p role="status">Checking the preview...</p>
+        ) : null}
+        {result?.warnings.length ? (
+          <Alert
+            variant={
+              result.warnings.includes("secret") ||
+              result.warnings.includes("attachment")
+                ? "destructive"
+                : "default"
+            }
+          >
+            <TriangleAlertIcon />
+            <AlertTitle>
+              {result.warnings.includes("secret")
+                ? "Secret detected"
+                : result.warnings.includes("attachment")
+                  ? "Attachment unavailable"
+                  : "Before you confirm"}
+            </AlertTitle>
+            <AlertDescription>
+              {result.warnings.includes("attachment") ? (
+                <p>
+                  Concord could not preview every attachment. Check the files or
+                  exclude the document before confirming. You can preview up to
+                  eight local PNG, JPEG or WebP images, each up to 512 KiB
+                  before and after conversion.
+                </p>
+              ) : null}
+              {result.warnings.includes("secret") ? (
+                <p>
+                  Remove the secret or exclude the document to see the preview.
+                </p>
+              ) : null}
+              {result.warnings.includes("personal") ? (
+                <p>
+                  Review personal information in images, contributor names and
+                  avatars.
+                </p>
+              ) : null}
+              {result.warnings.includes("references") ? (
+                <p>
+                  Concord omitted private references and unsupported content.
+                </p>
+              ) : null}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {result?.documents.length ? (
+          <section
+            aria-label="Visitor view"
+            className="w-full divide-y rounded-lg border px-4 motion-safe:animate-in motion-safe:fade-in"
+          >
+            {result.documents.map((doc, index) => (
+              <article
+                key={selected[index]}
+                className="flex flex-col gap-2 py-4"
+              >
+                <p className="text-xs text-muted-foreground">
+                  {doc.type} · {doc.status}
+                </p>
+                <h3 className="text-lg font-semibold">{doc.title}</h3>
+                {doc.contributors.map((person, i) => (
+                  <p key={i} className="flex items-center gap-2">
+                    {person.avatarUrl ? (
+                      <Avatar>
+                        <AvatarImage src={person.avatarUrl} alt="" />
+                        <AvatarFallback>
+                          {person.name.slice(0, 1)}
+                        </AvatarFallback>
+                      </Avatar>
+                    ) : null}
+                    {person.name}
+                  </p>
+                ))}
+                <p className="whitespace-pre-wrap">{doc.text}</p>
+                {doc.attachments.map((file, i) => (
+                  <div key={i}>
+                    <strong>{file.label}</strong>
+                    {file.png ? (
+                      <img
+                        className="mt-1 h-auto max-w-full rounded border"
+                        alt={file.label}
+                        src={`data:image/png;base64,${file.png}`}
+                      />
+                    ) : (
+                      <p className="whitespace-pre-wrap">{file.text}</p>
+                    )}
+                  </div>
+                ))}
+                {doc.relationships.map((edge, i) => (
+                  <p key={i}>
+                    {edge.type.replaceAll("-", " ")}: {edge.title}
+                  </p>
+                ))}
+              </article>
+            ))}
+          </section>
+        ) : null}
+        {confirmed ? (
+          <p role="status">
+            Review confirmed. This workspace is still private.
+          </p>
+        ) : null}
+        {result ? (
+          <div className="flex flex-wrap gap-2">
+            {result.fingerprint && !confirmed ? (
+              <Button
+                onClick={() =>
+                  preview.mutate({
+                    workspaceId,
+                    data: {
+                      selection: selected,
+                      approval: result.fingerprint!,
+                    },
+                  })
+                }
+              >
+                Confirm review
+              </Button>
+            ) : null}
+            <Button
+              variant="outline"
+              onClick={() => {
+                setChoices([]);
+                preview.reset();
+              }}
+            >
+              Close preview
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </SettingsSection>
   );
 }
 

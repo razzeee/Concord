@@ -187,7 +187,81 @@ function strings(value: unknown) {
     : null;
 }
 
-function unresolvedLinks(markdown: string): ArtifactLink[] {
+export function publicationText(markdown: string) {
+  const attachments: { label: string; text: string }[] = [];
+  const inline = new Set<number>();
+  let omitted = false;
+  type Node = {
+    type: string;
+    value?: string;
+    url?: string;
+    children?: Node[];
+    position?: { start: { offset?: number | undefined } } | undefined;
+  };
+  function render(node: Node): string {
+    switch (node.type) {
+      case "text":
+        return (node.value ?? "").replace(/!?\[\[[^\]]*\]\]/g, () => {
+          omitted = true;
+          return "";
+        });
+      case "break":
+        return "\n";
+      case "root":
+      case "list":
+      case "listItem":
+      case "blockquote":
+        return node.children?.map(render).filter(Boolean).join("\n") ?? "";
+      case "paragraph":
+      case "heading":
+      case "strong":
+      case "emphasis":
+        return node.children?.map(render).join("") ?? "";
+      case "link": {
+        const content = node.url?.match(
+          /^data:text\/plain;base64,([A-Za-z0-9+/=]{1,65536})$/,
+        );
+        const offset = node.position?.start.offset;
+        if (content && offset !== undefined) {
+          const bytes = Buffer.from(content[1]!, "base64");
+          const text = bytes.toString("utf8");
+          if (
+            bytes.toString("base64") !== content[1] ||
+            !Buffer.from(text).equals(bytes) ||
+            text.includes("\0")
+          )
+            break;
+          inline.add(offset);
+          attachments.push({
+            label: node.children?.map(render).join("") ?? "",
+            text,
+          });
+          return "";
+        }
+      }
+    }
+    omitted = true;
+    return "";
+  }
+  const tree = fromMarkdown(markdown);
+  const text = render(tree);
+  const files = unresolvedLinks(markdown, tree, {
+    includeLinkedImages: true,
+  }).filter(({ kind, target, start }) => {
+    if (kind === "markdown-image") return true;
+    if (/^data:/i.test(target)) return !inline.has(start);
+    if (/^[a-z][a-z\d+.-]*:/i.test(target)) return false;
+    const extension = posix.extname(target.split(/[#?^]/, 1)[0]!).toLowerCase();
+    return extension !== "" && extension !== ".md";
+  });
+  return { text, attachments, omitted, files };
+}
+
+function unresolvedLinks(
+  markdown: string,
+  parsed = fromMarkdown(markdown),
+  { includeLinkedImages = false } = {},
+): ArtifactLink[] {
   const links: ArtifactLink[] = [];
   type MarkdownNode = {
     type: string;
@@ -198,7 +272,7 @@ function unresolvedLinks(markdown: string): ArtifactLink[] {
     children?: MarkdownNode[];
     position?: { start: { offset?: number }; end: { offset?: number } };
   };
-  const tree = fromMarkdown(markdown) as MarkdownNode;
+  const tree = parsed as MarkdownNode;
   const definitions = new Map<string, string>();
   function collectDefinitions(node: MarkdownNode) {
     if (node.type === "definition" && node.identifier && node.url)
@@ -208,7 +282,16 @@ function unresolvedLinks(markdown: string): ArtifactLink[] {
   function text(node: MarkdownNode): string {
     return node.value ?? node.alt ?? node.children?.map(text).join("") ?? "";
   }
+  function visitImages(node: MarkdownNode) {
+    if (node.type === "image" || node.type === "imageReference") visit(node);
+    else node.children?.forEach(visitImages);
+  }
   function visit(node: MarkdownNode) {
+    if (
+      includeLinkedImages &&
+      (node.type === "link" || node.type === "linkReference")
+    )
+      node.children?.forEach(visitImages);
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (
