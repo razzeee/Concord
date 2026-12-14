@@ -1547,7 +1547,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       for (const req of llmRequests) req.release();
       await driver.close();
     }
-  });
+  }, 15_000);
 
   test("verifies end-to-end command approval (allow_always) and no-approve fallback through concord-acp against live Concord API", async () => {
     const sha256 = (value: string) =>
@@ -1856,7 +1856,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       llmMode = "fast";
       await driver.close();
     }
-  });
+  }, 15_000);
 
   test("answers a parked question through HTTP after reopening the thread journal", async () => {
     llmMode = "question";
