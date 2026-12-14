@@ -380,6 +380,7 @@ function parseProject(
     id,
     fullName,
     cloneUrl: alignCloneUrl(httpUrl, fullName, normalizedBaseUrl),
+    ...(value.visibility === "public" ? { public: true } : {}),
     defaultBranch,
     permissions: {
       push: accessLevel >= 30,

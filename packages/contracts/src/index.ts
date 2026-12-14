@@ -633,6 +633,13 @@ export const saveRepositoryConnectionSchema = z
     ref: z.string().trim().min(1).max(255).default("HEAD"),
     credential: repositoryCredentialSchema.optional(),
     clearCredential: z.boolean().optional(),
+    project: z
+      .strictObject({
+        connectionId: idSchema,
+        generation: z.int().positive(),
+        externalRepositoryId: z.int().positive(),
+      })
+      .optional(),
   })
   .strict();
 export const repositoryFullNameSchema = z
@@ -663,6 +670,18 @@ export const gitForgeRepositorySummarySchema = z
     defaultBranch: z.string().trim().min(1).max(255),
   })
   .strict();
+export const projectScopeSchema = z.strictObject({
+  connectionId: idSchema,
+  generation: z.int().positive(),
+  accessible: z.int().nonnegative(),
+  repositories: z.array(
+    gitForgeRepositorySummarySchema.extend({
+      push: z.boolean(),
+      admin: z.boolean(),
+      url: saveRepositoryConnectionSchema.shape.url,
+    }),
+  ),
+});
 export const gitForgeRepositorySelectionSchema = z
   .object({
     kind: connectedRepositoryKindSchema,

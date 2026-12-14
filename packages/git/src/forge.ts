@@ -12,6 +12,7 @@ export interface GitForgeConnection {
 }
 
 export interface GitForgeRepository {
+  public?: boolean;
   id: number;
   fullName: string;
   cloneUrl: string;

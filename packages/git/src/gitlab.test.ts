@@ -112,6 +112,7 @@ describe("createGitLabProvider", () => {
         return jsonResponse([
           {
             id: 501,
+            visibility: "public",
             path_with_namespace: "org/platform/sub/context",
             http_url_to_repo:
               "https://external.gitlab.example/org/platform/sub/context.git",
@@ -123,6 +124,7 @@ describe("createGitLabProvider", () => {
           },
           {
             id: 502,
+            visibility: "internal",
             path_with_namespace: "org/app",
             http_url_to_repo: "https://git.internal.test/gitlab/org/app.git",
             default_branch: "develop",
@@ -152,6 +154,7 @@ describe("createGitLabProvider", () => {
     expect(repos).toEqual([
       {
         id: 501,
+        public: true,
         fullName: "org/platform/sub/context",
         cloneUrl:
           "https://git.internal.test/gitlab/org/platform/sub/context.git",

@@ -46,6 +46,8 @@ test("keeps web and API hosts separate and paginates without following untrusted
   const row = {
     ...repo,
     clone_url: `${base}/${name}.git`,
+    visibility: "public",
+    private: false,
     default_branch: "main",
     permissions: { admin: true, push: true },
   };
@@ -56,12 +58,15 @@ test("keeps web and API hosts separate and paginates without following untrusted
         headers: { link: '<https://elsewhere.test>; rel="next"' },
       }),
     )
-    .mockResolvedValueOnce(Response.json([{ ...row, id: 7 }]));
+    .mockResolvedValueOnce(
+      Response.json([{ ...row, id: 7, visibility: "internal" }]),
+    );
   expect(await provider.testConnection()).toEqual({ id: 42, username: "octo" });
-  expect(await provider.listRepositories()).toMatchObject([
-    { id: 3, fullName: name },
-    { id: 7 },
-  ]);
+  const repositories = await provider.listRepositories();
+  expect(
+    repositories.filter((repo) => repo.public).map((repo) => repo.id),
+  ).toEqual([3]);
+  expect(repositories).toMatchObject([{ id: 3, fullName: name }, { id: 7 }]);
   expect(send).toHaveBeenLastCalledWith(
     "https://api.github.com/user/repos?per_page=100&page=2",
     expect.objectContaining({

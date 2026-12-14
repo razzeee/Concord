@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PutApiWorkspacesWorkspaceIdRepositoriesKindBodyCredential } from './putApiWorkspacesWorkspaceIdRepositoriesKindBodyCredential';
+import type { PutApiWorkspacesWorkspaceIdRepositoriesKindBodyProject } from './putApiWorkspacesWorkspaceIdRepositoriesKindBodyProject';
 
 export type PutApiWorkspacesWorkspaceIdRepositoriesKindBody = {
   /**
@@ -19,4 +20,5 @@ export type PutApiWorkspacesWorkspaceIdRepositoriesKindBody = {
   ref?: string;
   credential?: PutApiWorkspacesWorkspaceIdRepositoriesKindBodyCredential;
   clearCredential?: boolean;
+  project?: PutApiWorkspacesWorkspaceIdRepositoriesKindBodyProject;
 };

@@ -438,6 +438,15 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           onLoadRepositories={loadAccessibleRepositories}
         />
 
+        {canManage && forgejo.data && repositories.isSuccess ? (
+          <ExistingProject
+            key={forgejo.data.updatedAt}
+            connection={forgejo.data}
+            sources={repoList}
+            save={save}
+          />
+        ) : null}
+
         <section className="border-t border-border/80 py-8">
           <div className="mb-4 flex items-baseline justify-between gap-4">
             <h2 className="text-body font-semibold tracking-tight text-foreground">
@@ -845,6 +854,182 @@ function RepositoryDescription({
   );
 }
 
+function ExistingProject({
+  connection,
+  sources,
+  save,
+}: {
+  connection: GitForgeConnection;
+  sources: RepositoryConnection[];
+  save: ReturnType<
+    typeof concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>
+  >;
+}) {
+  const { workspaceId } = connection;
+  const scope = concord.useGetApiWorkspacesWorkspaceIdGitForgeProject(
+    workspaceId,
+    {
+      query: { enabled: false, gcTime: 0, retry: false },
+    },
+  );
+  const [selected, setSelected] = useState<
+    Partial<Record<RepositoryKind, string>>
+  >({});
+  const data =
+    scope.isSuccess &&
+    scope.data.connectionId === connection.id &&
+    scope.data.generation === connection.generation
+      ? scope.data
+      : null;
+  const steps = [
+    {
+      kind: "primary_application",
+      label: "Application repository",
+      action: "Connect application",
+    },
+    {
+      kind: "context",
+      label: "Separate context repository",
+      action: "Connect context",
+    },
+  ] as const;
+  return (
+    <SettingsSection
+      title="Connect an existing project"
+      description="Start with public repositories. Concord checks access with the saved token, then reads Git without it. Private repositories stay hidden."
+    >
+      <div className="flex flex-col gap-4 rounded-lg border bg-card p-5 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Badge variant="secondary">Read only</Badge>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={scope.isFetching}
+            onClick={() => void scope.refetch()}
+          >
+            Check public repositories
+          </Button>
+        </div>
+        {scope.error ? <RequestErrorAlert error={scope.error} /> : null}
+        {data ? (
+          <>
+            <p role="status">
+              The credential can list {data.accessible}{" "}
+              {data.accessible === 1 ? "repository" : "repositories"}.{" "}
+              {data.repositories.length} available for public setup. Selecting
+              fewer does not limit the token.
+            </p>
+            <p className="text-xs leading-5 text-muted-foreground">
+              The host reports account permissions. Token scopes can be
+              narrower. These connections support synchronization without
+              webhooks, pushes or pull requests.
+            </p>
+            {steps.map(({ kind, label, action }) => {
+              const source = sources.find((item) => item.kind === kind);
+              const choices = data.repositories.filter(
+                (repo) => !sources.some((item) => item.url === repo.url),
+              );
+              const choice = choices.find(
+                (repo) => String(repo.externalRepositoryId) === selected[kind],
+              );
+              return (
+                <div key={kind} className="flex flex-col gap-2 border-t pt-4">
+                  {source ? (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium">{label}</span>
+                        <StatusPill tone={statusTone(source.status)}>
+                          {repositoryStatusCopy[source.status]}
+                        </StatusPill>
+                      </div>
+                      <p className="wrap-anywhere text-xs text-muted-foreground">
+                        {data.repositories.some(
+                          (repo) => repo.url === source.url,
+                        )
+                          ? `${source.url} · ${source.ref}`
+                          : "Already connected outside this selection."}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Field>
+                        <FieldLabel htmlFor={`project-${kind}`}>
+                          {label}
+                        </FieldLabel>
+                        <NativeSelect
+                          id={`project-${kind}`}
+                          className="w-full"
+                          value={choice?.externalRepositoryId ?? ""}
+                          onChange={(event) =>
+                            setSelected({
+                              ...selected,
+                              [kind]: event.target.value,
+                            })
+                          }
+                        >
+                          <NativeSelectOption value="">
+                            Choose a repository
+                          </NativeSelectOption>
+                          {choices.map((repo) => (
+                            <NativeSelectOption
+                              key={repo.externalRepositoryId}
+                              value={repo.externalRepositoryId}
+                            >
+                              {repo.fullName} · {repo.defaultBranch}
+                            </NativeSelectOption>
+                          ))}
+                        </NativeSelect>
+                      </Field>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-muted-foreground">
+                          {choice
+                            ? `Push ${choice.push ? "allowed" : "unavailable"}, administration ${choice.admin ? "allowed" : "unavailable"}`
+                            : null}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            !choice || save.isPending || scope.isFetching
+                          }
+                          onClick={() =>
+                            choice &&
+                            save.mutate({
+                              workspaceId,
+                              kind,
+                              data: {
+                                url: choice.url,
+                                ref: choice.defaultBranch,
+                                project: {
+                                  connectionId: data.connectionId,
+                                  generation: data.generation,
+                                  externalRepositoryId:
+                                    choice.externalRepositoryId,
+                                },
+                              },
+                            })
+                          }
+                        >
+                          {action}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+            <p className="text-xs text-muted-foreground">
+              Use Connected repositories below to retry synchronization or
+              remove a connection. Removing it keeps the repository on the host.
+            </p>
+          </>
+        ) : null}
+      </div>
+    </SettingsSection>
+  );
+}
+
 function GitForgeSection({
   workspaceId,
   connection,
@@ -1114,15 +1299,15 @@ function GitForgeSection({
                   {provider === "github" ? (
                     <p className="text-xs leading-5 text-muted-foreground">
                       Use the web URL for GitHub or GitHub Enterprise Server.
-                      Give your personal access token read and write access to
-                      webhooks on each repository you connect.
+                      Start with read access. Only the webhook connection below
+                      needs permission to manage webhooks.
                     </p>
                   ) : provider === "gitlab" ? (
                     <p className="text-xs leading-5 text-muted-foreground">
-                      Use a Personal, Group, or Project Access Token with{" "}
-                      <span className="font-mono">api</span> scope (Maintainer
-                      role is required on a project for Concord to register
-                      webhooks automatically). Sub-path URLs such as{" "}
+                      Start with the <span className="font-mono">read_api</span>{" "}
+                      scope. Webhooks require the{" "}
+                      <span className="font-mono">api</span> scope and the
+                      Maintainer role. Sub-path URLs such as{" "}
                       <span className="font-mono">
                         https://git.example.com/gitlab
                       </span>{" "}

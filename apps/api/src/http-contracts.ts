@@ -483,6 +483,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.commandAccessPolicySchema,
     c.commandAccessPolicySchema,
   ),
+  "GET /git-forge/project": read(c.projectScopeSchema),
   "GET /git-forge/repositories": read(
     z.array(c.gitForgeRepositorySummarySchema),
   ),

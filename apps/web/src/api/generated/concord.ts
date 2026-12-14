@@ -85,6 +85,7 @@ import type {
   GetApiWorkspacesWorkspaceIdForgeIssues200,
   GetApiWorkspacesWorkspaceIdForgeIssuesParams,
   GetApiWorkspacesWorkspaceIdGitForge200,
+  GetApiWorkspacesWorkspaceIdGitForgeProject200,
   GetApiWorkspacesWorkspaceIdGitForgeRepositories200Item,
   GetApiWorkspacesWorkspaceIdImports200,
   GetApiWorkspacesWorkspaceIdImportsCodePreflight200,
@@ -16250,6 +16251,100 @@ export function useGetApiWorkspacesWorkspaceIdGitForge<TData = Awaited<ReturnTyp
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetApiWorkspacesWorkspaceIdGitForgeQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdGitForgeProjectUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/git-forge/project`
+}
+
+export const getApiWorkspacesWorkspaceIdGitForgeProject = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdGitForgeProject200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdGitForgeProject200>(getGetApiWorkspacesWorkspaceIdGitForgeProjectUrl(workspaceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdGitForgeProjectQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'git-forge','project'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdGitForgeProjectQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdGitForgeProjectQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>> = ({ signal }) => getApiWorkspacesWorkspaceIdGitForgeProject(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdGitForgeProjectQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>>
+export type GetApiWorkspacesWorkspaceIdGitForgeProjectQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdGitForgeProject<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdGitForgeProject<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdGitForgeProject<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdGitForgeProject<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeProject>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdGitForgeProjectQueryOptions(workspaceId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
