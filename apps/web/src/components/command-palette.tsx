@@ -91,7 +91,8 @@ export function CommandPalette({
   const workspace = workspaces.data?.find((w) => w.slug === workspaceSlug);
   const workspaceId = workspace?.id;
   const base = workspace ? `/${workspace.slug}` : "";
-  const canListStories = !!workspace?.capabilities.includes("product");
+  const canListStories =
+    !workspace?.inheritedOnly && !!workspace?.capabilities.includes("product");
   const canCreateStory =
     canListStories && !!workspace?.actions.includes("product.use");
   const canUseEngineering = !!workspace?.actions.includes("engineering.use");
@@ -359,7 +360,9 @@ export function CommandPalette({
               <CommandGroup heading={workspace.name}>
                 {destinations
                   .filter(
-                    ({ capability, actions }) =>
+                    ({ capability, actions, path }) =>
+                      (!workspace.inheritedOnly ||
+                        ["", "/members", "/settings"].includes(path)) &&
                       (!capability ||
                         workspace.capabilities.includes(capability)) &&
                       (!actions ||

@@ -333,6 +333,18 @@ export const publicContracts: Record<string, HttpContract> = {
     c.savePenpotConnectionSchema,
   ),
   "POST /api/account/penpot/credentials": read(penpotLogin),
+  "GET /api/organizations": read(c.organizationListSchema),
+  "DELETE /api/organizations/:organizationId": response(200, deleted),
+  "PUT /api/organizations/:organizationId/members": response(
+    200,
+    object({ updated: z.literal(true) }),
+    c.changeOrganizationRoleSchema,
+  ),
+  "POST /api/organizations": response(
+    201,
+    c.organizationSchema,
+    c.createOrganizationSchema,
+  ),
   "GET /api/workspaces": read(z.array(c.workspaceSchema)),
   "POST /api/workspaces": response(
     201,

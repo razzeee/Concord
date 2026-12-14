@@ -330,6 +330,13 @@
       "when": 1797047175437,
       "tag": "0046_account_invitations",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797047175438,
+      "tag": "0047_organizations",
+      "breakpoints": true
     }
   ]
 }

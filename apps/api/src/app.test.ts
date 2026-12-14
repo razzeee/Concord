@@ -574,6 +574,433 @@ integration("walking-skeleton API", () => {
     });
   });
 
+  const organizations = (cookie: string) =>
+    app.inject({
+      method: "GET",
+      url: "/api/organizations",
+      headers: { cookie },
+    });
+
+  async function createOrganization(cookie: string) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/organizations",
+      headers: { cookie, origin },
+      payload: { name: "Acme" },
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json<{ id: string }>().id;
+  }
+
+  test("organization creation gives only the creator ownership", async () => {
+    const cookie = await signIn();
+    await database.db.update(users).set({ isAdministrator: false });
+    const id = await createOrganization(cookie);
+    expect((await organizations(cookie)).json()).toMatchObject({
+      organizations: [
+        {
+          id,
+          name: "Acme",
+          role: "owner",
+          members: [{ email: "admin@example.com", role: "owner" }],
+        },
+      ],
+    });
+    expect(
+      (await organizations(await signIn("outsider@example.com"))).json(),
+    ).toMatchObject({ organizations: [] });
+  });
+
+  const setRole = (
+    cookie: string,
+    id: string,
+    email: string,
+    role: string | null,
+    expectedRole: string | null = null,
+  ) =>
+    app.inject({
+      method: "PUT",
+      url: `/api/organizations/${id}/members`,
+      headers: { cookie, origin },
+      payload: { email, role, expectedRole },
+    });
+
+  test("organization role changes protect active Owners even across concurrent demotion and account deactivation", async () => {
+    const first = await signIn();
+    const second = await signIn("second@example.com");
+    const operator = await signIn("operator@example.com");
+    const id = await createOrganization(first);
+    expect(
+      (await setRole(first, id, "second@example.com", "owner")).statusCode,
+    ).toBe(200);
+    const results = await Promise.all([
+      setRole(first, id, "admin@example.com", "admin", "owner"),
+      setRole(second, id, "second@example.com", "admin", "owner"),
+    ]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const [{ members }] = (await organizations(second)).json().organizations;
+    const owner = members.find((m: { role: string }) => m.role === "owner");
+    const admin = owner.email === "admin@example.com" ? second : first;
+    expect(
+      (await setRole(admin, id, owner.email, null, "owner")).statusCode,
+    ).toBe(403);
+    expect(
+      (await setRole(admin, id, "operator@example.com", "owner")).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `/api/admin/users/${owner.id}`,
+          headers: { cookie: operator, origin },
+          payload: { deactivated: true },
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (await organizations(admin)).json().organizations[0].members,
+    ).toEqual(members);
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "organization.role_changed")),
+    ).toHaveLength(2);
+  });
+
+  test("organization workspaces give Members read access and Admins management without content roles", async () => {
+    const owner = await signIn();
+    const admin = await signIn("manager@example.com");
+    const member = await signIn("reader@example.com");
+    const outsider = await signIn("operator@example.com");
+    const id = await createOrganization(owner);
+    const create = (cookie: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          organizationId: id,
+          name: "Shared",
+          slug: "shared",
+          capabilities: ["core", "product"],
+        },
+      });
+    expect((await create(outsider)).statusCode).toBe(404);
+    expect(
+      (await setRole(owner, id, "manager@example.com", "admin")).statusCode,
+    ).toBe(200);
+    expect(
+      (await setRole(admin, id, "reader@example.com", "member")).statusCode,
+    ).toBe(200);
+    expect((await create(member)).statusCode).toBe(403);
+    const created = await create(admin);
+    expect(created.statusCode).toBe(201);
+    const workspaceId = created.json().id;
+    const remove = (cookie: string) =>
+      app.inject({
+        method: "DELETE",
+        url: `/api/organizations/${id}`,
+        headers: { cookie, origin },
+      });
+    expect((await remove(admin)).statusCode).toBe(403);
+    expect((await remove(owner)).statusCode).toBe(409);
+    await backfillWorkspaceOwners(database.db);
+    expect(await database.db.select().from(workspaceOwners)).toEqual([
+      { workspaceId, userId: null, organizationId: id },
+    ]);
+    const list = async (cookie: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/workspaces",
+          headers: { cookie },
+        })
+      ).json();
+    expect(await list(outsider)).toEqual([]);
+    expect(await list(member)).toMatchObject([
+      {
+        id: workspaceId,
+        actions: ["workspace.view"],
+        organizationRole: "member",
+        inheritedOnly: true,
+      },
+    ]);
+    const members = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/members`,
+      headers: { cookie: admin },
+    });
+    expect(members.json()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          email: "reader@example.com",
+          organizationRole: "member",
+          inheritedOnly: true,
+          actions: ["workspace.view"],
+        }),
+        expect.objectContaining({
+          email: "manager@example.com",
+          organizationRole: "admin",
+          inheritedOnly: true,
+          actions: expect.arrayContaining(["members.manage"]),
+        }),
+      ]),
+    );
+    for (const cookie of [owner, admin, member]) {
+      for (const path of [
+        "repositories",
+        "workbench/threads",
+        "command-access-policy",
+        "access-tokens",
+      ])
+        expect(
+          (
+            await app.inject({
+              method: "GET",
+              url: `/api/workspaces/${workspaceId}/${path}`,
+              headers: { cookie },
+            })
+          ).statusCode,
+        ).toBe(404);
+    }
+    expect((await list(owner))[0].actions.sort()).toEqual([
+      "members.manage",
+      "workspace.setup",
+      "workspace.view",
+    ]);
+    const rename = (cookie: string) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/workspaces/${workspaceId}`,
+        headers: { cookie, origin },
+        payload: { name: "Shared project" },
+      });
+    expect((await rename(member)).statusCode).toBe(403);
+    expect((await rename(admin)).statusCode).toBe(200);
+    expect(await list(member)).toMatchObject([{ name: "Shared project" }]);
+    const activity = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/activity`,
+      headers: { cookie: member },
+    });
+    expect(activity.statusCode).toBe(200);
+    expect(
+      activity.json().map((entry: { action: string }) => entry.action),
+    ).toEqual(["workspace.renamed", "workspace.created"]);
+    expect(activity.body).not.toContain("@example.com");
+    expect(
+      (await setRole(owner, id, "manager@example.com", "member", "admin"))
+        .statusCode,
+    ).toBe(200);
+    expect((await rename(admin)).statusCode).toBe(403);
+    expect(
+      (await setRole(owner, id, "manager@example.com", null, "member"))
+        .statusCode,
+    ).toBe(200);
+    expect(await list(admin)).toEqual([]);
+    const self = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/members`,
+      headers: { cookie: owner, origin },
+      payload: { email: "admin@example.com", roles: ["admin"] },
+    });
+    expect(self.statusCode).toBe(201);
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "workspace.member_added")),
+    ).toMatchObject([
+      {
+        actorId: self.json().id,
+        targetId: self.json().id,
+        metadata: { selfGrant: true },
+      },
+    ]);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/workspaces/${workspaceId}/members/${self.json().id}`,
+          headers: { cookie: owner, origin },
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await list(owner))[0].inheritedOnly).toBe(true);
+  });
+
+  test("organization departure revokes sessions and tokens except explicitly retained direct access", async () => {
+    const owner = await signIn();
+    const email = "reader@example.com";
+    const reader = await signIn(email);
+    const id = await createOrganization(owner);
+    await setRole(owner, id, email, "member");
+    const create = async (slug: string) => {
+      const workspace = await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie: owner, origin },
+        payload: {
+          organizationId: id,
+          name: slug,
+          slug,
+          capabilities: ["core"],
+        },
+      });
+      expect(workspace.statusCode).toBe(201);
+      return workspace.json().id as string;
+    };
+    const first = await create("first");
+    const second = await create("second");
+    const grant = (workspaceId: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/members`,
+        headers: { cookie: owner, origin },
+        payload: { email, roles: ["engineer"] },
+      });
+    expect((await grant(first)).statusCode).toBe(201);
+    expect((await grant(second)).statusCode).toBe(201);
+    const token = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${first}/access-tokens`,
+      headers: { cookie: reader, origin },
+      payload: { name: "Editor", scopes: ["workbench:read"] },
+    });
+    expect(token.statusCode).toBe(201);
+    const queued = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${first}/analysis-sessions`,
+      headers: { cookie: reader, origin },
+      payload: {
+        origin: { kind: "task", taskId: "access" },
+        instruction: "Review project",
+        capabilities: ["core"],
+      },
+    });
+    expect(queued.statusCode, queued.body).toBe(202);
+    const list = async () =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/workspaces",
+          headers: { cookie: reader },
+        })
+      ).json();
+    expect(await list()).toHaveLength(2);
+    const remove = await app.inject({
+      method: "PUT",
+      url: `/api/organizations/${id}/members`,
+      headers: { cookie: owner, origin },
+      payload: {
+        email,
+        role: null,
+        expectedRole: "member",
+        retainWorkspaceIds: [second],
+      },
+    });
+    expect(remove.statusCode).toBe(200);
+    expect(await list()).toMatchObject([
+      {
+        id: second,
+        roles: ["engineer"],
+        organizationName: "Acme",
+        inheritedOnly: false,
+      },
+    ]);
+    expect((await organizations(reader)).json().organizations).toEqual([]);
+    const threads = (headers: Record<string, string>) =>
+      app.inject({
+        method: "GET",
+        url: `/api/workspaces/${first}/workbench/threads`,
+        headers,
+      });
+    expect((await threads({ cookie: reader })).statusCode).toBe(404);
+    expect((await grant(first)).statusCode).toBe(201);
+    expect(
+      (await threads({ authorization: `Bearer ${token.json().secret}` }))
+        .statusCode,
+    ).toBe(401);
+    const job = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${first}/analysis-sessions/${queued.json().session.id}`,
+      headers: { cookie: reader },
+    });
+    expect(job.json()).toMatchObject({
+      session: {
+        status: "cancelled",
+        cancellation: { reason: "Workspace access changed" },
+      },
+    });
+    await setRole(owner, id, email, "member");
+    expect((await setRole(owner, id, email, null, "member")).statusCode).toBe(
+      200,
+    );
+    expect(await list()).toEqual([]);
+  });
+
+  test("organization creation restrictions apply after restart without changing existing access", async () => {
+    const cookie = await signIn();
+    await database.db.update(users).set({ isAdministrator: false });
+    const id = await createOrganization(cookie);
+    const restarted = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin: origin,
+      logger: false,
+      cookieSecure: false,
+      creationPolicy: "administrators",
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+    });
+    try {
+      const headers = { cookie, origin };
+      expect(
+        (
+          await restarted.inject({
+            method: "GET",
+            url: "/api/organizations",
+            headers,
+          })
+        ).json(),
+      ).toMatchObject({
+        canCreate: false,
+        organizations: [{ id, role: "owner" }],
+      });
+      expect(
+        (
+          await restarted.inject({
+            method: "POST",
+            url: "/api/organizations",
+            headers,
+            payload: { name: "Other" },
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await restarted.inject({
+            method: "POST",
+            url: "/api/workspaces",
+            headers,
+            payload: { name: "Other", slug: "other", capabilities: ["core"] },
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await restarted.inject({
+            method: "DELETE",
+            url: `/api/organizations/${id}`,
+            headers,
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect((await organizations(cookie)).json().organizations).toEqual([]);
+    } finally {
+      await restarted.close();
+    }
+  });
+
   test("workspace creation commits its owner, audit, activity, and outbox together", async () => {
     const cookie = await signIn();
     const [creator] = await database.db
@@ -635,7 +1062,7 @@ integration("walking-skeleton API", () => {
       operationId: outbox[0]?.id,
     });
     expect(await database.db.select().from(workspaceOwners)).toEqual([
-      { workspaceId, userId: creator!.id },
+      { workspaceId, userId: creator!.id, organizationId: null },
     ]);
 
     const rename = (session: string) =>
@@ -691,7 +1118,7 @@ integration("walking-skeleton API", () => {
     await backfillWorkspaceOwners(database.db);
     await backfillWorkspaceOwners(database.db);
     expect(await database.db.select().from(workspaceOwners)).toEqual([
-      { workspaceId, userId },
+      { workspaceId, userId, organizationId: null },
     ]);
     expect(await access()).toEqual(before);
   });

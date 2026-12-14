@@ -24,16 +24,19 @@ export async function createWorkspace(
   requestId: string,
   provisioningEnabled: boolean,
 ) {
-  const parsed = createWorkspaceSchema.parse(input);
+  const { organizationId, ...parsed } = createWorkspaceSchema.parse(input);
   const [created] = await tx.insert(workspaces).values(parsed).returning();
   if (!created) throw Error("workspace_creation_failed");
   const operationId = crypto.randomUUID();
-  await tx
-    .insert(workspaceOwners)
-    .values({ workspaceId: created.id, userId: actorId });
-  await tx
-    .insert(workspaceMemberships)
-    .values({ workspaceId: created.id, userId: actorId, roles: ["admin"] });
+  await tx.insert(workspaceOwners).values({
+    workspaceId: created.id,
+    userId: organizationId ? null : actorId,
+    organizationId,
+  });
+  if (!organizationId)
+    await tx
+      .insert(workspaceMemberships)
+      .values({ workspaceId: created.id, userId: actorId, roles: ["admin"] });
   await recordAudit(tx, {
     workspaceId: created.id,
     actorId,
@@ -42,7 +45,7 @@ export async function createWorkspace(
     targetId: created.id,
     requestId,
     outcome: "succeeded",
-    metadata: { capabilities: parsed.capabilities },
+    metadata: { capabilities: parsed.capabilities, organizationId },
   });
   await tx.insert(sessionEvents).values({
     workspaceId: created.id,
@@ -91,6 +94,9 @@ export async function addWorkspaceMembership(
     targetId: input.userId,
     requestId: input.requestId,
     outcome: "succeeded",
-    metadata: { newRoles: input.roles },
+    metadata: {
+      newRoles: input.roles,
+      selfGrant: input.actorId === input.userId,
+    },
   });
 }

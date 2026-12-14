@@ -30,6 +30,7 @@ import type {
 
 import type {
   ApiError,
+  DeleteApiOrganizationsOrganizationId200,
   DeleteApiWorkspacesWorkspaceIdPromptsPromptKey200,
   DeleteApiWorkspacesWorkspaceIdRepositoriesKindParams,
   DeleteApiWorkspacesWorkspaceIdSchedulesScheduleId200,
@@ -45,6 +46,7 @@ import type {
   GetApiAdminUsers200,
   GetApiAgentsviewAccess200,
   GetApiAuthOptions200,
+  GetApiOrganizations200,
   GetApiSession200,
   GetApiWorkspaces200Item,
   GetApiWorkspacesWorkspaceIdAccessTokens200Item,
@@ -207,6 +209,8 @@ import type {
   PostApiInternalWorkbenchCommandsCommandIdNotify500,
   PostApiInternalWorkbenchWatchesCheck200,
   PostApiInternalWorkbenchWatchesCheck403,
+  PostApiOrganizations201,
+  PostApiOrganizationsBody,
   PostApiSessionImpersonationStop200,
   PostApiSystemWorkspacesWorkspaceIdProvisioningRetry202,
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanup200,
@@ -378,6 +382,8 @@ import type {
   PutApiAdminAuthOidcBody,
   PutApiAdminAuthRegistration200,
   PutApiAdminAuthRegistrationBody,
+  PutApiOrganizationsOrganizationIdMembers200,
+  PutApiOrganizationsOrganizationIdMembersBody,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicy200,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicyBody,
   PutApiWorkspacesWorkspaceIdGitForge200,
@@ -13965,6 +13971,305 @@ export function useGetApiAccountIdentities<TData = Awaited<ReturnType<typeof get
 
 
 
+
+export const getGetApiOrganizationsUrl = () => {
+
+
+
+
+  return `/api/organizations`
+}
+
+export const getApiOrganizations = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiOrganizations200> => {
+
+  return concordFetch<GetApiOrganizations200>(getGetApiOrganizationsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiOrganizationsQueryKey = () => {
+    return [
+    'api','organizations'
+    ] as const;
+    }
+
+
+export const getGetApiOrganizationsQueryOptions = <TData = Awaited<ReturnType<typeof getApiOrganizations>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiOrganizations>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiOrganizationsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiOrganizations>>> = ({ signal }) => getApiOrganizations({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiOrganizations>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiOrganizationsQueryResult = NonNullable<Awaited<ReturnType<typeof getApiOrganizations>>>
+export type GetApiOrganizationsQueryError = ErrorType<ApiError>
+
+
+export function useGetApiOrganizations<TData = Awaited<ReturnType<typeof getApiOrganizations>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiOrganizations>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiOrganizations>>,
+          TError,
+          Awaited<ReturnType<typeof getApiOrganizations>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiOrganizations<TData = Awaited<ReturnType<typeof getApiOrganizations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiOrganizations>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiOrganizations>>,
+          TError,
+          Awaited<ReturnType<typeof getApiOrganizations>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiOrganizations<TData = Awaited<ReturnType<typeof getApiOrganizations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiOrganizations>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiOrganizations<TData = Awaited<ReturnType<typeof getApiOrganizations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiOrganizations>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiOrganizationsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiOrganizationsUrl = () => {
+
+
+
+
+  return `/api/organizations`
+}
+
+export const postApiOrganizations = async (postApiOrganizationsBody: PostApiOrganizationsBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiOrganizations201> => {
+
+  return concordFetch<PostApiOrganizations201>(getPostApiOrganizationsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiOrganizationsBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiOrganizationsMutationKey = () => ['postApiOrganizations'] as const;
+
+export const getPostApiOrganizationsMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiOrganizations>>, TError,PostApiOrganizationsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiOrganizations>>, TError,PostApiOrganizationsMutationVariables, TContext> => {
+
+const mutationKey = getPostApiOrganizationsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiOrganizations>>, PostApiOrganizationsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiOrganizations(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiOrganizationsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiOrganizations>>>
+    export type PostApiOrganizationsMutationBody = PostApiOrganizationsBody
+    export type PostApiOrganizationsMutationError = ErrorType<ApiError>
+    export type PostApiOrganizationsMutationVariables = {data: PostApiOrganizationsBody}
+
+    export const usePostApiOrganizations = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiOrganizations>>, TError,PostApiOrganizationsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiOrganizations>>,
+        TError,
+        PostApiOrganizationsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiOrganizationsMutationOptions(options), queryClient);
+    }
+
+export const getDeleteApiOrganizationsOrganizationIdUrl = (organizationId: string,) => {
+
+
+
+
+  return `/api/organizations/${organizationId}`
+}
+
+export const deleteApiOrganizationsOrganizationId = async (organizationId: string, options?: Parameters<typeof concordFetch>[1]): Promise<DeleteApiOrganizationsOrganizationId200> => {
+
+  return concordFetch<DeleteApiOrganizationsOrganizationId200>(getDeleteApiOrganizationsOrganizationIdUrl(organizationId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiOrganizationsOrganizationIdMutationKey = () => ['deleteApiOrganizationsOrganizationId'] as const;
+
+export const getDeleteApiOrganizationsOrganizationIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiOrganizationsOrganizationId>>, TError,DeleteApiOrganizationsOrganizationIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiOrganizationsOrganizationId>>, TError,DeleteApiOrganizationsOrganizationIdMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiOrganizationsOrganizationIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiOrganizationsOrganizationId>>, DeleteApiOrganizationsOrganizationIdMutationVariables> = (props) => {
+          const {organizationId} = props ?? {};
+
+          return  deleteApiOrganizationsOrganizationId(organizationId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiOrganizationsOrganizationIdMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiOrganizationsOrganizationId>>>
+
+    export type DeleteApiOrganizationsOrganizationIdMutationError = ErrorType<ApiError>
+    export type DeleteApiOrganizationsOrganizationIdMutationVariables = {organizationId: string}
+
+    export const useDeleteApiOrganizationsOrganizationId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiOrganizationsOrganizationId>>, TError,DeleteApiOrganizationsOrganizationIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiOrganizationsOrganizationId>>,
+        TError,
+        DeleteApiOrganizationsOrganizationIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiOrganizationsOrganizationIdMutationOptions(options), queryClient);
+    }
+
+export const getPutApiOrganizationsOrganizationIdMembersUrl = (organizationId: string,) => {
+
+
+
+
+  return `/api/organizations/${organizationId}/members`
+}
+
+export const putApiOrganizationsOrganizationIdMembers = async (organizationId: string,
+    putApiOrganizationsOrganizationIdMembersBody: PutApiOrganizationsOrganizationIdMembersBody, options?: Parameters<typeof concordFetch>[1]): Promise<PutApiOrganizationsOrganizationIdMembers200> => {
+
+  return concordFetch<PutApiOrganizationsOrganizationIdMembers200>(getPutApiOrganizationsOrganizationIdMembersUrl(organizationId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiOrganizationsOrganizationIdMembersBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiOrganizationsOrganizationIdMembersMutationKey = () => ['putApiOrganizationsOrganizationIdMembers'] as const;
+
+export const getPutApiOrganizationsOrganizationIdMembersMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiOrganizationsOrganizationIdMembers>>, TError,PutApiOrganizationsOrganizationIdMembersMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiOrganizationsOrganizationIdMembers>>, TError,PutApiOrganizationsOrganizationIdMembersMutationVariables, TContext> => {
+
+const mutationKey = getPutApiOrganizationsOrganizationIdMembersMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiOrganizationsOrganizationIdMembers>>, PutApiOrganizationsOrganizationIdMembersMutationVariables> = (props) => {
+          const {organizationId,data} = props ?? {};
+
+          return  putApiOrganizationsOrganizationIdMembers(organizationId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiOrganizationsOrganizationIdMembersMutationResult = NonNullable<Awaited<ReturnType<typeof putApiOrganizationsOrganizationIdMembers>>>
+    export type PutApiOrganizationsOrganizationIdMembersMutationBody = PutApiOrganizationsOrganizationIdMembersBody
+    export type PutApiOrganizationsOrganizationIdMembersMutationError = ErrorType<ApiError>
+    export type PutApiOrganizationsOrganizationIdMembersMutationVariables = {organizationId: string;data: PutApiOrganizationsOrganizationIdMembersBody}
+
+    export const usePutApiOrganizationsOrganizationIdMembers = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiOrganizationsOrganizationIdMembers>>, TError,PutApiOrganizationsOrganizationIdMembersMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiOrganizationsOrganizationIdMembers>>,
+        TError,
+        PutApiOrganizationsOrganizationIdMembersMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiOrganizationsOrganizationIdMembersMutationOptions(options), queryClient);
+    }
 
 export const getGetApiWorkspacesUrl = () => {
 

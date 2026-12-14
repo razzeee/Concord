@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
+  OrganizationRole,
   CodeReviewFinding,
   PrGuide,
   RemoteConnection,
@@ -336,14 +337,49 @@ export const workspaces = pgTable(
   ],
 );
 
-export const workspaceOwners = pgTable("workspace_owners", {
-  workspaceId: uuid("workspace_id")
-    .primaryKey()
-    .references(() => workspaces.id, { onDelete: "cascade" }),
-  userId: uuid("user_id")
-    .notNull()
-    .references(() => users.id),
+export const organizations = pgTable("organizations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
 });
+
+export const organizationMemberships = pgTable(
+  "organization_memberships",
+  {
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    role: text("role").$type<OrganizationRole>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.userId] }),
+    index("organization_memberships_user").on(t.userId),
+    check(
+      "organization_memberships_role_check",
+      sql`${t.role} in ('member','admin','owner')`,
+    ),
+  ],
+);
+
+export const workspaceOwners = pgTable(
+  "workspace_owners",
+  {
+    workspaceId: uuid("workspace_id")
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id),
+    organizationId: uuid("organization_id").references(() => organizations.id),
+  },
+  (t) => [
+    index("workspace_owners_organization").on(t.organizationId),
+    check(
+      "one_workspace_owner",
+      sql`num_nonnulls(${t.userId}, ${t.organizationId}) = 1`,
+    ),
+  ],
+);
 
 export const webSearchSettings = pgTable("web_search_settings", {
   workspaceId: uuid("workspace_id")

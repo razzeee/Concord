@@ -451,8 +451,50 @@ export type WorkbenchThreadSummary = z.infer<
   typeof workbenchThreadSummarySchema
 >;
 
+const organizationRoleSchema = z.enum(["member", "admin", "owner"]);
+export type OrganizationRole = z.infer<typeof organizationRoleSchema>;
+export const changeOrganizationRoleSchema = z
+  .object({
+    email: z.string().trim().email().toLowerCase(),
+    role: organizationRoleSchema.nullable(),
+    expectedRole: organizationRoleSchema.nullable(),
+    retainWorkspaceIds: z.array(idSchema).optional(),
+  })
+  .strict();
+export const createOrganizationSchema = z
+  .object({ name: z.string().trim().min(2).max(100) })
+  .strict();
+export const organizationSchema = createOrganizationSchema.extend({
+  id: idSchema,
+});
+export const organizationListSchema = z.object({
+  canCreate: z.boolean(),
+  organizations: z.array(
+    organizationSchema.extend({
+      role: organizationRoleSchema,
+      members: z.array(
+        z.object({
+          id: idSchema,
+          email: z.string(),
+          role: organizationRoleSchema,
+          directAssignments: z.array(
+            z.object({
+              id: idSchema,
+              name: z.string(),
+              roles: workspaceRolesSchema,
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+});
+
 export const workspaceSchema = z.object({
   id: idSchema,
+  organizationName: z.string().optional(),
+  organizationRole: organizationRoleSchema.optional(),
+  inheritedOnly: z.boolean().optional(),
   name: z.string().min(2).max(100),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   capabilities: capabilitiesSchema,
@@ -471,6 +513,7 @@ export const createWorkspaceSchema = workspaceSchema
   })
   .extend({
     slug: workspaceSlugSchema,
+    organizationId: idSchema.optional(),
   });
 export const updateWorkspaceSchema = z
   .object({
@@ -492,6 +535,9 @@ export const workspaceMemberSchema = userSchema
   .pick({ id: true, email: true, name: true, avatarUrl: true })
   .extend({
     roles: workspaceRolesSchema,
+    organizationRole: organizationRoleSchema.nullable().optional(),
+    inheritedOnly: z.boolean().optional(),
+    actions: z.array(workspaceActionSchema).optional(),
     aiValidationEnabled: z.boolean(),
     isAdministrator: z.boolean().optional(),
   });

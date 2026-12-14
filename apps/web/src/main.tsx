@@ -6,6 +6,7 @@ import {
 } from "@/lib/code-navigation";
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
+import { OrganizationsDialog } from "@/components/organizations-dialog";
 import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
 import { WorkbenchSearchView } from "@/workbench-search-view";
 import { reactErrorOptions } from "@/lib/reporting";
@@ -493,6 +494,10 @@ function normalizedEnumValues<T extends string>(
   );
 }
 
+const workspaceListOptions = concord.getGetApiWorkspacesQueryOptions({
+  query: { refetchInterval: 5000 },
+});
+
 const rootRoute = createRootRoute({ component: () => <Outlet /> });
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -545,7 +550,10 @@ const workspaceLayoutRoute = createRoute({
       concord.getGetApiWorkspacesQueryOptions(),
     );
     const workspace = workspaces.find((item) => item.slug === workspaceSlug);
-    return { workspaceId: workspace?.id ?? null };
+    return {
+      workspaceId: workspace?.id ?? null,
+      inheritedOnly: workspace?.inheritedOnly,
+    };
   },
   component: WorkspaceLayout,
 });
@@ -585,8 +593,8 @@ function overviewThreads(workspaceId: string) {
 const workspaceRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/",
-  loader: ({ context: { workspaceId } }) => {
-    if (!workspaceId) return;
+  loader: ({ context: { workspaceId, inheritedOnly } }) => {
+    if (!workspaceId || inheritedOnly) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
         type: "story",
@@ -1498,7 +1506,20 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
             <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
           </CardTitle>
           <CardDescription>
+            {workspace.organizationName ? (
+              <span className="block truncate">
+                {workspace.organizationName}:{" "}
+                {workspace.organizationRole ? (
+                  `Inherited access as ${workspace.organizationRole}`
+                ) : (
+                  <span>Outside collaborator</span>
+                )}
+              </span>
+            ) : null}
             <span className="capitalize">
+              {workspace.organizationName && !workspace.inheritedOnly
+                ? "Direct assignment: "
+                : null}
               {workspace.roles.join(", ").replaceAll("_", " ")}
             </span>
             {archived
@@ -1536,7 +1557,9 @@ function WorkspacesPage() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const session = concord.useGetApiSession(sessionOptions);
-  const workspaces = concord.useGetApiWorkspaces();
+  const workspaces = useQuery(workspaceListOptions);
+  const organizations = concord.useGetApiOrganizations();
+  const canCreate = organizations.data?.canCreate !== false;
   const create = concord.usePostApiWorkspaces({
     mutation: {
       onSuccess: async (created) => {
@@ -1567,15 +1590,20 @@ function WorkspacesPage() {
             threads.
           </p>
         </div>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger aria-expanded={open} render={<Button size="sm" />}>
-            <PlusIcon data-icon="inline-start" />
-            New workspace
-          </DialogTrigger>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
-            <WorkspaceForm key={open ? "open" : "closed"} create={create} />
-          </DialogContent>
-        </Dialog>
+        <div className="flex flex-wrap gap-2">
+          <OrganizationsDialog />
+          {canCreate ? (
+            <Dialog open={open} onOpenChange={setOpen}>
+              <DialogTrigger aria-expanded={open} render={<Button size="sm" />}>
+                <PlusIcon data-icon="inline-start" />
+                New workspace
+              </DialogTrigger>
+              <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
+                <WorkspaceForm key={open ? "open" : "closed"} create={create} />
+              </DialogContent>
+            </Dialog>
+          ) : null}
+        </div>
       </section>
       {workspaces.isError ? (
         <ErrorAlert
@@ -1600,8 +1628,10 @@ function WorkspacesPage() {
             <EmptyHeader>
               <EmptyTitle>No workspaces yet</EmptyTitle>
               <EmptyDescription>
-                Create a new workspace to connect repositories and start
-                building, or ask a workspace admin to add{" "}
+                {canCreate
+                  ? "Create a new workspace to connect repositories and start building, or ask"
+                  : "Ask"}{" "}
+                a workspace admin to add{" "}
                 {session.data?.user.email ? (
                   <span className="font-mono text-foreground">
                     {session.data.user.email}
@@ -1612,10 +1642,12 @@ function WorkspacesPage() {
                 to an existing workspace.
               </EmptyDescription>
             </EmptyHeader>
-            <Button size="sm" onClick={() => setOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              New workspace
-            </Button>
+            {canCreate ? (
+              <Button size="sm" onClick={() => setOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                New workspace
+              </Button>
+            ) : null}
           </Empty>
         ) : null}
       </section>
@@ -1648,6 +1680,11 @@ function WorkspaceForm({
   create: ReturnType<typeof concord.usePostApiWorkspaces<ApiError>>;
 }) {
   const [name, setName] = useState("");
+  const [organizationId, setOrganizationId] = useState("");
+  const organizations = concord.useGetApiOrganizations();
+  const managed =
+    organizations.data?.organizations.filter((org) => org.role !== "member") ??
+    [];
   const [slug, setSlug] = useState("");
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [capabilities, setCapabilities] = useState<OptionalCapability[]>(
@@ -1673,6 +1710,7 @@ function WorkspaceForm({
           data: {
             name: name.trim(),
             slug: slug.trim(),
+            ...(organizationId ? { organizationId } : {}),
             capabilities: ["core", ...capabilities],
           },
         });
@@ -1687,6 +1725,25 @@ function WorkspaceForm({
         </DialogDescription>
       </DialogHeader>
       <FieldGroup>
+        {managed.length ? (
+          <Field>
+            <FieldLabel htmlFor="workspace-owner">Workspace owner</FieldLabel>
+            <NativeSelect
+              id="workspace-owner"
+              value={organizationId}
+              onChange={(event) => setOrganizationId(event.target.value)}
+            >
+              <NativeSelectOption value="">
+                Personal workspace
+              </NativeSelectOption>
+              {managed.map((org) => (
+                <NativeSelectOption key={org.id} value={org.id}>
+                  {org.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </Field>
+        ) : null}
         <Field>
           <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
           <Input
@@ -1770,8 +1827,81 @@ function WorkspaceForm({
   );
 }
 
+function InheritedActivity({ workspaceId }: { workspaceId: string }) {
+  const activity = concord.useGetApiWorkspacesWorkspaceIdActivity(workspaceId, {
+    query: { refetchInterval: 15000 },
+  });
+  const verbs: Record<string, string> = {
+    "workspace.created": "created this workspace",
+    "workspace.renamed": "renamed this workspace",
+    "workspace.capabilities_changed": "updated workspace capabilities",
+    "workspace.archived": "archived this workspace",
+    "workspace.restored": "restored this workspace",
+  };
+  return (
+    <section className="mt-6 max-w-xl">
+      <h2 className="mb-2 font-medium">Workspace activity</h2>
+      <ul className="divide-y text-sm">
+        {activity.data?.slice(0, 10).map((item) =>
+          verbs[item.action] ? (
+            <li
+              className="flex flex-wrap justify-between gap-2 py-2"
+              key={item.id}
+            >
+              <span>
+                {item.actor.name} {verbs[item.action]}
+              </span>
+              <time className="text-muted-foreground" dateTime={item.createdAt}>
+                {new Date(item.createdAt).toLocaleDateString()}
+              </time>
+            </li>
+          ) : null,
+        )}
+      </ul>
+    </section>
+  );
+}
+
 function WorkspacePage() {
   const { workspaceId } = useWorkspaceRoute();
+  const { data: workspace } = useWorkspace(workspaceId);
+  if (workspace?.inheritedOnly)
+    return (
+      <WorkspaceShell workspace={workspace} active="activity">
+        <section className={pagePad}>
+          <PageHeading description={`Owned by ${workspace.organizationName}`}>
+            {workspace.name}
+          </PageHeading>
+          <ul aria-label="Capabilities" className="flex flex-wrap gap-2">
+            {workspace.capabilities.map((capability) => (
+              <li key={capability}>
+                <Badge variant="secondary">{capability}</Badge>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 text-sm text-muted-foreground">
+            You inherit read access as{" "}
+            {workspace.organizationRole === "member"
+              ? "a Member"
+              : workspace.organizationRole === "admin"
+                ? "an Admin"
+                : "an Owner"}{" "}
+            of {workspace.organizationName}. Ask a workspace administrator for a
+            direct assignment to work with project content.
+          </p>
+          {workspace.actions.includes("members.manage") ? (
+            <Link
+              className="mt-4 inline-block underline"
+              to="/$workspaceSlug/members"
+              params={{ workspaceSlug: workspace.slug }}
+            >
+              Manage workspace members
+            </Link>
+          ) : null}
+          <InheritedActivity workspaceId={workspaceId} />
+        </section>
+      </WorkspaceShell>
+    );
   return <WorkspaceOverview key={workspaceId} workspaceId={workspaceId} />;
 }
 
@@ -3059,7 +3189,7 @@ function activeWorkspaceTab(
 
 function WorkspaceLayout() {
   const { workspaceSlug } = workspaceLayoutRoute.useParams();
-  const workspacesQuery = concord.useGetApiWorkspaces();
+  const workspacesQuery = useQuery(workspaceListOptions);
   const workspace = workspacesQuery.data?.find(
     (item) => item.slug === workspaceSlug,
   );
@@ -3067,7 +3197,7 @@ function WorkspaceLayout() {
     workspace?.id ?? "",
     {
       query: {
-        enabled: Boolean(workspace?.id),
+        enabled: Boolean(workspace?.id && !workspace.inheritedOnly),
         refetchInterval: 30_000,
         retry: false,
       },
@@ -3280,110 +3410,115 @@ function WorkspaceLayout() {
                     canManageMembers;
                   return (
                     <>
-                      {collapsed ? (
-                        <div className={groupLabel} aria-hidden />
-                      ) : (
-                        <p className={groupLabel}>Define</p>
-                      )}
-                      {hasProduct ? (
-                        <Link
-                          to="/$workspaceSlug/product"
-                          params={{ workspaceSlug }}
-                          search={
-                            active === "product" ? productSearch(search) : {}
-                          }
-                          title="Stories"
-                          className={navLink("product")}
-                        >
-                          <BookOpenIcon className="size-4 shrink-0" />
-                          {!collapsed ? "Stories" : null}
-                        </Link>
-                      ) : null}
-                      {hasDesign ? (
-                        <Link
-                          to="/$workspaceSlug/design"
-                          params={{ workspaceSlug }}
-                          title="Design"
-                          className={navLink("design")}
-                        >
-                          <PenToolIcon className="size-4 shrink-0" />
-                          {!collapsed ? "Design" : null}
-                        </Link>
-                      ) : null}
-                      <Link
-                        to="/$workspaceSlug/artifacts"
-                        params={{ workspaceSlug }}
-                        search={{
-                          q: "",
-                          type: [],
-                          status: [],
-                          owner: [],
-                          capability: [],
-                        }}
-                        title="Documents"
-                        className={navLink("artifacts")}
-                      >
-                        <FileTextIcon className="size-4 shrink-0" />
-                        {!collapsed ? "Documents" : null}
-                      </Link>
+                      {!workspace.inheritedOnly ? (
+                        <>
+                          {collapsed ? (
+                            <div className={groupLabel} aria-hidden />
+                          ) : (
+                            <p className={groupLabel}>Define</p>
+                          )}
+                          {hasProduct ? (
+                            <Link
+                              to="/$workspaceSlug/product"
+                              params={{ workspaceSlug }}
+                              search={
+                                active === "product"
+                                  ? productSearch(search)
+                                  : {}
+                              }
+                              title="Stories"
+                              className={navLink("product")}
+                            >
+                              <BookOpenIcon className="size-4 shrink-0" />
+                              {!collapsed ? "Stories" : null}
+                            </Link>
+                          ) : null}
+                          {hasDesign ? (
+                            <Link
+                              to="/$workspaceSlug/design"
+                              params={{ workspaceSlug }}
+                              title="Design"
+                              className={navLink("design")}
+                            >
+                              <PenToolIcon className="size-4 shrink-0" />
+                              {!collapsed ? "Design" : null}
+                            </Link>
+                          ) : null}
+                          <Link
+                            to="/$workspaceSlug/artifacts"
+                            params={{ workspaceSlug }}
+                            search={{
+                              q: "",
+                              type: [],
+                              status: [],
+                              owner: [],
+                              capability: [],
+                            }}
+                            title="Documents"
+                            className={navLink("artifacts")}
+                          >
+                            <FileTextIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Documents" : null}
+                          </Link>
 
-                      {collapsed ? (
-                        <div className={groupLabel} aria-hidden />
-                      ) : (
-                        <p className={groupLabel}>Build</p>
-                      )}
-                      <Link
-                        to="/$workspaceSlug/code"
-                        params={{ workspaceSlug }}
-                        search={{ q: "" }}
-                        title="Code"
-                        className={navLink("code")}
-                      >
-                        <Code2Icon className="size-4 shrink-0" />
-                        {!collapsed ? "Code" : null}
-                      </Link>
-                      <Link
-                        to="/$workspaceSlug/workbench"
-                        params={{ workspaceSlug }}
-                        title="Workbench"
-                        className={navLink("workbench")}
-                      >
-                        <TerminalSquareIcon className="size-4 shrink-0" />
-                        {!collapsed ? "Workbench" : null}
-                      </Link>
-                      <Link
-                        to="/$workspaceSlug/schedules"
-                        params={{ workspaceSlug }}
-                        title="Schedules"
-                        className={navLink("schedules")}
-                      >
-                        <CalendarClockIcon className="size-4 shrink-0" />
-                        {!collapsed ? (
-                          <span className="flex flex-1 items-center justify-between gap-2">
-                            <span>Schedules</span>
-                            {schedulesAttentionCount > 0 ? (
-                              <span
-                                aria-label={`${schedulesAttentionCount} schedules need attention`}
-                                className="rounded-full bg-warning/15 px-1.5 py-0.5 font-mono text-3xs font-medium text-warning"
-                              >
-                                {schedulesAttentionCount}
+                          {collapsed ? (
+                            <div className={groupLabel} aria-hidden />
+                          ) : (
+                            <p className={groupLabel}>Build</p>
+                          )}
+                          <Link
+                            to="/$workspaceSlug/code"
+                            params={{ workspaceSlug }}
+                            search={{ q: "" }}
+                            title="Code"
+                            className={navLink("code")}
+                          >
+                            <Code2Icon className="size-4 shrink-0" />
+                            {!collapsed ? "Code" : null}
+                          </Link>
+                          <Link
+                            to="/$workspaceSlug/workbench"
+                            params={{ workspaceSlug }}
+                            title="Workbench"
+                            className={navLink("workbench")}
+                          >
+                            <TerminalSquareIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Workbench" : null}
+                          </Link>
+                          <Link
+                            to="/$workspaceSlug/schedules"
+                            params={{ workspaceSlug }}
+                            title="Schedules"
+                            className={navLink("schedules")}
+                          >
+                            <CalendarClockIcon className="size-4 shrink-0" />
+                            {!collapsed ? (
+                              <span className="flex flex-1 items-center justify-between gap-2">
+                                <span>Schedules</span>
+                                {schedulesAttentionCount > 0 ? (
+                                  <span
+                                    aria-label={`${schedulesAttentionCount} schedules need attention`}
+                                    className="rounded-full bg-warning/15 px-1.5 py-0.5 font-mono text-3xs font-medium text-warning"
+                                  >
+                                    {schedulesAttentionCount}
+                                  </span>
+                                ) : null}
                               </span>
                             ) : null}
-                          </span>
-                        ) : null}
-                      </Link>
-                      {hasDelivery ? (
-                        <Link
-                          to="/$workspaceSlug/delivery"
-                          params={{ workspaceSlug }}
-                          title="Delivery"
-                          className={navLink("delivery")}
-                        >
-                          <GitPullRequestIcon className="size-4 shrink-0" />
-                          {!collapsed ? "Delivery" : null}
-                        </Link>
+                          </Link>
+                          {hasDelivery ? (
+                            <Link
+                              to="/$workspaceSlug/delivery"
+                              params={{ workspaceSlug }}
+                              title="Delivery"
+                              className={navLink("delivery")}
+                            >
+                              <GitPullRequestIcon className="size-4 shrink-0" />
+                              {!collapsed ? "Delivery" : null}
+                            </Link>
+                          ) : null}
+                        </>
                       ) : null}
-
                       {hasWorkspaceSettings ? (
                         <>
                           {collapsed ? (
@@ -3391,7 +3526,8 @@ function WorkspaceLayout() {
                           ) : (
                             <p className={groupLabel}>Workspace</p>
                           )}
-                          {canManageSources || canImport ? (
+                          {!workspace.inheritedOnly &&
+                          (canManageSources || canImport) ? (
                             <Link
                               to={
                                 canManageSources
@@ -3406,7 +3542,7 @@ function WorkspaceLayout() {
                               {!collapsed ? "Sources" : null}
                             </Link>
                           ) : null}
-                          {canManageAgents ? (
+                          {!workspace.inheritedOnly && canManageAgents ? (
                             <Link
                               to="/$workspaceSlug/agents"
                               params={{ workspaceSlug }}

@@ -1613,13 +1613,14 @@ async function decideWorkspaceJob(tx: Transaction, data: WorkspaceJob) {
     tx,
     data.requestedByUserId,
     data.workspaceId,
-    { forUpdate: true },
+    { forUpdate: true, includeOrganization: true },
   );
   return decideWorkspaceAction(
     access?.roles ?? null,
     access?.capabilities ?? [],
     data.action,
     access?.archived,
+    access?.organizationRole,
   );
 }
 

@@ -7,12 +7,16 @@
 import type { GetApiWorkspaces200ItemActionsItem } from './getApiWorkspaces200ItemActionsItem';
 import type { GetApiWorkspaces200ItemCapabilitiesItem } from './getApiWorkspaces200ItemCapabilitiesItem';
 import type { GetApiWorkspaces200ItemContextPublicationMode } from './getApiWorkspaces200ItemContextPublicationMode';
+import type { GetApiWorkspaces200ItemOrganizationRole } from './getApiWorkspaces200ItemOrganizationRole';
 import type { GetApiWorkspaces200ItemRolesItem } from './getApiWorkspaces200ItemRolesItem';
 import type { GetApiWorkspaces200ItemWorkbenchPermissionMode } from './getApiWorkspaces200ItemWorkbenchPermissionMode';
 
 export type GetApiWorkspaces200Item = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
+  organizationName?: string;
+  organizationRole?: GetApiWorkspaces200ItemOrganizationRole;
+  inheritedOnly?: boolean;
   /**
      * @minLength 2
      * @maxLength 100

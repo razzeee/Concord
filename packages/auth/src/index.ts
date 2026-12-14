@@ -4,6 +4,7 @@ import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   normalizeThemeConfig,
   type Capability,
+  type OrganizationRole,
   type ImpersonationActor,
   type User,
   type WorkspaceRole,
@@ -210,7 +211,11 @@ export async function loadWorkspaceAccess(
   executor: SqlExecutor,
   userId: string,
   workspaceId: string,
-  options: { forUpdate?: boolean | "no key"; forShare?: boolean } = {},
+  options: {
+    forUpdate?: boolean | "no key";
+    forShare?: boolean;
+    includeOrganization?: boolean;
+  } = {},
 ) {
   const lock =
     options.forUpdate === "no key"
@@ -220,11 +225,18 @@ export async function loadWorkspaceAccess(
         : options.forShare
           ? sql` for share`
           : sql``;
+  const organization = options.includeOrganization
+    ? sql`(select m.role from workspace_owners o join organization_memberships m on m.organization_id=o.organization_id
+       where o.workspace_id=${workspaces.id} and m.user_id=${userId}${lock})`
+    : sql`null`;
   const workspace = await executor.execute<{
     capabilities: Capability[];
+    organizationRole: OrganizationRole | null;
     archivedAt: Date | null;
   }>(sql`
-    select ${workspaces.capabilities} as capabilities, ${workspaces.archivedAt} as "archivedAt" from ${workspaces}
+    select ${workspaces.capabilities} as capabilities, ${workspaces.archivedAt} as "archivedAt",
+      ${organization} as "organizationRole"
+    from ${workspaces}
     where ${workspaces.id} = ${workspaceId} limit 1${lock}
   `);
   if (!workspace.rows[0]) return null;
@@ -236,9 +248,13 @@ export async function loadWorkspaceAccess(
     where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.userId} = ${userId}
     limit 1${lock}
   `);
-  return membership.rows[0]
+  const organizationRole = workspace.rows[0].organizationRole;
+  return membership.rows[0] || organizationRole
     ? {
-        ...membership.rows[0],
+        roles: membership.rows[0]?.roles ?? ["viewer" as const],
+        inheritedOnly: !membership.rows[0],
+        aiValidationEnabled: membership.rows[0]?.aiValidationEnabled ?? false,
+        organizationRole,
         capabilities: workspace.rows[0].capabilities,
         archived: workspace.rows[0].archivedAt !== null,
       }

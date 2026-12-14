@@ -207,6 +207,7 @@ export function WorkspaceSettingsPage({
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canSetup = workspace?.actions.includes("workspace.setup") ?? false;
+  const directAdmin = workspace?.roles.includes("admin");
   const isArchived = Boolean(workspace?.archivedAt);
 
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -286,12 +287,14 @@ export function WorkspaceSettingsPage({
     workspaceId,
     {
       query: {
+        enabled: !workspace?.inheritedOnly,
         retry: false,
       },
     },
   );
   const forgejo = concord.useGetApiWorkspacesWorkspaceIdGitForge(workspaceId, {
     query: {
+      enabled: !workspace?.inheritedOnly,
       select: (connection) => gitForgeConnectionSchema.parse(connection),
       retry: false,
     },
@@ -566,7 +569,7 @@ export function WorkspaceSettingsPage({
           save={saveWorkbenchPermissionMode}
         />
 
-        {canSetup ? (
+        {directAdmin ? (
           <CommandAccessPolicySection
             key={workspaceId}
             workspaceId={workspaceId}
@@ -574,7 +577,7 @@ export function WorkspaceSettingsPage({
           />
         ) : null}
 
-        {canSetup && !isArchived ? (
+        {directAdmin && !isArchived ? (
           <SettingsSection
             title="Remote MCP connections"
             description="Test a server and review its read operations. Tests request the catalog without running tools. Connections stay disabled after review."
@@ -583,25 +586,27 @@ export function WorkspaceSettingsPage({
           </SettingsSection>
         ) : null}
 
-        {canSetup && !isArchived ? (
+        {directAdmin && !isArchived ? (
           <WebSearchSettings key={workspaceId} workspaceId={workspaceId} />
         ) : null}
-        <SettingsSection
-          title="Workspace access tokens"
-          description="Connect external clients to Workbench with a scoped token."
-        >
-          <Link
-            to="/$workspaceSlug/agents"
-            params={{ workspaceSlug }}
-            search={{ tab: "connections" }}
-            hash="workbench-clients"
-            className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+        {!workspace?.inheritedOnly ? (
+          <SettingsSection
+            title="Workspace access tokens"
+            description="Connect external clients to Workbench with a scoped token."
           >
-            {!isArchived && session.data && !session.data.impersonation
-              ? "Manage workspace access tokens"
-              : "View workspace access tokens"}
-          </Link>
-        </SettingsSection>
+            <Link
+              to="/$workspaceSlug/agents"
+              params={{ workspaceSlug }}
+              search={{ tab: "connections" }}
+              hash="workbench-clients"
+              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              {!isArchived && session.data && !session.data.impersonation
+                ? "Manage workspace access tokens"
+                : "View workspace access tokens"}
+            </Link>
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection
           title="Workspace lifecycle"
@@ -752,7 +757,7 @@ function PublicationPolicySection({
     Boolean(contextRepository.revision) &&
     contextRepository.provider?.connectionId === forgejo.id;
   const currentMode = workspace?.contextPublicationMode ?? "direct";
-  const canChange = workspace?.actions.includes("workspace.setup") ?? false;
+  const canChange = workspace?.roles.includes("admin") ?? false;
   const providerLabel = gitForgeDisplayName(
     contextRepository?.provider?.type ?? forgejo?.provider,
   );
@@ -862,7 +867,7 @@ function WorkbenchPermissionsSection({
   save: ReturnType<typeof concord.usePatchApiWorkspacesWorkspaceId<ApiError>>;
 }) {
   const currentMode = workspace?.workbenchPermissionMode ?? "supervised";
-  const canChange = workspace?.actions.includes("workspace.setup") ?? false;
+  const canChange = workspace?.roles.includes("admin") ?? false;
 
   return (
     <SettingsSection
