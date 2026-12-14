@@ -52,6 +52,7 @@ async function verifiedRepositories(
     encryptionKey?: string;
     sources?: Source[];
     writeUrl?: string;
+    installationRepositoryId?: number;
     listed?: {
       id: string;
       generation: number;
@@ -145,9 +146,14 @@ async function verifiedRepositories(
       individual.fullName !== repo.fullName
     )
       return false;
-    return repo.cloneUrl === options.writeUrl
-      ? individual.permissions.push && repo.permissions.push
-      : individual.permissions.pull || individual.permissions.push;
+    if (repo.cloneUrl !== options.writeUrl)
+      return individual.permissions.pull || individual.permissions.push;
+    return (
+      individual.permissions.push &&
+      (options.installationRepositoryId === undefined
+        ? repo.permissions.push
+        : type === "github" && repo.id === options.installationRepositoryId)
+    );
   });
   return { baseUrl, provider: type, repositories };
 }
@@ -211,6 +217,7 @@ export async function verifyRepositoryAccess(
     readUrl?: string;
     requireTracked?: boolean;
     writeUrl?: string;
+    installationRepositoryId?: number;
     encryptionKey?: string;
   } = {},
 ) {

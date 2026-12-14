@@ -10,7 +10,10 @@ import {
   test,
   vi,
 } from "vitest";
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { and, asc, eq, sql } from "drizzle-orm";
 import {
   activateRepositoryAccess,
@@ -5254,6 +5257,100 @@ integration("walking-skeleton API", () => {
     expect(select.statusCode).toBe(404);
     expect(select.body).not.toContain("secret");
     expect(forgejoWebhookCalls).toEqual([]);
+  });
+
+  test("GitHub App selection verifies the installation without creating a repository webhook", async () => {
+    const headers = { origin, cookie: await signIn() };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Pilot",
+          slug: "pilot",
+          capabilities: ["core", "delivery"],
+        },
+      })
+    ).json().id;
+    const url = `/api/workspaces/${workspaceId}/git-forge`;
+    const host = { baseUrl: "https://github.com", provider: "github" };
+    for (const [path, token] of [
+      ["", "service-token"],
+      ["/personal", "personal-73"],
+    ]) {
+      const saved = await app.inject({
+        method: "PUT",
+        url: url + path,
+        headers,
+        payload: { ...host, token },
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+    }
+    forgejoRepositories = [
+      {
+        id: 71,
+        fullName: "team/app",
+        cloneUrl: "https://github.com/team/app.git",
+        defaultBranch: "main",
+        permissions: { push: false, pull: true, admin: false },
+      },
+    ];
+    const dir = await mkdtemp(join(tmpdir(), "pilot-"));
+    const keyPath = join(dir, "app.pem");
+    await writeFile(
+      keyPath,
+      generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+        format: "pem",
+        type: "pkcs8",
+      }),
+    );
+    vi.stubEnv(
+      "CONCORD_GITHUB_APP",
+      JSON.stringify({
+        workspaceId,
+        repositoryId: 71,
+        appId: 7,
+        installationId: 11,
+        keyPath,
+      }),
+    );
+    const installation = {
+      app_id: 7,
+      id: 11,
+      suspended_at: null,
+      permissions: { contents: "read" },
+    };
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ ...installation, id: 12 }))
+      .mockResolvedValueOnce(Response.json(installation))
+      .mockResolvedValueOnce(
+        Response.json({
+          permissions: installation.permissions,
+          token: "selected",
+          repositories: [{ id: 71, full_name: "team/app" }],
+        }),
+      )
+      .mockRejectedValue(new Error("Unexpected request"));
+    const select = () =>
+      app.inject({
+        method: "POST",
+        url: `${url}/repositories`,
+        headers,
+        payload: { kind: "primary_application", externalRepositoryId: 71 },
+      });
+    try {
+      expect((await select()).statusCode).toBe(502);
+      const selected = await select();
+      expect(selected.statusCode, selected.body).toBe(202);
+      expect(forgejoWebhookCalls).toEqual([]);
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally {
+      send.mockRestore();
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true });
+    }
   });
 
   test("private source reads require both membership and current individual provider access", async () => {

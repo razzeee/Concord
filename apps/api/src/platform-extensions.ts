@@ -50,6 +50,7 @@ import {
 } from "./workbench-forge.js";
 import {
   pendingPullRequest,
+  reviewInstallation,
   workbenchPullRequest,
 } from "./workbench-pull-request.js";
 import {
@@ -14350,6 +14351,81 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
+  async function installationProposal(
+    actorId: string,
+    thread: typeof interactiveThreads.$inferSelect,
+    source: Awaited<ReturnType<typeof threadPullRequestSource>>,
+    installation: NonNullable<Awaited<ReturnType<typeof reviewInstallation>>>,
+    body: unknown,
+  ) {
+    const description = pushInput.parse(body);
+    const result = await previewPush(
+      { ...thread, baseRevision: installation.preview.revision },
+      source.codeRepo,
+      thread.branch,
+      source.existingPr?.headSha ?? null,
+      description,
+    );
+    if (
+      containsCredentials(result.patch) ||
+      thread.reviewHandoff ||
+      (source.existingPr &&
+        (reviewPushBranch(source.codeRepo, source.existingPr) !==
+          thread.branch ||
+          source.existingPr.baseRef !== thread.baseBranch))
+    )
+      throw new ExtensionHttpError(
+        409,
+        "push_unavailable",
+        "Check the proposed changes and destination before pushing.",
+      );
+    const digest = createHash("sha256")
+      .update(JSON.stringify([actorId, result.digest, installation.preview]))
+      .digest("hex");
+    return { ...result, digest };
+  }
+
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr/preview",
+    serializeThreadMutation(async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const thread = await findWorkspaceThread(
+        ctx.workspaceId,
+        (request.params as { threadId: string }).threadId,
+      );
+      await db.transaction((tx) =>
+        requireCurrentThreadAccess(
+          tx,
+          ctx,
+          thread,
+          getActiveWorkbenchProfileId(thread.id) ?? thread.agentProfileId,
+          request.cookies[sessionCookieName],
+        ),
+      );
+      const source = await threadPullRequestSource(thread);
+      const installation = await reviewInstallation(
+        thread,
+        source.codeRepo,
+        source.forgejo,
+        "preview",
+      );
+      if (!installation)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Installation was not found",
+        );
+      const { digest, patch } = await installationProposal(
+        ctx.user.id,
+        thread,
+        source,
+        installation,
+        request.body,
+      );
+      return { digest, patch, installation: installation.preview };
+    }),
+  );
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr",
     serializeThreadMutation(async (request, reply) => {
@@ -14400,17 +14476,19 @@ export function registerPlatformExtensionRoutes(
         commitMessage?: string;
         prTitle?: string;
         prBody?: string;
+        applyDigest?: string;
       };
       const commitMessage =
         body.commitMessage?.trim() || `Implement ${thread.title}`;
+      const source = await threadPullRequestSource(thread);
       const {
         codeRepo,
         forgejo,
-        forgejoToken,
-        provider,
+        forgejoToken: sharedToken,
+        provider: sharedProvider,
         repositoryUrl,
         existingPr,
-      } = await threadPullRequestSource(thread);
+      } = source;
       if (existingPr?.merged || existingPr?.state === "closed") {
         throw new ExtensionHttpError(
           409,
@@ -14484,7 +14562,21 @@ export function registerPlatformExtensionRoutes(
           "This thread cannot push to the connected application repository. Start a thread from the current source.",
         );
       }
-      const pin = workbenchPushPin(request);
+      let pin = workbenchPushPin(request);
+      const pending =
+        !thread.pullRequestNumber && (await pendingPullRequest(db, thread.id));
+      const installation = await reviewInstallation(
+        thread,
+        codeRepo,
+        forgejo,
+        pending ? "recover" : "preview",
+      );
+      if (Boolean(installation) !== Boolean(body.applyDigest))
+        throw new ExtensionHttpError(
+          409,
+          "push_changed",
+          "The destination changed. Preview the push again.",
+        );
       const repositoryPin = {
         kind: codeRepo.kind,
         connectionId: codeRepo.id,
@@ -14504,6 +14596,11 @@ export function registerPlatformExtensionRoutes(
         if (
           !(await verifyRepositoryAccess(tx, ctx.user.id, ctx.workspaceId, {
             writeUrl: codeRepo.url!,
+            ...(installation && {
+              requireTracked: true,
+              readUrl: codeRepo.url!,
+              installationRepositoryId: installation.preview.repositoryId,
+            }),
           }))
         )
           throw new ExtensionHttpError(
@@ -14512,6 +14609,45 @@ export function registerPlatformExtensionRoutes(
             "Repository was not found",
           );
       };
+      if (installation) await db.transaction(requirePushAccess);
+      let forgejoToken = installation?.token ?? sharedToken;
+      if (installation && !pending) {
+        const proposal = await installationProposal(
+          ctx.user.id,
+          thread,
+          source,
+          installation,
+          body,
+        );
+        if (proposal.digest !== body.applyDigest)
+          throw new ExtensionHttpError(
+            409,
+            "push_changed",
+            "The destination changed. Preview the push again.",
+          );
+        pin = proposal.pin;
+        expectedBranchHead = existingPr?.headSha ?? "";
+        const submission = await reviewInstallation(
+          thread,
+          codeRepo,
+          forgejo,
+          "submit",
+        );
+        if (
+          !submission ||
+          JSON.stringify(submission.preview) !==
+            JSON.stringify(installation.preview)
+        )
+          throw new ExtensionHttpError(
+            409,
+            "push_changed",
+            "The destination changed. Preview the push again.",
+          );
+        forgejoToken = submission.token;
+      }
+      const provider = installation
+        ? createGitForgeProvider("github", forgejo.baseUrl, forgejoToken)
+        : sharedProvider;
       const review = workbenchPullRequest(
         db,
         provider,
@@ -14522,11 +14658,12 @@ export function registerPlatformExtensionRoutes(
           fullName: codeRepo.fullName!,
           head: thread.branch,
           base: thread.baseBranch,
+          ...(installation && {
+            confirmation: `${installation.preview.installationId}:${body.applyDigest}`,
+          }),
         },
         requirePushAccess,
       );
-      const pending =
-        !thread.pullRequestNumber && (await pendingPullRequest(db, thread.id));
       if (pending) {
         const recovered = await runForgeOp(
           "git_forge_pr_failed",
@@ -14575,10 +14712,12 @@ export function registerPlatformExtensionRoutes(
           await getCachedInteractiveSession(thread.id),
         );
       }
-      const username = gitHttpUsername(
-        parseGitForgeType(forgejo.provider),
-        forgejo.accountUsername || "concord-provider",
-      );
+      const username = installation
+        ? "x-access-token"
+        : gitHttpUsername(
+            parseGitForgeType(forgejo.provider),
+            forgejo.accountUsername || "concord-provider",
+          );
       let draft:
         Awaited<ReturnType<typeof draftWorkbenchPullRequest>> | undefined;
       const generateDraftBeforePush = async (headSha: string) => {

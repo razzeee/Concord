@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import dns from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { execFile } from "node:child_process";
@@ -26,7 +26,10 @@ import {
   revokeSession,
   sessionCookieName,
 } from "@concord/auth";
-import { encryptRepositoryCredential } from "@concord/git";
+import {
+  createGitForgeProvider,
+  encryptRepositoryCredential,
+} from "@concord/git";
 import * as piDurable from "@concord/agents/pi-durable";
 import { recordCommandRequest } from "@concord/commands";
 import { prepareCommandExecution } from "@concord/commands/execution";
@@ -62,6 +65,8 @@ import {
   indexedContextArtifacts,
   interactiveThreads,
   migrateDatabase,
+  personalGitAccounts,
+  repositoryAccessSources,
   repositoryConnections,
   users,
   workspaceAgentProfiles,
@@ -501,7 +506,9 @@ describe.skipIf(!url)(
                 ]
               : [],
         }),
-        gitForgeProviderFactory: () => {
+        gitForgeProviderFactory: (provider, base, token) => {
+          if (provider === "github" && vi.isMockFunction(fetch))
+            return createGitForgeProvider(provider, base, token);
           throw new Error("unused");
         },
         logger: {
@@ -1431,6 +1438,252 @@ describe.skipIf(!url)(
       },
       120000,
     );
+
+    test("GitHub App review requires personal access at each write and reconciles a lost reply", async () => {
+      const branch = `pilot-${randomUUID()}`;
+      const started = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/workbench/threads`,
+        headers: { cookie: engineerCookie, origin: "http://web.test" },
+        payload: { title: "Pilot", branch, agentProfileId: _botProfileId },
+      });
+      expect(started.statusCode, started.body).toBe(201);
+      const threadId = started.json().id;
+      const db = database.db;
+      const [old] = await db
+        .select()
+        .from(gitForgeConnections)
+        .where(eq(gitForgeConnections.workspaceId, workspaceId));
+      const [original] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, repoId));
+      const host = {
+        provider: "github" as const,
+        baseUrl: "https://github.com",
+      };
+      const url = `${host.baseUrl}/acme/app.git`;
+      await db
+        .update(gitForgeConnections)
+        .set(host)
+        .where(eq(gitForgeConnections.id, old!.id));
+      await db
+        .update(repositoryConnections)
+        .set({ url })
+        .where(eq(repositoryConnections.id, repoId));
+      const [thread] = await db
+        .update(interactiveThreads)
+        .set({ applicationRepositoryUrl: url })
+        .where(eq(interactiveThreads.id, threadId))
+        .returning();
+      await db
+        .insert(repositoryAccessSources)
+        .values({ ...host, workspaceId, url, externalRepositoryId: 1 });
+      const keyPath = join(tempRoot, "pilot.pem");
+      await writeFile(
+        keyPath,
+        generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+          format: "pem",
+          type: "pkcs8",
+        }),
+      );
+      vi.stubEnv(
+        "CONCORD_GITHUB_APP",
+        JSON.stringify({
+          workspaceId,
+          repositoryId: 1,
+          appId: 7,
+          installationId: 11,
+          keyPath,
+        }),
+      );
+      const remote = {
+        id: 1,
+        full_name: "acme/app",
+        clone_url: url,
+        default_branch: "main",
+      };
+      let writable = true;
+      let body = "";
+      let requests = 0;
+      let writeTokens = 0;
+      const permissions = { contents: "write", pull_requests: "write" };
+      const send = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (input, init) => {
+          const path = new URL(String(input)).pathname;
+          const auth = new Headers(init?.headers).get("authorization");
+          if (path === "/user")
+            return Response.json({ id: 42, login: "person" });
+          if (path === "/user/repos")
+            return Response.json([
+              {
+                ...remote,
+                permissions: {
+                  pull: true,
+                  push: auth === "Bearer individual" && writable,
+                  admin: false,
+                },
+              },
+            ]);
+          if (path.endsWith("/installation"))
+            return Response.json({
+              app_id: 7,
+              id: 11,
+              suspended_at: null,
+              permissions,
+            });
+          if (path.endsWith("/access_tokens")) {
+            if (JSON.parse(String(init?.body)).permissions.contents === "write")
+              writeTokens++;
+            return Response.json({
+              token: "installation",
+              permissions: JSON.parse(String(init?.body)).permissions,
+              repositories: [remote],
+            });
+          }
+          if (path.endsWith("/branches/main"))
+            return Response.json({
+              name: "main",
+              protected: true,
+              commit: { sha: baseRevision },
+            });
+          if (path.endsWith("/pulls") && auth === "Bearer installation") {
+            if (init?.method === "POST") {
+              requests++;
+              body = JSON.parse(String(init.body)).body;
+              throw new Error("Lost response");
+            }
+            return Response.json([
+              {
+                id: 9,
+                number: 8,
+                html_url: "https://github.com/acme/app/pull/8",
+                body,
+                state: "open",
+                head: { ref: branch, sha: head, repo: remote },
+                base: { ref: "main", sha: baseRevision, repo: remote },
+                updated_at: new Date().toISOString(),
+              },
+            ]);
+          }
+          throw new Error("Unexpected request");
+        });
+      const localPush = workbench.commitAndPushWorktree;
+      const git = (...args: string[]) =>
+        execFileAsync("git", ["-C", thread!.worktreePath, ...args]).then(
+          (result) => result.stdout.trim(),
+        );
+      const readHead = () =>
+        git("ls-remote", original!.url!, `refs/heads/${branch}`);
+      let head = "";
+      const push = vi
+        .spyOn(workbench, "commitAndPushWorktree")
+        .mockImplementation(async (input) => {
+          expect(input).toMatchObject({
+            token: "installation",
+            username: "x-access-token",
+            branch,
+            expectedBranchHead: "",
+            author: { email: engineerEmail },
+          });
+          const result = await localPush({
+            ...input,
+            repositoryUrl: original!.url!,
+          });
+          if (result.committed) writable = false;
+          head = result.headSha;
+          return result;
+        });
+      try {
+        const description = {
+          commitMessage: "Change",
+          prTitle: "Change",
+          prBody: "Review",
+        };
+        await writeFile(
+          join(thread!.worktreePath, "review.txt"),
+          "Review this change\n",
+        );
+        const post = (
+          path: string,
+          applyDigest?: string,
+          cookie = engineerCookie,
+        ) =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/push-pr${path}`,
+            headers: { cookie, origin: "http://web.test" },
+            payload: { ...description, applyDigest },
+          });
+        expect((await post("/preview")).statusCode).toBe(404);
+        expect(await readHead()).toBe("");
+        await db.insert(personalGitAccounts).values({
+          ...host,
+          workspaceId,
+          userId: engineerId,
+          accountId: 42,
+          credentialEncrypted: encryptRepositoryCredential(
+            { token: "individual" },
+            encryptionKey,
+          ),
+        });
+        const preview = await post("/preview");
+        expect(preview.statusCode, preview.body).toBe(200);
+        expect(preview.json()).toMatchObject({
+          installation: {
+            permissions,
+            protected: true,
+            fullName: "acme/app",
+            revision: baseRevision,
+            head: branch,
+          },
+        });
+        const digest = preview.json().digest;
+        expect((await post("", digest, teammateCookie)).statusCode).toBe(404);
+        expect((await post("", "b".repeat(64))).statusCode).toBe(409);
+        expect(writeTokens).toBe(0);
+        expect(await readHead()).toBe("");
+        const revoked = await post("", digest);
+        expect(revoked.statusCode, revoked.body).toBe(404);
+        expect(head).toMatch(/^[a-f0-9]{40}$/);
+        expect(await readHead()).toBe(`${head}\trefs/heads/${branch}`);
+        expect(await git("show", "-s", "--format=%ae", head)).toBe(
+          engineerEmail,
+        );
+        expect(requests).toBe(0);
+        writable = true;
+        const retry = (await post("/preview")).json().digest;
+        expect((await post("", retry)).statusCode).toBe(502);
+        expect(requests).toBe(1);
+        const issued = writeTokens;
+        expect((await post("", digest)).statusCode).toBe(409);
+        const recovered = await post("", retry);
+        expect(recovered.json()).toMatchObject({ pullRequestNumber: 8 });
+        expect(writeTokens).toBe(issued);
+        expect(push).toHaveBeenCalledTimes(2);
+        expect(await readHead()).toBe(`${head}\trefs/heads/${branch}`);
+        expect(requests).toBe(1);
+      } finally {
+        push.mockRestore();
+        send.mockRestore();
+        vi.unstubAllEnvs();
+        await db
+          .delete(personalGitAccounts)
+          .where(eq(personalGitAccounts.workspaceId, workspaceId));
+        await db
+          .delete(repositoryAccessSources)
+          .where(eq(repositoryAccessSources.workspaceId, workspaceId));
+        await db
+          .update(repositoryConnections)
+          .set({ url: original!.url })
+          .where(eq(repositoryConnections.id, repoId));
+        await db
+          .update(gitForgeConnections)
+          .set({ provider: old!.provider, baseUrl: old!.baseUrl })
+          .where(eq(gitForgeConnections.id, old!.id));
+      }
+    });
 
     test("writes a new pull request using the workspace prompt, conversation and branch changes", async () => {
       const root = `/api/workspaces/${workspaceId}`;

@@ -1323,6 +1323,24 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
     c.retryWorkbenchThreadSchema.optional(),
   ),
+  "POST /workbench/threads/:threadId/push-pr/preview": response(
+    200,
+    object({
+      digest: string,
+      installation: object({
+        installationId: number,
+        repositoryId: number,
+        fullName: string,
+        permissions: z.record(string, string),
+        base: string,
+        revision: string,
+        protected: boolean,
+        head: string,
+      }),
+      patch: string,
+    }),
+    object({ commitMessage: string, prTitle: string, prBody: string }),
+  ),
   "POST /workbench/threads/:threadId/push-pr": response(
     200,
     object({
@@ -1336,6 +1354,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       commitMessage: optionalString,
       prTitle: optionalString,
       prBody: optionalString,
+      applyDigest: optionalString,
     }).optional(),
   ),
   "POST /analysis-sessions/:sessionId/continue": response(
