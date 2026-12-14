@@ -389,6 +389,8 @@ import type {
   PutApiWorkspacesWorkspaceIdCommandAccessPolicyBody,
   PutApiWorkspacesWorkspaceIdGitForge200,
   PutApiWorkspacesWorkspaceIdGitForgeBody,
+  PutApiWorkspacesWorkspaceIdGitForgePersonal200,
+  PutApiWorkspacesWorkspaceIdGitForgePersonalBody,
   PutApiWorkspacesWorkspaceIdPenpot200,
   PutApiWorkspacesWorkspaceIdPenpotBody,
   PutApiWorkspacesWorkspaceIdPromptsPromptKey200,
@@ -16665,6 +16667,143 @@ export function useGetApiWorkspacesWorkspaceIdModulesModule<TData = Awaited<Retu
 
 
 
+
+export const getPutApiWorkspacesWorkspaceIdGitForgePersonalUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/git-forge/personal`
+}
+
+export const putApiWorkspacesWorkspaceIdGitForgePersonal = async (workspaceId: string,
+    putApiWorkspacesWorkspaceIdGitForgePersonalBody: PutApiWorkspacesWorkspaceIdGitForgePersonalBody, options?: Parameters<typeof concordFetch>[1]): Promise<PutApiWorkspacesWorkspaceIdGitForgePersonal200> => {
+
+  return concordFetch<PutApiWorkspacesWorkspaceIdGitForgePersonal200>(getPutApiWorkspacesWorkspaceIdGitForgePersonalUrl(workspaceId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiWorkspacesWorkspaceIdGitForgePersonalBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdGitForgePersonalMutationKey = () => ['putApiWorkspacesWorkspaceIdGitForgePersonal'] as const;
+
+export const getPutApiWorkspacesWorkspaceIdGitForgePersonalMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForgePersonal>>, TError,PutApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForgePersonal>>, TError,PutApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables, TContext> => {
+
+const mutationKey = getPutApiWorkspacesWorkspaceIdGitForgePersonalMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForgePersonal>>, PutApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  putApiWorkspacesWorkspaceIdGitForgePersonal(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiWorkspacesWorkspaceIdGitForgePersonalMutationResult = NonNullable<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForgePersonal>>>
+    export type PutApiWorkspacesWorkspaceIdGitForgePersonalMutationBody = PutApiWorkspacesWorkspaceIdGitForgePersonalBody
+    export type PutApiWorkspacesWorkspaceIdGitForgePersonalMutationError = ErrorType<ApiError>
+    export type PutApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables = {workspaceId: string;data: PutApiWorkspacesWorkspaceIdGitForgePersonalBody}
+
+    export const usePutApiWorkspacesWorkspaceIdGitForgePersonal = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForgePersonal>>, TError,PutApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForgePersonal>>,
+        TError,
+        PutApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiWorkspacesWorkspaceIdGitForgePersonalMutationOptions(options), queryClient);
+    }
+
+export const getDeleteApiWorkspacesWorkspaceIdGitForgePersonalUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/git-forge/personal`
+}
+
+export const deleteApiWorkspacesWorkspaceIdGitForgePersonal = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdGitForgePersonalUrl(workspaceId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationKey = () => ['deleteApiWorkspacesWorkspaceIdGitForgePersonal'] as const;
+
+export const getDeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForgePersonal>>, TError,DeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForgePersonal>>, TError,DeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForgePersonal>>, DeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables> = (props) => {
+          const {workspaceId} = props ?? {};
+
+          return  deleteApiWorkspacesWorkspaceIdGitForgePersonal(workspaceId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForgePersonal>>>
+
+    export type DeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationError = ErrorType<ApiError>
+    export type DeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables = {workspaceId: string}
+
+    export const useDeleteApiWorkspacesWorkspaceIdGitForgePersonal = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForgePersonal>>, TError,DeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForgePersonal>>,
+        TError,
+        DeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiWorkspacesWorkspaceIdGitForgePersonalMutationOptions(options), queryClient);
+    }
 
 export const getPostApiWorkspacesWorkspaceIdGitForgeTestUrl = (workspaceId: string,) => {
 

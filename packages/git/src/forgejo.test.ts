@@ -188,7 +188,7 @@ describe("createForgejoProvider", () => {
       fullName: "team/repository-1",
       cloneUrl: "https://forge.example.test/team/repository-1.git",
       defaultBranch: "main",
-      permissions: { push: true, admin: false },
+      permissions: { pull: true, push: true, admin: false },
     });
     expect(repositories[50]).toEqual({
       id: 51,
@@ -196,7 +196,7 @@ describe("createForgejoProvider", () => {
       public: true,
       cloneUrl: "https://forge.example.test/team/repository-51.git",
       defaultBranch: "trunk",
-      permissions: { push: true, admin: true },
+      permissions: { pull: true, push: true, admin: true },
     });
     expect(request.mock.calls.map(([url]) => url.toString())).toEqual([
       "https://forge.example.test/api/v1/user/repos?limit=50&page=1",

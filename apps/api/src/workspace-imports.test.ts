@@ -77,7 +77,16 @@ describe.skipIf(!url)("Workspace Imports API", () => {
       repositoryEncryptionKey: encryptionKey,
       gitForgeProviderFactory: () => ({
         testConnection: async () => ({ id: 1, username: "concord" }),
-        listRepositories: async () => [],
+        listRepositories: async () => [
+          {
+            id: 91,
+            fullName: "acme/app",
+            cloneUrl: "https://github.com/acme/app.git",
+            defaultBranch: "main",
+            public: true,
+            permissions: { push: false, admin: false },
+          },
+        ],
         ensureWorkspaceRepository: async () => {
           throw new Error("unused");
         },
@@ -987,6 +996,28 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     });
 
     const secret = "ghp_one_time_code_secret_999";
+    const denied = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/imports/code`,
+      headers: { cookie: adminCookie },
+      payload: { sourceUrl: "https://github.com/acme/app.git", token: secret },
+    });
+    expect(denied.statusCode).toBe(404);
+    await database.db.insert(gitForgeConnections).values({
+      workspaceId,
+      provider: "github",
+      baseUrl: "https://github.com",
+      apiTokenEncrypted: encryptRepositoryCredential(
+        { token: "service" },
+        encryptionKey,
+      ),
+      webhookSecretEncrypted: encryptRepositoryCredential(
+        { token: "callback" },
+        encryptionKey,
+      ),
+      accountId: 7,
+      accountUsername: "service",
+    });
     const started = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/imports/code`,

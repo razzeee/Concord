@@ -383,6 +383,7 @@ function parseProject(
     ...(value.visibility === "public" ? { public: true } : {}),
     defaultBranch,
     permissions: {
+      ...(accessLevel >= 20 && accessLevel < 30 ? { pull: true } : {}),
       push: accessLevel >= 30,
       admin: accessLevel >= 40,
     },

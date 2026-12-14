@@ -117,11 +117,13 @@ export async function resolvePiDurableAdapter(
     models,
     journal,
     authorize: async () => {
-      if (
-        sessionRow.proposal &&
-        !(await loadWorkspaceAccess(db, job.requestedByUserId, job.workspaceId))
-          ?.aiValidationEnabled
-      )
+      const access = await loadWorkspaceAccess(
+        db,
+        job.requestedByUserId,
+        job.workspaceId,
+      );
+      if (!access) throw new Error("Repository access unavailable");
+      if (sessionRow.proposal && !access.aiValidationEnabled)
         throw new Error("ai_validation_disabled");
       const [current] = await db
         .select({

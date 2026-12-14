@@ -8,6 +8,7 @@ import { recordAudit } from "@concord/audit";
 import {
   getSessionUser,
   loadWorkspaceAccess,
+  resolveRepositorySource,
   sessionCookieName,
 } from "@concord/auth";
 import {
@@ -27,6 +28,7 @@ import {
   indexedContextArtifacts,
   jobOutbox,
   repositoryConnections,
+  repositoryAccessSources,
   repositoryRevisions,
   workspaceImports,
   workspaceProvisioning,
@@ -817,6 +819,20 @@ export function registerWorkspaceImportRoutes(
           );
         }
 
+        const source = input.token
+          ? await resolveRepositorySource(
+              db,
+              user.id,
+              workspaceId,
+              input.sourceUrl,
+            )
+          : null;
+        if (input.token && !source)
+          throw new ImportHttpError(
+            404,
+            "repository_unavailable",
+            "Repository was not found",
+          );
         const credentialEncrypted = input.token
           ? encryptRepositoryCredential(
               {
@@ -837,6 +853,11 @@ export function registerWorkspaceImportRoutes(
         };
 
         const created = await db.transaction(async (tx) => {
+          if (source)
+            await tx
+              .insert(repositoryAccessSources)
+              .values(source)
+              .onConflictDoNothing();
           const [inserted] = await tx
             .insert(workspaceImports)
             .values({

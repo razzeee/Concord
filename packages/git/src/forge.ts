@@ -18,6 +18,7 @@ export interface GitForgeRepository {
   cloneUrl: string;
   defaultBranch: string;
   permissions: {
+    pull?: boolean | undefined;
     push: boolean;
     admin: boolean;
   };

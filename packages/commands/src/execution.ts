@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { verifyRepositoryAccess } from "@concord/auth";
 import {
   commandAccessPolicies,
   commandSourceTargets,
@@ -161,6 +162,11 @@ async function authority(
   if (
     checkAccess &&
     (!workspace ||
+      !(await verifyRepositoryAccess(
+        tx,
+        session.requestedByUserId,
+        session.workspaceId,
+      )) ||
       !session.capabilities.every((capability) =>
         workspace.capabilities.includes(capability),
       ) ||

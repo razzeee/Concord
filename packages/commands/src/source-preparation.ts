@@ -1,4 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
+import { verifyRepositoryAccess } from "@concord/auth";
 import {
   applicationIndexRuns,
   contextIndexRuns,
@@ -271,7 +272,12 @@ export async function selectCommandSourceCredentials(
     if (
       !row ||
       row.target.state === "failed" ||
-      row.session.cancellationRequestedAt
+      row.session.cancellationRequestedAt ||
+      !(await verifyRepositoryAccess(
+        tx,
+        row.session.requestedByUserId,
+        job.workspaceId,
+      ))
     )
       return null;
     const selected: SelectedCommandCredential[] = [];
@@ -315,7 +321,12 @@ export async function recordCommandSourceDelivery(
       !row ||
       row.target.state === "failed" ||
       row.session.cancellationRequestedAt ||
-      row.execution.state !== "running"
+      row.execution.state !== "running" ||
+      !(await verifyRepositoryAccess(
+        tx,
+        row.session.requestedByUserId,
+        job.workspaceId,
+      ))
     )
       return null;
     const { target, execution } = row;

@@ -977,6 +977,8 @@ export const applicationRepositorySnapshotResponseSchema = z
   .strict();
 export const applicationReindexJobSchema = z
   .object({
+    requestedByUserId: idSchema.optional(),
+    action: z.literal("repositories.manage").optional(),
     workspaceId: idSchema,
     connectionId: idSchema,
     generation: z.number().int().positive(),
@@ -1569,6 +1571,16 @@ export const contextReviewOpeningJobSchema = z
   .strict();
 export const contextReindexJobSchema = z
   .object({
+    requestedByUserId: idSchema.optional(),
+    action: z
+      .enum([
+        "repositories.manage",
+        "product.use",
+        "design.use",
+        "delivery.use",
+        "workspace.setup",
+      ])
+      .optional(),
     workspaceId: idSchema,
     connectionId: idSchema,
     generation: z.number().int().positive(),

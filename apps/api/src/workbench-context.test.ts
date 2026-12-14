@@ -34,7 +34,8 @@ function createSelectStub(responses: unknown[]) {
           { capabilities: ["core", "product", "design"], archivedAt: null },
         ],
       })
-      .mockResolvedValueOnce({ rows: [{ roles: ["admin"] }] }),
+      .mockResolvedValueOnce({ rows: [{ roles: ["admin"] }] })
+      .mockResolvedValueOnce({ rows: [] }),
     conditions,
   };
 }
@@ -57,7 +58,8 @@ describe("createWorkspaceContextLookup", () => {
           archivedAt: null,
         })),
       })
-      .mockResolvedValueOnce({ rows: [{ roles: ["admin"] }] });
+      .mockResolvedValueOnce({ rows: [{ roles: ["admin"] }] })
+      .mockResolvedValueOnce({ rows: [] });
     const loadDesignContext = vi.fn().mockResolvedValue({
       briefs: [],
       gaps: [],
@@ -271,7 +273,8 @@ describe("createWorkspaceContextLookup", () => {
               : ["admin"],
           },
         ],
-      }));
+      }))
+      .mockResolvedValueOnce({ rows: [] });
     const loadDesignContext = vi
       .fn()
       .mockResolvedValue({ briefs: [], promptBlock: "Design context" });
@@ -327,11 +330,15 @@ describe("createWorkspaceContextLookup", () => {
 
   test("paginates Penpot briefs and rejects a continuation after the briefs change", async () => {
     const db = createSelectStub([]);
-    db.execute.mockReset().mockImplementation(async (query: SQL) => ({
-      rows: new PgDialect().sqlToQuery(query).params.includes(actor.userId)
-        ? [{ roles: ["admin"] }]
-        : [{ capabilities: ["core", "design"], archivedAt: null }],
-    }));
+    db.execute.mockReset().mockImplementation(async (query: SQL) => {
+      const { sql, params } = new PgDialect().sqlToQuery(query);
+      if (sql.includes("repository_access_sources")) return { rows: [] };
+      return {
+        rows: params.includes(actor.userId)
+          ? [{ roles: ["admin"] }]
+          : [{ capabilities: ["core", "design"], archivedAt: null }],
+      };
+    });
     const promptBlock = `${"x".repeat(18_000)}Later brief`;
     const loadDesignContext = vi
       .fn()
