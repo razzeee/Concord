@@ -41,6 +41,7 @@ import type {
   GetApiAccountPenpotParams,
   GetApiAccountTheme200,
   GetApiAdminAuthOidc200,
+  GetApiAdminAuthRegistration200,
   GetApiAdminUsers200,
   GetApiAgentsviewAccess200,
   GetApiAuthOptions200,
@@ -372,6 +373,8 @@ import type {
   PutApiAccountPenpotBody,
   PutApiAdminAuthOidc200,
   PutApiAdminAuthOidcBody,
+  PutApiAdminAuthRegistration200,
+  PutApiAdminAuthRegistrationBody,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicy200,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicyBody,
   PutApiWorkspacesWorkspaceIdGitForge200,
@@ -14120,6 +14123,168 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAdminAuthRegistrationUrl = () => {
+
+
+
+
+  return `/api/admin/auth/registration`
+}
+
+export const getApiAdminAuthRegistration = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAdminAuthRegistration200> => {
+
+  return concordFetch<GetApiAdminAuthRegistration200>(getGetApiAdminAuthRegistrationUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAdminAuthRegistrationQueryKey = () => {
+    return [
+    'api','admin','auth','registration'
+    ] as const;
+    }
+
+
+export const getGetApiAdminAuthRegistrationQueryOptions = <TData = Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAdminAuthRegistrationQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAdminAuthRegistration>>> = ({ signal }) => getApiAdminAuthRegistration({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAdminAuthRegistrationQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAdminAuthRegistration>>>
+export type GetApiAdminAuthRegistrationQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAdminAuthRegistration<TData = Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminAuthRegistration>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminAuthRegistration>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminAuthRegistration<TData = Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminAuthRegistration>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminAuthRegistration>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminAuthRegistration<TData = Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminAuthRegistration<TData = Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthRegistration>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAdminAuthRegistrationQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiAdminAuthRegistrationUrl = () => {
+
+
+
+
+  return `/api/admin/auth/registration`
+}
+
+export const putApiAdminAuthRegistration = async (putApiAdminAuthRegistrationBody: PutApiAdminAuthRegistrationBody, options?: Parameters<typeof concordFetch>[1]): Promise<PutApiAdminAuthRegistration200> => {
+
+  return concordFetch<PutApiAdminAuthRegistration200>(getPutApiAdminAuthRegistrationUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiAdminAuthRegistrationBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiAdminAuthRegistrationMutationKey = () => ['putApiAdminAuthRegistration'] as const;
+
+export const getPutApiAdminAuthRegistrationMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminAuthRegistration>>, TError,PutApiAdminAuthRegistrationMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAdminAuthRegistration>>, TError,PutApiAdminAuthRegistrationMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAdminAuthRegistrationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAdminAuthRegistration>>, PutApiAdminAuthRegistrationMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putApiAdminAuthRegistration(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAdminAuthRegistrationMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAdminAuthRegistration>>>
+    export type PutApiAdminAuthRegistrationMutationBody = PutApiAdminAuthRegistrationBody
+    export type PutApiAdminAuthRegistrationMutationError = ErrorType<ApiError>
+    export type PutApiAdminAuthRegistrationMutationVariables = {data: PutApiAdminAuthRegistrationBody}
+
+    export const usePutApiAdminAuthRegistration = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminAuthRegistration>>, TError,PutApiAdminAuthRegistrationMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAdminAuthRegistration>>,
+        TError,
+        PutApiAdminAuthRegistrationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAdminAuthRegistrationMutationOptions(options), queryClient);
     }
 
 export const getGetApiAdminAuthOidcUrl = () => {

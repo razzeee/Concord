@@ -55,6 +55,7 @@ const allowDeterministicFallback =
 const app = await createApp({
   databaseUrl,
   oidc: readOidcOptions(process.env),
+  registrationMode: process.env.CONCORD_REGISTRATION_MODE,
   runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN,
   workbenchNotificationToken: workbenchNotificationToken(
     repositoryEncryptionKey,

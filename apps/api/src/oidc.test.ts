@@ -357,9 +357,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
   },
 );
 
-describe.skipIf(!process.env.TEST_DATABASE_URL)(
-  "DB-configured OIDC provider with JIT auto-provisioning",
-  () => {
+describe
+  .skipIf(!process.env.TEST_DATABASE_URL)
+  .each(["closed", "invitation-only"])(
+  "DB-configured OIDC provider with JIT auto-provisioning and %s registration",
+  (registrationMode) => {
     const database = createDatabase(
       process.env.TEST_DATABASE_URL ?? "postgres://unused@localhost/unused",
     );
@@ -379,6 +381,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
       await database.db.delete(oidcProviders);
       app = await createApp({
         ...options,
+        registrationMode,
         repositoryEncryptionKey: Buffer.alloc(32, 9).toString("base64"),
         databaseUrl: process.env.TEST_DATABASE_URL!,
         rateLimitEnabled: false,

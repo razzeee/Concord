@@ -278,6 +278,7 @@ declare module "fastify" {
 }
 
 export type AppOptions = {
+  registrationMode?: string | undefined;
   oidc?: OidcOptions | undefined;
   rateLimitEnabled?: boolean;
   databaseUrl: string;

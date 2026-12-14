@@ -10,6 +10,9 @@ test("the login page offers single sign-on only when enabled and keeps password 
   const options = page.waitForResponse("**/api/auth/options");
   await page.goto("/login");
   await options;
+  await expect(
+    page.getByText(/sign up|register|create an account/i),
+  ).toHaveCount(0);
   const sso = page.getByRole("link", { name: "Sign in with single sign-on" });
   await expect(sso).toHaveCount(0);
   await expect(
