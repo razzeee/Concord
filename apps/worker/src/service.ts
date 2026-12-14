@@ -57,7 +57,7 @@ import {
   createHttpScheduleRunDispatcher,
   sweepDueSchedules,
 } from "./schedules.js";
-import { PgBoss } from "pg-boss";
+import { fromDrizzle, PgBoss, type SendOptions } from "pg-boss";
 import {
   createWorkerQueues,
   gitForgeWebhookRetryLimit,
@@ -76,6 +76,7 @@ import {
   isNull,
   isNotNull,
   ne,
+  notInArray,
   notExists,
   or,
   sql,
@@ -193,7 +194,7 @@ type JobSender = {
   send(
     name: string,
     data: object,
-    options: { id?: string; singletonKey: string; heartbeatSeconds?: number },
+    options: SendOptions,
   ): Promise<string | null>;
 };
 type GitForgeProviderFactory = (
@@ -6593,30 +6594,121 @@ export async function recoverWorkbenchCommandJobs(db: Database) {
     );
 }
 
-export async function dispatchOutbox(
-  db: Database,
-  sender: JobSender,
-  commandExecutionAvailable = false,
-) {
-  await reconcileStaleCommands(db);
-  await expireQueuedBrowserChecks(db);
-  const pending = await db
-    .select()
+const backgroundQueues = ["analysis-session", "workspace-import"];
+const synchronizationQueues = [
+  "repository-synchronize",
+  "context-reindex",
+  "application-reindex",
+];
+const reviewRecovery = sql`${jobOutbox.queue} = 'workspace-import' and ${jobOutbox.id}::text <> ${jobOutbox.payload}->>'importId'`;
+
+async function admitBackground(tx: Transaction, lane: string[]) {
+  const [pending] = await tx
+    .select({ id: jobOutbox.id })
     .from(jobOutbox)
     .where(
       and(
         isNull(jobOutbox.dispatchedAt),
+        inArray(jobOutbox.queue, lane),
         sql`${jobOutbox.availableAt} <= now()`,
-        commandExecutionAvailable
-          ? undefined
-          : sql`(${jobOutbox.queue} <> 'command-execute' or exists (
+      ),
+    )
+    .limit(1);
+  if (!pending) return [];
+  const queues = sql.join(
+    lane.map((queue) => sql`${queue}`),
+    sql`, `,
+  );
+  const owner = sql`coalesce('user:' || o.user_id, 'organization:' || o.organization_id, 'unassigned')`;
+  const result = await tx.execute<{ id: string }>(sql`
+    with usage as (
+      select ${owner} as owner, max(j.created_on) as last_turn,
+        count(*) filter (where j.state in ('created','active','retry')) as occupied
+      from pgboss.job j
+      left join workspace_owners o on o.workspace_id::text = j.data->>'workspaceId'
+      where j.name in (${queues})
+        and (j.name <> 'workspace-import' or j.id::text = j.data->>'importId')
+      group by 1
+    ), waiting as (
+      select distinct on (${owner}) ${owner} as owner, p.id, p.created_at
+      from job_outbox p
+      left join workspace_owners o on o.workspace_id::text = p.payload->>'workspaceId'
+      where p.dispatched_at is null and p.available_at <= now() and p.queue in (${queues})
+        and (p.queue <> 'workspace-import' or p.id::text = p.payload->>'importId')
+      order by 1, p.created_at, p.id
+    )
+    select id from waiting left join usage using (owner)
+    where coalesce(occupied, 0) = 0
+    order by last_turn nulls first, created_at, id
+    limit greatest(0, 2 - (select coalesce(sum(occupied), 0) from usage))
+  `);
+  return result.rows.map((row) => row.id);
+}
+
+export async function dispatchOutbox(
+  db: Database,
+  sender: JobSender,
+  commandExecutionAvailable = false,
+  fairDispatch = false,
+) {
+  await reconcileStaleCommands(db);
+  await expireQueuedBrowserChecks(db);
+  const pending = (client: Database | Transaction) =>
+    client
+      .select()
+      .from(jobOutbox)
+      .where(
+        and(
+          isNull(jobOutbox.dispatchedAt),
+          fairDispatch
+            ? or(
+                notInArray(jobOutbox.queue, [
+                  ...backgroundQueues,
+                  ...synchronizationQueues,
+                ]),
+                reviewRecovery,
+              )
+            : undefined,
+          sql`${jobOutbox.availableAt} <= now()`,
+          commandExecutionAvailable
+            ? undefined
+            : sql`(${jobOutbox.queue} <> 'command-execute' or exists (
     select 1 from ${commandExecutions} join ${commandRequests} on ${commandRequests.id} = ${commandExecutions.commandId}
     where ${commandExecutions.operationId}::text = ${jobOutbox.payload}->>'operationId' and (${commandExecutions.state} <> 'queued'
       or ${commandRequests.workbenchCapture} is not null)))`,
-      ),
-    )
-    .orderBy(asc(jobOutbox.createdAt))
-    .limit(20);
+        ),
+      )
+      .orderBy(asc(jobOutbox.createdAt))
+      .limit(20);
+  if (!fairDispatch) return sendPending(db, sender, await pending(db));
+  await db.transaction(async (tx) => {
+    const urgent = await pending(tx).for("update", { skipLocked: true });
+    await sendPending(tx, sender, urgent, fromDrizzle(tx, sql));
+  });
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('concord-background-dispatch'))`,
+    );
+    const ids = [
+      ...(await admitBackground(tx, synchronizationQueues)),
+      ...(await admitBackground(tx, backgroundQueues)),
+    ];
+    if (!ids.length) return;
+    const admitted = await tx
+      .select()
+      .from(jobOutbox)
+      .where(and(inArray(jobOutbox.id, ids), isNull(jobOutbox.dispatchedAt)))
+      .for("update");
+    await sendPending(tx, sender, admitted, fromDrizzle(tx, sql));
+  });
+}
+
+async function sendPending(
+  db: Database | Transaction,
+  sender: JobSender,
+  pending: (typeof jobOutbox.$inferSelect)[],
+  connection?: SendOptions["db"],
+) {
   for (const item of pending) {
     const generation =
       ["context-reindex", "application-reindex"].includes(item.queue) &&
@@ -6624,6 +6716,7 @@ export async function dispatchOutbox(
         ? item.payload.generation
         : null;
     await sender.send(item.queue, item.payload, {
+      ...(connection && { db: connection }),
       ...(item.queue === "workspace-import" && { id: item.id }),
       singletonKey: generation === null ? item.id : `${item.id}:${generation}`,
       ...(item.queue === "analysis-session" && item.payload.agentProfileId
@@ -6685,6 +6778,7 @@ export async function startWorker(
   },
 ) {
   const boss = new PgBoss(databaseUrl);
+  const fairDispatch = process.env.CONCORD_FAIR_DISPATCH === "true";
   const { db, pool } = createDatabase(databaseUrl);
   let healthServer: Awaited<ReturnType<typeof createHealthServer>> | undefined;
   let outboxInterval: ReturnType<typeof setInterval> | undefined;
@@ -7238,6 +7332,7 @@ export async function startWorker(
       db,
       boss,
       (await repositoryOptions?.commandRunner?.available()) ?? false,
+      fairDispatch,
     );
     let nextSourceSweep = Date.now() + 10_000;
     let dispatchError: unknown;
@@ -7258,6 +7353,7 @@ export async function startWorker(
           db,
           boss,
           (await repositoryOptions?.commandRunner?.available()) ?? false,
+          fairDispatch,
         );
       })()
         .then(() => {

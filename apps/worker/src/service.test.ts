@@ -77,6 +77,7 @@ import {
   commandResultSchema,
 } from "@concord/contracts";
 import { commandPolicyDecisions, commandRequests } from "@concord/database";
+import { createWorkerQueues } from "./queue-bootstrap.js";
 import { processCommandContinuation } from "./service.js";
 import {
   processCommandExecution,
@@ -210,6 +211,111 @@ integration("workspace worker durability", () => {
   let workspaceId: string;
   let userId: string;
   const encryptionKey = Buffer.alloc(32, 9).toString("base64");
+
+  test("shares expensive work by owner across dispatchers and resumes queued work", async () => {
+    const boss = new PgBoss(databaseUrl!);
+    await boss.start();
+    try {
+      await boss.createQueue("analysis-session");
+      const [other, last] = await database.db
+        .insert(users)
+        .values(
+          ["other", "last"].map((name) => ({
+            email: `${name}@example.com`,
+            name,
+            passwordHash: "unused",
+          })),
+        )
+        .returning();
+      const [second, third, fourth] = await database.db
+        .insert(workspaces)
+        .values(
+          ["second", "third", "fourth"].map((slug) => ({
+            name: slug,
+            slug,
+            capabilities: ["core" as const],
+          })),
+        )
+        .returning();
+      await database.db.insert(workspaceOwners).values([
+        { workspaceId, userId },
+        { workspaceId: second!.id, userId },
+        { workspaceId: third!.id, userId: other!.id },
+        { workspaceId: fourth!.id, userId: last!.id },
+      ]);
+      await database.db.insert(jobOutbox).values(
+        [workspaceId, second!.id, third!.id, fourth!.id].map((id, i) => ({
+          queue: "analysis-session",
+          payload: { workspaceId: id },
+          createdAt: new Date(1000 * i),
+        })),
+      );
+      const dispatch = () => dispatchOutbox(database.db, boss, true, true);
+      await Promise.all([dispatch(), dispatch()]);
+      const queued = async () =>
+        (await boss.findJobs<{ workspaceId: string }>("analysis-session"))
+          .filter((job) => job.state === "created")
+          .map((job) => job.data.workspaceId)
+          .sort();
+      expect(await queued()).toEqual([workspaceId, third!.id].sort());
+      const jobs = await boss.fetch("analysis-session", { batchSize: 2 });
+      await boss.complete("analysis-session", jobs[0]!.id);
+      await dispatch();
+      expect(await queued()).toEqual([fourth!.id]);
+      await boss.complete("analysis-session", jobs[1]!.id);
+      await dispatch();
+      expect(await queued()).toEqual([second!.id, fourth!.id].sort());
+    } finally {
+      await boss.stop();
+    }
+  });
+
+  test("an exhausted owner allowance leaves publication, recovery, synchronization and the configured Runner available", async () => {
+    const boss = new PgBoss(databaseUrl!);
+    await boss.start();
+    const recoveryId = crypto.randomUUID();
+    try {
+      const queues = [
+        "context-draft-publish",
+        "repository-synchronize",
+        "command-execute",
+      ];
+      await createWorkerQueues(boss);
+      await database.db.insert(workspaceOwners).values({ workspaceId, userId });
+      await boss.send("analysis-session", { workspaceId });
+      const [active] = await boss.fetch("analysis-session");
+      expect(active).toBeDefined();
+      await database.db.insert(jobOutbox).values([
+        ...Array.from({ length: 25 }, () => ({
+          queue: "analysis-session",
+          payload: { workspaceId },
+          createdAt: new Date(0),
+        })),
+        ...queues.map((queue) => ({ queue, payload: { workspaceId } })),
+        {
+          id: recoveryId,
+          queue: "workspace-import",
+          payload: { workspaceId, importId: crypto.randomUUID() },
+        },
+      ]);
+      await dispatchOutbox(database.db, boss, true, true);
+      for (const queue of queues)
+        expect(await boss.fetch(queue)).toHaveLength(1);
+      expect(await boss.fetch("workspace-import")).toMatchObject([
+        { id: recoveryId },
+      ]);
+      expect(
+        await boss.fetch("analysis-session", { batchSize: 25 }),
+      ).toHaveLength(0);
+      await dispatchOutbox(database.db, boss, true);
+      expect(
+        await boss.fetch("analysis-session", { batchSize: 25 }),
+      ).toHaveLength(20);
+    } finally {
+      await boss.deleteJob("workspace-import", recoveryId);
+      await boss.stop();
+    }
+  });
 
   test("reuses the same queue job when Story import outbox dispatch is replayed", async () => {
     const boss = new PgBoss(databaseUrl!);

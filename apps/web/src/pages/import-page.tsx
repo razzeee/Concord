@@ -638,11 +638,13 @@ export function ImportPageView({
                     {codeSubmitting ? (
                       <Spinner data-icon="inline-start" />
                     ) : null}
-                    {activeCodeRun
-                      ? "Code import running…"
-                      : needsReplaceConfirm
-                        ? "Replace & import code"
-                        : "Start code import"}
+                    {activeCodeRun?.status === "queued"
+                      ? "Code import queued"
+                      : activeCodeRun
+                        ? "Code import running…"
+                        : needsReplaceConfirm
+                          ? "Replace & import code"
+                          : "Start code import"}
                   </Button>
                 </form>
               </CardContent>
@@ -678,7 +680,10 @@ export function ImportPageView({
                   />
                 ) : activeStoryRun ? (
                   <p role="status">
-                    A story import is running. See Recent imports for progress.
+                    {activeStoryRun.status === "queued"
+                      ? "A story import is queued."
+                      : "A story import is running."}{" "}
+                    See Recent imports for progress.
                   </p>
                 ) : (
                   <form
@@ -972,6 +977,12 @@ export function ImportPageView({
                       )}
                     </div>
 
+                    {run.status === "queued" && !run.cancelRequestedAt && (
+                      <p className="text-sm text-muted-foreground">
+                        Waiting for a worker. The import will start
+                        automatically. You can leave this page.
+                      </p>
+                    )}
                     {(idxLabel ||
                       (canCode &&
                         (run.browsableRevision ||
