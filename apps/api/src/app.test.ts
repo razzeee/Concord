@@ -3551,6 +3551,183 @@ integration("walking-skeleton API", () => {
     ).toBe(409);
   });
 
+  test("only the invited account can accept a workspace role once while the inviter can manage members", async () => {
+    const owner = { origin, cookie: await signIn() };
+    const email = "writer@example.com";
+    const writer = { origin, cookie: await signIn(email) };
+    const manager = { origin, cookie: await signIn("manager@example.com") };
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: owner,
+      payload: {
+        name: "Garden",
+        slug: "garden",
+        capabilities: ["core", "product"],
+      },
+    });
+    const workspaceId = created.json().id;
+    const base = `/api/workspaces/${workspaceId}`;
+    const added = await app.inject({
+      method: "POST",
+      url: `${base}/members`,
+      headers: owner,
+      payload: { email: "manager@example.com", roles: ["admin"] },
+    });
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "manager@example.com"));
+    const search = (headers: typeof owner, query: string) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/member-options`,
+        headers,
+        payload: { query },
+      });
+    expect((await search(writer, email)).statusCode).toBe(404);
+    expect((await search(manager, "writer")).json()).toEqual([]);
+    expect((await search(owner, "manager")).json()).toEqual([]);
+    const candidates = (await search(owner, "writer")).json();
+    expect(candidates).toEqual([
+      {
+        id: expect.any(String),
+        email,
+        name: expect.any(String),
+        pending: false,
+      },
+    ]);
+    expect((await search(manager, email)).json()).toEqual(candidates);
+    for (const [path, status] of [
+      ["members", 404],
+      ["invitations", 409],
+    ] as const) {
+      const stale = await app.inject({
+        method: "POST",
+        url: `${base}/${path}`,
+        headers: manager,
+        payload: { email, userId: added.json().id, roles: ["viewer"] },
+      });
+      expect(stale.statusCode).toBe(status);
+    }
+    const invite = (headers: typeof owner) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/invitations`,
+        headers,
+        payload: { email, roles: ["product_owner"] },
+      });
+    const list = async (headers: typeof owner) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/workspace-invitations",
+          headers,
+        })
+      ).json();
+    const accept = (id: string, headers = writer) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/invitations/${id}/accept`,
+        headers,
+      });
+    expect((await invite(manager)).statusCode).toBe(204);
+    expect((await search(manager, "writer")).json()).toEqual([
+      { ...candidates[0], pending: true },
+    ]);
+    expect(await list(owner)).toEqual([]);
+    const [preview] = await list(writer);
+    expect(preview).toMatchObject({
+      workspaceId,
+      name: "Garden",
+      slug: "garden",
+      roles: ["product_owner"],
+    });
+    expect((await accept(preview.id, owner)).statusCode).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/members/${added.json().id}`,
+          headers: owner,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await accept(preview.id)).statusCode).toBe(404);
+    const access = async () =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/workspaces",
+          headers: writer,
+        })
+      ).json();
+    expect(await access()).toEqual([]);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${base}/members`,
+          headers: owner,
+          payload: { email: "manager@example.com", roles: ["admin"] },
+        })
+      ).statusCode,
+    ).toBe(201);
+    expect(await list(writer)).toEqual([]);
+    expect((await accept(preview.id)).statusCode).toBe(404);
+    expect((await invite(writer)).statusCode).toBe(404);
+    expect((await invite(owner)).statusCode).toBe(204);
+    const [revoked] = await list(writer);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${base}/invitations/revoke`,
+          headers: owner,
+          payload: { email },
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await accept(revoked.id)).statusCode).toBe(404);
+    expect((await invite(owner)).statusCode).toBe(204);
+    const [expired] = await list(writer);
+    await database.db.execute(
+      sql`update workspace_invitations set created_at=now()-interval '168 hours' where id=${expired.id}`,
+    );
+    expect(await list(writer)).toEqual([]);
+    expect((await accept(expired.id)).statusCode).toBe(404);
+    expect((await invite(owner)).statusCode).toBe(204);
+    const [fresh] = await list(writer);
+    const { revision } = (
+      await app.inject({
+        method: "GET",
+        url: "/api/admin/invitations",
+        headers: owner,
+      })
+    ).json();
+    const pause = (paused: boolean, revision: number) =>
+      app.inject({
+        method: "PUT",
+        url: "/api/admin/invitations/policy",
+        headers: owner,
+        payload: { paused, revision },
+      });
+    expect((await pause(true, revision)).statusCode).toBe(204);
+    try {
+      expect((await invite(owner)).statusCode).toBe(403);
+      expect((await accept(fresh.id)).statusCode).toBe(403);
+      expect(await access()).toEqual([]);
+    } finally {
+      expect((await pause(false, revision + 1)).statusCode).toBe(204);
+    }
+    const results = await Promise.all([accept(fresh.id), accept(fresh.id)]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([204, 404]);
+    expect(await list(writer)).toEqual([]);
+    expect(await access()).toEqual([
+      expect.objectContaining({ id: workspaceId, roles: ["product_owner"] }),
+    ]);
+  });
+
   test("owners manage members while role and capability policy remains authoritative", async () => {
     const ownerCookie = await signIn();
     await signIn("member@example.com");

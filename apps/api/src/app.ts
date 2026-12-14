@@ -65,7 +65,7 @@ import {
   registerOidcRoutes,
   type OidcOptions,
 } from "./oidc.js";
-import { registerAdminRoutes } from "./admin.js";
+import { readInvitationPolicy, registerAdminRoutes } from "./admin.js";
 import { isLastOrganizationOwner } from "./organization-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
@@ -109,6 +109,8 @@ import {
 import {
   accountIdentitiesResponseSchema,
   addWorkspaceMemberSchema,
+  memberSearchSchema,
+  revokeWorkspaceInvitationSchema,
   analysisSessionEventSchema,
   analysisSessionFindingSchema,
   analysisSessionResponseSchema,
@@ -225,6 +227,7 @@ import {
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
+  workspaceInvitations,
   organizations,
   organizationMemberships,
   workspaceOwners,
@@ -478,16 +481,23 @@ export async function createApp(options: AppOptions) {
           methods.includes("PATCH") && route.url === "/api/admin/users/:userId";
         if (!methods.includes("POST") && !recovery) return;
         if (
+          route.url === "/api/workspaces/:workspaceId/member-options" ||
           route.url === "/api/auth/login" ||
           route.url === "/api/auth/invitations/accept"
         ) {
           route.config = {
             ...route.config,
-            rateLimit: { max: route.url === "/api/auth/login" ? 60 : 10 },
+            rateLimit: {
+              max: route.url === "/api/auth/invitations/accept" ? 10 : 60,
+            },
           };
           return;
         }
-        const invitation = route.url === "/api/admin/invitations";
+        const invitation =
+          route.url === "/api/admin/invitations" ||
+          route.url === "/api/workspaces/:workspaceId/invitations" ||
+          route.url ===
+            "/api/workspaces/:workspaceId/invitations/:invitationId/accept";
         if (route.url.startsWith("/api/webhooks/")) {
           route.config = { ...route.config, rateLimit: { max: 120 } };
         } else if (
@@ -3657,6 +3667,15 @@ export async function createApp(options: AppOptions) {
               "last_organization_owner",
               "Assign another active Owner first",
             );
+          if (
+            target.role &&
+            canManageOrganization(target.role) &&
+            (!role || !canManageOrganization(role))
+          ) {
+            await tx.execute(
+              sql`delete from workspace_invitations where invited_by=${target.id} and workspace_id in (select workspace_id from workspace_owners where organization_id=${organizationId})`,
+            );
+          }
           if (role) {
             await tx
               .insert(organizationMemberships)
@@ -4773,6 +4792,330 @@ export async function createApp(options: AppOptions) {
       );
     });
 
+    app.post(
+      "/api/workspaces/:workspaceId/member-options",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "members.manage");
+        const { query } = memberSearchSchema.parse(request.body);
+        const exact = eq(sql`lower(${users.email})`, query.toLowerCase());
+        const pending = sql<boolean>`${workspaceInvitations.id} is not null`;
+        return db
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            pending,
+          })
+          .from(users)
+          .leftJoin(
+            workspaceMemberships,
+            and(
+              eq(workspaceMemberships.workspaceId, workspaceId),
+              eq(workspaceMemberships.userId, users.id),
+            ),
+          )
+          .leftJoin(
+            workspaceInvitations,
+            and(
+              eq(workspaceInvitations.workspaceId, workspaceId),
+              eq(workspaceInvitations.userId, users.id),
+              eq(workspaceInvitations.email, sql`lower(${users.email})`),
+              sql`${workspaceInvitations.createdAt} > clock_timestamp() - interval '168 hours'`,
+            ),
+          )
+          .leftJoin(
+            workspaceOwners,
+            eq(workspaceOwners.workspaceId, workspaceId),
+          )
+          .leftJoin(
+            organizationMemberships,
+            and(
+              eq(
+                organizationMemberships.organizationId,
+                workspaceOwners.organizationId,
+              ),
+              eq(organizationMemberships.userId, users.id),
+            ),
+          )
+          .where(
+            and(
+              isNull(users.deactivatedAt),
+              isNull(workspaceMemberships.userId),
+              user.isAdministrator
+                ? undefined
+                : or(
+                    exact,
+                    pending,
+                    sql`${organizationMemberships.userId} is not null`,
+                  ),
+              query
+                ? or(
+                    sql`strpos(lower(${users.name}), lower(${query})) > 0`,
+                    sql`strpos(lower(${users.email}), lower(${query})) > 0`,
+                  )
+                : undefined,
+            ),
+          )
+          .orderBy(
+            desc(exact),
+            desc(pending),
+            asc(users.name),
+            asc(users.email),
+          )
+          .limit(20);
+      },
+    );
+
+    async function requireWorkspaceInvitations(
+      executor: SqlExecutor,
+      expected?: number,
+    ) {
+      const { paused, revision } = await readInvitationPolicy(executor);
+      if (paused || (expected !== undefined && expected !== revision))
+        throw new HttpError(
+          403,
+          "invitations_paused",
+          "Invitations stopped. Check the current setting and try again.",
+        );
+      return revision;
+    }
+
+    async function lockInvitation(
+      tx: SqlExecutor,
+      request: FastifyRequest,
+      workspaceId: string,
+      userId: string,
+    ) {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
+      );
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
+      );
+      const session = await getSessionContext(
+        tx,
+        request.cookies[sessionCookieName],
+        { forShare: true },
+      );
+      if (session?.user.id !== userId)
+        throw new HttpError(401, "unauthorized", "Sign in to continue");
+    }
+
+    for (const revoke of [false, true]) {
+      app.post(
+        `/api/workspaces/:workspaceId/invitations${revoke ? "/revoke" : ""}`,
+        async (request, reply) => {
+          const user = await requireUser(request, reply);
+          if (!user) return;
+          const { workspaceId } = request.params as { workspaceId: string };
+          const revision = revoke
+            ? undefined
+            : await requireWorkspaceInvitations(db);
+          const input = revoke
+            ? {
+                ...revokeWorkspaceInvitationSchema.parse(request.body),
+                roles: null,
+              }
+            : addWorkspaceMemberSchema.parse(request.body);
+          await db.transaction(async (tx) => {
+            await lockInvitation(tx, request, workspaceId, user.id);
+            await authorizeWorkspace(
+              tx,
+              user.id,
+              workspaceId,
+              "members.manage",
+            );
+            const [removed] = await tx
+              .delete(workspaceInvitations)
+              .where(
+                and(
+                  eq(workspaceInvitations.workspaceId, workspaceId),
+                  eq(workspaceInvitations.email, input.email),
+                  input.userId
+                    ? eq(workspaceInvitations.userId, input.userId)
+                    : undefined,
+                ),
+              )
+              .returning();
+            let invitation = removed;
+            if (input.roles) {
+              const [target] = await tx
+                .select({ id: users.id })
+                .from(users)
+                .leftJoin(
+                  workspaceMemberships,
+                  and(
+                    eq(workspaceMemberships.workspaceId, workspaceId),
+                    eq(workspaceMemberships.userId, users.id),
+                  ),
+                )
+                .where(
+                  and(
+                    eq(sql`lower(${users.email})`, input.email),
+                    input.userId ? eq(users.id, input.userId) : undefined,
+                    isNull(users.deactivatedAt),
+                    isNull(workspaceMemberships.userId),
+                  ),
+                );
+              if (!target && input.userId)
+                throw new HttpError(
+                  409,
+                  "account_unavailable",
+                  "Select an available account and try again.",
+                );
+              if (!target) return;
+              [invitation] = await tx
+                .insert(workspaceInvitations)
+                .values({
+                  ...input,
+                  workspaceId,
+                  userId: target.id,
+                  invitedBy: user.id,
+                })
+                .returning();
+            }
+            if (invitation)
+              await recordAudit(tx, {
+                workspaceId,
+                actorId: user.id,
+                action: revoke
+                  ? "workspace.invitation_revoked"
+                  : "workspace.invited",
+                targetType: "workspace_invitation",
+                targetId: invitation.id,
+                requestId: request.id,
+                outcome: "succeeded",
+                metadata: {
+                  userId: invitation.userId,
+                  roles: invitation.roles,
+                },
+              });
+            if (!revoke) await requireWorkspaceInvitations(tx, revision);
+          });
+          return reply.code(204).send();
+        },
+      );
+    }
+
+    function addressedTo(user: { id: string; email: string }) {
+      return and(
+        eq(workspaceInvitations.userId, user.id),
+        eq(workspaceInvitations.email, user.email.toLowerCase()),
+        sql`${workspaceInvitations.createdAt} > clock_timestamp() - interval '168 hours'`,
+      );
+    }
+
+    app.get("/api/workspace-invitations", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const invitations = await db
+        .select({
+          id: workspaceInvitations.id,
+          workspaceId: workspaces.id,
+          name: workspaces.name,
+          slug: workspaces.slug,
+          roles: workspaceInvitations.roles,
+          invitedBy: users.name,
+          actorId: users.id,
+        })
+        .from(workspaceInvitations)
+        .innerJoin(
+          workspaces,
+          eq(workspaces.id, workspaceInvitations.workspaceId),
+        )
+        .innerJoin(users, eq(users.id, workspaceInvitations.invitedBy))
+        .where(and(addressedTo(user), isNull(users.deactivatedAt)));
+      const available = [];
+      for (const { actorId, ...invitation } of invitations) {
+        const access = await loadWorkspaceAccess(
+          db,
+          actorId,
+          invitation.workspaceId,
+          { includeOrganization: true },
+        );
+        if (
+          access &&
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            "members.manage",
+            access.archived,
+            access.organizationRole,
+          ).outcome === "allow"
+        )
+          available.push(invitation);
+      }
+      return available;
+    });
+
+    app.post(
+      "/api/workspaces/:workspaceId/invitations/:invitationId/accept",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, invitationId } = request.params as {
+          workspaceId: string;
+          invitationId: string;
+        };
+        const revision = await requireWorkspaceInvitations(db);
+        await db.transaction(async (tx) => {
+          await lockInvitation(tx, request, workspaceId, user.id);
+          const [invitation] = await tx
+            .select({ roles: workspaceInvitations.roles, invitedBy: users.id })
+            .from(workspaceInvitations)
+            .innerJoin(users, eq(users.id, workspaceInvitations.invitedBy))
+            .where(
+              and(
+                addressedTo(user),
+                eq(
+                  workspaceInvitations.workspaceId,
+                  idSchema.parse(workspaceId),
+                ),
+                eq(workspaceInvitations.id, idSchema.parse(invitationId)),
+                isNull(users.deactivatedAt),
+              ),
+            );
+          if (!invitation)
+            throw new HttpError(
+              404,
+              "not_found",
+              "This invitation is no longer available.",
+            );
+          await authorizeWorkspace(
+            tx,
+            invitation.invitedBy,
+            workspaceId,
+            "members.manage",
+          );
+          await addWorkspaceMembership(tx, {
+            workspaceId,
+            userId: user.id,
+            roles: invitation.roles,
+            actorId: invitation.invitedBy,
+            requestId: request.id,
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.invitation_accepted",
+            targetType: "workspace_invitation",
+            targetId: invitationId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              invitedBy: invitation.invitedBy,
+              roles: invitation.roles,
+            },
+          });
+          await requireWorkspaceInvitations(tx, revision);
+        });
+        return reply.code(204).send();
+      },
+    );
+
     app.post("/api/workspaces/:workspaceId/members", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -4791,7 +5134,13 @@ export async function createApp(options: AppOptions) {
             avatarUrl: users.avatarDataUrl,
           })
           .from(users)
-          .where(eq(sql`lower(${users.email})`, input.email))
+          .where(
+            and(
+              eq(sql`lower(${users.email})`, input.email),
+              isNull(users.deactivatedAt),
+              input.userId ? eq(users.id, input.userId) : undefined,
+            ),
+          )
           .limit(1);
         if (!target)
           throw new HttpError(

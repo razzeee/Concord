@@ -3,10 +3,12 @@ import {
   type CreateWorkspace,
 } from "@concord/contracts";
 import { recordAudit } from "@concord/audit";
+import { and, eq } from "drizzle-orm";
 import {
   jobOutbox,
   sessionEvents,
   workspaceMemberships,
+  workspaceInvitations,
   workspaceOwners,
   workspaceProvisioning,
   workspaces,
@@ -86,6 +88,14 @@ export async function addWorkspaceMembership(
     userId: input.userId,
     roles: input.roles,
   });
+  await tx
+    .delete(workspaceInvitations)
+    .where(
+      and(
+        eq(workspaceInvitations.workspaceId, input.workspaceId),
+        eq(workspaceInvitations.userId, input.userId),
+      ),
+    );
   await recordAudit(tx, {
     workspaceId: input.workspaceId,
     actorId: input.actorId,

@@ -1565,6 +1565,17 @@ function WorkspaceList({
   const [open, setOpen] = useState(false);
   const session = concord.useGetApiSession(sessionOptions);
   const organizations = concord.useGetApiOrganizations();
+  const invitations = concord.useGetApiWorkspaceInvitations({
+    query: { refetchInterval: 15000 },
+  });
+  const accept =
+    concord.usePostApiWorkspacesWorkspaceIdInvitationsInvitationIdAccept({
+      mutation: {
+        onSettled: async () => {
+          await Promise.all([invitations.refetch(), workspaces.refetch()]);
+        },
+      },
+    });
   const canCreate = organizations.data?.canCreate !== false;
   const create = concord.usePostApiWorkspaces({
     mutation: {
@@ -1611,6 +1622,53 @@ function WorkspaceList({
           ) : null}
         </div>
       </section>
+      {accept.error && <ErrorAlert message={accept.error.message} />}
+      {invitations.error && (
+        <div className="mb-6">
+          <ErrorAlert
+            title="Could not load workspace invitations"
+            message="Try again to check for invitations."
+            onRetry={() => void invitations.refetch()}
+          />
+        </div>
+      )}
+      {invitations.data?.length ? (
+        <section aria-label="Workspace invitations" className="mb-6 grid gap-3">
+          {invitations.data.map((invitation) => (
+            <Card key={invitation.id}>
+              <CardHeader>
+                <CardTitle className="break-words">{invitation.name}</CardTitle>
+                <CardDescription className="break-words">
+                  {invitation.invitedBy} invited you to /{invitation.slug}.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm">
+                  Direct assignment:{" "}
+                  {invitation.roles
+                    .map(
+                      (role) =>
+                        role.charAt(0).toUpperCase() +
+                        role.slice(1).replaceAll("_", " "),
+                    )
+                    .join(", ")}
+                </p>
+                <Button
+                  disabled={accept.isPending}
+                  onClick={() =>
+                    accept.mutate({
+                      workspaceId: invitation.workspaceId,
+                      invitationId: invitation.id,
+                    })
+                  }
+                >
+                  Accept invitation
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </section>
+      ) : null}
       {workspaces.isError ? (
         <ErrorAlert
           title="Could not load workspaces"
@@ -6782,6 +6840,7 @@ function DraftPage() {
   const [editedDraft, setEditedDraft] = useState<{
     base: ContextDraft;
     fields: Record<string, unknown>;
+    resolution?: DraftArtifactInput;
   }>();
   const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
     workspaceId,
@@ -6901,22 +6960,24 @@ function DraftPage() {
   const current = savedDraftChanged ? editedDraft.base : draft.data;
   function markDraftEdited(fields?: Record<string, unknown>) {
     setPreview(undefined);
-    setEditedDraft(current && fields ? { base: current, fields } : undefined);
+    setEditedDraft(
+      current && fields ? { ...editedDraft, base: current, fields } : undefined,
+    );
     if (!fields) {
       setLiveArtifact(undefined);
       if (localUser) forgetEdit(workspaceId, localUser, submissionId);
     }
   }
-  function rememberDraft(artifact: DraftArtifactInput) {
-    if (current && localUser)
+  function rememberDraft(artifact: DraftArtifactInput, base = current) {
+    if (base && localUser)
       rememberEdit(workspaceId, localUser, {
         requestId: submissionId,
-        path: current.path,
-        baseRevision: current.baseRevision,
-        existing: current.existing ?? true,
+        path: base.path,
+        baseRevision: base.baseRevision,
+        existing: base.existing ?? true,
         artifact,
-        savedDraft: { id: current.id, updatedAt: current.updatedAt },
-        ...omitUndefined({ reviewUpdate: current.reviewUpdate }),
+        savedDraft: { id: base.id, updatedAt: base.updatedAt },
+        ...omitUndefined({ reviewUpdate: base.reviewUpdate }),
       });
   }
   const checkSource =
@@ -6965,6 +7026,7 @@ function DraftPage() {
   const saveStory = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({
     mutation: {
       onMutate: () => setPreview(undefined),
+      onError: () => client.invalidateQueries({ queryKey: draftKey }),
       onSuccess: (result) => {
         toast({ title: "Draft saved" });
         if (localUser) forgetEdit(workspaceId, localUser, submissionId);
@@ -7112,6 +7174,13 @@ function DraftPage() {
         Last saved by {current.savedBy} at {formatExactTime(current.updatedAt)}.
       </p>
     ) : null;
+  const competingStory =
+    savedDraftChanged &&
+    current.artifact.type === "story" &&
+    draft.data?.status === "draft" &&
+    draft.data.baseRevision === current.baseRevision
+      ? draft.data
+      : undefined;
   const publicationNotice = savedDraftChanged ? (
     <Alert className="mb-4">
       <AlertTitle>
@@ -7130,28 +7199,82 @@ function DraftPage() {
               Check submission status
             </Link>
           )}
-        <p>
-          {draft.data?.status === "stale"
-            ? "Copy your unsaved edits before rebasing the saved draft."
-            : "Copy your unsaved edits before loading the latest saved draft."}
-        </p>
-        <Field className="mb-3">
-          <FieldLabel htmlFor="unsaved-draft-fields">
-            Unsaved draft fields
-          </FieldLabel>
-          <Textarea
-            id="unsaved-draft-fields"
-            className="max-h-48"
-            readOnly
-            value={Object.entries(editedDraft.fields)
-              .map(
-                ([name, value]) =>
-                  `${name}:\n${typeof value === "string" ? value : JSON.stringify(value, null, 2)}`,
-              )
-              .join("\n\n")}
-          />
-        </Field>
+        {competingStory ? (
+          <>
+            <p>
+              {competingStory.savedBy ?? "Another editor"} saved these changes.
+              Compare them with your edits below.
+            </p>
+            <dl className="mb-3 max-h-52 overflow-auto rounded-md bg-muted p-3">
+              {Object.entries(competingStory.artifact)
+                .filter(
+                  ([key, value]) =>
+                    JSON.stringify(Reflect.get(current.artifact, key)) !==
+                    JSON.stringify(value),
+                )
+                .map(([key, value]) => (
+                  <div key={key}>
+                    <dt className="font-medium capitalize">{key}</dt>
+                    <dd className="whitespace-pre-wrap break-words text-foreground">
+                      {typeof value === "string"
+                        ? value
+                        : JSON.stringify(value, null, 2)}
+                    </dd>
+                  </div>
+                ))}
+            </dl>
+            <p>
+              Keep your version of fields you edited and take the other saved
+              changes. Review the result before saving.
+            </p>
+            <Button
+              className="mb-2 me-2"
+              disabled={"description" in editedDraft.fields}
+              onClick={() => {
+                const artifact = {
+                  ...competingStory.artifact,
+                  ...editedDraft.fields,
+                };
+                setEditedDraft({
+                  base: competingStory,
+                  fields: editedDraft.fields,
+                  resolution: artifact,
+                });
+                setLiveArtifact(artifact);
+                rememberDraft(artifact, competingStory);
+                saveStory.reset();
+              }}
+            >
+              Use my edits as the resolution
+            </Button>
+          </>
+        ) : (
+          <>
+            <p>
+              {draft.data?.status === "stale"
+                ? "Copy your unsaved edits before rebasing the saved draft."
+                : "Copy your unsaved edits before loading the latest saved draft."}
+            </p>
+            <Field className="mb-3">
+              <FieldLabel htmlFor="unsaved-draft-fields">
+                Unsaved draft fields
+              </FieldLabel>
+              <Textarea
+                id="unsaved-draft-fields"
+                className="max-h-48"
+                readOnly
+                value={Object.entries(editedDraft.fields)
+                  .map(
+                    ([name, value]) =>
+                      `${name}:\n${typeof value === "string" ? value : JSON.stringify(value, null, 2)}`,
+                  )
+                  .join("\n\n")}
+              />
+            </Field>
+          </>
+        )}
         <Button
+          className="h-auto min-h-8 whitespace-normal"
           variant="outline"
           onClick={() => {
             if (localUser) discardEdit(workspaceId, localUser, submissionId);
@@ -7257,7 +7380,7 @@ function DraftPage() {
               : (liveArtifact?.title ?? current.artifact.title)) || "New story"}
           </PageHeading>
           {publicationNotice}
-          {savedAttribution}
+          {!competingStory && savedAttribution}
           {draft.data?.findingSources?.length ? (
             <DraftFindings draft={draft.data} />
           ) : null}
@@ -7274,9 +7397,19 @@ function DraftPage() {
             </div>
           ) : null}
           {current.status === "draft" ? (
-            <fieldset disabled={savedDraftChanged} className="mt-4 min-w-0">
+            <fieldset
+              disabled={savedDraftChanged && !competingStory}
+              className="mt-4 min-w-0"
+            >
               <StoryForm
                 key={`${current.id}:${current.baseRevision}:${current.updatedAt}`}
+                {...(editedDraft?.resolution
+                  ? {
+                      initialArtifact: editedDraft.resolution,
+                      initialDirty: true,
+                    }
+                  : {})}
+                saveDisabled={savedDraftChanged}
                 workspaceId={workspaceId}
                 draft={current}
                 publicationMode={workspace?.contextPublicationMode}
@@ -7295,7 +7428,9 @@ function DraftPage() {
                   setLiveArtifact(artifact);
                   rememberDraft(artifact);
                 }}
-                renderSubmission={submitSaved}
+                renderSubmission={(artifact) =>
+                  savedDraftChanged ? null : submitSaved(artifact)
+                }
                 onSave={async (artifact) => {
                   setLiveArtifact(artifact);
                   await saveStory.mutateAsync({
@@ -7307,10 +7442,12 @@ function DraftPage() {
                     }),
                   });
                 }}
-                onDelete={() => {
-                  setPreview(undefined);
-                  abandon.mutate({ workspaceId, draftId });
-                }}
+                {...(!savedDraftChanged && {
+                  onDelete: () => {
+                    setPreview(undefined);
+                    abandon.mutate({ workspaceId, draftId });
+                  },
+                })}
                 activeFindingId={activeStoryFindingId}
                 onSelectFinding={(id) => {
                   setActiveStoryFindingId(id);
@@ -8626,7 +8763,7 @@ function PublishedDraft({
 
 function MembersPage() {
   const { workspaceId } = useWorkspaceRoute();
-  return <MembersPageView workspaceId={workspaceId} />;
+  return <MembersPageView key={workspaceId} workspaceId={workspaceId} />;
 }
 
 function ProductStories({
