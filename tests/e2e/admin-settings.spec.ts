@@ -43,8 +43,17 @@ test("administrators give a reason to suspend and restore a user", async ({
     suspended: false,
     deactivatedAt: null as string | null,
   };
+  const inactive = {
+    ...user,
+    id: "20000000-0000-4000-8000-000000000003",
+    name: "Sam",
+    email: "sam@example.test",
+    deactivatedAt: "2026-03-02T00:00:00Z",
+  };
   await page.route("**/api/admin/users", (route) =>
-    route.fulfill({ json: { users: [user], configuredOidcIssuer: null } }),
+    route.fulfill({
+      json: { users: [user, inactive], configuredOidcIssuer: null },
+    }),
   );
   await page.route(`**/api/admin/users/${user.id}`, (route) => {
     const { suspension } = route.request().postDataJSON();
@@ -57,7 +66,14 @@ test("administrators give a reason to suspend and restore a user", async ({
   const row = page.getByRole("article").filter({ hasText: "Casey" });
   await expect(row).toBeVisible();
   for (const action of ["Suspend", "Restore"]) {
-    await row.getByRole("button", { name: action, exact: true }).click();
+    if (action === "Suspend") {
+      await row
+        .getByRole("button", { name: "Actions for Casey" })
+        .press("Enter");
+      await page.getByRole("menuitem", { name: action }).press("Enter");
+    } else {
+      await row.getByRole("button", { name: action, exact: true }).click();
+    }
     const dialog = page.getByRole("dialog");
     const confirm = dialog.getByRole("button", { name: action });
     await expect(confirm).toBeDisabled();
@@ -66,12 +82,20 @@ test("administrators give a reason to suspend and restore a user", async ({
     await expect(dialog).toBeHidden();
     if (action === "Suspend") {
       await expect(row.getByText("Suspended", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Deactivated (1)" }).click();
+      await expect(row).toHaveCount(0);
+      await page.getByRole("button", { name: "Suspended (1)" }).click();
+      await expect(page.getByText("Sam", { exact: true })).toHaveCount(0);
       await expect(row.getByRole("button", { name: "Reactivate" })).toHaveCount(
         0,
       );
     }
   }
-  await expect(row.getByRole("button", { name: "Deactivate" })).toBeVisible();
+  await expect(row.getByText("Active", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "All (2)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(row.getByText("Suspended", { exact: true })).toHaveCount(0);
 });
 
