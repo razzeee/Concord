@@ -204,6 +204,29 @@ export const users = pgTable(
   ],
 );
 
+export const personalRunners = pgTable(
+  "personal_runners",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    name: text("name").notNull(),
+    publicKey: text("public_key").notNull().unique(),
+    pairingHash: text("pairing_hash").unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    connectionId: uuid("connection_id"),
+    transport: text("transport").$type<"websocket" | "https">(),
+    lastSignedAt: bigint("last_signed_at", { mode: "number" })
+      .notNull()
+      .default(0),
+  },
+  (table) => [
+    index("personal_runners_owner").on(table.ownerId, table.expiresAt),
+  ],
+);
+
 export const accountInvitations = pgTable("account_invitations", {
   id: uuid("id").defaultRandom().primaryKey(),
   email: text("email").notNull(),

@@ -12,7 +12,7 @@
     "api:generate": "pnpm --filter @concord/api openapi:export && pnpm --filter @concord/web api:generate",
     "dev": "pnpm --filter './packages/*' build && pnpm --parallel --filter './apps/*' dev",
     "test": "pnpm test:runner-host && pnpm test:scripts && pnpm -r test",
-    "test:runner-host": "node --test scripts/command-acceptance-fixtures.test.mjs",
+    "test:runner-host": "node --test scripts/runner-connection.test.mjs scripts/command-acceptance-fixtures.test.mjs",
     "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs scripts/oxlint-concord-plugin.test.mjs scripts/check-tickets.test.mjs scripts/check-report.test.mjs scripts/check-migrations.test.mjs && vitest run scripts/architecture.test.mjs && pnpm tickets:check",
     "migrations:check": "node packages/database/check-migrations.mjs",
     "tickets:report": "node scripts/check-report.mjs",
@@ -30,6 +30,9 @@
     "db:generate": "pnpm --filter @concord/database generate",
     "db:migrate": "pnpm --filter @concord/database migrate",
     "db:bootstrap": "pnpm --filter @concord/auth bootstrap"
+  },
+  "dependencies": {
+    "ws": "8.23.0"
   },
   "devDependencies": {
     "@earendil-works/chord": "1.8.0",

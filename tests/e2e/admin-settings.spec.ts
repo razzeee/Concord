@@ -220,13 +220,12 @@ test("administrators find the build in System settings", async ({ page }) => {
   await page.goto("/");
 
   await openAccountSettings(page);
-  const account = page.getByRole("dialog", { name: "Account settings" });
+  const account = page.getByRole("main", { name: "Account settings" });
   await expect(account).toBeVisible();
   await expect(account.getByText("Web version", { exact: true })).toHaveCount(
     0,
   );
   await expect(account.getByText("Commit", { exact: true })).toHaveCount(0);
-  await account.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitem", { name: "System settings" }).click();

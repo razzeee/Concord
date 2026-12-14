@@ -12,6 +12,9 @@ import { WorkbenchSearchView } from "@/workbench-search-view";
 import { reactErrorOptions } from "@/lib/reporting";
 import {
   StrictMode,
+  createContext,
+  useContext,
+  type ComponentProps,
   Suspense,
   lazy,
   useCallback,
@@ -352,9 +355,9 @@ import {
 } from "@/lib/page-primitives";
 import "./styles.css";
 
-const AccountSettingsDialog = lazy(() =>
+const AccountSettingsPage = lazy(() =>
   import("@/account-settings").then((m) => ({
-    default: m.AccountSettingsDialog,
+    default: m.AccountSettingsPage,
   })),
 );
 const ThemeEditorPanel = lazy(() =>
@@ -548,6 +551,24 @@ const workspacesRoute = createRoute({
   loader: () => void queryClient.prefetchQuery(workspaceListOptions),
   component: WorkspacesPage,
 });
+const SettingsContext = createContext<Omit<
+  ComponentProps<typeof AccountSettingsPage>,
+  "section"
+> | null>(null);
+const accountSettingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/-/settings/$section",
+  component: AccountSettings,
+});
+function AccountSettings() {
+  const props = useContext(SettingsContext);
+  const { section } = accountSettingsRoute.useParams();
+  return props ? (
+    <AccountSettingsPage key={section} section={section} {...props} />
+  ) : (
+    <PageSkeleton />
+  );
+}
 const adminUsersRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/admin/users",
@@ -1129,6 +1150,7 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   appRoute.addChildren([
     workspacesRoute,
+    accountSettingsRoute,
     adminUsersRoute,
     adminAuthRoute,
     adminSettingsRoute,
@@ -1224,7 +1246,9 @@ function AdminSettingsPage() {
 
 function AppLayout() {
   const { data } = concord.useGetApiSession(sessionOptions);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  function openSettings(section = "profile") {
+    void router.navigate({ to: "/-/settings/$section", params: { section } });
+  }
   const [editorState, setEditorState] = useState<{
     open: boolean;
     theme: CustomTheme | null;
@@ -1326,7 +1350,7 @@ function AppLayout() {
             {data ? (
               <>
                 <CommandPalette
-                  openSettings={() => setSettingsOpen(true)}
+                  openSettings={openSettings}
                   isAdministrator={data.user.isAdministrator}
                   user={data.user}
                   isImpersonating={Boolean(impersonation)}
@@ -1362,7 +1386,7 @@ function AppLayout() {
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
-                      <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
+                      <DropdownMenuItem onSelect={() => openSettings()}>
                         Account settings
                       </DropdownMenuItem>
                     </DropdownMenuGroup>
@@ -1436,18 +1460,6 @@ function AppLayout() {
           </div>
         </header>
       </div>
-      {data && settingsOpen ? (
-        <Suspense fallback={null}>
-          <AccountSettingsDialog
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-            user={data.user}
-            isImpersonating={Boolean(impersonation)}
-            onPreviewTheme={setPendingTheme}
-            onOpenThemeEditor={(theme) => setEditorState({ open: true, theme })}
-          />
-        </Suspense>
-      ) : null}
       {data && editorState.open ? (
         <Suspense fallback={null}>
           <ThemeEditorPanel
@@ -1471,9 +1483,23 @@ function AppLayout() {
           />
         </Suspense>
       ) : null}
-      <Suspense fallback={<Skeleton className="m-6 h-16" />}>
-        <Outlet />
-      </Suspense>
+      <SettingsContext.Provider
+        value={
+          data
+            ? {
+                user: data.user,
+                isImpersonating: Boolean(impersonation),
+                onPreviewTheme: setPendingTheme,
+                onOpenThemeEditor: (theme) =>
+                  setEditorState({ open: true, theme }),
+              }
+            : null
+        }
+      >
+        <Suspense fallback={<Skeleton className="m-6 h-16" />}>
+          <Outlet />
+        </Suspense>
+      </SettingsContext.Provider>
     </div>
   );
 }

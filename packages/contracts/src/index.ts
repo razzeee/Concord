@@ -45,6 +45,37 @@ export * from "./workspace-access-tokens.js";
 
 export const idSchema = z.string().uuid();
 
+export const pairRunnerSchema = z
+  .object({
+    name: z.string().trim().min(1).max(64),
+    key: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+  })
+  .strict();
+export const confirmRunnerSchema = z
+  .object({ code: z.string().regex(/^[a-f0-9]{32}$/) })
+  .strict();
+export const runnerPairingSchema = confirmRunnerSchema.extend({ id: idSchema });
+export const runnerPulseSchema = z
+  .object({
+    id: idSchema,
+    connectionId: idSchema.nullable(),
+    at: z.number().int().positive(),
+    signature: pairRunnerSchema.shape.signature,
+  })
+  .strict();
+export const runnerLeaseSchema = z.union([
+  z.object({ state: z.literal("pending") }),
+  z.object({ state: z.literal("connected"), connectionId: idSchema }),
+]);
+export const personalRunnersSchema = z.array(
+  z.object({
+    id: idSchema,
+    name: z.string(),
+    state: z.enum(["offline", "websocket", "https", "revoked"]),
+  }),
+);
+
 export const errorSchema = z.object({
   error: z.object({
     code: z.string(),

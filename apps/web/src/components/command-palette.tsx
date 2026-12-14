@@ -70,7 +70,7 @@ export function CommandPalette({
   isImpersonating = false,
   onStopImpersonating,
 }: {
-  openSettings: () => void;
+  openSettings: (section?: string) => void;
   isAdministrator?: boolean;
   user?: Session["user"];
   isImpersonating?: boolean;
@@ -270,6 +270,15 @@ export function CommandPalette({
               >
                 Account settings
               </CommandItem>
+              <CommandItem
+                value="Personal runners connect device pair Linux CLI"
+                onSelect={() => {
+                  setOpen(false);
+                  openSettings("runners");
+                }}
+              >
+                Personal runners
+              </CommandItem>
               {isImpersonating && onStopImpersonating ? (
                 <CommandItem
                   value="Stop impersonating exit impersonation return admin"
@@ -314,7 +323,7 @@ export function CommandPalette({
                   value="Customize appearance themes editor colors"
                   onSelect={() => {
                     setOpen(false);
-                    openSettings();
+                    openSettings("appearance");
                   }}
                 >
                   <PaletteIcon className="size-3.5 text-muted-foreground" />

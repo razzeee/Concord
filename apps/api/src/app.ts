@@ -66,6 +66,19 @@ import {
   type OidcOptions,
 } from "./oidc.js";
 import { readInvitationPolicy, registerAdminRoutes } from "./admin.js";
+import {
+  beginPairing,
+  confirmPairing,
+  listPersonalRunners,
+  connectRunner,
+  revokeRunner,
+  registerRunnerSockets,
+} from "./personal-runners.js";
+import {
+  pairRunnerSchema,
+  confirmRunnerSchema,
+  runnerPulseSchema,
+} from "@concord/contracts";
 import { isLastOrganizationOwner } from "./organization-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
@@ -493,6 +506,9 @@ export async function createApp(options: AppOptions) {
           };
           return;
         }
+        const pairing =
+          route.url === "/api/runner-devices/pair" ||
+          route.url === "/api/account/runners";
         const invitation =
           route.url === "/api/admin/invitations" ||
           route.url === "/api/workspaces/:workspaceId/invitations" ||
@@ -502,6 +518,7 @@ export async function createApp(options: AppOptions) {
           route.config = { ...route.config, rateLimit: { max: 120 } };
         } else if (
           recovery ||
+          pairing ||
           invitation ||
           /\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork|retry))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|code-reviews\/run|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(
             route.url,
@@ -510,7 +527,7 @@ export async function createApp(options: AppOptions) {
           route.config = {
             ...route.config,
             rateLimit: {
-              max: recovery || invitation ? 10 : 20,
+              max: recovery || invitation || pairing ? 10 : 20,
               ...(recovery && {
                 hook: "preHandler",
                 allowList: (request: FastifyRequest) =>
@@ -3267,6 +3284,59 @@ export async function createApp(options: AppOptions) {
       });
     });
 
+    const disconnectRunner = registerRunnerSockets(app, db);
+    app.delete<{ Params: { runnerId: string } }>(
+      "/api/account/runners/:runnerId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const id = idSchema.parse(request.params.runnerId);
+        if (!(await revokeRunner(db, user.id, request.id, id)))
+          throw new HttpError(404, "runner_not_found", "Runner not found");
+        disconnectRunner(id);
+        return reply.code(204).send();
+      },
+    );
+    app.post("/api/runner-devices/connect", async (request) => {
+      const pulse = runnerPulseSchema.parse(request.body);
+      const lease = await connectRunner(db, pulse, "https");
+      if (!lease)
+        throw new HttpError(403, "runner_denied", "Device connection denied");
+      if (lease.state === "connected" && !pulse.connectionId)
+        disconnectRunner(pulse.id);
+      return lease;
+    });
+    app.post("/api/runner-devices/pair", async (request, reply) => {
+      const pairing = await beginPairing(
+        db,
+        pairRunnerSchema.parse(request.body),
+      );
+      if (!pairing)
+        throw new HttpError(403, "invalid_device", "Use a new device key");
+      return reply.header("Cache-Control", "no-store").send(pairing);
+    });
+    app.post("/api/account/runners", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      if (
+        !(await confirmPairing(
+          db,
+          user.id,
+          request.id,
+          confirmRunnerSchema.parse(request.body).code,
+        ))
+      )
+        throw new HttpError(
+          404,
+          "invalid_pairing",
+          "Pairing code is invalid or expired",
+        );
+      return reply.code(204).send();
+    });
+    app.get("/api/account/runners", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      return user ? listPersonalRunners(db, user.id) : undefined;
+    });
     app.get("/api/account/theme", async (request, reply) => {
       const user = await requireUser(request, reply);
       return user
