@@ -323,6 +323,13 @@
       "when": 1797047175436,
       "tag": "0045_registration_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797047175437,
+      "tag": "0046_account_invitations",
+      "breakpoints": true
     }
   ]
 }

@@ -25,6 +25,47 @@ import {
   useDocumentTitle,
 } from "@/lib/page-primitives";
 
+function InvitationForm() {
+  const [email, setEmail] = useState("");
+  const invite = concord.usePostApiAdminInvitations({
+    mutation: {
+      onSuccess: () => {
+        setEmail("");
+        toast({ title: "Invitation sent" });
+      },
+    },
+  });
+  return (
+    <form
+      className="flex w-full flex-wrap items-end gap-3 border-t pt-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        invite.mutate({ data: { email } });
+      }}
+    >
+      <Field className="min-w-0 basis-56 grow">
+        <FieldLabel htmlFor="invite-email">Invite by email</FieldLabel>
+        <Input
+          type="email"
+          id="invite-email"
+          required
+          value={email}
+          disabled={invite.isPending}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+      </Field>
+      <Button type="submit" disabled={invite.isPending}>
+        {invite.isPending ? "Sending..." : "Send invitation"}
+      </Button>
+      <p className="w-full text-xs text-muted-foreground">
+        The link expires in seven days. The account starts without workspace or
+        repository access.
+      </p>
+      {invite.error ? <ErrorAlert message={invite.error.message} /> : null}
+    </form>
+  );
+}
+
 function RegistrationSettings() {
   const client = useQueryClient();
   const policy = concord.useGetApiAdminAuthRegistration({
@@ -78,6 +119,7 @@ function RegistrationSettings() {
           Invitation only
         </NativeSelectOption>
       </NativeSelect>
+      {mode === "invitation-only" ? <InvitationForm /> : null}
       {source === "unavailable" ? (
         <ErrorAlert message="Concord could not read the registration setting. Registration is closed." />
       ) : null}

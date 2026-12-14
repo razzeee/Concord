@@ -56,16 +56,56 @@ test("administrators can change registration unless the deployment sets it", asy
   await page.goto("/admin/auth");
   const mode = page.getByRole("combobox", { name: "Registration" });
   await expect(mode).toHaveValue("closed");
+  const send = page.getByRole("button", { name: "Send invitation" });
+  await expect(send).toHaveCount(0);
   await mode.selectOption("invitation-only");
   await expect(mode).toHaveValue("invitation-only");
+  await page.route("**/api/admin/invitations", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      email: "guest@example.org",
+    });
+    return route.fulfill({ status: 204 });
+  });
+  await page.getByLabel("Invite by email").fill("guest@example.org");
+  await send.click();
+  await expect(page.getByText("Invitation sent")).toBeVisible();
   await page.reload();
   await expect(mode).toHaveValue("invitation-only");
   await mode.selectOption("closed");
   await expect(mode).toHaveValue("closed");
+  await expect(send).toHaveCount(0);
   policy.source = "environment";
   await page.reload();
   await expect(mode).toBeDisabled();
   await expect(mode).toHaveValue("closed");
+});
+
+test("the recipient confirms the invited address before signing in", async ({
+  page,
+}) => {
+  const token = "a".repeat(43);
+  await page.route("**/api/auth/options", (route) =>
+    route.fulfill({ json: { oidcEnabled: false } }),
+  );
+  await page.route("**/api/auth/invitations/accept", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      token,
+      name: "Guest",
+      email: "guest@example.org",
+      password: "private-password",
+    });
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`/login#invite=${token}`);
+  await expect(
+    page.getByRole("heading", { name: "Accept invitation" }),
+  ).toBeVisible();
+  expect(page.url()).not.toContain(token);
+  await page.getByLabel("Name").fill("Guest");
+  await page.getByLabel("Email").fill("guest@example.org");
+  await page.getByLabel("Password").fill("private-password");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
 test("administrators find the build in System settings", async ({ page }) => {

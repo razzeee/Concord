@@ -277,6 +277,11 @@ export const publicContracts: Record<string, HttpContract> = {
     body: jsonObject,
   },
   "HEAD /api/webhooks/penpot/:webhookId/:secret": noContent,
+  "POST /api/auth/invitations/accept": response(
+    204,
+    z.null(),
+    c.acceptInvitationSchema,
+  ),
   "POST /api/auth/login": response(200, c.sessionSchema, c.loginSchema),
   "GET /api/auth/options": read(c.loginOptionsSchema),
   "GET /api/auth/oidc/start": response(302, z.null()),
@@ -334,6 +339,7 @@ export const publicContracts: Record<string, HttpContract> = {
     c.workspaceSchema,
     c.createWorkspaceSchema,
   ),
+  "POST /api/admin/invitations": response(204, z.null(), c.inviteUserSchema),
   "GET /api/admin/auth/registration": read(c.registrationPolicySchema),
   "PUT /api/admin/auth/registration": response(
     200,

@@ -65,6 +65,11 @@ export const createAdminUserSchema = z
   })
   .strict();
 
+export const inviteUserSchema = createAdminUserSchema.pick({ email: true });
+export const acceptInvitationSchema = createAdminUserSchema
+  .omit({ isAdministrator: true })
+  .extend({ token: z.string().regex(/^[\w-]{43}$/) });
+
 export const updateAdminUserSchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
