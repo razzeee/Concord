@@ -83,6 +83,31 @@ diffs-container {
   --sidebar-ring: #1d4ed8;
 }
 
+.error-illustration {
+  --goose-outline: var(--color-slate-800);
+  --goose-feathers: var(--color-white);
+  --goose-shadow: var(--color-slate-200);
+  --goose-detail: var(--color-slate-500);
+  --goose-beak: var(--color-orange-400);
+  --goose-foot-detail: var(--color-orange-700);
+  --goose-cheek: var(--color-orange-200);
+  --goose-sweat: var(--color-sky-400);
+  --illustration-ink: var(--color-slate-900);
+  --rack-top: var(--color-slate-300);
+  --rack-side: var(--color-slate-500);
+  --rack-frame: var(--color-slate-800);
+  --rack-panel: var(--color-slate-600);
+  --rack-highlight: var(--color-slate-400);
+  --rack-socket: var(--color-slate-950);
+  --rack-contacts: var(--color-amber-300);
+  --rack-online: var(--color-teal-300);
+  --rack-warning: var(--color-orange-400);
+  --plug-shell: var(--color-sky-100);
+  --plug-contacts: var(--color-amber-600);
+  --held-cable: var(--color-violet-400);
+  --trailing-cable: var(--color-sky-400);
+}
+
 .dark {
   --background: #0e1116;
   --foreground: #eef2f7;
