@@ -61,6 +61,7 @@ export function RichCombobox({
   id,
   value,
   onValueChange,
+  onSearch,
   options,
   placeholder = "Select an option…",
   searchPlaceholder = "Search…",
@@ -78,6 +79,7 @@ export function RichCombobox({
   id?: string;
   value: string;
   onValueChange: (value: string) => void;
+  onSearch?: (query: string | null) => void;
   options: RichComboboxOption[];
   placeholder?: string;
   searchPlaceholder?: string;
@@ -106,9 +108,13 @@ export function RichCombobox({
       value={selectedOption?.value ?? null}
       onValueChange={(next) => onValueChange(next ?? "")}
       query={query}
-      onQueryChange={setQuery}
+      onQueryChange={(next) => {
+        setQuery(next);
+        onSearch?.(next);
+      }}
       onOpenChange={(open) => {
         if (open) setQuery("");
+        onSearch?.(open ? "" : null);
       }}
       onOpenChangeComplete={(open) => {
         if (!open) trigger?.focus();
@@ -168,7 +174,7 @@ export function RichCombobox({
             </ComboboxClear>
           </div>
         ) : null}
-        <ComboboxEmpty>{emptyText}</ComboboxEmpty>
+        <ComboboxEmpty className="data-empty:flex">{emptyText}</ComboboxEmpty>
         <ComboboxList
           aria-label={listLabel ?? popupLabel ?? ariaLabel ?? "Options"}
         >

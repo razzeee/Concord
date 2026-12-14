@@ -106,7 +106,9 @@ test("Owners and Admins manage an organization while Members read its workspaces
   await expect(member.getByLabel("Member email")).toHaveCount(0);
   const row = admin.getByRole("article").filter({ hasText: reader });
   await expect(row.getByText("Inherited access: Member")).toBeVisible();
-  await admin.getByLabel("Email", { exact: true }).fill(reader);
+  await admin.getByLabel("Account", { exact: true }).click();
+  await admin.getByLabel("Search accounts").fill(reader);
+  await admin.getByRole("option").filter({ hasText: reader }).click();
   await admin.getByRole("button", { name: "Add member" }).click();
   await expect(row.getByText("Direct assignment")).toBeVisible();
   await expect(row.getByText("Inherited access: Member")).toBeVisible();

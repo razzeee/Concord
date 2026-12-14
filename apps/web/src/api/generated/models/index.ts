@@ -1479,6 +1479,8 @@ export * from './postApiWorkspacesWorkspaceIdMcpBodyParams';
 export * from './postApiWorkspacesWorkspaceIdMcpTokens201';
 export * from './postApiWorkspacesWorkspaceIdMcpTokens201Token';
 export * from './postApiWorkspacesWorkspaceIdMcpTokensBody';
+export * from './postApiWorkspacesWorkspaceIdMemberOptions200Item';
+export * from './postApiWorkspacesWorkspaceIdMemberOptionsBody';
 export * from './postApiWorkspacesWorkspaceIdMembers201';
 export * from './postApiWorkspacesWorkspaceIdMembers201ActionsItem';
 export * from './postApiWorkspacesWorkspaceIdMembers201OrganizationRole';

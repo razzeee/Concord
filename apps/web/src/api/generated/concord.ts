@@ -298,6 +298,8 @@ import type {
   PostApiWorkspacesWorkspaceIdMcpBody,
   PostApiWorkspacesWorkspaceIdMcpTokens201,
   PostApiWorkspacesWorkspaceIdMcpTokensBody,
+  PostApiWorkspacesWorkspaceIdMemberOptions200Item,
+  PostApiWorkspacesWorkspaceIdMemberOptionsBody,
   PostApiWorkspacesWorkspaceIdMembers201,
   PostApiWorkspacesWorkspaceIdMembersBody,
   PostApiWorkspacesWorkspaceIdPenpotBuiltIn200,
@@ -16733,6 +16735,75 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdMembersMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdMemberOptionsUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/member-options`
+}
+
+export const postApiWorkspacesWorkspaceIdMemberOptions = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdMemberOptionsBody: PostApiWorkspacesWorkspaceIdMemberOptionsBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdMemberOptions200Item[]> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdMemberOptions200Item[]>(getPostApiWorkspacesWorkspaceIdMemberOptionsUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdMemberOptionsBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdMemberOptionsMutationKey = () => ['postApiWorkspacesWorkspaceIdMemberOptions'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdMemberOptionsMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdMemberOptions>>, TError,PostApiWorkspacesWorkspaceIdMemberOptionsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdMemberOptions>>, TError,PostApiWorkspacesWorkspaceIdMemberOptionsMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdMemberOptionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdMemberOptions>>, PostApiWorkspacesWorkspaceIdMemberOptionsMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdMemberOptions(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdMemberOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdMemberOptions>>>
+    export type PostApiWorkspacesWorkspaceIdMemberOptionsMutationBody = PostApiWorkspacesWorkspaceIdMemberOptionsBody
+    export type PostApiWorkspacesWorkspaceIdMemberOptionsMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdMemberOptionsMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdMemberOptionsBody}
+
+    export const usePostApiWorkspacesWorkspaceIdMemberOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdMemberOptions>>, TError,PostApiWorkspacesWorkspaceIdMemberOptionsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdMemberOptions>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdMemberOptionsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdMemberOptionsMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdInvitationsUrl = (workspaceId: string,) => {

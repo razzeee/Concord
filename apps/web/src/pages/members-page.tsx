@@ -1,5 +1,5 @@
 import * as concord from "@/api/generated/concord";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -16,6 +16,7 @@ import type {
   WorkspaceAction,
 } from "@concord/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { RichCombobox } from "@/components/rich-combobox";
 import { ImpersonateUserDialog } from "@/components/impersonate-user-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -160,6 +161,36 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   });
 
   const [inviteRoles, setInviteRoles] = useState<WorkspaceRole[]>(["viewer"]);
+  const [query, setQuery] = useState<string | null>(null);
+  const {
+    mutate: searchAccounts,
+    data: accounts,
+    error: searchError,
+    variables,
+  } = concord.usePostApiWorkspacesWorkspaceIdMemberOptions({
+    mutation: { gcTime: 0 },
+  });
+  const [selected, setSelected] = useState<
+    NonNullable<typeof accounts>[number] | null
+  >(null);
+  useEffect(() => {
+    if (query === null || !canManageMembers) return;
+    const timer = setTimeout(
+      () => {
+        searchAccounts({ workspaceId, data: { query } });
+      },
+      query ? 250 : 0,
+    );
+    return () => clearTimeout(timer);
+  }, [canManageMembers, query, searchAccounts, workspaceId]);
+  const results =
+    variables?.workspaceId === workspaceId && variables.data.query === query
+      ? accounts
+      : undefined;
+  const choices =
+    selected && !results?.some((item) => item.id === selected.id)
+      ? [selected, ...(results ?? [])]
+      : (results ?? []);
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
   const [impersonateTarget, setImpersonateTarget] =
@@ -188,19 +219,20 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   });
   const invite = concord.usePostApiWorkspacesWorkspaceIdInvitations({
     mutation: {
-      onSuccess: () =>
+      onSuccess: () => {
+        setSelected((account) => account && { ...account, pending: true });
         toast({
-          title:
-            "Registered users can accept the invitation on the Workspaces page.",
-        }),
+          title: "Invitation sent in Concord",
+        });
+      },
     },
   });
   const revoke = concord.usePostApiWorkspacesWorkspaceIdInvitationsRevoke({
     mutation: {
-      onSuccess: () =>
-        toast({
-          title: "Any pending invitation for this email has been revoked.",
-        }),
+      onSuccess: () => {
+        setSelected((account) => account && { ...account, pending: false });
+        toast({ title: "Invitation revoked" });
+      },
     },
   });
   const sending = invite.isPending || revoke.isPending || add.isPending;
@@ -389,9 +421,11 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const form = event.currentTarget;
-                  const data = new FormData(form);
-                  const email = String(data.get("email"));
+                  if (!selected || sending) return;
+                  const account = {
+                    email: selected.email,
+                    userId: selected.id,
+                  };
                   const action = (
                     event.nativeEvent as SubmitEvent
                   ).submitter?.getAttribute("value");
@@ -399,27 +433,28 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   invite.reset();
                   revoke.reset();
                   if (action === "revoke") {
-                    revoke.mutate({ workspaceId, data: { email } });
+                    revoke.mutate({ workspaceId, data: account });
                     return;
                   }
-                  if (action !== "add") {
+                  if (action === "invite") {
                     invite.mutate({
                       workspaceId,
-                      data: { email, roles: inviteRoles },
+                      data: { ...account, roles: inviteRoles },
                     });
                     return;
                   }
+                  if (action !== "add") return;
                   add.mutate(
                     {
                       workspaceId,
                       data: {
-                        email,
+                        ...account,
                         roles: inviteRoles,
                       },
                     },
                     {
                       onSuccess: () => {
-                        form.reset();
+                        setSelected(null);
                         setInviteRoles(["viewer"]);
                       },
                     },
@@ -429,17 +464,45 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                 <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,1fr)_220px_auto]">
                   <Field>
                     <FieldLabel
-                      htmlFor="member-email"
+                      htmlFor="member-account"
                       className="text-xs text-muted-foreground"
                     >
-                      Email
+                      Account
                     </FieldLabel>
-                    <Input
-                      id="member-email"
-                      name="email"
-                      type="email"
-                      placeholder="teammate@company.com"
-                      required
+                    <RichCombobox
+                      id="member-account"
+                      aria-label="Account"
+                      popupLabel="Concord accounts"
+                      className="w-full"
+                      placeholder="Select a Concord account"
+                      searchLabel="Search accounts"
+                      searchPlaceholder={
+                        session.data?.user.isAdministrator
+                          ? "Search by name or email"
+                          : "Find a teammate or enter a full email"
+                      }
+                      clearLabel="Clear selection"
+                      emptyText={
+                        searchError
+                          ? "Could not load accounts."
+                          : !results
+                            ? "Searching…"
+                            : "No matching accounts."
+                      }
+                      disabled={sending}
+                      value={selected?.id ?? ""}
+                      onSearch={setQuery}
+                      onValueChange={(id) =>
+                        setSelected(
+                          choices.find((item) => item.id === id) ?? null,
+                        )
+                      }
+                      options={choices.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                        subtitle: item.email,
+                        ...(item.pending && { badge: "Invited" }),
+                      }))}
                     />
                   </Field>
                   <RoleChoices
@@ -448,31 +511,37 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     onChange={setInviteRoles}
                   />
                   <div className="flex flex-wrap gap-2 md:flex-col">
-                    <Button type="submit" value="invite" disabled={sending}>
-                      Invite member
-                    </Button>
-                    <Button
-                      type="submit"
-                      value="revoke"
-                      variant="outline"
-                      disabled={sending}
-                    >
-                      Revoke invitation
-                    </Button>
+                    {selected?.pending ? (
+                      <Button
+                        type="submit"
+                        value="revoke"
+                        variant="outline"
+                        disabled={sending}
+                      >
+                        Revoke invitation
+                      </Button>
+                    ) : (
+                      <Button
+                        type="submit"
+                        value="invite"
+                        disabled={!selected || sending}
+                      >
+                        Invite member
+                      </Button>
+                    )}
                     <Button
                       type="submit"
                       value="add"
                       variant="outline"
-                      disabled={sending}
+                      disabled={!selected || sending}
                     >
                       {add.isPending ? "Adding..." : "Add member"}
                     </Button>
                   </div>
                 </div>
                 <p className="mt-3 text-sm text-muted-foreground">
-                  Registered users have seven days to accept on the Workspaces
-                  page. Enter the same email to revoke an invitation. Add member
-                  grants access immediately.
+                  Invitations appear on the Workspaces page for seven days. Add
+                  member grants access immediately.
                 </p>
                 <p className="mt-2.5 text-xs text-muted-foreground">
                   {inviteRoles

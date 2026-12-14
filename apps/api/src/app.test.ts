@@ -3574,6 +3574,42 @@ integration("walking-skeleton API", () => {
       headers: owner,
       payload: { email: "manager@example.com", roles: ["admin"] },
     });
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "manager@example.com"));
+    const search = (headers: typeof owner, query: string) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/member-options`,
+        headers,
+        payload: { query },
+      });
+    expect((await search(writer, email)).statusCode).toBe(404);
+    expect((await search(manager, "writer")).json()).toEqual([]);
+    expect((await search(owner, "manager")).json()).toEqual([]);
+    const candidates = (await search(owner, "writer")).json();
+    expect(candidates).toEqual([
+      {
+        id: expect.any(String),
+        email,
+        name: expect.any(String),
+        pending: false,
+      },
+    ]);
+    expect((await search(manager, email)).json()).toEqual(candidates);
+    for (const [path, status] of [
+      ["members", 404],
+      ["invitations", 409],
+    ] as const) {
+      const stale = await app.inject({
+        method: "POST",
+        url: `${base}/${path}`,
+        headers: manager,
+        payload: { email, userId: added.json().id, roles: ["viewer"] },
+      });
+      expect(stale.statusCode).toBe(status);
+    }
     const invite = (headers: typeof owner) =>
       app.inject({
         method: "POST",
@@ -3596,6 +3632,9 @@ integration("walking-skeleton API", () => {
         headers,
       });
     expect((await invite(manager)).statusCode).toBe(204);
+    expect((await search(manager, "writer")).json()).toEqual([
+      { ...candidates[0], pending: true },
+    ]);
     expect(await list(owner)).toEqual([]);
     const [preview] = await list(writer);
     expect(preview).toMatchObject({

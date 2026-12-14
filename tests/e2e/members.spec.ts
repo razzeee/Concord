@@ -12,6 +12,12 @@ test("the members page refreshes its prefetched list after each change", async (
     roles: ["admin"],
   };
   const members = [owner];
+  const account = {
+    id: "guest",
+    name: "Guest",
+    email: "guest@example.com",
+    pending: false,
+  };
   let listReads = 0;
 
   await page.route(
@@ -36,12 +42,19 @@ test("the members page refreshes its prefetched list after each change", async (
             },
           ],
         });
+      if (path === `/api/workspaces/${workspaceId}/member-options`) {
+        const { query } = request.postDataJSON();
+        return route.fulfill({
+          json: account.email.includes(query) ? [account] : [],
+        });
+      }
       if (path === base && request.method() === "GET") {
         listReads++;
         return route.fulfill({ json: members });
       }
       if (path === base && request.method() === "POST") {
-        const { email, roles } = request.postDataJSON();
+        const { email, roles, userId } = request.postDataJSON();
+        expect(userId).toBe(account.id);
         members.push({ id: "guest", name: "Guest", email, roles });
         return route.fulfill({ status: 201, json: members[1] });
       }
@@ -62,7 +75,20 @@ test("the members page refreshes its prefetched list after each change", async (
     page.getByRole("heading", { name: owner.name, exact: true }),
   ).toBeVisible();
   expect(listReads).toBe(1);
-  await page.getByLabel("Email", { exact: true }).fill("guest@example.com");
+  const picker = page.getByLabel("Account", { exact: true });
+  const invite = page.getByRole("button", { name: "Invite member" });
+  await expect(invite).toBeDisabled();
+  await picker.click();
+  const search = page.getByLabel("Search accounts");
+  await search.fill("unknown@example.com");
+  await expect(page.getByText("No matching accounts.")).toBeVisible();
+  await search.fill("guest@example.com");
+  await expect(
+    page.getByRole("option", { name: /guest@example.com/ }),
+  ).toBeVisible();
+  await search.press("Enter");
+  await expect(picker).toContainText(account.email);
+  await expect(invite).toBeEnabled();
   await page.getByRole("button", { name: "Add member" }).click();
   const guest = page
     .getByRole("article")
@@ -82,6 +108,7 @@ test("the members page refreshes its prefetched list after each change", async (
     .getByRole("button", { name: "Remove member" })
     .click();
   await expect(guest).toHaveCount(0);
+  await expect(invite).toBeDisabled();
   await expect(
     page.getByRole("heading", { name: owner.name, exact: true }),
   ).toBeVisible();

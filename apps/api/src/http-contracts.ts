@@ -467,6 +467,11 @@ export const publicContracts: Record<string, HttpContract> = {
 export const workspaceContracts: Record<string, HttpContract> = {
   "PATCH /": response(200, c.workspaceSchema, c.updateWorkspaceSchema),
   "GET /members": read(z.array(c.workspaceMemberSchema)),
+  "POST /member-options": response(
+    200,
+    z.array(c.memberOptionSchema),
+    c.memberSearchSchema,
+  ),
   "POST /invitations": { ...noContent, body: c.addWorkspaceMemberSchema },
   "POST /invitations/revoke": {
     ...noContent,

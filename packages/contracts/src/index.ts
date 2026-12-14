@@ -546,11 +546,19 @@ export const workspaceMemberSchema = userSchema
     aiValidationEnabled: z.boolean(),
     isAdministrator: z.boolean().optional(),
   });
+export const memberSearchSchema = z.object({
+  query: z.string().trim().max(320),
+});
+export const memberOptionSchema = userSchema
+  .pick({ id: true, name: true, email: true })
+  .extend({ pending: z.boolean() });
 export const addWorkspaceMemberSchema = z.object({
+  userId: idSchema.optional(),
   email: z.string().trim().toLowerCase().email(),
   roles: workspaceRolesSchema,
 });
 export const revokeWorkspaceInvitationSchema = addWorkspaceMemberSchema.pick({
+  userId: true,
   email: true,
 });
 export const workspaceInvitationSchema = z.object({

@@ -8754,7 +8754,7 @@ function PublishedDraft({
 
 function MembersPage() {
   const { workspaceId } = useWorkspaceRoute();
-  return <MembersPageView workspaceId={workspaceId} />;
+  return <MembersPageView key={workspaceId} workspaceId={workspaceId} />;
 }
 
 function ProductStories({

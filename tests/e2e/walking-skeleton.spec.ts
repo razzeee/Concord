@@ -473,7 +473,9 @@ test("administrator creates a workspace and replays its durable activity", async
   )
     .getByRole("link", { name: "Members" })
     .click();
-  await page.getByLabel("Email").fill(memberEmail);
+  await page.getByLabel("Account", { exact: true }).click();
+  await page.getByLabel("Search accounts").fill(memberEmail);
+  await page.getByRole("option").filter({ hasText: memberEmail }).click();
   await page.getByRole("button", { name: "Add member" }).click();
   const memberRow = page.getByRole("article").filter({ hasText: memberEmail });
   await expect(memberRow).toBeVisible();

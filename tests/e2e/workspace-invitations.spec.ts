@@ -74,19 +74,19 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   await page.goto(`/${slug}/members`);
   const form = page
     .locator("form")
-    .filter({ has: page.getByLabel("Email", { exact: true }) });
-  await form.getByLabel("Email", { exact: true }).fill(email);
+    .filter({ has: page.getByLabel("Account", { exact: true }) });
+  const account = form.getByLabel("Account", { exact: true });
+  await account.click();
+  await page.getByLabel("Search accounts").fill(email);
+  await page.getByRole("option").filter({ hasText: email }).click();
+  await expect(account).toContainText("Sam");
   await form.getByText("Product owner", { exact: true }).click();
   await form.getByText("Viewer", { exact: true }).click();
   await form.locator("..").screenshot({ path: info.outputPath("members.png") });
   const invite = form.getByRole("button", { name: "Invite member" });
   await invite.click();
   await expect(
-    page
-      .getByLabel("Notifications")
-      .getByText(
-        "Registered users can accept the invitation on the Workspaces page.",
-      ),
+    page.getByLabel("Notifications").getByText("Invitation sent in Concord"),
   ).toBeVisible();
   await writer.goto("/");
   const preview = writer.getByRole("region", { name: "Workspace invitations" });
@@ -94,15 +94,21 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   await expect(preview).toContainText("Product owner");
   expect((await read()).status()).toBe(404);
   await preview.screenshot({ path: info.outputPath("invitation.png") });
+  await page.reload();
+  await account.click();
+  await page.getByLabel("Search accounts").fill(email);
+  const pending = page.getByRole("option").filter({ hasText: email });
+  await expect(pending).toContainText("Invited");
+  await pending.click();
   await form.getByRole("button", { name: "Revoke invitation" }).click();
   await expect(
-    page
-      .getByLabel("Notifications")
-      .getByText("Any pending invitation for this email has been revoked."),
+    page.getByLabel("Notifications").getByText("Invitation revoked"),
   ).toBeVisible();
   await preview.getByRole("button", { name: "Accept invitation" }).click();
   await expect(preview).toHaveCount(0);
   expect((await read()).status()).toBe(404);
+  await form.getByText("Product owner", { exact: true }).click();
+  await form.getByText("Viewer", { exact: true }).click();
   await invite.click();
   await expect(preview).toBeVisible({ timeout: 20000 });
   await preview.getByRole("button", { name: "Accept invitation" }).click();

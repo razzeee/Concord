@@ -109,6 +109,7 @@ import {
 import {
   accountIdentitiesResponseSchema,
   addWorkspaceMemberSchema,
+  memberSearchSchema,
   revokeWorkspaceInvitationSchema,
   analysisSessionEventSchema,
   analysisSessionFindingSchema,
@@ -480,12 +481,15 @@ export async function createApp(options: AppOptions) {
           methods.includes("PATCH") && route.url === "/api/admin/users/:userId";
         if (!methods.includes("POST") && !recovery) return;
         if (
+          route.url === "/api/workspaces/:workspaceId/member-options" ||
           route.url === "/api/auth/login" ||
           route.url === "/api/auth/invitations/accept"
         ) {
           route.config = {
             ...route.config,
-            rateLimit: { max: route.url === "/api/auth/login" ? 60 : 10 },
+            rateLimit: {
+              max: route.url === "/api/auth/invitations/accept" ? 10 : 60,
+            },
           };
           return;
         }
@@ -4788,6 +4792,83 @@ export async function createApp(options: AppOptions) {
       );
     });
 
+    app.post(
+      "/api/workspaces/:workspaceId/member-options",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "members.manage");
+        const { query } = memberSearchSchema.parse(request.body);
+        const exact = eq(sql`lower(${users.email})`, query.toLowerCase());
+        const pending = sql<boolean>`${workspaceInvitations.id} is not null`;
+        return db
+          .select({
+            id: users.id,
+            name: users.name,
+            email: users.email,
+            pending,
+          })
+          .from(users)
+          .leftJoin(
+            workspaceMemberships,
+            and(
+              eq(workspaceMemberships.workspaceId, workspaceId),
+              eq(workspaceMemberships.userId, users.id),
+            ),
+          )
+          .leftJoin(
+            workspaceInvitations,
+            and(
+              eq(workspaceInvitations.workspaceId, workspaceId),
+              eq(workspaceInvitations.userId, users.id),
+              eq(workspaceInvitations.email, sql`lower(${users.email})`),
+              sql`${workspaceInvitations.createdAt} > clock_timestamp() - interval '168 hours'`,
+            ),
+          )
+          .leftJoin(
+            workspaceOwners,
+            eq(workspaceOwners.workspaceId, workspaceId),
+          )
+          .leftJoin(
+            organizationMemberships,
+            and(
+              eq(
+                organizationMemberships.organizationId,
+                workspaceOwners.organizationId,
+              ),
+              eq(organizationMemberships.userId, users.id),
+            ),
+          )
+          .where(
+            and(
+              isNull(users.deactivatedAt),
+              isNull(workspaceMemberships.userId),
+              user.isAdministrator
+                ? undefined
+                : or(
+                    exact,
+                    pending,
+                    sql`${organizationMemberships.userId} is not null`,
+                  ),
+              query
+                ? or(
+                    sql`strpos(lower(${users.name}), lower(${query})) > 0`,
+                    sql`strpos(lower(${users.email}), lower(${query})) > 0`,
+                  )
+                : undefined,
+            ),
+          )
+          .orderBy(
+            desc(exact),
+            desc(pending),
+            asc(users.name),
+            asc(users.email),
+          )
+          .limit(20);
+      },
+    );
+
     async function requireWorkspaceInvitations(
       executor: SqlExecutor,
       expected?: number,
@@ -4853,6 +4934,9 @@ export async function createApp(options: AppOptions) {
                 and(
                   eq(workspaceInvitations.workspaceId, workspaceId),
                   eq(workspaceInvitations.email, input.email),
+                  input.userId
+                    ? eq(workspaceInvitations.userId, input.userId)
+                    : undefined,
                 ),
               )
               .returning();
@@ -4871,9 +4955,16 @@ export async function createApp(options: AppOptions) {
                 .where(
                   and(
                     eq(sql`lower(${users.email})`, input.email),
+                    input.userId ? eq(users.id, input.userId) : undefined,
                     isNull(users.deactivatedAt),
                     isNull(workspaceMemberships.userId),
                   ),
+                );
+              if (!target && input.userId)
+                throw new HttpError(
+                  409,
+                  "account_unavailable",
+                  "Select an available account and try again.",
                 );
               if (!target) return;
               [invitation] = await tx
@@ -5043,7 +5134,13 @@ export async function createApp(options: AppOptions) {
             avatarUrl: users.avatarDataUrl,
           })
           .from(users)
-          .where(eq(sql`lower(${users.email})`, input.email))
+          .where(
+            and(
+              eq(sql`lower(${users.email})`, input.email),
+              isNull(users.deactivatedAt),
+              input.userId ? eq(users.id, input.userId) : undefined,
+            ),
+          )
           .limit(1);
         if (!target)
           throw new HttpError(
