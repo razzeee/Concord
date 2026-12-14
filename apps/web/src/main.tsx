@@ -1504,129 +1504,64 @@ function AppLayout() {
   );
 }
 
-function WorkspaceCard({
-  workspace,
-  canDelete,
-}: {
-  workspace: Workspace;
-  canDelete: boolean;
-}) {
+function WorkspaceCard({ workspace }: { workspace: Workspace }) {
   const archived = Boolean(workspace.archivedAt);
-  const client = useQueryClient();
-  const remove = concord.useDeleteApiWorkspacesWorkspaceId({
-    mutation: {
-      onSuccess: async () => {
-        await Promise.all([
-          client.invalidateQueries({
-            queryKey: concord.getGetApiWorkspacesQueryKey(),
-          }),
-          client.invalidateQueries({
-            queryKey: concord.getGetApiOwnedWorkspacesQueryKey(),
-          }),
-        ]);
-      },
-    },
-  });
   return (
-    <div className="relative">
-      <Link
-        to="/$workspaceSlug"
-        params={{ workspaceSlug: workspace.slug }}
-        className="group block h-full no-underline"
+    <Link
+      to="/$workspaceSlug"
+      params={{ workspaceSlug: workspace.slug }}
+      className="group block no-underline"
+    >
+      <Card
+        className={`h-full transition-colors group-hover:border-primary/50 ${archived ? "border-border/70 bg-card/60 opacity-85 group-hover:opacity-100" : ""}`}
       >
-        <Card
-          className={`h-full transition-colors group-hover:border-primary/50 ${archived ? "border-border/70 bg-card/60 opacity-85 group-hover:opacity-100" : ""}`}
-        >
-          <CardHeader>
-            <CardTitle className="flex items-center justify-between gap-2 text-lg font-semibold group-hover:text-primary">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate">{workspace.name}</span>
-                {archived ? (
-                  <Badge variant="outline" className="shrink-0">
-                    Archived
-                  </Badge>
-                ) : null}
-              </span>
-              <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-            </CardTitle>
-            <CardDescription>
-              {workspace.organizationName ? (
-                <span className="block truncate">
-                  {workspace.organizationName}:{" "}
-                  {workspace.organizationRole ? (
-                    `Inherited access as ${workspace.organizationRole}`
-                  ) : (
-                    <span>Outside collaborator</span>
-                  )}
-                </span>
+        <CardHeader>
+          <CardTitle className="flex items-center justify-between gap-2 text-lg font-semibold group-hover:text-primary">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">{workspace.name}</span>
+              {archived ? (
+                <Badge variant="outline" className="shrink-0">
+                  Archived
+                </Badge>
               ) : null}
-              <span className="capitalize">
-                {workspace.organizationName && !workspace.inheritedOnly
-                  ? "Direct assignment: "
-                  : null}
-                {workspace.roles.join(", ").replaceAll("_", " ")}
+            </span>
+            <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+          </CardTitle>
+          <CardDescription>
+            {workspace.organizationName ? (
+              <span className="block truncate">
+                {workspace.organizationName}:{" "}
+                {workspace.organizationRole ? (
+                  `Inherited access as ${workspace.organizationRole}`
+                ) : (
+                  <span>Outside collaborator</span>
+                )}
               </span>
-              {archived
-                ? " · Read-only"
-                : `, ${workspace.contextPublicationMode === "forge_review" ? "pull request review required" : "direct publish"}`}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul
-              aria-label="Capabilities"
-              className="flex flex-wrap gap-1.5 pe-10"
-            >
-              {workspace.capabilities.map((capability) => (
-                <li key={capability}>
-                  <Badge variant="secondary" className="capitalize">
-                    {capability}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-      </Link>
-      {canDelete && (
-        <Dialog>
-          <DialogTrigger
-            render={
-              <Button
-                aria-label={`Delete ${workspace.name}`}
-                className="absolute end-4 bottom-4"
-                variant="ghost"
-                size="icon-sm"
-              />
-            }
-          >
-            <Trash2Icon />
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Delete {workspace.name}?</DialogTitle>
-              <DialogDescription>
-                Everyone will lose access to /{workspace.slug}. Concord will
-                stop work and revoke tokens. You can recover the workspace here
-                for 30 days.
-              </DialogDescription>
-            </DialogHeader>
-            {remove.error && <ErrorAlert message={remove.error.message} />}
-            <DialogFooter>
-              <DialogClose render={<Button variant="outline" />}>
-                Cancel
-              </DialogClose>
-              <Button
-                variant="destructive"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate({ workspaceId: workspace.id })}
-              >
-                Delete workspace
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-    </div>
+            ) : null}
+            <span className="capitalize">
+              {workspace.organizationName && !workspace.inheritedOnly
+                ? "Direct assignment: "
+                : null}
+              {workspace.roles.join(", ").replaceAll("_", " ")}
+            </span>
+            {archived
+              ? " · Read-only"
+              : `, ${workspace.contextPublicationMode === "forge_review" ? "pull request review required" : "direct publish"}`}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul aria-label="Capabilities" className="flex flex-wrap gap-1.5">
+            {workspace.capabilities.map((capability) => (
+              <li key={capability}>
+                <Badge variant="secondary" className="capitalize">
+                  {capability}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+    </Link>
   );
 }
 
@@ -1785,11 +1720,7 @@ function WorkspaceList({
           </>
         ) : null}
         {activeWorkspaces.map((workspace) => (
-          <WorkspaceCard
-            key={workspace.id}
-            workspace={workspace}
-            canDelete={!!owned.data?.some((item) => item.id === workspace.id)}
-          />
+          <WorkspaceCard key={workspace.id} workspace={workspace} />
         ))}
         {workspaces.data &&
         activeWorkspaces.length === 0 &&
@@ -1829,13 +1760,7 @@ function WorkspaceList({
           </h2>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {archivedWorkspaces.map((workspace) => (
-              <WorkspaceCard
-                key={workspace.id}
-                workspace={workspace}
-                canDelete={
-                  !!owned.data?.some((item) => item.id === workspace.id)
-                }
-              />
+              <WorkspaceCard key={workspace.id} workspace={workspace} />
             ))}
           </div>
         </section>

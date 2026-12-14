@@ -1,15 +1,18 @@
 import { expect, test } from "@playwright/test";
 
-test("owner deletes a workspace and recovers it from Workspaces", async ({
+test("only owners can delete in Settings and recover from Workspaces", async ({
   page,
 }) => {
   const workspace = {
     id: "e7c233f9-85f3-4f69-83bb-393af3dce68f",
     name: "Garden",
     slug: "garden",
-    roles: ["admin"],
+    roles: ["viewer"],
+    inheritedOnly: true,
+    organizationName: "Growers",
+    organizationRole: "admin",
     capabilities: ["core"],
-    actions: ["workspace.view"],
+    actions: ["workspace.view", "workspace.setup"],
     archivedAt: null,
   };
   let expiresAt: string | null = null;
@@ -33,20 +36,45 @@ test("owner deletes a workspace and recovers it from Workspaces", async ({
           user: { id: workspace.id, name: "Robin", email: "robin@example.com" },
         },
         "/api/workspaces": expiresAt ? [] : [workspace],
-        "/api/owned-workspaces": [{ ...workspace, expiresAt }],
+        [`/api/workspaces/${workspace.id}/storage`]: {
+          bytes: 0,
+          warning: null,
+        },
+        "/api/owned-workspaces":
+          workspace.organizationRole === "owner"
+            ? [{ ...workspace, expiresAt }]
+            : [],
         "/api/organizations": { organizations: [], canCreate: true },
         "/api/workspace-invitations": [],
       };
       return route.fulfill({ json: data[path] ?? { ...workspace, expiresAt } });
     },
   );
+  await page.goto("/garden/settings");
+  await expect(
+    page.getByRole("button", { name: "Archive workspace" }),
+  ).toBeVisible();
+  const remove = page.getByRole("button", {
+    name: "Delete workspace",
+    exact: true,
+  });
+  await expect(remove).toHaveCount(0);
+  workspace.organizationRole = "owner";
   await page.goto("/");
   const link = page.getByRole("link", { name: /Garden/ });
   await expect(link).toBeVisible();
-  await page.getByRole("button", { name: "Delete Garden" }).click();
-  await page
+  await expect(page.getByRole("button", { name: /Delete/ })).toHaveCount(0);
+  await page.goto("/garden/settings");
+  await remove.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Delete Garden?" });
+  await expect(dialog).toContainText("30 days");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await remove.click();
+  await dialog
     .getByRole("button", { name: "Delete workspace", exact: true })
     .click();
+  await expect(page).toHaveURL("/");
   await expect(link).toHaveCount(0);
   await expect(page.getByText(/2030/)).toBeVisible();
   await page.reload();
