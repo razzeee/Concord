@@ -2,6 +2,23 @@ import { z } from "zod";
 
 const uuidSchema = z.string().uuid();
 
+export const invitationPolicySchema = z
+  .object({
+    paused: z.boolean(),
+    revision: z.int().nonnegative(),
+  })
+  .strict();
+
+export const invitationOverviewSchema = invitationPolicySchema.extend({
+  pending: z.array(
+    z.object({
+      id: uuidSchema,
+      email: z.string(),
+      createdAt: z.string().datetime(),
+    }),
+  ),
+});
+
 export const normalizedEmailSchema = z
   .string()
   .trim()

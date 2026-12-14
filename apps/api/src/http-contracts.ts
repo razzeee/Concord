@@ -352,6 +352,13 @@ export const publicContracts: Record<string, HttpContract> = {
     c.createWorkspaceSchema,
   ),
   "POST /api/admin/invitations": response(204, z.null(), c.inviteUserSchema),
+  "GET /api/admin/invitations": read(c.invitationOverviewSchema),
+  "PUT /api/admin/invitations/policy": response(
+    204,
+    z.null(),
+    c.invitationPolicySchema,
+  ),
+  "DELETE /api/admin/invitations/:invitationId": noContent,
   "GET /api/admin/auth/registration": read(c.registrationPolicySchema),
   "PUT /api/admin/auth/registration": response(
     200,

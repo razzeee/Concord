@@ -17,6 +17,8 @@ import {
   adminUsersResponseSchema,
   createAdminUserSchema,
   inviteUserSchema,
+  invitationOverviewSchema,
+  invitationPolicySchema,
   acceptInvitationSchema,
   idSchema,
   linkOidcIdentitySchema,
@@ -33,6 +35,7 @@ import {
 import {
   oidcIdentities,
   accountInvitations,
+  invitationPolicy,
   oidcProviders,
   registrationPolicy,
   users,
@@ -200,31 +203,128 @@ export function registerAdminRoutes(
     return readPolicy();
   });
 
-  async function requireInvitations(executor: Pick<Database, "select">) {
-    if ((await readPolicy(executor)).mode !== "invitation-only") {
+  async function readInvitationPolicy(executor: Pick<Database, "select">) {
+    const [policy] = await executor
+      .select({
+        paused: invitationPolicy.paused,
+        revision: invitationPolicy.revision,
+      })
+      .from(invitationPolicy)
+      .where(eq(invitationPolicy.singleton, 1))
+      .for("share");
+    if (!policy)
+      throw new AdminHttpError(
+        503,
+        "invitations_unavailable",
+        "Concord could not read the invitation setting.",
+      );
+    return policy;
+  }
+
+  async function requireInvitations(
+    executor: Pick<Database, "select">,
+    expected?: string,
+  ) {
+    const registration = await readPolicy(executor);
+    if (registration.mode !== "invitation-only") {
       throw new AdminHttpError(
         403,
         "registration_closed",
         "Registration is closed.",
       );
     }
+    const policy = await readInvitationPolicy(executor);
+    const version = `${registration.revision}:${policy.revision}`;
+    if (policy.paused || (expected !== undefined && expected !== version))
+      throw new AdminHttpError(
+        403,
+        "invitations_paused",
+        "Invitations stopped. Check the current setting and try again.",
+      );
+    return version;
   }
+
+  app.put("/api/admin/invitations/policy", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const { paused, revision } = invitationPolicySchema.parse(request.body);
+    await db.transaction(async (tx) => {
+      const [saved] = await tx
+        .update(invitationPolicy)
+        .set({ paused, revision: revision + 1 })
+        .where(eq(invitationPolicy.revision, revision))
+        .returning();
+      if (!saved)
+        throw new AdminHttpError(
+          409,
+          "invitation_policy_changed",
+          "Invitations changed. Check the current setting and try again.",
+        );
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: actor.id,
+        action: paused
+          ? "admin.invitations_paused"
+          : "admin.invitations_resumed",
+        targetType: "invitation_policy",
+        targetId: "singleton",
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { revision: revision + 1 },
+      });
+    });
+    return reply.code(204).send();
+  });
+
+  const unexpired = sql`${accountInvitations.createdAt} > clock_timestamp() - interval '168 hours'`;
+  app.get("/api/admin/invitations", async (request, reply) => {
+    if (!(await requireAdministrator(request, reply))) return;
+    const { id, email, createdAt } = accountInvitations;
+    const pending = await db
+      .select({ id, email, createdAt })
+      .from(accountInvitations)
+      .where(unexpired)
+      .orderBy(asc(createdAt));
+    return invitationOverviewSchema.parse({
+      ...(await readInvitationPolicy(db)),
+      pending: pending.map((row) => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+      })),
+    });
+  });
+
+  app.delete("/api/admin/invitations/:invitationId", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const id = idSchema.parse(
+      (request.params as { invitationId: string }).invitationId,
+    );
+    await db.transaction(async (tx) => {
+      const [removed] = await tx
+        .delete(accountInvitations)
+        .where(eq(accountInvitations.id, id))
+        .returning({ id: accountInvitations.id });
+      if (!removed) return;
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: actor.id,
+        action: "admin.invitation_revoked",
+        targetType: "account_invitation",
+        targetId: id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: {},
+      });
+    });
+    return reply.code(204).send();
+  });
 
   app.post("/api/admin/invitations", async (request, reply) => {
     const actor = await requireAdministrator(request, reply);
     if (!actor) return;
     const { email } = inviteUserSchema.parse(request.body);
-    await requireInvitations(db);
-    const [existing] = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(sql`lower(${users.email}) = ${email}`);
-    if (existing)
-      throw new AdminHttpError(
-        409,
-        "already_registered",
-        "This address already has an account.",
-      );
+    const version = await requireInvitations(db);
     const token = randomBytes(32).toString("base64url");
     const link = new URL(`/login#invite=${token}`, options.webOrigin);
     if (
@@ -238,6 +338,11 @@ export function registerAdminRoutes(
         "Configure SMTP before sending invitations.",
       );
     }
+    const [existing] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${email}`);
+    if (existing) return reply.code(204).send();
     try {
       await createTransport(options.smtpUrl).sendMail({
         from: options.smtpFrom,
@@ -254,7 +359,6 @@ export function registerAdminRoutes(
     }
     if (!(await requireAdministrator(request, reply))) return;
     await db.transaction(async (tx) => {
-      await requireInvitations(tx);
       const [invitation] = await tx
         .insert(accountInvitations)
         .values({
@@ -273,6 +377,7 @@ export function registerAdminRoutes(
         outcome: "succeeded",
         metadata: {},
       });
+      await requireInvitations(tx, version);
     });
     return reply.code(204).send();
   });
@@ -292,16 +397,16 @@ export function registerAdminRoutes(
         accountInvitations.tokenHash,
         createHash("sha256").update(token).digest("hex"),
       ),
-      sql`${accountInvitations.createdAt} > clock_timestamp() - interval '168 hours'`,
+      unexpired,
     );
     const [pending] = await db
       .select({ id: accountInvitations.id })
       .from(accountInvitations)
       .where(matches);
     if (!pending) throw invalid;
+    const version = await requireInvitations(db);
     const passwordHash = await hashPassword(password);
     await db.transaction(async (tx) => {
-      await requireInvitations(tx);
       const [claimed] = await tx
         .delete(accountInvitations)
         .where(matches)
@@ -323,6 +428,7 @@ export function registerAdminRoutes(
         outcome: "succeeded",
         metadata: {},
       });
+      await requireInvitations(tx, version);
     });
     return reply.code(204).send();
   });

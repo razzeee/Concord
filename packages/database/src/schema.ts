@@ -209,6 +209,19 @@ export const accountInvitations = pgTable("account_invitations", {
     .defaultNow(),
 });
 
+export const invitationPolicy = pgTable(
+  "invitation_policy",
+  {
+    singleton: integer("singleton").primaryKey().default(1),
+    paused: boolean("paused").notNull().default(false),
+    revision: integer("revision").notNull().default(0),
+  },
+  (table) => [
+    check("invitation_policy_singleton_check", sql`${table.singleton} = 1`),
+    check("invitation_policy_revision_check", sql`${table.revision} >= 0`),
+  ],
+);
+
 export const registrationPolicy = pgTable(
   "registration_policy",
   {

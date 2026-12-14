@@ -58,17 +58,53 @@ test("administrators can change registration unless the deployment sets it", asy
   await expect(mode).toHaveValue("closed");
   const send = page.getByRole("button", { name: "Send invitation" });
   await expect(send).toHaveCount(0);
-  await mode.selectOption("invitation-only");
-  await expect(mode).toHaveValue("invitation-only");
+  let paused = false;
+  let revision = 0;
+  const pending: { id: string; email: string; createdAt: string }[] = [];
   await page.route("**/api/admin/invitations", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { pending, paused, revision } });
     expect(route.request().postDataJSON()).toEqual({
       email: "guest@example.org",
     });
+    pending.push({
+      id: "20000000-0000-4000-8000-000000000002",
+      email: "guest@example.org",
+      createdAt: new Date().toISOString(),
+    });
     return route.fulfill({ status: 204 });
   });
+  await page.route("**/api/admin/invitations/policy", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      paused: !paused,
+      revision,
+    });
+    paused = !paused;
+    revision++;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(
+    "**/api/admin/invitations/20000000-0000-4000-8000-000000000002",
+    (route) => {
+      expect(route.request().method()).toBe("DELETE");
+      pending.pop();
+      return route.fulfill({ status: 204 });
+    },
+  );
+  await mode.selectOption("invitation-only");
+  await expect(mode).toHaveValue("invitation-only");
   await page.getByLabel("Invite by email").fill("guest@example.org");
   await send.click();
-  await expect(page.getByText("Invitation sent")).toBeVisible();
+  await expect(page.getByText("Invitation requested")).toBeVisible();
+  const revoke = page.getByRole("button", { name: /Revoke/ });
+  await expect(revoke).toBeVisible();
+  await page.getByRole("button", { name: "Pause invitations" }).click();
+  await expect(send).toBeDisabled();
+  await revoke.click();
+  await expect(revoke).toHaveCount(0);
+  await page.getByRole("button", { name: "Resume invitations" }).click();
+  await expect(send).toBeEnabled();
+  await expect(revoke).toHaveCount(0);
   await page.reload();
   await expect(mode).toHaveValue("invitation-only");
   await mode.selectOption("closed");

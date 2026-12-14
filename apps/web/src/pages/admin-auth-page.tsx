@@ -27,42 +27,118 @@ import {
 
 function InvitationForm() {
   const [email, setEmail] = useState("");
+  const invitations = concord.useGetApiAdminInvitations({
+    query: { refetchInterval: 10_000 },
+  });
+  const refresh = async () => {
+    await invitations.refetch();
+  };
+  const policy = concord.usePutApiAdminInvitationsPolicy({
+    mutation: { onSettled: refresh },
+  });
+  const revoke = concord.useDeleteApiAdminInvitationsInvitationId({
+    mutation: {
+      onSuccess: async () => {
+        await refresh();
+        toast({ title: "Invitation revoked" });
+      },
+    },
+  });
   const invite = concord.usePostApiAdminInvitations({
     mutation: {
       onSuccess: () => {
         setEmail("");
-        toast({ title: "Invitation sent" });
+        toast({ title: "Invitation requested" });
+        return refresh();
       },
     },
   });
+  if (invitations.error)
+    return <ErrorAlert message={invitations.error.message} />;
+  if (!invitations.data) return <Skeleton className="h-24 w-full" />;
+  const { pending, paused, revision } = invitations.data;
+  const disabled = paused || policy.isPending || invite.isPending;
   return (
-    <form
-      className="flex w-full flex-wrap items-end gap-3 border-t pt-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        invite.mutate({ data: { email } });
-      }}
-    >
-      <Field className="min-w-0 basis-56 grow">
-        <FieldLabel htmlFor="invite-email">Invite by email</FieldLabel>
-        <Input
-          type="email"
-          id="invite-email"
-          required
-          value={email}
-          disabled={invite.isPending}
-          onChange={(event) => setEmail(event.target.value)}
-        />
-      </Field>
-      <Button type="submit" disabled={invite.isPending}>
-        {invite.isPending ? "Sending..." : "Send invitation"}
-      </Button>
-      <p className="w-full text-xs text-muted-foreground">
-        The link expires in seven days. The account starts without workspace or
-        repository access.
-      </p>
-      {invite.error ? <ErrorAlert message={invite.error.message} /> : null}
-    </form>
+    <div className="flex w-full flex-col gap-4 border-t pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold">
+            {paused ? "Invitations paused" : "Invitations"}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {paused
+              ? "No one can send or accept invitations. Unexpired links work again when you resume."
+              : "Pause to stop sending and accepting invitations. People can still sign in."}
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          disabled={policy.isPending}
+          onClick={() => policy.mutate({ data: { paused: !paused, revision } })}
+        >
+          {paused ? "Resume invitations" : "Pause invitations"}
+        </Button>
+      </div>
+      {policy.error ? <ErrorAlert message={policy.error.message} /> : null}
+      <form
+        className="flex w-full flex-wrap items-end gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!disabled) invite.mutate({ data: { email } });
+        }}
+      >
+        <Field className="min-w-0 basis-56 grow">
+          <FieldLabel htmlFor="invite-email">Invite by email</FieldLabel>
+          <Input
+            type="email"
+            id="invite-email"
+            required
+            value={email}
+            disabled={disabled}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+        </Field>
+        <Button type="submit" disabled={disabled}>
+          {invite.isPending ? "Sending..." : "Send invitation"}
+        </Button>
+        <p className="w-full text-xs text-muted-foreground">
+          Concord only emails unregistered addresses. The link expires in seven
+          days. The account starts without workspace or repository access.
+        </p>
+        {invite.error ? <ErrorAlert message={invite.error.message} /> : null}
+      </form>
+      {pending.length ? (
+        <ul aria-label="Pending invitations" className="divide-y border-t">
+          {pending.map(({ id, email: address, createdAt }) => (
+            <li
+              key={id}
+              className="flex flex-wrap items-center justify-between gap-2 pt-3 pb-2 last:pb-0"
+            >
+              <div className="min-w-0">
+                <p className="text-sm break-all">{address}</p>
+                <p className="text-xs text-muted-foreground">
+                  Sent {new Date(createdAt).toLocaleString()}
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={revoke.isPending}
+                onClick={() => revoke.mutate({ invitationId: id })}
+              >
+                Revoke
+                <span className="sr-only">
+                  {" "}
+                  invitation for {address} sent{" "}
+                  {new Date(createdAt).toLocaleString()}
+                </span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {revoke.error ? <ErrorAlert message={revoke.error.message} /> : null}
+    </div>
   );
 }
 

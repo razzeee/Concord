@@ -64,14 +64,11 @@ export async function authenticatePassword(
     .from(users)
     .where(eq(sql`lower(${users.email})`, email.toLowerCase()))
     .limit(1);
-  if (
-    !user ||
-    user.deactivatedAt !== null ||
-    !user.passwordHash ||
-    !(await verify(user.passwordHash, password))
-  )
+  if (!user?.passwordHash || user.deactivatedAt !== null) {
+    await hash(password);
     return null;
-  return user;
+  }
+  return (await verify(user.passwordHash, password)) ? user : null;
 }
 
 export async function createSession(
