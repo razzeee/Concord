@@ -541,6 +541,8 @@ export * from './getApiWorkspacesWorkspaceIdSkillsReviews200';
 export * from './getApiWorkspacesWorkspaceIdSkillsReviews200ReviewsItem';
 export * from './getApiWorkspacesWorkspaceIdSkillsReviews200ReviewsItemState';
 export * from './getApiWorkspacesWorkspaceIdSkillsReviewsParams';
+export * from './getApiWorkspacesWorkspaceIdStorage200';
+export * from './getApiWorkspacesWorkspaceIdStorage200Warning';
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200';
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItem';
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemArtifact';

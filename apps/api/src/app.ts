@@ -57,6 +57,7 @@ import Fastify, {
   type FastifyServerOptions,
 } from "fastify";
 import { apiLogger } from "./logging.js";
+import { workspaceStorage } from "./workspace-storage.js";
 import {
   cancelOidcLogin,
   registerOidcRoutes,
@@ -2698,10 +2699,29 @@ export async function createApp(options: AppOptions) {
 
     app.get("/health/live", async () => ({ status: "ok", service: "api" }));
     app.get("/health/ready", async (_request, reply) => {
+      const start = performance.now();
       try {
         await db.select({ id: workspaces.id }).from(workspaces).limit(1);
+        const pendingDispatch = await db.$count(
+          jobOutbox,
+          and(
+            isNull(jobOutbox.dispatchedAt),
+            sql`${jobOutbox.availableAt} <= now()`,
+          ),
+        );
+        app.log.info({
+          signal: "readiness",
+          status: "ok",
+          pendingDispatch,
+          durationMs: performance.now() - start,
+        });
         return { status: "ok", service: "api" };
       } catch {
+        app.log.warn({
+          signal: "readiness",
+          status: "degraded",
+          durationMs: performance.now() - start,
+        });
         return reply.code(503).send({ status: "degraded", service: "api" });
       }
     });
@@ -3911,6 +3931,26 @@ export async function createApp(options: AppOptions) {
         rotatedAt: row?.rotatedAt?.toISOString() ?? null,
       };
     }
+
+    app.get("/api/workspaces/:workspaceId/storage", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      await authorizeWorkspace(db, user.id, workspaceId, "workspace.setup");
+      const usage = await workspaceStorage(workspaceId.toLowerCase()).catch(
+        () => {
+          throw new HttpError(
+            503,
+            "storage_unavailable",
+            "Could not measure workspace storage.",
+          );
+        },
+      );
+      await authorizeWorkspace(db, user.id, workspaceId, "workspace.setup");
+      app.log.info({ signal: "workspace_storage", bytes: usage.bytes });
+      reply.header("Cache-Control", "no-store");
+      return usage;
+    });
 
     app.get(
       "/api/workspaces/:workspaceId/web-search",

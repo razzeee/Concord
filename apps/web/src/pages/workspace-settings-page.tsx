@@ -6,7 +6,12 @@ import * as concord from "@/api/generated/concord";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArchiveRestoreIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  ShieldCheckIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import type {
   Capability,
   GitForgeConnection,
@@ -95,6 +100,54 @@ function SettingsSection({
       </div>
       <div className="min-w-0">{children}</div>
     </section>
+  );
+}
+
+function formatStorage(bytes: number) {
+  const units = ["B", "kB", "MB", "GB", "TB", "PB"];
+  let index = 0;
+  while (bytes >= 1000 && index < units.length - 1) {
+    bytes /= 1000;
+    index++;
+  }
+  return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${units[index]}`;
+}
+
+function WorkspaceStorage({ workspaceId }: { workspaceId: string }) {
+  const { data, error } = concord.useGetApiWorkspacesWorkspaceIdStorage(
+    workspaceId,
+    {
+      query: { refetchInterval: 60_000, gcTime: 0 },
+    },
+  );
+  return (
+    <SettingsSection
+      title="Artifact storage"
+      description="Includes snapshots, captures and saved outputs. Excludes Git repositories."
+    >
+      {error ? (
+        <RequestErrorAlert error={error} />
+      ) : !data ? (
+        "Measuring storage..."
+      ) : (
+        <div className="flex flex-col gap-3">
+          <p className="text-sm font-medium">
+            {formatStorage(data.bytes)} used
+          </p>
+          {data.warning && (
+            <Alert>
+              <TriangleAlertIcon />
+              <AlertTitle>
+                {data.warning === "near"
+                  ? "Storage is approaching 1 GB"
+                  : "Storage has reached 1 GB"}
+              </AlertTitle>
+              <AlertDescription>You can still upload files.</AlertDescription>
+            </Alert>
+          )}
+        </div>
+      )}
+    </SettingsSection>
   );
 }
 
@@ -430,6 +483,8 @@ export function WorkspaceSettingsPage({
             )}
           </div>
         </SettingsSection>
+
+        {canSetup && <WorkspaceStorage workspaceId={workspaceId} />}
 
         <SettingsSection
           title="Capabilities"

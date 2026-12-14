@@ -68,6 +68,12 @@ test("an administrator can review a read and enable or withdraw scoped access", 
           },
         ],
       });
+    if (path.endsWith("/storage"))
+      return route.fulfill({
+        json: teammate
+          ? { bytes: 1_100_000_000, warning: "reached" }
+          : { bytes: 950_000_000, warning: "near" },
+      });
     if (path.endsWith("/web-search")) {
       if (request.method() === "PUT") {
         const body = request.postDataJSON();
@@ -155,6 +161,8 @@ test("an administrator can review a read and enable or withdraw scoped access", 
     return route.fulfill({ status: 404 });
   });
   await page.goto("/library/settings");
+  await expect(page.getByText("950 MB used")).toBeVisible();
+  await expect(page.getByText(/approaching 1 GB/)).toBeVisible();
   const search = page
     .getByRole("heading", { name: "Web search", exact: true })
     .locator("xpath=ancestor::section[1]");
@@ -205,6 +213,8 @@ test("an administrator can review a read and enable or withdraw scoped access", 
         page.getByText("Profiles: Documentation reviewer"),
       ).toBeVisible();
       await other.goto("/library/settings");
+      await expect(other.getByText("1.1 GB used")).toBeVisible();
+      await expect(other.getByText(/reached 1 GB/)).toBeVisible();
       const stale = other.getByRole("button", { name: "Disable connection" });
       await expect(stale).toBeVisible();
       await page

@@ -490,6 +490,11 @@ export const organizationListSchema = z.object({
   ),
 });
 
+export const workspaceStorageSchema = z.object({
+  bytes: z.number().int().nonnegative(),
+  warning: z.enum(["near", "reached"]).nullable(),
+});
+
 export const workspaceSchema = z.object({
   id: idSchema,
   organizationName: z.string().optional(),
