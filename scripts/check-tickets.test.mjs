@@ -58,6 +58,21 @@ test("Wayfinder exposes only unclaimed questions with resolved blockers", () => 
   assert.deepEqual(frontier([ownership, recovery]).decisions, []);
 });
 
+test("ruling out a Wayfinder question closes it without answering it", () => {
+  const excluded = [
+    "01-transfer.md",
+    "# 01: Transfer?\nType: grilling\nStatus: wontfix",
+  ];
+  const dependent = [
+    "02-recovery.md",
+    "# 02: Recovery?\nType: research\nStatus: unclaimed\nBlocked by: 01",
+  ];
+  assert.equal(frontier([excluded]).complete, true);
+  const pending = frontier([excluded, dependent]);
+  assert.equal(pending.complete, false);
+  assert.deepEqual(pending.decisions, []);
+});
+
 test("duplicate metadata cannot override an earlier value", () => {
   for (const field of [
     "Status",

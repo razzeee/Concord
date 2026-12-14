@@ -31,6 +31,7 @@ The `/wayfinder` skill uses one map file and one child file per ticket.
 - Run `pnpm tickets:check <effort>` after creating or resolving tickets. Pick the lowest numbered ticket in the Wayfinder list.
 - Claim: set `Status: claimed` and save before starting work.
 - Resolve: append the answer under an `## Answer` heading, set `Status: resolved`, then append a short context note and link to Decisions-so-far in `map.md`.
+- Rule out: set `Status: wontfix` and link the ticket under Out of scope in `map.md`. This closes the question without answering it. Dependent tickets stay blocked until you revise their dependencies.
 
 Example for `issues/01-ownership.md`:
 

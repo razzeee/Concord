@@ -53,7 +53,8 @@ export function frontier(files, deferredFiles = []) {
       throw new Error(`${file}: invalid Wayfinder type ${type}`);
     if (
       !statuses.has(status) ||
-      (type && !["unclaimed", "claimed", "resolved"].includes(status))
+      (type &&
+        !["unclaimed", "claimed", "resolved", "wontfix"].includes(status))
     )
       throw new Error(`${file}: invalid status ${status}`);
     tickets.set(id, {

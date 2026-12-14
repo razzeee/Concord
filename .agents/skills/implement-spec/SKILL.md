@@ -27,7 +27,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 3. Resume the existing integration branch or create one for a new effort. Check its tracker state against merged work and outstanding assignments before dispatch. Get explicit approval for each external action, including PR creation, comments, reviews and merges.
 
 4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
-   - confirms its worktree is based on the integration branch before starting and reports any mismatch;
+   - verifies that the integration tip is an ancestor of its worktree HEAD before starting. On a mismatch, stop and report it. Preserve existing work and start from the correct tip in a fresh worktree. Verify the base again before TDD;
    - calls the Skill tool with `tdd` to build the ticket;
    - merges the integration branch tip into its own branch before reporting done
 
