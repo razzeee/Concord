@@ -3557,6 +3557,26 @@ integration("workspace worker durability", () => {
     return { payload, command, sender };
   }
 
+  test("deleted workspace jobs stay blocked while cancellation can still reach the runner", async () => {
+    const workspaceId = crypto.randomUUID();
+    await database.db.execute(
+      sql`insert into workspace_deletions(workspace_id,deleted_at) values (${workspaceId},now())`,
+    );
+    await database.db.insert(jobOutbox).values(
+      ["workspace-created", "command-cancel"].map((queue) => ({
+        queue,
+        payload: { workspaceId },
+      })),
+    );
+    const sender = { send: vi.fn().mockResolvedValue("job") };
+    await dispatchOutbox(database.db, sender);
+    expect(
+      sender.send.mock.calls
+        .filter(([, payload]) => payload.workspaceId === workspaceId)
+        .map(([name]) => name),
+    ).toEqual(["command-cancel"]);
+  });
+
   test("a lost Workbench response recovers the original receipt without another execution request", async () => {
     const { payload } = await queuedWorkbenchCommand();
     const runner = {

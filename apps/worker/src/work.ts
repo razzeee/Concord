@@ -12,7 +12,7 @@ export function work<T>(
   queue: string,
   handler: WorkHandler<T, void>,
 ) {
-  return boss.work<T>(queue, withJobReporting(queue, handler));
+  return boss.work<T>(queue, withJobReporting(boss, queue, handler));
 }
 
 export function workWithMetadata<T>(
@@ -23,16 +23,35 @@ export function workWithMetadata<T>(
   return boss.work(
     queue,
     { includeMetadata: true },
-    withJobReporting(queue, handler),
+    withJobReporting(boss, queue, handler),
   );
 }
 
 function withJobReporting<J extends Job<unknown>>(
+  boss: PgBoss,
   queue: string,
   handler: (jobs: J[]) => Promise<void>,
 ) {
   return async (jobs: J[]) => {
     try {
+      if (queue !== "command-cancel") {
+        for (const { data } of jobs) {
+          if (
+            data &&
+            typeof data === "object" &&
+            "workspaceId" in data &&
+            typeof data.workspaceId === "string"
+          ) {
+            const deleted = await boss
+              .getDb()
+              .executeSql(
+                "select 1 from workspace_deletions where workspace_id=$1",
+                [data.workspaceId],
+              );
+            if (deleted.rows.length) throw new Error("workspace_deleted");
+          }
+        }
+      }
       await handler(jobs);
     } catch (error) {
       // pg-boss delivers one job by default. Don't attribute a batch failure
