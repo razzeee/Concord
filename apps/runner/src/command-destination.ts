@@ -1,8 +1,9 @@
 import { get } from "node:https";
 import { DatabaseSync } from "node:sqlite";
-import type {
-  CommandDestinationResponse,
-  CommandExecutionRequest,
+import {
+  digestCommandRequest,
+  type CommandDestinationResponse,
+  type CommandExecutionRequest,
 } from "@concord/contracts";
 
 // The workload has no IP interface. Its supervisor relays URLs, never socket
@@ -25,6 +26,7 @@ export function createDestinationReader(db: DatabaseSync) {
       !grant ||
       grant.operationId !== request.executionOperationId ||
       grant.commandDigest !== request.commandDigest ||
+      grant.commandDigest !== (await digestCommandRequest(request.command)) ||
       grant.reviewId !== request.reviewId ||
       !url ||
       url.protocol !== "https:" ||
