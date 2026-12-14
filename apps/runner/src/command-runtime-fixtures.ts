@@ -30,6 +30,7 @@ export function createRunnerAppWithStubAdmission(options: RunnerAppOptions) {
       ? {
           ...options.commands,
           admission: options.commands.admission ?? {
+            assertReceipt: async () => {},
             assert: async () => {},
             admit: async (_db, _identity, action) => action(),
           },

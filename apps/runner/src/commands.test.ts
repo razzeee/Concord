@@ -1,5 +1,15 @@
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import {
+  cp,
+  link,
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -22,8 +32,13 @@ import {
   createRunnerApp as createProductionRunnerApp,
   type RunnerAppOptions,
 } from "./app.js";
-import { initializeGuestJournal } from "./command-bootstrap.js";
+import {
+  initializeGuestJournal,
+  verifyRestoredJournal,
+} from "./command-bootstrap.js";
 import { createHostCommandRuntime } from "./command-host-runtime.js";
+import { createSecretDelivery } from "./command-secret.js";
+import { createDestinationReader } from "./command-destination.js";
 import {
   createRunnerAppWithStubAdmission,
   legacyCommandJournal,
@@ -279,11 +294,110 @@ async function signedExecutionFixture() {
   };
 }
 
+async function scopedFixture() {
+  const { input } = await signedExecutionFixture();
+  const reviewed = {
+    ...input,
+    reviewId: crypto.randomUUID(),
+    policy: {
+      ...input.policy,
+      outcome: "approval_required",
+      ruleId: "command.git-local-review",
+      reason: "local_git_requires_review",
+    },
+  };
+  const grant = {
+    reviewId: reviewed.reviewId,
+    operationId: input.executionOperationId,
+    commandDigest: input.commandDigest,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  return { reviewed, grant };
+}
+
+test("a secret cannot alias another workspace's file or be delivered twice after restart", async () => {
+  const { reviewed, grant } = await scopedFixture();
+  const body = commandExecutionRequestSchema.parse({
+    ...reviewed,
+    secretGrant: { ...grant, executionId: reviewed.executionId, name: "TOKEN" },
+  });
+  const root = await mkdtemp(join(tmpdir(), "scoped-secret-"));
+  try {
+    const workspace = join(root, body.command.workspaceId);
+    await mkdir(workspace);
+    const other = join(root, crypto.randomUUID());
+    await mkdir(other);
+    const file = join(workspace, "TOKEN");
+    await writeFile(join(other, "TOKEN"), "other");
+    await link(join(other, "TOKEN"), file);
+    const path = join(root, "uses.sqlite");
+    const receive = vi.fn(async (bytes: number[]) => {
+      expect(Buffer.from(bytes).toString()).toBe("fixture");
+    });
+    {
+      using db = new DatabaseSync(path);
+      const deliver = createSecretDelivery(db, root);
+      await expect(deliver(body, receive)).rejects.toThrow(
+        "command_secret_unavailable",
+      );
+      await rm(file);
+      await writeFile(file, "fixture");
+      await deliver(body, receive);
+    }
+    using reopened = new DatabaseSync(path);
+    await expect(
+      createSecretDelivery(reopened, root)(body, receive),
+    ).rejects.toThrow("command_secret_unavailable");
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(receive.mock.calls[0]![0]).toEqual(Array(7).fill(0));
+  } finally {
+    await rm(root, { recursive: true });
+  }
+});
+
+test("only the reviewed command can spend the HTTPS read, even when TLS fails", async () => {
+  const { reviewed, grant } = await scopedFixture();
+  let connections = 0;
+  await using server = createServer((socket) => {
+    connections++;
+    socket.destroy();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("missing listener");
+  const origin = `https://127.0.0.1:${address.port}`;
+  const body = commandExecutionRequestSchema.parse({
+    ...reviewed,
+    destinationGrant: { ...grant, origin },
+  });
+  using db = new DatabaseSync(":memory:");
+  const read = createDestinationReader(db);
+  const signal = new AbortController().signal;
+  expect(await read(body, "https://localhost/", signal)).toEqual({
+    status: 403,
+  });
+  expect(
+    await read(
+      {
+        ...body,
+        command: { ...body.command, workspaceId: crypto.randomUUID() },
+      },
+      origin,
+      signal,
+    ),
+  ).toEqual({ status: 403 });
+  expect(await read(body, origin, signal)).toEqual({ status: 502 });
+  expect(await read(body, origin, signal)).toEqual({ status: 403 });
+  expect(connections).toBe(1);
+});
+
 test.each(["claim", "denial", "cancellation", "cleanup"])(
   "interrupted Workbench %s fences redispatch across restart",
   async (phase) => {
     const { input, token, key } = await signedExecutionFixture();
     const root = await mkdtemp(join(tmpdir(), "workbench-restart-"));
+    await initializeGuestJournal(root, "fresh");
     const id = input.executionOperationId;
     const body = {
       ...input,
@@ -314,7 +428,6 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
     });
     const cancellationId = crypto.randomUUID();
     let blocked = false;
-    let journalMissing = false;
     const options = {
       checkoutRoot: root,
       token,
@@ -322,13 +435,6 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
       commands: {
         signingKeys: { v1: key },
         claimWorkbench,
-        admission: {
-          assert: async () => {
-            if (journalMissing) throw Error("command_runtime_journal_lost");
-          },
-          admit: async (_db: unknown, _identity: unknown, action: () => void) =>
-            action(),
-        },
         workbench: {
           available: async () => true,
           reconcile: async () => {
@@ -378,7 +484,7 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
         },
       },
     };
-    let app = await createRunnerAppWithRuntimeStub(options);
+    let app = await createProductionRunnerApp(options);
     const post = (cancel = false, recover = false) => {
       const route = cancel
         ? `/commands/executions/${id}/cancel`
@@ -421,12 +527,13 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
       }
       expect(await first).toBe(phase === "denial" ? 200 : 500);
       await app.close();
-      app = await createRunnerAppWithRuntimeStub(options);
-      journalMissing = true;
+      app = await createProductionRunnerApp(options);
+      const identity = join(root, "command-runtime", "identity");
+      await rename(identity, `${identity}.lost`);
       expect((await post(false, true)).json()).toEqual({
         error: { code: "workbench_journal_unavailable" },
       });
-      journalMissing = false;
+      await rename(`${identity}.lost`, identity);
       if (phase === "denial") {
         expect((await post()).json()).toMatchObject({
           version: "command-not-started-v1",
@@ -445,6 +552,29 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
           cleanup: "completed",
         });
         expect((await post()).body).toBe(restored.body);
+        await verifyRestoredJournal(root);
+        const journal = new DatabaseSync(
+          join(root, "command-runtime", "runtime.sqlite"),
+        );
+        try {
+          journal
+            .prepare("UPDATE guest_runs SET result='{}' WHERE id=?")
+            .run(id);
+          expect((await post(false, true)).statusCode).toBe(424);
+          await expect(verifyRestoredJournal(root)).rejects.toThrow(
+            "command_receipt_mismatch",
+          );
+          journal.prepare("DELETE FROM guest_runs WHERE id=?").run(id);
+          expect((await post()).statusCode).toBe(424);
+          await expect(verifyRestoredJournal(root)).rejects.toThrow(
+            "command_receipt_missing",
+          );
+          journal
+            .prepare("INSERT INTO guest_runs VALUES(?,1,?)")
+            .run(id, restored.body);
+        } finally {
+          journal.close();
+        }
         expect((await post(true)).json()).toEqual({
           accepted: true,
           started: true,
@@ -1240,6 +1370,25 @@ test("signed retries retain nonce and operation history across restart and never
         },
       });
       expect(replay.json()).toEqual(result);
+      using restoredJournal = new DatabaseSync(
+        join(restored, "command-runtime", "runtime.sqlite"),
+      );
+      restoredJournal
+        .prepare(
+          "UPDATE guest_runs SET result=json_set(result,'$.exitCode',0) WHERE id=?",
+        )
+        .run(id);
+      const inconsistent = await offline.inject({
+        ...request,
+        headers: {
+          ...headers,
+          ...signCommandRequest(
+            { ...input, body, method: "POST", route: request.url },
+            { keyId: "v1", key },
+          ),
+        },
+      });
+      expect(inconsistent.statusCode).toBe(424);
     } finally {
       await offline.close();
     }

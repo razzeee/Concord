@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { access, lstat, mkdir, rename, writeFile } from "node:fs/promises";
-import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   readJournalIdentity,
   requireCommandStoreBinding,
   requireJournalIdentity,
+  requireMatchingReceipt,
   verifyCommandStore,
 } from "./command-admission.js";
 import { withCommandLock } from "./command-source-lock.js";
@@ -31,7 +31,7 @@ function requireMatchingReceipts(state: DatabaseSync, journal: DatabaseSync) {
     "SELECT result FROM guest_runs WHERE id=? AND started=1",
   );
   const operation = state.prepare(
-    "SELECT result FROM operations WHERE id=? AND action='execute'",
+    "SELECT result FROM operations WHERE id=? AND action IN ('execute','workbench_guest')",
   );
   for (const row of journal
     .prepare("SELECT id FROM guest_runs WHERE started=1")
@@ -40,18 +40,10 @@ function requireMatchingReceipts(state: DatabaseSync, journal: DatabaseSync) {
   }
   for (const row of state
     .prepare(
-      "SELECT id,result FROM operations WHERE action='execute' AND json_extract(result,'$.version')='command-result-v1'",
+      "SELECT id,result FROM operations WHERE action='workbench_guest' OR (action='execute' AND json_extract(result,'$.version')='command-result-v1')",
     )
     .iterate()) {
-    const result = saved.get(row.id!)?.result;
-    if (typeof result !== "string" || typeof row.result !== "string")
-      throw Error("command_receipt_missing");
-    const original = JSON.parse(result);
-    const retained = JSON.parse(row.result);
-    delete original.sourceCleanup;
-    delete retained.sourceCleanup;
-    if (!isDeepStrictEqual(original, retained))
-      throw Error("command_receipt_mismatch");
+    requireMatchingReceipt(saved.get(row.id!)?.result, row.result);
   }
 }
 
