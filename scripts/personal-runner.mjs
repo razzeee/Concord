@@ -4,8 +4,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import WebSocket from "ws";
 import {
   idSchema,
+  pairRunnerSchema,
   runnerLeaseSchema,
   runnerPairingSchema,
 } from "../packages/contracts/dist/index.js";
@@ -51,7 +53,8 @@ async function post(origin, path, body) {
   });
 }
 
-async function pair(address, name = hostname()) {
+async function pair(address, deviceName = hostname()) {
+  const name = pairRunnerSchema.shape.name.parse(deviceName);
   const url = new URL(address);
   if (
     url.username ||
@@ -100,8 +103,10 @@ async function load(id) {
   };
 }
 
+let lastPulseAt = 0;
 function pulse({ id, privateKey }, transport, connectionId) {
-  const at = Date.now();
+  const at = Math.max(Date.now(), lastPulseAt + 1);
+  lastPulseAt = at;
   return {
     id,
     connectionId,
@@ -114,12 +119,13 @@ function socketSession(device) {
   return new Promise((resolve) => {
     const socket = new WebSocket(
       device.origin.replace(/^http/, "ws") + "/api/runner-devices/socket",
+      { perMessageDeflate: false },
     );
-    let timer = setTimeout(() => socket.close(), 8000);
+    let timer = setTimeout(finish, 8000);
     let connectionId = null;
     function send() {
       clearTimeout(timer);
-      timer = setTimeout(() => socket.close(), 8000);
+      timer = setTimeout(finish, 8000);
       socket.send(JSON.stringify(pulse(device, "websocket", connectionId)));
     }
     socket.onopen = send;
@@ -133,19 +139,21 @@ function socketSession(device) {
         }
         timer = setTimeout(send, connectionId ? 10000 : 2000);
       } catch {
-        socket.close();
+        finish();
       }
     };
-    socket.onclose = (event) => {
+    function finish(code) {
       clearTimeout(timer);
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.off("close", finish);
+      socket.terminate();
       resolve(
-        event.code === 4003
-          ? "denied"
-          : connectionId
-            ? "reconnect"
-            : "fallback",
+        code === 4003 ? "denied" : connectionId ? "reconnect" : "fallback",
       );
-    };
+    }
+    socket.on("error", () => socket.terminate());
+    socket.once("close", finish);
   });
 }
 
@@ -157,7 +165,11 @@ async function poll(device) {
       "connect",
       pulse(device, "https", connectionId),
     );
-    if (response.status === 403) return "denied";
+    if (response.status === 403) {
+      if (!connectionId) return "denied";
+      connectionId = null;
+      continue;
+    }
     if (!response.ok) return "reconnect";
     const lease = runnerLeaseSchema.parse(await response.json());
     if (lease.state === "connected") {

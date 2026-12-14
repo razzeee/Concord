@@ -13,7 +13,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -69,6 +69,7 @@ export function AccountRunnersSection() {
     mutation: {
       onSuccess: async () => {
         setConfirmId(null);
+        setError(null);
         toast({ title: "Runner revoked" });
         await runners.refetch();
       },
@@ -137,7 +138,6 @@ export function AccountRunnersSection() {
             If it expires, run the command again.
           </p>
           <form
-            className="flex min-w-0 flex-wrap items-end gap-2.5"
             onSubmit={async (event) => {
               event.preventDefault();
               const form = event.currentTarget;
@@ -160,26 +160,28 @@ export function AccountRunnersSection() {
               }
             }}
           >
-            <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="runner-code" className="sr-only">
-                Pairing code
-              </FieldLabel>
-              <Input
-                id="runner-code"
-                placeholder="Pairing code"
-                aria-describedby="runner-code-help"
-                autoCapitalize="none"
-                spellCheck={false}
-                name="code"
-                autoComplete="one-time-code"
-                required
-                pattern="[a-f0-9]{32}"
-                disabled={pairing}
-              />
-            </Field>
-            <Button type="submit" disabled={pairing}>
-              {pairing ? "Pairing..." : "Pair runner"}
-            </Button>
+            <FieldGroup className="min-w-0 flex-row flex-wrap items-end gap-2.5">
+              <Field className="min-w-40 flex-1" data-disabled={pairing}>
+                <FieldLabel htmlFor="runner-code" className="sr-only">
+                  Pairing code
+                </FieldLabel>
+                <Input
+                  id="runner-code"
+                  placeholder="Pairing code"
+                  aria-describedby="runner-code-help"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  name="code"
+                  autoComplete="one-time-code"
+                  required
+                  pattern="[a-f0-9]{32}"
+                  disabled={pairing}
+                />
+              </Field>
+              <Button type="submit" disabled={pairing}>
+                {pairing ? "Pairing..." : "Pair runner"}
+              </Button>
+            </FieldGroup>
           </form>
         </div>
       </div>

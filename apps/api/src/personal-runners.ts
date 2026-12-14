@@ -258,12 +258,19 @@ export function registerRunnerSockets(app: FastifyInstance, db: Database) {
           if (!session) return;
           const { id, connectionId } = session;
           if (connected.get(id) === ws) connected.delete(id);
-          await db
+          const { sql, params } = db
             .update(runners)
             .set({ connectionId: null, transport: null })
             .where(
               and(eq(runners.id, id), eq(runners.connectionId, connectionId)),
-            );
+            )
+            .toSQL();
+          const releaseQuery = {
+            text: sql,
+            values: params,
+            query_timeout: 2000,
+          };
+          await db.$client.query(releaseQuery);
         } catch {
           app.log.error("Could not release the Personal runner connection");
         } finally {

@@ -187,12 +187,13 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
     const { id, code, privateKey } = await pair();
     await confirm(code);
     let url = await app.listen({ host: "127.0.0.1", port: 0 });
+    let at = 0;
     async function connect() {
       const socket = new WebSocket(
         url.replace("http:", "ws:") + "/api/runner-devices/socket",
       );
       await once(socket, "open");
-      const at = Date.now();
+      at = Math.max(Date.now(), at + 1);
       const signature = sign(
         null,
         Buffer.from(JSON.stringify(["websocket", id, null, at])),
@@ -221,6 +222,23 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       name: "Laptop",
       state: "offline",
     });
+    url = await app.listen({ host: "127.0.0.1", port: 0 });
+    const blocked = await connect();
+    const lock = await database.pool.connect();
+    try {
+      await lock.query("begin");
+      await lock.query(
+        "select id from personal_runners where id = $1 for update",
+        [id],
+      );
+      const closed = once(blocked, "close");
+      await app.close();
+      await closed;
+    } finally {
+      await lock.query("rollback");
+      lock.release();
+    }
+    app = await createApp(options);
     url = await app.listen({ host: "127.0.0.1", port: 0 });
     const restored = await connect();
     const revoked = once(restored, "close");

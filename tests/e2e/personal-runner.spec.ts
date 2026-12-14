@@ -39,7 +39,7 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
   const home = await mkdtemp(join(tmpdir(), "concord-device-"));
   const device = spawn(
     process.execPath,
-    ["scripts/personal-runner.mjs", "pair", baseURL!, "Linux laptop"],
+    ["scripts/personal-runner.mjs", "pair", baseURL!, "  Linux laptop  "],
     {
       env: {
         ...process.env,
@@ -72,8 +72,22 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
     await row.getByRole("button", { name: "Cancel" }).click();
     await expect(row).toContainText("Connected via WebSocket");
     await row.getByRole("button", { name: "Revoke" }).click();
-    await row.getByRole("button", { name: "Confirm revocation" }).click();
+    const confirm = row.getByRole("button", { name: "Confirm revocation" });
+    await page.route(
+      "**/api/account/runners/*",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: { code: "unavailable", message: "Try again later" } },
+        }),
+      { times: 1 },
+    );
+    await confirm.click();
+    const failure = section.getByText("Try again later");
+    await expect(failure).toBeVisible();
+    await confirm.click();
     await expect(row).toContainText("Revoked");
+    await expect(failure).toHaveCount(0);
     expect((await exit)[0]).toBe(1);
   } finally {
     if (device.exitCode === null) device.kill();
