@@ -63,6 +63,7 @@ test("duplicate metadata cannot override an earlier value", () => {
     "Status",
     "Type",
     "Blocked by",
+    "Qualification blocked by",
     "External prerequisites",
   ]) {
     const file = ticket("01");
@@ -70,6 +71,36 @@ test("duplicate metadata cannot override an earlier value", () => {
     file[1] += `\n**${field}:** resolved`;
     assert.throws(() => frontier([file]), /duplicate/);
   }
+});
+
+test("qualification can depend on downstream implementation without blocking it", () => {
+  const commands = ticket("27", "None", "completed");
+  commands[1] += "\nQualification blocked by: 33: Live test";
+  const schedule = ticket("29", "27");
+  const ready = frontier([commands, schedule, ticket("33", "29")]);
+  assert.deepEqual(
+    ready.agent.map((t) => t.title),
+    ["29: Work"],
+  );
+  assert.deepEqual(ready.gates, [{ title: "27: Work", blocker: "33: Work" }]);
+  assert.equal(ready.complete, false);
+  assert.deepEqual(
+    frontier([commands, schedule, ticket("33", "29", "completed")]).gates,
+    [],
+  );
+});
+
+test("qualification rejects cycles, missing gates and unrecorded live prerequisites", () => {
+  const one = ticket("01");
+  one[1] += "\nQualification blocked by: 02";
+  const two = ticket("02");
+  two[1] += "\nQualification blocked by: 01";
+  assert.throws(() => frontier([one, two]), /Qualification cycle/);
+  assert.throws(() => frontier([one]), /missing blocker 2/);
+  assert.throws(() => frontier([one], ["02-later.md"]), /deferred blocker/);
+  const live = ticket("03");
+  live[1] += "\nPilot | [Live qualification](../spec.md#live-checks)";
+  assert.throws(() => frontier([live]), /External prerequisites/);
 });
 
 test("active work cannot depend on deferred proposals", () => {

@@ -37,7 +37,7 @@ Break the work into **tracer bullet** tickets.
 
 </vertical-slice-rules>
 
-Give each ticket its **blocking edges**: the other tickets that must complete before it can start. Keep infrastructure and approvals out of the ticket numbers. When implementation can land independently, give live qualification its own ticket blocked by the relevant implementation.
+Use **Blocked by** for work that must finish before this ticket can start. Use **Qualification blocked by** for checks that must pass before release. When implementation can land independently, give live qualification its own ticket. Link it back to the implementation with **Blocked by**. Keep the implementation checklist locally verifiable.
 
 List any external prerequisites before the acceptance criteria. Name the environment or access, how to check availability and any required approver. Separate locally testable behavior from live evidence and human decisions. Leave unmet checks open. Use `ready-for-human` for work only a person can perform.
 
@@ -49,6 +49,7 @@ Present the proposed breakdown as a numbered list. For each ticket, show:
 
 - **Title**: short descriptive name
 - **Blocked by**: which other tickets (if any) must complete first
+- **Qualification blocked by**: which checks gate release but allow implementation to proceed
 - **What it delivers**: the end-to-end behaviour this ticket makes work
 - **External prerequisites**, if any: access, infrastructure or approval needed to start or finish
 
@@ -78,6 +79,8 @@ Do NOT close or modify any parent issue.
 **What to build:** the end-to-end behaviour this ticket makes work, from the user's perspective, not a layer-by-layer implementation list.
 
 **Blocked by:** list each blocker as `NN: Title`, separated by semicolons, or write `None`.
+
+**Qualification blocked by:** use the same format for release gates. Omit if none apply.
 
 **Status:** ready-for-agent
 

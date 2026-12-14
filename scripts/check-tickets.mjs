@@ -56,42 +56,63 @@ export function frontier(files, deferredFiles = []) {
       (type && !["unclaimed", "claimed", "resolved"].includes(status))
     )
       throw new Error(`${file}: invalid status ${status}`);
+    const requires = field("External prerequisites");
+    if (
+      requires === "" ||
+      (!requires && /\[(Live qualification|Human decision)\]\(/.test(metadata))
+    )
+      throw new Error(`${file}: missing External prerequisites`);
     tickets.set(id, {
       title: heading[0].slice(2),
+      unchecked: /^\s*(?:[-*+]|\d+[.)])\s+\[ \]/m.test(metadata),
       status,
-      requires: field("External prerequisites"),
+      requires,
       dependencies: blockers(field("Blocked by")),
+      qualification: blockers(field("Qualification blocked by")),
     });
   }
-  const checked = new Set();
-  function visit(id, path) {
-    if (deferred.has(id))
-      throw new Error(
-        path.length
-          ? `Ticket ${path.at(-1)} has deferred blocker ${id}`
-          : `Ticket ${id} is both active and deferred`,
-      );
-    if (checked.has(id)) return;
-    if (path.includes(id))
-      throw new Error(`Dependency cycle: ${[...path, id].join(" -> ")}`);
-    const ticket = tickets.get(id);
-    if (!ticket)
-      throw new Error(`Ticket ${path.at(-1)} has missing blocker ${id}`);
-    for (const dependency of ticket.dependencies)
-      visit(dependency, [...path, id]);
-    checked.add(id);
+  function validate(edges, label) {
+    const checked = new Set();
+    function visit(id, path) {
+      if (deferred.has(id))
+        throw new Error(
+          path.length
+            ? `Ticket ${path.at(-1)} has deferred blocker ${id}`
+            : `Ticket ${id} is both active and deferred`,
+        );
+      if (checked.has(id)) return;
+      if (path.includes(id))
+        throw new Error(`${label} cycle: ${[...path, id].join(" -> ")}`);
+      const ticket = tickets.get(id);
+      if (!ticket)
+        throw new Error(`Ticket ${path.at(-1)} has missing blocker ${id}`);
+      for (const dependency of ticket[edges]) visit(dependency, [...path, id]);
+      checked.add(id);
+    }
+    for (const id of tickets.keys()) visit(id, []);
   }
-  for (const id of tickets.keys()) visit(id, []);
+  validate("dependencies", "Dependency");
+  validate("qualification", "Qualification");
   const all = [...tickets.values()];
-  const ready = all.filter((ticket) =>
-    ticket.dependencies.every((id) =>
-      ["completed", "resolved"].includes(tickets.get(id).status),
-    ),
+  const done = (id) =>
+    ["completed", "resolved"].includes(tickets.get(id).status);
+  const ready = all.filter((ticket) => ticket.dependencies.every(done));
+  const gates = all.flatMap((ticket) =>
+    ticket.qualification
+      .filter((id) => !done(id))
+      .map((id) => ({
+        title: ticket.title,
+        blocker: tickets.get(id).title,
+      })),
   );
   return {
-    complete: all.every(({ status }) =>
-      ["completed", "resolved", "wontfix"].includes(status),
-    ),
+    tickets,
+    gates,
+    complete:
+      !gates.length &&
+      all.every(({ status }) =>
+        ["completed", "resolved", "wontfix"].includes(status),
+      ),
     agent: ready.filter(({ status }) => status === "ready-for-agent"),
     human: ready.filter(({ status }) => status === "ready-for-human"),
     decisions: ready.filter(({ status }) => status === "unclaimed"),
@@ -128,6 +149,8 @@ if (import.meta.main) {
         `${feature}: ${ready.complete ? "complete" : "open"} (${files.length} tickets)`,
       );
       if (ready.complete) continue;
+      for (const { title, blocker } of ready.gates)
+        console.log(`  Qualification pending for ${title}: ${blocker}`);
       for (const [label, queue] of [
         ["Agent", ready.agent],
         ["Human", ready.human],
