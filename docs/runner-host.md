@@ -40,7 +40,9 @@ docker compose run --rm --build --no-deps \
 docker compose up --build --wait
 ```
 
-Check `GET /capabilities` with the runner bearer token. Expect `execution: true`. Missing keys, journal binding, image, tools, capacity or KVM access disable execution. Approval alone cannot start a guest.
+Run `docker compose exec api node scripts/runner-status.mjs` to check the Instance runner. It uses the API's existing `RUNNER_URL` and `RUNNER_TOKEN`. No pairing is required. The check reads `GET /capabilities` and reports `Instance runner: ready` when `execution` is true. It does not check grants or move Workbench threads.
+
+Missing keys, journal binding, image, tools, capacity or KVM access disable execution. Approval alone cannot start a guest.
 
 ## Upgrade or restore
 

@@ -1,7 +1,10 @@
+import { execFile } from "node:child_process";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { expect, test, vi } from "vitest";
 import {
   commandExecutionRequestSchema,
@@ -12,6 +15,7 @@ import {
 } from "@concord/contracts";
 import {
   commandBodyDigest,
+  readRunnerCapabilities,
   signCommandRequest,
 } from "@concord/commands/protocol";
 import {
@@ -492,6 +496,17 @@ test("missing guest image disables execution even with signing, verification and
         execution: false,
         reason: "runtime_unavailable",
       });
+      const endpoint = await app.listen({ host: "127.0.0.1", port: 0 });
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL("../../../scripts/runner-status.mjs", import.meta.url),
+          ),
+        ],
+        { env: { RUNNER_URL: endpoint, RUNNER_TOKEN: fixture.token } },
+      );
+      expect(stdout.trim()).toBe("Instance runner: runtime_unavailable");
       expect((await app.inject(fixture.post())).statusCode).toBe(503);
     } finally {
       await app.close();
@@ -1200,6 +1215,12 @@ test("signed retries retain nonce and operation history across restart and never
       commands: { signingKeys: { v1: key } },
     });
     try {
+      const endpoint = await offline.listen({ host: "127.0.0.1", port: 0 });
+      expect(await readRunnerCapabilities(endpoint, token, 3000)).toEqual({
+        runnerKind: "instance",
+        execution: false,
+        reason: "runtime_not_provisioned",
+      });
       const request = {
         method: "POST" as const,
         url: "/commands/executions",
