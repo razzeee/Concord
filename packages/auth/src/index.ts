@@ -16,6 +16,9 @@ import {
   workspaces,
   type createDatabase,
 } from "@concord/database";
+import { verifyRepositoryAccess } from "./repository-access.js";
+export * from "./repository-access.js";
+export { activateRepositoryAccess } from "./repository-activation.js";
 
 export { bootstrapAdministrator } from "./bootstrap-administrator.js";
 
@@ -207,15 +210,34 @@ export async function getSessionUser(db: Database, token: string | undefined) {
   return context?.user ?? null;
 }
 
+type AccessOptions = {
+  forUpdate?: boolean | "no key";
+  forShare?: boolean;
+  includeOrganization?: boolean;
+};
+
 export async function loadWorkspaceAccess(
   executor: SqlExecutor,
   userId: string,
   workspaceId: string,
-  options: {
-    forUpdate?: boolean | "no key";
-    forShare?: boolean;
-    includeOrganization?: boolean;
-  } = {},
+  options: AccessOptions = {},
+) {
+  const access = await loadWorkspaceMembership(
+    executor,
+    userId,
+    workspaceId,
+    options,
+  );
+  return access && (await verifyRepositoryAccess(executor, userId, workspaceId))
+    ? access
+    : null;
+}
+
+export async function loadWorkspaceMembership(
+  executor: SqlExecutor,
+  userId: string,
+  workspaceId: string,
+  options: AccessOptions = {},
 ) {
   const lock =
     options.forUpdate === "no key"

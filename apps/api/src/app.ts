@@ -92,6 +92,12 @@ import {
   getSessionUser,
   hashPassword,
   loadWorkspaceAccess,
+  loadWorkspaceMembership,
+  verifyRepositoryAccess,
+  resolveRepositorySource,
+  hasLegacySources,
+  visibleRepositories,
+  withRepositoryVerification,
   revokeSession,
   revokeUserSessions,
   sessionCookieName,
@@ -206,6 +212,8 @@ import {
   loginAttempts,
   penpotConnections,
   repositoryConnections,
+  repositoryAccessSources,
+  personalGitAccounts,
   auditEvents,
   repositoryRevisions,
   sessionEvents,
@@ -373,13 +381,25 @@ async function authorizeWorkspace(
   userId: string,
   workspaceId: string,
   action: WorkspaceAction,
-  options: { allowArchived?: boolean; organizationSettings?: boolean } = {},
+  options: {
+    organizationSettings?: boolean;
+    allowArchived?: boolean;
+    independentDraft?: boolean;
+    configureHost?: boolean;
+    indexedRead?: boolean;
+  } = {},
 ) {
   if (!idSchema.safeParse(workspaceId).success)
     throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
-  const access = await loadWorkspaceAccess(executor, userId, workspaceId, {
+  const loadAccess =
+    options.independentDraft || options.configureHost || options.indexedRead
+      ? loadWorkspaceMembership
+      : loadWorkspaceAccess;
+  const access = await loadAccess(executor, userId, workspaceId, {
     includeOrganization:
-      options.organizationSettings || action === "members.manage",
+      options.organizationSettings ||
+      options.indexedRead ||
+      action === "members.manage",
   });
   if (!access) throw new HttpError(404, "not_found", "Workspace was not found");
   const decision = decideWorkspaceAction(
@@ -476,6 +496,61 @@ export async function createApp(options: AppOptions) {
     }
     await app.register(cors, { origin: options.webOrigin, credentials: true });
     await registerApiDocumentation(app);
+    const gitForgeProviderFactory =
+      options.gitForgeProviderFactory ?? createGitForgeProvider;
+    type RepositoryCheck = {
+      workspaceId: string;
+      userId: string;
+      readUrl?: string;
+    };
+    const protectedRequests = new WeakMap<
+      FastifyRequest,
+      Map<string, RepositoryCheck>
+    >();
+    app.addHook("onRequest", (request, _reply, done) => {
+      const actors = new Map<string, RepositoryCheck>();
+      protectedRequests.set(request, actors);
+      withRepositoryVerification(
+        {
+          encryptionKey: options.repositoryEncryptionKey,
+          provider: gitForgeProviderFactory,
+          checked: (workspaceId, userId, readUrl) =>
+            actors.set(
+              JSON.stringify([workspaceId, userId, readUrl]),
+              omitUndefined({ workspaceId, userId, readUrl }),
+            ),
+        },
+        done,
+      );
+    });
+    app.addHook("onSend", async (request, reply, payload) => {
+      for (const { workspaceId, userId, readUrl } of protectedRequests
+        .get(request)
+        ?.values() ?? []) {
+        reply.header("Cache-Control", "private, no-store");
+        const allowed =
+          readUrl === undefined
+            ? await loadWorkspaceAccess(db, userId, workspaceId)
+            : (await loadWorkspaceMembership(db, userId, workspaceId, {
+                includeOrganization: true,
+              })) &&
+              (await verifyRepositoryAccess(db, userId, workspaceId, {
+                readUrl,
+                requireTracked: true,
+              }));
+        if (!allowed) {
+          reply.code(404).type("application/json");
+          return JSON.stringify({
+            error: {
+              code: "not_found",
+              message: "Workspace was not found",
+              requestId: request.id,
+            },
+          });
+        }
+      }
+      return payload;
+    });
     registerPenpotRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
       publicApiUrl,
@@ -539,6 +614,7 @@ export async function createApp(options: AppOptions) {
       const isRead = method === "GET" || method === "HEAD";
       return (
         (!isRead && routeUrl.startsWith("/api/account/")) ||
+        routeUrl.endsWith("/git-forge/personal") ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
         (!isRead &&
           /^\/api\/workspaces\/[^/]+\/(?:mcp\/tokens|access-tokens)(?:\/|$)/.test(
@@ -695,9 +771,6 @@ export async function createApp(options: AppOptions) {
       }
       return user;
     }
-
-    const gitForgeProviderFactory =
-      options.gitForgeProviderFactory ?? createGitForgeProvider;
 
     async function loadWorkspaceForgeProviderMap(workspaceId: string) {
       const forgeRows = await db
@@ -1433,6 +1506,32 @@ export async function createApp(options: AppOptions) {
       );
     }
 
+    async function authorizeIndex(
+      userId: string,
+      workspaceId: string,
+      url?: string,
+    ) {
+      const access = await authorizeWorkspace(
+        db,
+        userId,
+        workspaceId,
+        "workspace.view",
+        { indexedRead: true },
+      );
+      if (
+        !(await verifyRepositoryAccess(
+          db,
+          userId,
+          workspaceId,
+          omitUndefined({
+            readUrl: url,
+            requireTracked: access.inheritedOnly,
+          }),
+        ))
+      )
+        throw new HttpError(404, "not_found", "Workspace was not found");
+    }
+
     async function indexedContext(
       userId: string,
       workspaceId: string,
@@ -1443,6 +1542,7 @@ export async function createApp(options: AppOptions) {
         userId,
         workspaceId,
         "workspace.view",
+        { indexedRead: true },
       );
       const [run] = await db
         .select()
@@ -1464,6 +1564,7 @@ export async function createApp(options: AppOptions) {
           desc(contextIndexRuns.id),
         )
         .limit(1);
+      if (!run) await authorizeIndex(userId, workspaceId);
       if (!run && typeof revision === "string") {
         const [source] = await db
           .select({ id: repositoryConnections.id })
@@ -1528,8 +1629,32 @@ export async function createApp(options: AppOptions) {
       const [connection] = await db
         .select()
         .from(repositoryConnections)
-        .where(eq(repositoryConnections.id, run.connectionId))
+        .where(
+          and(
+            eq(repositoryConnections.id, run.connectionId),
+            eq(repositoryConnections.workspaceId, workspaceId),
+          ),
+        )
         .limit(1);
+      const origins = await db
+        .selectDistinct({ url: repositoryRevisions.url })
+        .from(repositoryRevisions)
+        .where(
+          and(
+            eq(repositoryRevisions.connectionId, run.connectionId),
+            eq(repositoryRevisions.revision, run.revision),
+          ),
+        )
+        .limit(2);
+      await authorizeIndex(
+        userId,
+        workspaceId,
+        origins.length === 1 &&
+          origins[0]?.url === connection?.url &&
+          !connection?.pendingUrl
+          ? origins[0]?.url
+          : undefined,
+      );
       if (!connection)
         throw new HttpError(
           409,
@@ -1577,20 +1702,22 @@ export async function createApp(options: AppOptions) {
       };
     }
 
-    async function indexedApplication(workspaceId: string) {
+    async function indexedApplication(workspaceId: string, userId: string) {
       const [run] = await browsablePrimaryIndex(db, workspaceId).limit(1);
+      if (!run) await authorizeIndex(userId, workspaceId);
       if (!run)
         throw new HttpError(
           409,
           "application_not_indexed",
           "The workspace application has not been indexed",
         );
-      return applicationIndexMetadata(workspaceId, run);
+      return applicationIndexMetadata(workspaceId, run, userId);
     }
 
     async function pinnedApplication(
       workspaceId: string,
       query: Record<string, unknown>,
+      userId: string,
     ) {
       if (
         typeof query.connectionId !== "string" ||
@@ -1642,18 +1769,20 @@ export async function createApp(options: AppOptions) {
           desc(applicationIndexRuns.createdAt),
         )
         .limit(1);
+      if (!run) await authorizeIndex(userId, workspaceId);
       if (!run)
         throw new HttpError(
           409,
           "application_not_indexed",
           "The requested application revision has not been indexed",
         );
-      return applicationIndexMetadata(workspaceId, run);
+      return applicationIndexMetadata(workspaceId, run, userId);
     }
 
     async function applicationIndexMetadata(
       workspaceId: string,
       run: typeof applicationIndexRuns.$inferSelect,
+      userId: string,
     ) {
       const latest = latestSourceIndex(db, workspaceId);
       const [source] = await db
@@ -1676,6 +1805,13 @@ export async function createApp(options: AppOptions) {
         )
         .limit(1);
       const connection = source?.connection;
+      await authorizeIndex(
+        userId,
+        workspaceId,
+        connection?.url === run.sourceUrl && !connection.pendingUrl
+          ? run.sourceUrl
+          : undefined,
+      );
       if (!connection?.url || connection.url !== run.sourceUrl || !run.coverage)
         throw new HttpError(
           409,
@@ -1839,14 +1975,50 @@ export async function createApp(options: AppOptions) {
       };
     }
 
+    function independentDraft(userId: string) {
+      return and(
+        eq(contextDrafts.independentlyAuthored, true),
+        eq(contextDrafts.createdByUserId, userId),
+        or(
+          isNull(contextDrafts.lastSavedByUserId),
+          eq(contextDrafts.lastSavedByUserId, userId),
+        ),
+        eq(contextDrafts.status, "draft"),
+        isNull(contextDrafts.baseContent),
+        isNull(contextDrafts.conflictRevision),
+        isNull(contextDrafts.conflictContent),
+        sql`jsonb_array_length(${contextDrafts.conflicts})=0`,
+        isNull(contextDrafts.submissionHash),
+        isNull(contextDrafts.publicationOperationId),
+        isNull(contextDrafts.mergeReceiptId),
+        isNull(contextDrafts.reviewUpdate),
+        isNull(contextDrafts.branch),
+        isNull(contextDrafts.publishedRevision),
+        isNull(contextDrafts.publishedMarkdown),
+        isNull(contextDrafts.publicationError),
+        sql`not exists (select 1 from ${contextReviews} where ${contextReviews.draftId}=${contextDrafts.id})`,
+        sql`jsonb_array_length(${contextDrafts.findingSources})=0`,
+      );
+    }
+
     async function loadDraft(
       userId: string,
       workspaceId: string,
       draftId: string,
       executor: SqlExecutor = db,
-      options: { allowArchived?: boolean; lock?: boolean } = {},
+      options: {
+        allowArchived?: boolean;
+        lock?: boolean;
+        independentDraft?: boolean;
+      } = {},
     ) {
-      await authorizeWorkspace(executor, userId, workspaceId, "workspace.view");
+      await authorizeWorkspace(
+        executor,
+        userId,
+        workspaceId,
+        "workspace.view",
+        options,
+      );
       const draftNumber = parsePositiveResourceNumber(draftId);
       if (draftNumber === null && !idSchema.safeParse(draftId).success)
         throw new HttpError(400, "invalid_draft_id", "Draft ID is invalid");
@@ -1859,6 +2031,7 @@ export async function createApp(options: AppOptions) {
               ? eq(contextDrafts.number, draftNumber)
               : eq(contextDrafts.id, draftId),
             eq(contextDrafts.reviewInputOnly, false),
+            options.independentDraft ? independentDraft(userId) : undefined,
             eq(contextDrafts.workspaceId, workspaceId),
           ),
         )
@@ -4806,6 +4979,141 @@ export async function createApp(options: AppOptions) {
       },
     );
 
+    app.put(
+      "/api/workspaces/:workspaceId/git-forge/personal",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const membership = await loadWorkspaceMembership(
+          db,
+          user.id,
+          workspaceId,
+          { includeOrganization: true },
+        );
+        if (
+          !membership ||
+          decideWorkspaceAction(
+            membership.roles,
+            membership.capabilities,
+            "workspace.view",
+            membership.archived,
+          ).outcome !== "allow"
+        )
+          throw new HttpError(404, "not_found", "Workspace was not found");
+        const input = saveGitForgeConnectionSchema.parse(request.body);
+        const [forge] = await db
+          .select()
+          .from(gitForgeConnections)
+          .where(
+            and(
+              eq(gitForgeConnections.workspaceId, workspaceId),
+              eq(gitForgeConnections.managed, false),
+              eq(gitForgeConnections.provider, input.provider),
+              eq(gitForgeConnections.baseUrl, input.baseUrl),
+            ),
+          );
+        const denied = new HttpError(
+          403,
+          "git_account_unavailable",
+          "Use a personal account on the connected Git host.",
+        );
+        if (
+          !forge ||
+          new URL(input.baseUrl).protocol !== "https:" ||
+          input.token ===
+            decryptRepositoryCredential(
+              forge.apiTokenEncrypted,
+              options.repositoryEncryptionKey,
+            ).token
+        )
+          throw denied;
+        const account = await gitForgeProviderFactory(
+          input.provider,
+          input.baseUrl,
+          input.token,
+        )
+          .testConnection()
+          .then((value) => gitForgeAccountSchema.parse(value))
+          .catch(() => null);
+        if (!account || account.id === forge.accountId) throw denied;
+        const values = {
+          workspaceId,
+          userId: user.id,
+          provider: input.provider,
+          baseUrl: input.baseUrl,
+          accountId: account.id,
+          credentialEncrypted: encryptRepositoryCredential(
+            { token: input.token },
+            options.repositoryEncryptionKey,
+          ),
+        };
+        await db.transaction(async (tx) => {
+          if (
+            !(await loadWorkspaceMembership(tx, user.id, workspaceId, {
+              forShare: true,
+              includeOrganization: true,
+            }))
+          )
+            throw denied;
+          await tx
+            .insert(personalGitAccounts)
+            .values(values)
+            .onConflictDoUpdate({
+              target: [
+                personalGitAccounts.workspaceId,
+                personalGitAccounts.userId,
+                personalGitAccounts.provider,
+                personalGitAccounts.baseUrl,
+              ],
+              set: values,
+            });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "git_forge.personal_linked",
+            targetType: "user",
+            targetId: user.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { provider: input.provider },
+          });
+        });
+        return account;
+      },
+    );
+    app.delete(
+      "/api/workspaces/:workspaceId/git-forge/personal",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await db.transaction(async (tx) => {
+          const deleted = await tx
+            .delete(personalGitAccounts)
+            .where(
+              and(
+                eq(personalGitAccounts.workspaceId, workspaceId),
+                eq(personalGitAccounts.userId, user.id),
+              ),
+            )
+            .returning({ id: personalGitAccounts.userId });
+          if (deleted.length)
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "git_forge.personal_unlinked",
+              targetType: "user",
+              targetId: user.id,
+              requestId: request.id,
+              outcome: "succeeded",
+              metadata: {},
+            });
+        });
+        return reply.code(204).send();
+      },
+    );
+
     app.post(
       "/api/workspaces/:workspaceId/git-forge/test",
       async (request, reply) => {
@@ -4962,6 +5270,7 @@ export async function createApp(options: AppOptions) {
           user.id,
           workspaceId,
           "repositories.manage",
+          { configureHost: true },
         );
         const input = saveGitForgeConnectionSchema.parse(request.body);
         let account;
@@ -4998,6 +5307,7 @@ export async function createApp(options: AppOptions) {
             user.id,
             workspaceId,
             "repositories.manage",
+            { configureHost: true },
           );
           const [existing] = await tx
             .select()
@@ -5274,13 +5584,27 @@ export async function createApp(options: AppOptions) {
           user.id,
           workspaceId,
           "repositories.manage",
+          { configureHost: true },
         );
-        const { repositories } = await listGitForgeRepositories(
+        const { connection, repositories } = await listGitForgeRepositories(
           user.id,
           workspaceId,
           request.id,
         );
-        return repositories.map((repository) =>
+        const available = await visibleRepositories(db, user.id, workspaceId, {
+          id: connection.id,
+          generation: connection.generation,
+          repositories,
+        });
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+          { configureHost: true },
+        );
+        reply.header("Cache-Control", "private, no-store");
+        return available.map((repository) =>
           gitForgeRepositorySummarySchema.parse({
             externalRepositoryId: repository.id,
             fullName: repository.fullName,
@@ -5301,6 +5625,7 @@ export async function createApp(options: AppOptions) {
           user.id,
           workspaceId,
           "repositories.manage",
+          { configureHost: true },
         );
         const input = gitForgeRepositorySelectionSchema.parse(request.body);
         const providerState = await listGitForgeRepositories(
@@ -5311,7 +5636,18 @@ export async function createApp(options: AppOptions) {
         const repository = providerState.repositories.find(
           (candidate) => candidate.id === input.externalRepositoryId,
         );
-        if (!repository)
+        const source = repository && {
+          workspaceId,
+          provider: providerState.connection.provider,
+          baseUrl: providerState.connection.baseUrl,
+          url: repository.cloneUrl,
+          externalRepositoryId: repository.id,
+        };
+        if (
+          !repository ||
+          !source ||
+          !(await verifyRepositoryAccess(db, user.id, workspaceId, { source }))
+        )
           throw new HttpError(
             404,
             "git_forge_repository_not_found",
@@ -5346,6 +5682,7 @@ export async function createApp(options: AppOptions) {
             user.id,
             workspaceId,
             "repositories.manage",
+            { configureHost: true },
           );
           const [currentForge] = await tx
             .select()
@@ -5438,6 +5775,13 @@ export async function createApp(options: AppOptions) {
                   )
                   .limit(1)
                   .for("update");
+          if (existing)
+            await authorizeWorkspace(
+              tx,
+              user.id,
+              workspaceId,
+              "repositories.manage",
+            );
           const generation = (existing?.generation ?? 0) + 1;
           const samePendingSource =
             existing?.pendingUrl === repository.cloneUrl &&
@@ -5505,6 +5849,22 @@ export async function createApp(options: AppOptions) {
             : await tx.insert(repositoryConnections).values(values).returning();
           if (!connection)
             throw new Error("Repository connection was not saved");
+          if (
+            !(await verifyRepositoryAccess(tx, user.id, workspaceId, {
+              source,
+            }))
+          )
+            throw new HttpError(404, "not_found", "Repository was not found");
+          await tx
+            .insert(repositoryAccessSources)
+            .values(source)
+            .onConflictDoNothing();
+          if (
+            !(await verifyRepositoryAccess(tx, user.id, workspaceId, {
+              readUrl: source.url,
+            }))
+          )
+            throw new HttpError(404, "not_found", "Repository was not found");
           const operationId = crypto.randomUUID();
           await recordAudit(tx, {
             workspaceId,
@@ -5567,7 +5927,13 @@ export async function createApp(options: AppOptions) {
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
-        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        const access = await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "workspace.view",
+          { indexedRead: true },
+        );
         const [rows, providerMap] = await Promise.all([
           db
             .select()
@@ -5585,7 +5951,26 @@ export async function createApp(options: AppOptions) {
             ),
           loadWorkspaceForgeProviderMap(workspaceId),
         ]);
-        return rows.map((row) => publicRepository(row, providerMap));
+        if (
+          !access.inheritedOnly &&
+          (await verifyRepositoryAccess(db, user.id, workspaceId))
+        )
+          return rows.map((row) => publicRepository(row, providerMap));
+        const permitted = [];
+        for (const row of rows) {
+          const readUrl = row.pendingUrl ?? row.url;
+          if (!readUrl || (row.url && row.url !== readUrl)) continue;
+          if (
+            await verifyRepositoryAccess(db, user.id, workspaceId, {
+              readUrl,
+              requireTracked: true,
+            })
+          )
+            permitted.push(publicRepository(row, providerMap));
+        }
+        if (!permitted.length)
+          throw new HttpError(404, "not_found", "Workspace was not found");
+        return permitted;
       },
     );
 
@@ -5593,14 +5978,16 @@ export async function createApp(options: AppOptions) {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
-      await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+      await authorizeWorkspace(db, user.id, workspaceId, "workspace.view", {
+        indexedRead: true,
+      });
       const query = request.query as Record<string, unknown>;
       const application =
         query.connectionId !== undefined ||
         query.revision !== undefined ||
         query.sourceGeneration !== undefined
-          ? await pinnedApplication(workspaceId, query)
-          : await indexedApplication(workspaceId);
+          ? await pinnedApplication(workspaceId, query, user.id)
+          : await indexedApplication(workspaceId, user.id);
       const filters = codeFilters(query);
       const directory = filters.q
         ? undefined
@@ -5711,13 +6098,15 @@ export async function createApp(options: AppOptions) {
             : 12;
         const limit = Math.max(1, Math.min(30, rawLimit));
 
-        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
         const threadId = idSchema.optional().parse(query.threadId);
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view", {
+          indexedRead: !threadId,
+        });
         let run: typeof applicationIndexRuns.$inferSelect | undefined;
         try {
           run = threadId
             ? await threadApplicationRun(db, workspaceId, threadId)
-            : (await indexedApplication(workspaceId)).run;
+            : (await indexedApplication(workspaceId, user.id)).run;
         } catch (error) {
           if (
             error instanceof HttpError &&
@@ -5838,7 +6227,9 @@ export async function createApp(options: AppOptions) {
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
-        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view", {
+          indexedRead: true,
+        });
         const query = request.query as Record<string, unknown>;
         if (
           typeof query.path !== "string" ||
@@ -5849,7 +6240,11 @@ export async function createApp(options: AppOptions) {
             "invalid_code_file_path",
             "Code file path is invalid",
           );
-        const application = await pinnedApplication(workspaceId, query);
+        const application = await pinnedApplication(
+          workspaceId,
+          query,
+          user.id,
+        );
         const { run } = application;
         const [file] = await db
           .select()
@@ -6378,8 +6773,14 @@ export async function createApp(options: AppOptions) {
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
+        const independent = !(await verifyRepositoryAccess(
+          db,
+          user.id,
+          workspaceId,
+        ));
         await authorizeWorkspace(db, user.id, workspaceId, "product.use", {
           allowArchived: true,
+          independentDraft: independent,
         });
         const rows = await db
           .select()
@@ -6388,6 +6789,7 @@ export async function createApp(options: AppOptions) {
             and(
               eq(contextDrafts.workspaceId, workspaceId),
               eq(contextDrafts.reviewInputOnly, false),
+              independent ? independentDraft(user.id) : undefined,
               sql`${contextDrafts.path} like 'context/product/stories/%'`,
               sql`${contextDrafts.artifact}->>'type' = 'story'`,
             ),
@@ -6400,7 +6802,9 @@ export async function createApp(options: AppOptions) {
         return storyDraftCollectionSchema.parse({
           drafts: await Promise.all(
             rows.map((draft) =>
-              publicDraft(withDraftStaleness(draft, connections)),
+              publicDraft(
+                independent ? draft : withDraftStaleness(draft, connections),
+              ),
             ),
           ),
         });
@@ -6489,6 +6893,7 @@ export async function createApp(options: AppOptions) {
             .insert(contextDrafts)
             .values({
               id: input.requestId,
+              independentlyAuthored: true,
               workspaceId,
               connectionId: source.connection.id,
               createdByUserId: user.id,
@@ -6684,11 +7089,17 @@ export async function createApp(options: AppOptions) {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
+      const independent = !(await verifyRepositoryAccess(
+        db,
+        user.id,
+        workspaceId,
+      ));
       const access = await authorizeWorkspace(
         db,
         user.id,
         workspaceId,
         "workspace.view",
+        { independentDraft: independent },
       );
       const draftDomainDecisions = (
         ["product", "design", "delivery"] as const
@@ -6729,6 +7140,7 @@ export async function createApp(options: AppOptions) {
       );
       const conditions = [
         eq(contextDrafts.workspaceId, workspaceId),
+        independent ? independentDraft(user.id) : undefined,
         eq(contextDrafts.reviewInputOnly, false),
         domainConditions.length === 1
           ? domainConditions[0]!
@@ -6765,9 +7177,9 @@ export async function createApp(options: AppOptions) {
         .select()
         .from(repositoryConnections)
         .where(eq(repositoryConnections.workspaceId, workspaceId));
-      const effective = rows.map((draft) =>
-        withDraftStaleness(draft, connections),
-      );
+      const effective = independent
+        ? rows
+        : rows.map((draft) => withDraftStaleness(draft, connections));
       const filtered =
         statuses.length > 0
           ? effective.filter((draft) => statuses.includes(draft.status))
@@ -7438,6 +7850,12 @@ export async function createApp(options: AppOptions) {
               "stale_base",
               "Check the latest published version before submitting.",
             );
+          if (
+            !(await verifyRepositoryAccess(tx, user.id, workspaceId, {
+              writeUrl: connection.url!,
+            }))
+          )
+            throw new HttpError(404, "not_found", "Repository was not found");
           const publishing = {
             ...change,
             ...clearedPublicationFailure,
@@ -7776,6 +8194,12 @@ export async function createApp(options: AppOptions) {
             baseGeneration: source.connection.generation,
             baseSourceGeneration: source.connection.sourceGeneration,
             baseContent: baseFile?.content ?? null,
+            independentlyAuthored:
+              !baseFile &&
+              !previous &&
+              !findingSource &&
+              !input.mergeReceiptId &&
+              !input.reviewUpdate,
             mergeReceiptId: input.mergeReceiptId ?? previous?.mergeReceiptId,
             findingSources: findingSource
               ? [findingSource]
@@ -7808,9 +8232,16 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           draftId: string;
         };
+        const independent = !(await verifyRepositoryAccess(
+          db,
+          user.id,
+          workspaceId,
+        ));
         const draft = await loadDraft(user.id, workspaceId, draftId, db, {
           allowArchived: true,
+          independentDraft: independent,
         });
+        if (independent) return publicDraft(draft);
         const connections =
           draft.status === "draft"
             ? await db
@@ -7864,8 +8295,12 @@ export async function createApp(options: AppOptions) {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
           );
+          const independent =
+            !findingSelection &&
+            !(await verifyRepositoryAccess(tx, user.id, workspaceId));
           const draft = await loadDraft(user.id, workspaceId, draftId, tx, {
             lock: true,
+            independentDraft: independent,
           });
           if (expectedUpdatedAt !== draft.updatedAt.toISOString())
             throw new HttpError(
@@ -7880,7 +8315,9 @@ export async function createApp(options: AppOptions) {
               "Only unpublished drafts can be edited",
             );
           if (artifact.type === "story")
-            await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+            await authorizeWorkspace(tx, user.id, workspaceId, "product.use", {
+              independentDraft: independent,
+            });
           if (
             draft.artifact.type === "story" &&
             (artifact.id !== draft.artifact.id || artifact.type !== "story")
@@ -7940,6 +8377,10 @@ export async function createApp(options: AppOptions) {
               findingSources,
               renderedMarkdown,
               lastSavedByUserId: user.id,
+              independentlyAuthored:
+                draft.independentlyAuthored &&
+                draft.createdByUserId === user.id &&
+                !findingSelection,
               updatedAt: new Date(
                 Math.max(Date.now(), draft.updatedAt.getTime() + 1),
               ),
@@ -8173,6 +8614,12 @@ export async function createApp(options: AppOptions) {
               "The context repository changed while publication was being prepared.",
             );
           }
+          if (
+            !(await verifyRepositoryAccess(tx, user.id, workspaceId, {
+              writeUrl: connection.url!,
+            }))
+          )
+            throw new HttpError(404, "not_found", "Repository was not found");
           const [publishing] = await tx
             .update(contextDrafts)
             .set({
@@ -8417,6 +8864,7 @@ export async function createApp(options: AppOptions) {
                   .update(contextDrafts)
                   .set({
                     status: "conflicted",
+                    independentlyAuthored: false,
                     ...clearedPublicationFailure,
                     artifact: merge.artifact,
                     conflictRevision: source.revision,
@@ -8430,6 +8878,7 @@ export async function createApp(options: AppOptions) {
                   .update(contextDrafts)
                   .set({
                     status: "draft",
+                    independentlyAuthored: false,
                     baseRevision: source.revision,
                     baseGeneration: source.connection.generation,
                     baseSourceGeneration: source.connection.sourceGeneration,
@@ -8591,6 +9040,7 @@ export async function createApp(options: AppOptions) {
             .update(contextDrafts)
             .set({
               status: "draft",
+              independentlyAuthored: false,
               baseRevision: input.targetRevision,
               ...clearedPublicationFailure,
               baseGeneration: source.connection.generation,
@@ -8760,6 +9210,32 @@ export async function createApp(options: AppOptions) {
           : repositoryKindSchema.parse(rawKind);
         const input = saveRepositoryConnectionSchema.parse(request.body);
         const project = input.project;
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        const legacyRotation =
+          input.credential &&
+          !project &&
+          (await hasLegacySources(db, workspaceId));
+        const source =
+          !legacyRotation && (input.credential || project)
+            ? await resolveRepositorySource(db, user.id, workspaceId, input.url)
+            : null;
+        if (
+          !legacyRotation &&
+          (input.credential || project) &&
+          (!source ||
+            (project &&
+              source.externalRepositoryId !== project.externalRepositoryId))
+        )
+          throw new HttpError(
+            404,
+            "repository_unavailable",
+            "Repository was not found",
+          );
         if (project) {
           const scope = await projectScope(user.id, workspaceId, request.id);
           if (
@@ -8823,6 +9299,38 @@ export async function createApp(options: AppOptions) {
             )
             .limit(1)
             .for("update");
+          if (
+            legacyRotation &&
+            (!existing ||
+              existing.deletedAt ||
+              existing.managed ||
+              !(await hasLegacySources(tx, workspaceId)) ||
+              (existing.pendingUrl ?? existing.url) !== input.url ||
+              !(existing.pendingUrl
+                ? existing.pendingCredentialEncrypted
+                : existing.credentialEncrypted))
+          )
+            throw new HttpError(
+              404,
+              "repository_unavailable",
+              "Repository was not found",
+            );
+          if (source) {
+            if (
+              !(await verifyRepositoryAccess(tx, user.id, workspaceId, {
+                source,
+              }))
+            )
+              throw new HttpError(
+                404,
+                "repository_unavailable",
+                "Repository was not found",
+              );
+            await tx
+              .insert(repositoryAccessSources)
+              .values(source)
+              .onConflictDoNothing();
+          }
           if (project) {
             if (existing && !existing.deletedAt) {
               if (

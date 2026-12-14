@@ -9,7 +9,11 @@ import {
 } from "vitest";
 import { createHmac } from "node:crypto";
 import { and, asc, eq, sql } from "drizzle-orm";
-import { bootstrapAdministrator } from "@concord/auth";
+import {
+  activateRepositoryAccess,
+  bootstrapAdministrator,
+  withRepositoryVerification,
+} from "@concord/auth";
 import {
   DEFAULT_THEME_CONFIG,
   commandLimits,
@@ -45,6 +49,8 @@ import {
   interactiveThreads,
   migrateDatabase,
   repositoryConnections,
+  legacyRepositorySources,
+  repositoryAccessSources,
   repositoryRevisions,
   sessionEvents,
   sessions,
@@ -85,6 +91,8 @@ integration("walking-skeleton API", () => {
   let duringDraftPreview: (() => Promise<void>) | undefined;
   let forgejoAccount = { id: 42, username: "acceptance" };
   let forgejoRepositories: ForgejoRepository[] = [];
+  let personalRepositories: ForgejoRepository[] | undefined;
+  let personalUnavailable = false;
   let forgejoFailure: Error | undefined;
   let forgejoWebhookFailure: Error | undefined;
   let duringForgejoWebhook: (() => Promise<void>) | undefined;
@@ -120,10 +128,16 @@ integration("walking-skeleton API", () => {
       ): ForgejoProvider => ({
         testConnection: async () => {
           if (forgejoFailure) throw forgejoFailure;
-          return forgejoAccount;
+          if (personalUnavailable && _token.startsWith("personal-"))
+            throw new Error("Personal account unavailable");
+          return _token.startsWith("personal-")
+            ? { id: Number(_token.slice(9)), username: "reader" }
+            : forgejoAccount;
         },
         listRepositories: async () => {
           if (forgejoFailure) throw forgejoFailure;
+          if (_token.startsWith("personal-") && personalRepositories)
+            return personalRepositories;
           return forgejoRepositories;
         },
         ensureWorkspaceRepository: async () => {
@@ -148,6 +162,8 @@ integration("walking-skeleton API", () => {
     duringDraftPreview = undefined;
     forgejoAccount = { id: 42, username: "acceptance" };
     forgejoRepositories = [];
+    personalRepositories = undefined;
+    personalUnavailable = false;
     forgejoFailure = undefined;
     forgejoWebhookFailure = undefined;
     duringForgejoWebhook = undefined;
@@ -3776,6 +3792,33 @@ integration("walking-skeleton API", () => {
     const viewerCookie = await signIn("viewer@example.com");
     const secret = "repository-token-that-must-not-leak";
 
+    const denied = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/repositories/context`,
+      headers: { cookie: ownerCookie, origin },
+      payload: {
+        url: "https://git.example/context.git",
+        ref: "main",
+        credential: { token: secret },
+      },
+    });
+    expect(denied.statusCode).toBe(404);
+    await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/git-forge`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { baseUrl: "https://git.example", token: "service-token" },
+    });
+    forgejoRepositories = [
+      {
+        id: 21,
+        fullName: "team/context",
+        cloneUrl: "https://git.example/context.git",
+        public: true,
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+      },
+    ];
     const saved = await app.inject({
       method: "PUT",
       url: `/api/workspaces/${workspaceId}/repositories/context`,
@@ -4260,6 +4303,7 @@ integration("walking-skeleton API", () => {
 
     forgejoRepositories = [
       {
+        public: true,
         id: 500,
         fullName: "owner/replacement",
         cloneUrl: "https://owner.example.test/owner/replacement.git",
@@ -4573,6 +4617,7 @@ integration("walking-skeleton API", () => {
     });
     forgejoRepositories = [
       {
+        public: true,
         id: 500,
         fullName: "owner/context",
         cloneUrl: "https://owner.example.test/owner/context.git",
@@ -4892,6 +4937,629 @@ integration("walking-skeleton API", () => {
     ).toMatchObject({ indexStatus: "current" });
   });
 
+  test("legacy access stays unchanged until every source and participant passes activation", async () => {
+    const cookie = await signIn();
+    const organizationId = await createOrganization(cookie);
+    const reader = await signIn("inherited@example.com");
+    await setRole(cookie, organizationId, "inherited@example.com", "member");
+    const headers = { cookie, origin };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Legacy",
+          organizationId,
+          slug: "legacy",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    const base = `/api/workspaces/${workspaceId}`;
+    await app.inject({
+      method: "POST",
+      url: `${base}/members`,
+      headers,
+      payload: { email: "admin@example.com", roles: ["admin"] },
+    });
+    const host = { baseUrl: "https://forge.example.test", provider: "forgejo" };
+    const url = `${host.baseUrl}/team/legacy.git`;
+    const forge = (
+      await app.inject({
+        method: "PUT",
+        url: `${base}/git-forge`,
+        headers,
+        payload: { ...host, token: "shared-token" },
+      })
+    ).json();
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      ref: "main",
+      url,
+      status: "current",
+      currentRevision: pinnedRevision,
+      credentialEncrypted: encryptRepositoryCredential(
+        { token: "legacy" },
+        Buffer.alloc(32, 7).toString("base64"),
+      ),
+    });
+    const [source] = await database.db
+      .insert(legacyRepositorySources)
+      .values({
+        workspaceId,
+        provider: "",
+        baseUrl: "",
+        externalRepositoryId: 0,
+        url,
+      })
+      .returning();
+    const read = () => app.inject({ url: `${base}/repositories`, headers });
+    expect((await read()).body).toContain("team/legacy");
+    const saved = await app.inject({
+      method: "POST",
+      url: `${base}/drafts`,
+      headers,
+      payload: {
+        path: "context/product/features/idea.md",
+        artifact: {
+          id: "feature-idea",
+          type: "feature",
+          title: "Proposal",
+          status: "proposed",
+          owners: ["po@example.com"],
+          capabilities: ["product"],
+          relationships: [],
+          markdown: "Independent.\n",
+        },
+      },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const draftUrl = `${base}/drafts/${saved.json().id}`;
+    await database.db
+      .update(contextDrafts)
+      .set({ independentlyAuthored: false });
+    const derived = await app.inject({
+      method: "POST",
+      url: `${base}/drafts`,
+      headers,
+      payload: {
+        path: "context/product/features/derived.md",
+        artifact: { ...saved.json().artifact, id: "feature-derived" },
+      },
+    });
+    expect(derived.statusCode, derived.body).toBe(201);
+    await database.db
+      .update(contextDrafts)
+      .set({ independentlyAuthored: false })
+      .where(eq(contextDrafts.id, derived.json().id));
+    await database.db
+      .update(auditEvents)
+      .set({ metadata: { sourceDraftId: saved.json().id } })
+      .where(eq(auditEvents.targetId, derived.json().id));
+    const activate = (id?: number) =>
+      withRepositoryVerification(
+        {
+          encryptionKey: Buffer.alloc(32, 7).toString("base64"),
+          provider: (_type, _base, token) => ({
+            testConnection: async () => ({
+              id: token.startsWith("personal-") ? Number(token.slice(9)) : 42,
+              username: "reader",
+            }),
+            listRepositories: async () => forgejoRepositories,
+            ensureWorkspaceRepository: async () => {
+              throw new Error("unexpected write");
+            },
+            ensureRepositoryWebhook: async () => {
+              throw new Error("unexpected write");
+            },
+            ensurePullRequest: async () => {
+              throw new Error("unexpected write");
+            },
+          }),
+        },
+        () =>
+          activateRepositoryAccess(
+            database.db,
+            workspaceId,
+            forge.id,
+            forge.generation,
+            id ? new Map([[source!.id, id]]) : new Map(),
+          ),
+      );
+    forgejoRepositories = [
+      {
+        id: 71,
+        fullName: "team/legacy",
+        cloneUrl: url,
+        defaultBranch: "main",
+        permissions: { push: true, admin: false },
+      },
+    ];
+    await expect(activate()).rejects.toThrow("unresolved");
+    await expect(activate(71)).rejects.toThrow("unverified");
+    expect((await read()).statusCode).toBe(200);
+    await app.inject({
+      method: "PUT",
+      url: `${base}/git-forge/personal`,
+      headers,
+      payload: { ...host, token: "personal-73" },
+    });
+    await expect(activate(72)).rejects.toThrow("unverified");
+    await expect(activate(71)).rejects.toThrow("unverified");
+    const linked = await app.inject({
+      method: "PUT",
+      url: `${base}/git-forge/personal`,
+      headers: { origin, cookie: reader },
+      payload: { ...host, token: "personal-74" },
+    });
+    expect(linked.statusCode, linked.body).toBe(200);
+    await activate(71);
+    expect((await read()).body).toContain("team/legacy");
+    const [context] = await database.db.select().from(repositoryConnections);
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: context!.id,
+      operationId: crypto.randomUUID(),
+      revision: pinnedRevision,
+      url,
+      ref: "main",
+      sourceTimestamp: new Date(),
+    });
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: context!.id,
+        revision: pinnedRevision,
+        jobId: "legacy-context",
+        status: "completed",
+        current: true,
+      })
+      .returning();
+    await database.db.insert(indexedContextArtifacts).values({
+      runId: run!.id,
+      path: "context/product/features/published.md",
+      stableId: "feature-published",
+      type: "feature",
+      title: "Published feature",
+      status: "approved",
+      owners: [],
+      capabilities: ["product"],
+      properties: {},
+      markdown: "Published feature",
+      authoritative: true,
+      validationErrors: [],
+      searchDocument: "Published feature",
+    });
+    await database.db.insert(repositoryAccessSources).values({
+      ...host,
+      workspaceId,
+      url: `${host.baseUrl}/secret/old.git`,
+      externalRepositoryId: 99,
+    });
+    const artifacts = (cookie: string) =>
+      app.inject({ url: `${base}/artifacts`, headers: { cookie } });
+    for (const actor of [cookie, reader]) {
+      const visible = await artifacts(actor);
+      expect(visible.statusCode, visible.body).toBe(200);
+      expect(visible.body).toContain("Published feature");
+      expect(visible.body).not.toContain("secret");
+    }
+    personalRepositories = [];
+    expect((await artifacts(reader)).statusCode).toBe(404);
+    expect((await read()).statusCode).toBe(404);
+    expect(
+      (await app.inject({ url: `${base}/drafts`, headers })).json().drafts,
+    ).toMatchObject([{ id: saved.json().id }]);
+    expect(
+      (
+        await app.inject({
+          url: `${base}/drafts/${derived.json().id}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (await app.inject({ url: draftUrl, headers })).json().artifact.title,
+    ).toBe("Proposal");
+    const updated = await app.inject({
+      method: "PATCH",
+      url: draftUrl,
+      headers,
+      payload: {
+        ...saved.json().artifact,
+        title: "Revised proposal",
+        expectedUpdatedAt: saved.json().updatedAt,
+      },
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(
+      (await app.inject({ url: draftUrl, headers })).json().artifact.title,
+    ).toBe("Revised proposal");
+    expect(
+      (await app.inject({ url: draftUrl, headers: { cookie: reader } }))
+        .statusCode,
+    ).toBe(404);
+    personalRepositories = undefined;
+    expect((await artifacts(reader)).statusCode).toBe(200);
+    forgejoRepositories[0]!.public = true;
+    forgejoRepositories.push({
+      ...forgejoRepositories[0]!,
+      id: 99,
+      fullName: "secret/old",
+      cloneUrl: `${host.baseUrl}/secret/old.git`,
+      public: false,
+    });
+    personalRepositories = [];
+    personalUnavailable = true;
+    expect((await artifacts(reader)).body).toContain("Published feature");
+    await setRole(
+      cookie,
+      organizationId,
+      "inherited@example.com",
+      null,
+      "member",
+    );
+    expect((await artifacts(reader)).statusCode).toBe(404);
+  });
+
+  test("shared Git access never discloses a private repository or installs its webhook", async () => {
+    const headers = { origin, cookie: await signIn() };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Restricted",
+          slug: "restricted",
+          capabilities: ["core"],
+        },
+      })
+    ).json().id;
+    const url = `/api/workspaces/${workspaceId}/git-forge`;
+    await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: { baseUrl: "https://forge.example.test", token: "shared-token" },
+    });
+    forgejoRepositories = [
+      {
+        id: 71,
+        fullName: "secret/project",
+        cloneUrl: "https://forge.example.test/secret/project.git",
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+        public: false,
+      },
+    ];
+    const list = await app.inject({ url: `${url}/repositories`, headers });
+    expect(list.json()).toEqual([]);
+    const select = await app.inject({
+      method: "POST",
+      url: `${url}/repositories`,
+      headers,
+      payload: { kind: "primary_application", externalRepositoryId: 71 },
+    });
+    expect(select.statusCode).toBe(404);
+    expect(select.body).not.toContain("secret");
+    expect(forgejoWebhookCalls).toEqual([]);
+  });
+
+  test("private source reads require both membership and current individual provider access", async () => {
+    const cookie = await signIn();
+    const headers = { origin, cookie };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Private",
+          slug: "private",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    const base = `/api/workspaces/${workspaceId}`;
+    const url = `${base}/git-forge`;
+    const host = { baseUrl: "https://forge.example.test", provider: "forgejo" };
+    await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: { ...host, token: "shared-token" },
+    });
+    forgejoRepositories = [
+      {
+        id: 71,
+        fullName: "secret/project",
+        cloneUrl: `${host.baseUrl}/secret/project.git`,
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+        public: false,
+      },
+    ];
+    const link = (token: string) =>
+      app.inject({
+        method: "PUT",
+        url: `${url}/personal`,
+        headers,
+        payload: { ...host, token },
+      });
+    expect((await link("shared-token")).statusCode).toBe(403);
+    const linked = await link("personal-73");
+    expect(linked.statusCode, linked.body).toBe(200);
+    const selected = await app.inject({
+      method: "POST",
+      url: `${url}/repositories`,
+      headers,
+      payload: { kind: "primary_application", externalRepositoryId: 71 },
+    });
+    expect(selected.statusCode, selected.body).toBe(202);
+    const connectionId = selected.json().id;
+    const sourceUrl = forgejoRepositories[0]!.cloneUrl;
+    await database.db
+      .update(repositoryConnections)
+      .set({
+        url: sourceUrl,
+        ref: "main",
+        fullName: "secret/project",
+        status: "current",
+        currentRevision: pinnedRevision,
+        pendingUrl: null,
+        pendingRef: null,
+        pendingSourceGeneration: null,
+        pendingCredentialEncrypted: null,
+        pendingGitForgeConnectionId: null,
+        pendingExternalRepositoryId: null,
+        pendingFullName: null,
+        pendingDefaultBranch: null,
+      })
+      .where(eq(repositoryConnections.id, connectionId));
+    const [run] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId,
+        revision: pinnedRevision,
+        sourceUrl,
+        sourceRef: "main",
+        sourceFullName: "secret/project",
+        jobId: "private-index",
+        status: "completed",
+        current: true,
+        fileCount: 1,
+        symbolCount: 1,
+        completedAt: new Date(),
+        coverage: {
+          totalFileCount: 1,
+          indexedFileCount: 1,
+          excludedFileCount: 0,
+          exclusionCounts: {
+            binary: 0,
+            oversized: 0,
+            generated: 0,
+            ignored: 0,
+            policyDenied: 0,
+            symlink: 0,
+          },
+        },
+      })
+      .returning();
+    const [file] = await database.db
+      .insert(indexedApplicationFiles)
+      .values({
+        runId: run!.id,
+        path: "secret.ts",
+        language: "typescript",
+        content: "class SecretPlan {}",
+        byteCount: 19,
+        checksum: "1".repeat(64),
+        searchDocument: "secret.ts SecretPlan",
+      })
+      .returning();
+    await database.db.insert(indexedApplicationSymbols).values({
+      runId: run!.id,
+      fileId: file!.id,
+      name: "SecretPlan",
+      kind: "class",
+      startLine: 1,
+      startColumn: 1,
+      endLine: 1,
+      endColumn: 20,
+      searchDocument: "SecretPlan class secret.ts",
+    });
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    const artifact = {
+      id: "feature-idea",
+      type: "feature",
+      title: "Proposal",
+      status: "proposed",
+      owners: ["po@example.com"],
+      capabilities: ["product"],
+      relationships: [],
+      markdown: "Independent.\n",
+    };
+    const saved = await app.inject({
+      method: "POST",
+      url: `${base}/drafts`,
+      headers,
+      payload: { path: "context/product/features/idea.md", artifact },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const draft = saved.json();
+    const read = (cookie: string, path = "repositories") =>
+      app.inject({ url: `${base}/${path}`, headers: { cookie } });
+    const cachedPaths = [
+      "code?q=SecretPlan",
+      `code/file?connectionId=${connectionId}&sourceGeneration=1&revision=${pinnedRevision}&path=secret.ts`,
+      "code/mentions?q=SecretPlan",
+    ];
+    for (const path of cachedPaths) {
+      const allowed = await read(cookie, path);
+      expect(allowed.statusCode, allowed.body).toBe(200);
+      expect(allowed.body).toContain("SecretPlan");
+      expect(allowed.headers["cache-control"]).toContain("no-store");
+    }
+    personalRepositories = [];
+    for (const path of cachedPaths)
+      expect((await read(cookie, path)).statusCode).toBe(404);
+    personalRepositories = [
+      {
+        ...forgejoRepositories[0]!,
+        permissions: { pull: false, push: false, admin: false },
+      },
+    ];
+    expect((await read(cookie)).statusCode).toBe(404);
+    personalRepositories = [
+      {
+        ...forgejoRepositories[0]!,
+        permissions: { pull: true, push: false, admin: false },
+      },
+    ];
+    expect((await read(cookie)).body).toContain("secret/project");
+    const viewer = await signIn("viewer@example.com");
+    const [user] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "viewer@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: user!.id, roles: ["viewer"] });
+    for (const path of ["repositories", ...cachedPaths, "workbench/threads"]) {
+      const denied = await read(viewer, path);
+      expect(denied.statusCode).toBe(404);
+      expect(denied.body).not.toMatch(/secret/i);
+    }
+    if (!app.server.listening) await app.listen({ host: "127.0.0.1", port: 0 });
+    const address = app.server.address();
+    if (!address || typeof address === "string")
+      throw new Error("API did not start");
+    const events = await fetch(
+      `http://127.0.0.1:${address.port}${base}/events`,
+      { headers, signal: AbortSignal.timeout(6000) },
+    );
+    const stream = events.body!.getReader();
+    expect((await stream.read()).done).toBe(false);
+    forgejoFailure = new Error("secret/project offline");
+    await database.db.insert(sessionEvents).values({
+      workspaceId,
+      type: "repository.synchronized",
+      payload: { path: "secret.ts" },
+    });
+    expect((await stream.read()).done).toBe(true);
+    for (const path of cachedPaths)
+      expect((await read(cookie, path)).statusCode).toBe(404);
+    expect((await read(cookie)).statusCode).toBe(404);
+    expect((await read(cookie, "drafts")).json().drafts).toMatchObject([
+      { id: draft.id },
+    ]);
+    expect(
+      (await read(cookie, `drafts/${draft.id}`)).json().artifact.title,
+    ).toBe("Proposal");
+    const edit = await app.inject({
+      method: "PATCH",
+      url: `${base}/drafts/${draft.id}`,
+      headers,
+      payload: {
+        ...artifact,
+        title: "Updated",
+        expectedUpdatedAt: draft.updatedAt,
+      },
+    });
+    expect(edit.statusCode, edit.body).toBe(200);
+    expect(edit.json().artifact.title).toBe("Updated");
+    forgejoFailure = undefined;
+    forgejoRepositories[0]!.id = 72;
+    expect((await read(cookie)).statusCode).toBe(404);
+    forgejoRepositories[0]!.id = 71;
+    expect((await read(cookie)).statusCode).toBe(200);
+    const restored = forgejoRepositories;
+    duringDraftPreview = async () => {
+      forgejoRepositories = [];
+    };
+    const preview = await app.inject({
+      method: "POST",
+      url: `${base}/drafts/${draft.id}/preview`,
+      headers,
+    });
+    expect(preview.statusCode, preview.body).toBe(404);
+    expect(preview.body).not.toContain("exact preview");
+    forgejoRepositories = restored;
+    expect(
+      (await app.inject({ method: "DELETE", url: `${url}/personal`, headers }))
+        .statusCode,
+    ).toBe(204);
+    expect((await read(cookie)).statusCode).toBe(404);
+    expect((await link("personal-73")).statusCode).toBe(200);
+    await database.db.insert(repositoryAccessSources).values({
+      ...host,
+      workspaceId,
+      url: `${host.baseUrl}/other/history.git`,
+      externalRepositoryId: 99,
+    });
+    for (const path of cachedPaths)
+      expect((await read(cookie, path)).body).toContain("SecretPlan");
+    personalRepositories = [];
+    for (const path of cachedPaths)
+      expect((await read(cookie, path)).statusCode).toBe(404);
+    personalRepositories = undefined;
+    const newHost = {
+      provider: "forgejo",
+      baseUrl: "https://new.example.test",
+    };
+    const replace = await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: { ...newHost, token: "new-service" },
+    });
+    expect(replace.statusCode).toBe(200);
+    forgejoRepositories = [
+      {
+        ...forgejoRepositories[0]!,
+        fullName: "new/project",
+        cloneUrl: `${newHost.baseUrl}/new/project.git`,
+      },
+    ];
+    expect((await read(cookie, cachedPaths[0])).statusCode).toBe(404);
+    const relink = await app.inject({
+      method: "PUT",
+      url: `${url}/personal`,
+      headers,
+      payload: { ...newHost, token: "personal-75" },
+    });
+    expect(relink.statusCode).toBe(200);
+    const choices = await read(cookie, "git-forge/repositories");
+    expect(choices.body).toContain("new/project");
+    const registered = await app.inject({
+      method: "POST",
+      url: `${url}/repositories`,
+      headers,
+      payload: { kind: "application", externalRepositoryId: 71 },
+    });
+    expect(registered.statusCode, registered.body).toBe(202);
+    expect(registered.body).not.toContain("secret");
+    const permitted = await read(cookie);
+    expect(permitted.body).toContain("new/project");
+    expect(permitted.body).not.toContain("secret");
+    expect((await read(cookie, cachedPaths[0])).statusCode).toBe(404);
+    await database.db
+      .delete(workspaceMemberships)
+      .where(eq(workspaceMemberships.workspaceId, workspaceId));
+    expect((await read(cookie)).statusCode).toBe(404);
+  });
+
   test("project setup distinguishes credential reach from public choices and withholds private names", async () => {
     const cookie = await signIn();
     const headers = { cookie, origin };
@@ -4978,6 +5646,11 @@ integration("walking-skeleton API", () => {
     expect(await resume()).toMatchObject([
       { kind: "primary_application", generation: 1 },
     ]);
+    forgejoRepositories[0]!.public = false;
+    expect((await app.inject({ url: repositories, headers })).statusCode).toBe(
+      404,
+    );
+    forgejoRepositories[0]!.public = true;
     forgejoRepositories[1]!.public = true;
     expect((await connect("context", 2)).statusCode).toBe(202);
     expect(await resume()).toHaveLength(2);
@@ -5029,6 +5702,7 @@ integration("walking-skeleton API", () => {
     const viewerCookie = await signIn("viewer@example.com");
     forgejoRepositories = [
       {
+        public: true,
         id: 101,
         fullName: "team/context",
         cloneUrl: "https://forge.example.test/team/context.git",
@@ -5036,6 +5710,7 @@ integration("walking-skeleton API", () => {
         permissions: { push: true, admin: false },
       },
       {
+        public: true,
         id: 202,
         fullName: "team/application",
         cloneUrl: "https://forge.example.test/team/application.git",
@@ -5254,6 +5929,7 @@ integration("walking-skeleton API", () => {
     ).json<{ id: string }>().id;
     forgejoRepositories = [
       {
+        public: true,
         id: 101,
         fullName: "team/context",
         cloneUrl: "https://forge.example.test/team/context.git",

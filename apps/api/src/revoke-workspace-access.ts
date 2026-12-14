@@ -18,6 +18,8 @@ export async function revokeWorkspaceAccess(
   actorId: string,
 ) {
   await tx.execute(sql`
+    delete from personal_git_accounts where workspace_id=${workspaceId} and user_id=${userId}`);
+  await tx.execute(sql`
     update workspace_access_tokens set revoked_at=now(), revoked_by_user_id=${actorId}
     where workspace_id=${workspaceId} and user_id=${userId} and revoked_at is null`);
   await tx.execute(sql`

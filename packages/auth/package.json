@@ -21,6 +21,7 @@
   "dependencies": {
     "@concord/contracts": "workspace:*",
     "@concord/database": "workspace:*",
+    "@concord/git": "workspace:*",
     "argon2": "^0.44.0",
     "drizzle-orm": "^0.44.5"
   },

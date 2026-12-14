@@ -532,6 +532,71 @@ export const jobOutbox = pgTable(
   ],
 );
 
+export const personalGitAccounts = pgTable(
+  "personal_git_accounts",
+  {
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    baseUrl: text("base_url").notNull(),
+    accountId: bigint("account_id", { mode: "number" }).notNull(),
+    credentialEncrypted: text("credential_encrypted").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.userId, t.provider, t.baseUrl] }),
+    unique().on(t.workspaceId, t.provider, t.baseUrl, t.accountId),
+  ],
+);
+
+const sourceIdentity = () => ({
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  url: text("url").notNull(),
+  provider: text("provider").notNull(),
+  baseUrl: text("base_url").notNull(),
+  externalRepositoryId: bigint("external_repository_id", {
+    mode: "number",
+  }).notNull(),
+});
+
+export const legacyRepositorySources = pgTable(
+  "legacy_repository_sources",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ...sourceIdentity(),
+  },
+  (t) => [
+    unique().on(
+      t.workspaceId,
+      t.url,
+      t.provider,
+      t.baseUrl,
+      t.externalRepositoryId,
+    ),
+  ],
+);
+
+export const repositoryAccessSources = pgTable(
+  "repository_access_sources",
+  sourceIdentity(),
+  (t) => [
+    primaryKey({
+      columns: [
+        t.workspaceId,
+        t.url,
+        t.provider,
+        t.baseUrl,
+        t.externalRepositoryId,
+      ],
+    }),
+  ],
+);
+
 export const gitForgeConnections = pgTable(
   "git_forge_connections",
   {
@@ -1385,6 +1450,9 @@ export const contextDrafts = pgTable(
     baseGeneration: integer("base_generation").notNull().default(1),
     baseSourceGeneration: integer("base_source_generation"),
     baseContent: text("base_content"),
+    independentlyAuthored: boolean("independently_authored")
+      .notNull()
+      .default(false),
     mergeReceiptId: bigint("merge_receipt_id", { mode: "number" }).references(
       () => auditEvents.id,
     ),

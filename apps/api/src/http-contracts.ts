@@ -484,6 +484,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /git-forge": read(c.gitForgeConnectionSchema),
   "DELETE /git-forge": noContent,
+  "PUT /git-forge/personal": response(
+    200,
+    c.gitForgeAccountSchema,
+    c.saveGitForgeConnectionSchema,
+  ),
+  "DELETE /git-forge/personal": noContent,
   "GET /command-access-policy": read(c.commandAccessPolicySchema),
   "GET /web-search": read(c.webSearchSettingsSchema),
   "PUT /web-search": response(

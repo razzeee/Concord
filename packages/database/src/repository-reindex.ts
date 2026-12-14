@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ContextReindexJob } from "@concord/contracts";
 import { sql } from "drizzle-orm";
 import type { createDatabase } from "./index.js";
 import { jobOutbox, repositoryConnections } from "./schema.js";
@@ -14,6 +15,8 @@ export async function enqueueRepositoryReindex(
   >,
   revision: string,
   redispatch = true,
+  requestedByUserId?: string,
+  action: ContextReindexJob["action"] = "repositories.manage",
 ) {
   const queue =
     repository.kind === "context" ? "context-reindex" : "application-reindex";
@@ -23,6 +26,7 @@ export async function enqueueRepositoryReindex(
   const variant = ((Number.parseInt(hash[16]!, 16) & 0x3) | 0x8).toString(16);
   const operationId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
   const payload = {
+    ...(requestedByUserId && { requestedByUserId, action }),
     workspaceId: repository.workspaceId,
     connectionId: repository.id,
     generation: repository.generation,

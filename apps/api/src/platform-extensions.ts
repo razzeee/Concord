@@ -153,6 +153,7 @@ import { workbenchPreviews } from "./workbench-preview.js";
 import {
   getSessionContext,
   loadWorkspaceAccess,
+  verifyRepositoryAccess,
   sessionCookieName,
 } from "@concord/auth";
 import {
@@ -1535,6 +1536,16 @@ export function registerPlatformExtensionRoutes(
             "skill_repository_changed",
             "Workspace publication settings changed. Reload the skills and retry.",
           );
+        if (
+          !(await verifyRepositoryAccess(tx, ctx.user.id, ctx.workspaceId, {
+            writeUrl: url,
+          }))
+        )
+          throw new ExtensionHttpError(
+            404,
+            "not_found",
+            "Repository was not found",
+          );
         let published;
         try {
           published = await publishBatch({
@@ -1619,6 +1630,9 @@ export function registerPlatformExtensionRoutes(
             tx,
             { ...repo, generation },
             published.revision,
+            true,
+            ctx.user.id,
+            "workspace.setup",
           );
         }
         await recordAudit(tx, {
@@ -5434,6 +5448,16 @@ export function registerPlatformExtensionRoutes(
         );
       }
 
+      if (
+        !(await verifyRepositoryAccess(db, ctx.user.id, ctx.workspaceId, {
+          writeUrl: contextRepo.url!,
+        }))
+      )
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Repository was not found",
+        );
       await runForgeOp(
         "git_forge_delete_failed",
         (status) => `Could not delete story in the Git forge (HTTP ${status})`,
@@ -5561,6 +5585,7 @@ export function registerPlatformExtensionRoutes(
     if (!row?.repo.fullName || !row.forge) return null;
     return {
       id: row.repo.id,
+      url: row.repo.url,
       createdAt: row.repo.createdAt,
       currentRevision: row.repo.currentRevision,
       fullName: row.repo.fullName,
@@ -7483,6 +7508,16 @@ export function registerPlatformExtensionRoutes(
       await db.transaction(async (tx) => {
         await lockReviewSource(tx, ctx.workspaceId, codeRepo.pin);
         if (prDetail.merged) return;
+        if (
+          !(await verifyRepositoryAccess(tx, ctx.user.id, ctx.workspaceId, {
+            writeUrl: codeRepo.url!,
+          }))
+        )
+          throw new ExtensionHttpError(
+            404,
+            "not_found",
+            "Repository was not found",
+          );
         if (body.recordHostMerge)
           throw new ExtensionHttpError(
             409,
@@ -14466,6 +14501,16 @@ export function registerPlatformExtensionRoutes(
           request.cookies[sessionCookieName],
         );
         await lockReviewSource(tx, ctx.workspaceId, repositoryPin);
+        if (
+          !(await verifyRepositoryAccess(tx, ctx.user.id, ctx.workspaceId, {
+            writeUrl: codeRepo.url!,
+          }))
+        )
+          throw new ExtensionHttpError(
+            404,
+            "not_found",
+            "Repository was not found",
+          );
       };
       const review = workbenchPullRequest(
         db,
@@ -14602,6 +14647,7 @@ export function registerPlatformExtensionRoutes(
                     );
                 } else await generateDraftBeforePush(headSha);
                 await guest?.checkGuest();
+                await db.transaction(requirePushAccess);
               },
               commitMessage,
               author: { name: ctx.user.name, email: ctx.user.email },
@@ -16677,6 +16723,15 @@ export function registerPlatformExtensionRoutes(
     const { input, textOffset } = selection;
     const repository = await deliveryRepository(ctx.workspaceId, input);
     if (!repository) return fail(-32004, "Select a connected repository.");
+    if (
+      forgeTools.some(
+        (tool) => tool.name === toolName && tool.replay === "unsafe",
+      ) &&
+      !(await verifyRepositoryAccess(db, ctx.user.id, ctx.workspaceId, {
+        writeUrl: repository.url!,
+      }))
+    )
+      return fail(-32004, "Select a connected repository.");
     try {
       const result = await executeForgeTool(
         db,

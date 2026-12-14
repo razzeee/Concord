@@ -414,6 +414,9 @@ importers:
       '@concord/database':
         specifier: workspace:*
         version: link:../database
+      '@concord/git':
+        specifier: workspace:*
+        version: link:../git
       argon2:
         specifier: ^0.44.0
         version: 0.44.0
@@ -433,6 +436,9 @@ importers:
 
   packages/commands:
     dependencies:
+      '@concord/auth':
+        specifier: workspace:*
+        version: link:../auth
       '@concord/contracts':
         specifier: workspace:*
         version: link:../contracts

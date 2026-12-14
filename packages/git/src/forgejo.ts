@@ -1231,6 +1231,7 @@ function parseRepository(value: unknown): ForgejoRepository {
       : {}),
     defaultBranch: value.default_branch,
     permissions: {
+      ...(value.permissions.pull === true ? { pull: true } : {}),
       push: value.permissions.push,
       admin: value.permissions.admin,
     },

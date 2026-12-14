@@ -10,7 +10,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
-import { loadWorkspaceAccess } from "@concord/auth";
+import { loadWorkspaceAccess, verifyRepositoryAccess } from "@concord/auth";
 import {
   cancellableWorkspaceImportStages,
   omitUndefined,
@@ -520,6 +520,18 @@ async function runCodeImport(
     pushStarted: false,
   };
   if (
+    !(await verifyRepositoryAccess(
+      db,
+      row.createdByUserId ?? undefined,
+      row.workspaceId,
+      { encryptionKey: deps.encryptionKey },
+    ))
+  )
+    throw new ImportProcessingError(
+      "unauthorized",
+      "Repository access unavailable",
+    );
+  if (
     !(await beginPublication(db, row, "pushing", { summary: prePushSummary }))
   ) {
     await cancelImport(db, row);
@@ -607,6 +619,18 @@ async function runCodeImport(
       .where(and(ownedImport(row), eq(workspaceImports.status, "running")))
       .for("update");
     if (!active) return false;
+    if (
+      !(await verifyRepositoryAccess(
+        tx,
+        row.createdByUserId ?? undefined,
+        row.workspaceId,
+        { encryptionKey: deps.encryptionKey },
+      ))
+    )
+      throw new ImportProcessingError(
+        "unauthorized",
+        "Repository access unavailable",
+      );
     const [current] = await tx
       .select()
       .from(repositoryConnections)
@@ -661,6 +685,8 @@ async function runCodeImport(
       tx,
       { ...current, generation: nextGeneration },
       imported.revision,
+      true,
+      row.createdByUserId ?? undefined,
     );
     return true;
   });
@@ -1064,7 +1090,13 @@ async function runStoryImport(
       .limit(1);
     if (
       decision.outcome !== "allow" ||
-      policy?.mode !== workspace.contextPublicationMode
+      policy?.mode !== workspace.contextPublicationMode ||
+      !(await verifyRepositoryAccess(
+        tx,
+        row.createdByUserId ?? undefined,
+        row.workspaceId,
+        { writeUrl: contextRepo.url!, encryptionKey: deps.encryptionKey },
+      ))
     ) {
       throw new ImportProcessingError(
         "import_publication_changed",
@@ -1295,6 +1327,9 @@ async function runStoryImport(
         tx,
         { ...current, generation: nextGeneration },
         published.revision,
+        true,
+        row.createdByUserId ?? undefined,
+        "product.use",
       );
     });
   }
@@ -1544,6 +1579,18 @@ export async function processWorkspaceImport(
   }
 
   try {
+    if (
+      !(await verifyRepositoryAccess(
+        db,
+        row.createdByUserId ?? undefined,
+        row.workspaceId,
+        { encryptionKey: deps.encryptionKey },
+      ))
+    )
+      throw new ImportProcessingError(
+        "unauthorized",
+        "Repository access unavailable",
+      );
     if (!preparing) {
       if (
         row.summary?.reviewSource &&

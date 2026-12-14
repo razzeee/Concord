@@ -14,6 +14,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PgBoss } from "pg-boss";
+import { withRepositoryVerification } from "@concord/auth";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -40,6 +41,8 @@ import {
   organizationMemberships,
   workspaceOwners,
   repositoryConnections,
+  repositoryAccessSources,
+  personalGitAccounts,
   repositoryRevisions,
   sessionEvents,
   users,
@@ -9224,6 +9227,185 @@ integration("workspace worker durability", () => {
     };
   }
 
+  async function protectSource() {
+    const baseUrl = "https://forge.example.test";
+    await database.db.insert(repositoryAccessSources).values({
+      workspaceId,
+      provider: "forgejo",
+      baseUrl,
+      url: `${baseUrl}/worker/context.git`,
+      externalRepositoryId: 84,
+    });
+    await database.db.insert(personalGitAccounts).values({
+      workspaceId,
+      userId,
+      provider: "forgejo",
+      baseUrl,
+      accountId: 73,
+      credentialEncrypted: encryptRepositoryCredential(
+        { token: "personal" },
+        encryptionKey,
+      ),
+    });
+  }
+  function personalProvider(
+    _type: string,
+    baseUrl: string,
+    token: string,
+  ): ForgejoProvider {
+    return {
+      ...createForgejoProvider(baseUrl, token),
+      testConnection: async () => ({ id: 73, username: "reader" }),
+      listRepositories: async () => [
+        {
+          id: 84,
+          fullName: "worker/context",
+          cloneUrl: `${baseUrl}/worker/context.git`,
+          defaultBranch: "main",
+          permissions: { pull: true, push: token !== "personal", admin: false },
+        },
+      ],
+    };
+  }
+  test("publication stops if the personal account only has read access after validation", async () => {
+    const { publisher } = await withRepositoryVerification(
+      { encryptionKey, provider: personalProvider },
+      () => createReviewPublication(protectSource),
+    );
+    expect(publisher).not.toHaveBeenCalled();
+    expect(await database.db.select().from(contextReviews)).toEqual([]);
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([
+      { status: "draft" },
+    ]);
+  });
+
+  test("synchronization checks the selected repository despite an unavailable historical host", async () => {
+    const { repository } = await createReviewPublication();
+    await protectSource();
+    await database.db.insert(repositoryAccessSources).values({
+      workspaceId,
+      provider: "forgejo",
+      baseUrl: "https://previous.example.test",
+      url: "https://previous.example.test/team/old.git",
+      externalRepositoryId: 99,
+    });
+    const resolve = vi.fn<RepositoryResolver>(async () => ({
+      revision: "c".repeat(40),
+      sourceTimestamp: "2026-09-03T10:30:00.000Z",
+    }));
+    const synchronize = () =>
+      withRepositoryVerification(
+        { encryptionKey, provider: personalProvider },
+        () =>
+          processRepositorySynchronization(
+            database.db,
+            {
+              workspaceId,
+              connectionId: repository.id,
+              generation: repository.generation,
+              operationId: crypto.randomUUID(),
+              requestedByUserId: userId,
+              action: "repositories.manage",
+            },
+            "mixed-sync",
+            resolve,
+            encryptionKey,
+          ),
+      );
+    await synchronize();
+    expect(resolve).toHaveBeenCalledOnce();
+    await database.db
+      .delete(personalGitAccounts)
+      .where(eq(personalGitAccounts.userId, userId));
+    await synchronize();
+    expect(resolve).toHaveBeenCalledOnce();
+  });
+
+  test("revoking a personal account during indexing discards the snapshot", async () => {
+    const { repository, baseRevision, path, content } =
+      await createReviewPublication();
+    await protectSource();
+    await database.db.insert(repositoryAccessSources).values({
+      workspaceId,
+      provider: "forgejo",
+      baseUrl: "https://previous.example.test",
+      url: "https://previous.example.test/team/old.git",
+      externalRepositoryId: 99,
+    });
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: repository.id,
+      operationId: crypto.randomUUID(),
+      revision: baseRevision,
+      url: repository.url!,
+      ref: "main",
+      sourceTimestamp: new Date(),
+    });
+    const read = vi.fn<RepositorySnapshotReader>(async () => {
+      await database.db
+        .delete(personalGitAccounts)
+        .where(eq(personalGitAccounts.userId, userId));
+      return { revision: baseRevision, files: [{ path, content }] };
+    });
+    const job = {
+      workspaceId,
+      connectionId: repository.id,
+      revision: baseRevision,
+      operationId: crypto.randomUUID(),
+      generation: repository.generation,
+      requestedByUserId: userId,
+    };
+    await expect(
+      withRepositoryVerification(
+        { encryptionKey, provider: personalProvider },
+        () =>
+          processContextIndex(
+            database.db,
+            { ...job, requestedByUserId: undefined },
+            "actorless",
+            read,
+            encryptionKey,
+          ),
+      ),
+    ).rejects.toThrow("Repository access unavailable");
+    expect(read).not.toHaveBeenCalled();
+    await expect(
+      withRepositoryVerification(
+        { encryptionKey, provider: personalProvider },
+        () =>
+          processContextIndex(database.db, job, "revoked", read, encryptionKey),
+      ),
+    ).rejects.toThrow("Repository access unavailable");
+    expect(read).toHaveBeenCalledOnce();
+    expect(await database.db.select().from(indexedContextArtifacts)).toEqual(
+      [],
+    );
+    await database.db.insert(personalGitAccounts).values({
+      workspaceId,
+      userId,
+      provider: "forgejo",
+      baseUrl: "https://forge.example.test",
+      accountId: 73,
+      credentialEncrypted: encryptRepositoryCredential(
+        { token: "personal" },
+        encryptionKey,
+      ),
+    });
+    await withRepositoryVerification(
+      { encryptionKey, provider: personalProvider },
+      () =>
+        processContextIndex(
+          database.db,
+          job,
+          "revoked",
+          async () => ({ revision: baseRevision, files: [{ path, content }] }),
+          encryptionKey,
+        ),
+    );
+    expect(
+      await database.db.select().from(indexedContextArtifacts),
+    ).toMatchObject([{ path }]);
+  });
+
   test("publication waiting for a provider does not hold the repository needed by a concurrent webhook transaction", async () => {
     let competing: Promise<void> | undefined;
     let competingError: unknown;
@@ -9794,10 +9976,12 @@ integration("workspace worker durability", () => {
     );
 
     expect(ensurePullRequest).toHaveBeenCalledTimes(2);
-    expect(ensurePullRequest.mock.calls[0]?.[0]).toEqual(
-      ensurePullRequest.mock.calls[1]?.[0],
-    );
+    expect(ensurePullRequest.mock.calls[0]?.[0]).toEqual({
+      ...ensurePullRequest.mock.calls[1]?.[0],
+      beforeCreate: expect.any(Function),
+    });
     expect(ensurePullRequest).toHaveBeenLastCalledWith({
+      beforeCreate: expect.any(Function),
       fullName: "worker/context",
       title: "Concord context review: Reviewed payments",
       body: `Review the Concord context draft at \`${fixture.path}\`.`,

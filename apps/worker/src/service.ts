@@ -91,7 +91,11 @@ import {
   type PinnedSourceSnapshot,
   type SnapshotEvidence,
 } from "@concord/agents";
-import { loadWorkspaceAccess } from "@concord/auth";
+import {
+  loadWorkspaceAccess,
+  loadWorkspaceMembership,
+  verifyRepositoryAccess,
+} from "@concord/auth";
 import {
   analysisExecutionProvenanceSchema,
   analysisSessionFindingSchema,
@@ -2388,6 +2392,17 @@ async function checkContextBranch(
     let guidanceFiles: Awaited<ReturnType<typeof synchronizedSkillFiles>> = [];
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
+      if (
+        !(await verifyRepositoryAccess(tx, undefined, observed.workspaceId, {
+          encryptionKey,
+        }))
+      ) {
+        await tx
+          .update(repositoryConnections)
+          .set({ nextBranchCheckAt: new Date(Date.now() + 15 * 60_000) })
+          .where(eq(repositoryConnections.id, observed.id));
+        return null;
+      }
       const credential = observed.credentialEncrypted
         ? decryptRepositoryCredential(
             observed.credentialEncrypted,
@@ -2424,6 +2439,13 @@ async function checkContextBranch(
 
     const [row] = await source(tx).for("update");
     if (!row) return null;
+    if (
+      head &&
+      !(await verifyRepositoryAccess(tx, undefined, observed.workspaceId, {
+        encryptionKey,
+      }))
+    )
+      head = null;
     const current = row.repository;
     if (!unchanged(current)) return supersedingHead(current, head?.revision);
     const now = new Date();
@@ -2738,7 +2760,7 @@ export async function processRepositorySynchronization(
       .where(eq(sessionEvents.operationKey, operationKey))
       .limit(1);
     if (completed) return null;
-    const access = await loadWorkspaceAccess(
+    const access = await loadWorkspaceMembership(
       tx,
       data.requestedByUserId,
       data.workspaceId,
@@ -2764,7 +2786,16 @@ export async function processRepositorySynchronization(
       .for("update");
     if (
       decision.outcome === "allow" &&
-      current?.generation === data.generation
+      current?.generation === data.generation &&
+      (await verifyRepositoryAccess(
+        tx,
+        data.requestedByUserId,
+        data.workspaceId,
+        omitUndefined({
+          encryptionKey,
+          readUrl: current.pendingUrl ?? current.url ?? undefined,
+        }),
+      ))
     ) {
       const providerId = current.pendingUrl
         ? current.pendingGitForgeConnectionId
@@ -2779,7 +2810,11 @@ export async function processRepositorySynchronization(
       return { connection: current, provider, providerId };
     }
     const reason =
-      decision.outcome === "allow" ? "superseded" : decision.reason;
+      decision.outcome === "deny"
+        ? decision.reason
+        : current?.generation !== data.generation
+          ? "superseded"
+          : "repository_unavailable";
     await clearDeniedRefresh(tx);
     await tx
       .insert(sessionEvents)
@@ -2870,7 +2905,7 @@ export async function processRepositorySynchronization(
       .where(eq(sessionEvents.operationKey, operationKey))
       .limit(1);
     if (completed) return;
-    const access = await loadWorkspaceAccess(
+    const access = await loadWorkspaceMembership(
       tx,
       data.requestedByUserId,
       data.workspaceId,
@@ -2904,10 +2939,20 @@ export async function processRepositorySynchronization(
       .for("update");
     if (
       decision.outcome !== "allow" ||
-      current?.generation !== data.generation
+      current?.generation !== data.generation ||
+      !(await verifyRepositoryAccess(
+        tx,
+        data.requestedByUserId,
+        data.workspaceId,
+        omitUndefined({ encryptionKey, readUrl: candidate?.url }),
+      ))
     ) {
       const reason =
-        decision.outcome === "allow" ? "superseded" : decision.reason;
+        decision.outcome === "deny"
+          ? decision.reason
+          : current?.generation !== data.generation
+            ? "superseded"
+            : "repository_unavailable";
       await clearDeniedRefresh(tx);
       await tx.insert(sessionEvents).values({
         workspaceId: data.workspaceId,
@@ -3019,7 +3064,13 @@ export async function processRepositorySynchronization(
           updatedAt: synchronizedAt,
         })
         .where(eq(repositoryConnections.id, current.id));
-      await enqueueRepositoryReindex(tx, current, resolved.revision);
+      await enqueueRepositoryReindex(
+        tx,
+        current,
+        resolved.revision,
+        true,
+        data.requestedByUserId,
+      );
       await tx.insert(sessionEvents).values({
         workspaceId: data.workspaceId,
         type: "repository.synchronized",
@@ -3861,6 +3912,7 @@ export async function processForgejoWebhookDelivery(
       event: gitForgeWebhookDeliveries.event,
       rawBody: gitForgeWebhookDeliveries.rawBody,
       provider: gitForgeConnections.provider,
+      workspaceId: gitForgeConnections.workspaceId,
     })
     .from(gitForgeWebhookDeliveries)
     .innerJoin(
@@ -3875,6 +3927,12 @@ export async function processForgejoWebhookDelivery(
     )
     .limit(1);
   if (queued) {
+    if (
+      !(await verifyRepositoryAccess(db, undefined, queued.workspaceId, {
+        encryptionKey,
+      }))
+    )
+      throw new Error("Repository access unavailable");
     let parsedPayload: unknown;
     try {
       parsedPayload = JSON.parse(queued.rawBody) as unknown;
@@ -4388,6 +4446,15 @@ export async function processForgejoWebhookDelivery(
     }
     if (!repositoryObservationMatches(repository!, prepared.repository))
       return deferChangedObservation(tx);
+    if (
+      !(await verifyRepositoryAccess(
+        tx,
+        undefined,
+        prepared.connection.workspaceId,
+        { encryptionKey },
+      ))
+    )
+      throw new Error("Repository access unavailable");
     await persistBranchRevision(
       tx,
       repository!,
@@ -4619,7 +4686,13 @@ export async function processContextDraftPublication(
       connection.ref &&
       draft.publishRequestedAt &&
       author &&
-      reviewProviderValid;
+      reviewProviderValid &&
+      (await verifyRepositoryAccess(
+        tx,
+        data.requestedByUserId,
+        data.workspaceId,
+        { writeUrl: connection.url, encryptionKey },
+      ));
     if (valid)
       return {
         draft,
@@ -4828,7 +4901,13 @@ export async function processContextDraftPublication(
           prepared.draft.path,
           prepared.draft.renderedMarkdown,
           access?.capabilities ?? [],
-        ).length === 0;
+        ).length === 0 &&
+        (await verifyRepositoryAccess(
+          tx,
+          data.requestedByUserId,
+          data.workspaceId,
+          { writeUrl: connection.url!, encryptionKey },
+        ));
       if (!stillCurrent) {
         const reason =
           decision.outcome !== "allow"
@@ -4969,6 +5048,16 @@ export async function processContextDraftPublication(
         )
           throw new RepositoryPublicationError("publication_conflict");
       }
+      if (
+        reviewToUpdate &&
+        !(await verifyRepositoryAccess(
+          tx,
+          data.requestedByUserId,
+          data.workspaceId,
+          { writeUrl: connection.url!, encryptionKey },
+        ))
+      )
+        throw new RepositoryPublicationError("repository_unavailable");
       const result = await publisher({
         url: connection.url!,
         ref: reviewToUpdate?.headBranch ?? connection.ref!,
@@ -5095,6 +5184,8 @@ export async function processContextDraftPublication(
           })
           .onConflictDoNothing({ target: repositoryRevisions.operationId });
         await recordPublishedContextDraft(tx, connection!, {
+          requestedByUserId: data.requestedByUserId,
+          action: data.action,
           draftId: data.draftId,
           branch: result.branch,
           revision: result.revision,
@@ -5426,7 +5517,18 @@ export async function processContextReviewOpening(
       data.action,
       access?.archived,
     );
-    if (decision.outcome === "allow") return true;
+    if (
+      decision.outcome === "allow" &&
+      (await verifyRepositoryAccess(
+        tx,
+        data.requestedByUserId,
+        data.workspaceId,
+        { writeUrl: prepared.repository.url!, encryptionKey },
+      ))
+    )
+      return true;
+    const reason =
+      decision.outcome === "allow" ? "repository_unavailable" : decision.reason;
     await tx
       .update(contextReviews)
       .set({ state: "stale", updatedAt: new Date() })
@@ -5447,7 +5549,7 @@ export async function processContextReviewOpening(
           draftId: data.draftId,
           reviewId: data.reviewId,
           operationId: data.operationId,
-          reason: decision.reason,
+          reason,
         },
       })
       .onConflictDoNothing({ target: sessionEvents.operationKey });
@@ -5459,7 +5561,7 @@ export async function processContextReviewOpening(
       targetId: data.reviewId,
       requestId: jobId,
       outcome: "denied",
-      metadata: { operationId: data.operationId, reason: decision.reason },
+      metadata: { operationId: data.operationId, reason },
     });
     return false;
   });
@@ -5484,6 +5586,29 @@ export async function processContextReviewOpening(
       head: prepared.review.headBranch,
       base: prepared.review.targetBranch,
       operationId: prepared.review.operationId,
+      beforeCreate: async () => {
+        const access = await loadWorkspaceMembership(
+          db,
+          data.requestedByUserId,
+          data.workspaceId,
+        );
+        if (
+          !access ||
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            data.action,
+            access.archived,
+          ).outcome !== "allow" ||
+          !(await verifyRepositoryAccess(
+            db,
+            data.requestedByUserId,
+            data.workspaceId,
+            { writeUrl: prepared.repository.url!, encryptionKey },
+          ))
+        )
+          throw new GitForgeError("git_forge_unavailable");
+      },
     });
     if (
       pullRequest.head.ref !== prepared.review.headBranch ||
@@ -5691,7 +5816,7 @@ export async function recordUnstartedContextIndexFailure(
       .returning({ id: contextIndexRuns.id });
     await recordAudit(tx, {
       workspaceId: data.workspaceId,
-      actorId: null,
+      actorId: data.requestedByUserId ?? null,
       action: "context.index_failed",
       targetType: "context_index_run",
       targetId: run!.id,
@@ -5700,6 +5825,41 @@ export async function recordUnstartedContextIndexFailure(
       metadata: { revision: data.revision, errorCode },
     });
   });
+}
+
+async function authorizeIndex(
+  tx: Transaction,
+  data: ApplicationReindexJob | ContextReindexJob,
+  encryptionKey: string,
+  url: string | undefined,
+) {
+  if (data.requestedByUserId) {
+    const access = await loadWorkspaceMembership(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forShare: true },
+    );
+    if (
+      !access ||
+      decideWorkspaceAction(
+        access.roles,
+        access.capabilities,
+        data.action ?? "repositories.manage",
+        access.archived,
+      ).outcome !== "allow"
+    )
+      throw new Error("Repository access unavailable");
+  }
+  if (
+    !(await verifyRepositoryAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      omitUndefined({ encryptionKey, readUrl: url }),
+    ))
+  )
+    throw new Error("Repository access unavailable");
 }
 
 export async function processContextIndex(
@@ -5780,6 +5940,7 @@ export async function processContextIndex(
     const current =
       connection?.currentRevision === data.revision &&
       connection.generation === data.generation;
+    await authorizeIndex(tx, data, encryptionKey, revision?.url);
     if (latestRun?.status === "completed") {
       if (current && revision && !latestRun.current) {
         await tx
@@ -5831,7 +5992,7 @@ export async function processContextIndex(
         .onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
-        actorId: null,
+        actorId: data.requestedByUserId ?? null,
         action: "context.index_failed",
         targetType: "context_index_run",
         targetId: latestRun.id,
@@ -5885,6 +6046,7 @@ export async function processContextIndex(
 
     await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
+      await authorizeIndex(tx, data, encryptionKey, prepared.revision.url);
       const [run] = await tx
         .select()
         .from(contextIndexRuns)
@@ -6051,7 +6213,7 @@ export async function processContextIndex(
         .onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
-        actorId: null,
+        actorId: data.requestedByUserId ?? null,
         action: "context.indexed",
         targetType: "context_index_run",
         targetId: run.id,
@@ -6104,7 +6266,7 @@ export async function processContextIndex(
         .onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
-        actorId: null,
+        actorId: data.requestedByUserId ?? null,
         action: "context.index_failed",
         targetType: "context_index_run",
         targetId: run.id,
@@ -6170,6 +6332,7 @@ export async function processApplicationIndex(
           )
           .limit(1)
       : [];
+    await authorizeIndex(tx, data, encryptionKey, revision?.url);
     if (
       !workspace ||
       !connection ||
@@ -6247,7 +6410,7 @@ export async function processApplicationIndex(
         .onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
-        actorId: null,
+        actorId: data.requestedByUserId ?? null,
         action: "application.index_failed",
         targetType: "application_index_run",
         targetId: latestRun.id,
@@ -6302,6 +6465,7 @@ export async function processApplicationIndex(
 
     await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
+      await authorizeIndex(tx, data, encryptionKey, prepared.revision.url);
       const [run] = await tx
         .select()
         .from(applicationIndexRuns)
@@ -6438,7 +6602,7 @@ export async function processApplicationIndex(
         .onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
-        actorId: null,
+        actorId: data.requestedByUserId ?? null,
         action: "application.indexed",
         targetType: "application_index_run",
         targetId: run.id,
@@ -6498,7 +6662,7 @@ export async function processApplicationIndex(
         .onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, {
         workspaceId: data.workspaceId,
-        actorId: null,
+        actorId: data.requestedByUserId ?? null,
         action: "application.index_failed",
         targetType: "application_index_run",
         targetId: run.id,

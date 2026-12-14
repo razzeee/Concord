@@ -183,7 +183,11 @@ const repository = identity.extend({
   full_name: repositoryFullNameSchema,
   clone_url: z.httpUrl(),
   default_branch: z.string(),
-  permissions: z.object({ push: z.boolean(), admin: z.boolean() }),
+  permissions: z.object({
+    pull: z.boolean().optional(),
+    push: z.boolean(),
+    admin: z.boolean(),
+  }),
 });
 const ref = z.object({
   name: z.string(),
