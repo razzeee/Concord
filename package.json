@@ -15,6 +15,7 @@
     "test:runner-host": "node --test scripts/command-acceptance-fixtures.test.mjs",
     "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs scripts/oxlint-concord-plugin.test.mjs scripts/check-tickets.test.mjs && vitest run scripts/architecture.test.mjs && pnpm tickets:check",
     "tickets:check": "node scripts/check-tickets.mjs",
+    "context:check": "pnpm --filter @concord/context... build && node scripts/check-context.mjs",
     "verify:local": "bash scripts/verify-local.sh",
     "test:isolation": "node tests/guest/probe.mjs --pinned",
     "test:guest": "node tests/guest/probe.mjs",
