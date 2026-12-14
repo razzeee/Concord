@@ -307,6 +307,15 @@ export const workspaces = pgTable(
   ],
 );
 
+export const workspaceOwners = pgTable("workspace_owners", {
+  workspaceId: uuid("workspace_id")
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id),
+});
+
 export const webSearchSettings = pgTable("web_search_settings", {
   workspaceId: uuid("workspace_id")
     .primaryKey()

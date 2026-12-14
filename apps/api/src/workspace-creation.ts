@@ -7,6 +7,7 @@ import {
   jobOutbox,
   sessionEvents,
   workspaceMemberships,
+  workspaceOwners,
   workspaceProvisioning,
   workspaces,
   type createDatabase,
@@ -27,6 +28,9 @@ export async function createWorkspace(
   const [created] = await tx.insert(workspaces).values(parsed).returning();
   if (!created) throw Error("workspace_creation_failed");
   const operationId = crypto.randomUUID();
+  await tx
+    .insert(workspaceOwners)
+    .values({ workspaceId: created.id, userId: actorId });
   await tx
     .insert(workspaceMemberships)
     .values({ workspaceId: created.id, userId: actorId, roles: ["admin"] });

@@ -23,6 +23,7 @@ import { commandBodyDigest } from "@concord/commands/protocol";
 import { commandJobSchema } from "@concord/contracts";
 import {
   auditEvents,
+  backfillWorkspaceOwners,
   analysisSessionAttempts,
   analysisSessionEvents,
   analysisSessionFindings,
@@ -48,6 +49,7 @@ import {
   sessionEvents,
   users,
   workspaceMemberships,
+  workspaceOwners,
   workspaceAgentProfiles,
   workspaceProvisioning,
   workspaces,
@@ -428,6 +430,11 @@ integration("walking-skeleton API", () => {
 
   test("workspace creation commits its owner, audit, activity, and outbox together", async () => {
     const cookie = await signIn();
+    const [creator] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "admin@example.com"))
+      .returning();
     const response = await app.inject({
       method: "POST",
       url: "/api/workspaces",
@@ -481,6 +488,106 @@ integration("walking-skeleton API", () => {
       workspaceId,
       operationId: outbox[0]?.id,
     });
+    expect(await database.db.select().from(workspaceOwners)).toEqual([
+      { workspaceId, userId: creator!.id },
+    ]);
+
+    const rename = (session: string) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/workspaces/${workspaceId}`,
+        headers: { cookie: session, origin },
+        payload: { name: "Personal project" },
+      });
+    expect(
+      (await rename(await signIn("outsider@example.com"))).statusCode,
+    ).toBe(404);
+    expect((await rename(cookie)).statusCode).toBe(200);
+  });
+
+  test("legacy ownership preserves access and survives a repeated backfill", async () => {
+    const admin = await signIn();
+    const viewer = await signIn("viewer@example.com");
+    const outsider = await signIn("outsider@example.com");
+    const accountId = async (cookie: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/session",
+          headers: { cookie },
+        })
+      ).json<{ user: { id: string } }>().user.id;
+    const userId = await accountId(admin);
+    const [legacy] = await database.db
+      .insert(workspaces)
+      .values({ name: "Legacy", slug: "legacy" })
+      .returning();
+    const workspaceId = legacy!.id;
+    await database.db.insert(workspaceMemberships).values([
+      { workspaceId, userId, roles: ["admin", "engineer"] },
+      { workspaceId, userId: await accountId(viewer), roles: ["viewer"] },
+    ]);
+    const list = async (cookie: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/workspaces",
+          headers: { cookie },
+        })
+      ).json();
+    const access = () => Promise.all([admin, viewer, outsider].map(list));
+    const before = await access();
+    expect(before).toMatchObject([
+      [{ id: workspaceId, slug: "legacy", roles: ["admin", "engineer"] }],
+      [{ id: workspaceId, roles: ["viewer"] }],
+      [],
+    ]);
+    await backfillWorkspaceOwners(database.db);
+    await backfillWorkspaceOwners(database.db);
+    expect(await database.db.select().from(workspaceOwners)).toEqual([
+      { workspaceId, userId },
+    ]);
+    expect(await access()).toEqual(before);
+  });
+
+  test("ambiguous legacy ownership reports workspace IDs and blocks the whole backfill", async () => {
+    await signIn();
+    await signIn("second@example.com");
+    const [first, second] = await database.db.select().from(users);
+    const [clear, shared, missing, changed] = await database.db
+      .insert(workspaces)
+      .values(
+        ["clear", "shared", "missing", "changed"].map((slug) => ({
+          slug,
+          name: slug,
+        })),
+      )
+      .returning();
+    await database.db.insert(workspaceMemberships).values([
+      { workspaceId: clear!.id, userId: first!.id, roles: ["admin"] },
+      { workspaceId: shared!.id, userId: first!.id, roles: ["admin"] },
+      { workspaceId: shared!.id, userId: second!.id, roles: ["admin"] },
+      { workspaceId: missing!.id, userId: second!.id, roles: ["viewer"] },
+      { workspaceId: changed!.id, userId: second!.id, roles: ["admin"] },
+    ]);
+    await database.db.insert(auditEvents).values({
+      workspaceId: changed!.id,
+      actorId: first!.id,
+      action: "workspace.created",
+      targetType: "workspace",
+      targetId: changed!.id,
+      requestId: "legacy",
+      outcome: "succeeded",
+    });
+    const before = await database.db.select().from(workspaceMemberships);
+    const blocked = [shared!.id, missing!.id, changed!.id].sort();
+    await expect(backfillWorkspaceOwners(database.db)).rejects.toThrow(
+      `Ambiguous workspace ownership: ${blocked.join(", ")}`,
+    );
+    expect(await database.db.select().from(workspaceOwners)).toEqual([]);
+    expect(await database.db.select().from(workspaceMemberships)).toEqual(
+      before,
+    );
   });
 
   test("only owners enable Forgejo review for the synchronized context repository and can return to direct publication", async () => {

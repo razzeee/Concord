@@ -309,6 +309,13 @@
       "when": 1797047175434,
       "tag": "0043_github_forge",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797047175435,
+      "tag": "0044_workspace_owners",
+      "breakpoints": true
     }
   ]
 }
