@@ -1,3 +1,4 @@
+import { sign, type KeyObject } from "node:crypto";
 import { commitShaSchema, repositoryFullNameSchema } from "@concord/contracts";
 import { z } from "zod";
 import {
@@ -220,6 +221,124 @@ function operationMarker(value: string) {
   if (!value || /[\r\n]|-->/.test(value))
     throw new Error("Invalid operation ID");
   return `<!-- concord-operation:${value} -->`;
+}
+
+type GitHubInstallation = {
+  appId: number;
+  installationId: number;
+  repositoryId: number;
+  privateKey: KeyObject;
+};
+
+export async function gitHubAppRepository(
+  installation: GitHubInstallation,
+  fullName: string,
+  operation: "preview" | "submit" | "recover",
+  send = fetch,
+) {
+  const { appId, installationId, repositoryId, privateKey } = installation;
+  const write = operation === "submit";
+  const access = write ? "write" : "read";
+  const path = repo(fullName);
+  const now = Math.floor(Date.now() / 1000);
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  const data = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: appId })}`;
+  const jwt = `${data}.${sign("sha256", Buffer.from(data), privateKey).toString("base64url")}`;
+  async function read(route: string, credential: string, body?: object) {
+    const { root, headers } = gitHubApi("https://github.com", credential);
+    const response = await send(`${root}/${route}`, {
+      headers: { ...headers, "content-type": "application/json" },
+      ...(body && { method: "POST", body: JSON.stringify(body) }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new GitForgeRequestError(response.status);
+    return response.json();
+  }
+  const { permissions } = z
+    .object({
+      id: z.literal(installationId),
+      app_id: z.literal(appId),
+      suspended_at: z.null(),
+      permissions: z.record(z.string(), z.string()),
+    })
+    .parse(await read(`${path}/installation`, jwt));
+  if (
+    write &&
+    (permissions.contents !== "write" || permissions.pull_requests !== "write")
+  )
+    throw new GitForgeError("git_forge_permission_denied");
+  const { token } = z
+    .object({
+      token: z.string().min(1),
+      repositories: z.tuple([
+        identity.extend({
+          id: z.literal(repositoryId),
+          full_name: z.literal(fullName),
+        }),
+      ]),
+      permissions: z.strictObject({
+        contents: z.literal(access),
+        metadata: z.literal("read").optional(),
+        ...(operation !== "preview" && { pull_requests: z.literal(access) }),
+      }),
+    })
+    .parse(
+      await read(`app/installations/${installationId}/access_tokens`, jwt, {
+        repository_ids: [repositoryId],
+        permissions: {
+          contents: access,
+          ...(operation !== "preview" && { pull_requests: access }),
+        },
+      }),
+    );
+  return {
+    token,
+    permissions,
+    branch: (name: string) =>
+      read(`${path}/branches/${encodeURIComponent(name)}`, token),
+  };
+}
+
+export async function gitHubAppReview(
+  installation: GitHubInstallation,
+  destination: {
+    fullName: string;
+    base: string;
+    revision: string;
+    head: string;
+  },
+  operation: "preview" | "submit" | "recover",
+  send = fetch,
+) {
+  const { installationId, repositoryId } = installation;
+  const { fullName, base, revision, head } = destination;
+  if (head === base || !/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(head))
+    throw new GitForgeError("git_forge_permission_denied");
+  const {
+    token,
+    permissions,
+    branch: readBranch,
+  } = await gitHubAppRepository(installation, fullName, operation, send);
+  const branch = ref
+    .extend({ protected: z.boolean(), name: z.literal(base) })
+    .parse(await readBranch(base));
+  if (operation !== "recover" && branch.commit.sha !== revision)
+    throw new GitForgeError("git_forge_unavailable");
+  return {
+    token,
+    preview: {
+      installationId,
+      repositoryId,
+      fullName,
+      permissions,
+      base,
+      revision,
+      protected: branch.protected,
+      head,
+    },
+  };
 }
 
 export function createGitHubProvider(

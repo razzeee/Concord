@@ -81,11 +81,13 @@ Read the matching document before changing code in that area:
 
 Use [Unslop](.agents/skills/unslop/SKILL.md) every time you write or edit documentation or UI copy.
 
-Run [no-comments](.agents/skills/no-comments/SKILL.md) on every diff before handoff, even if you expect no comments or lint suppressions.
+Before handoff, run [no-comments](.agents/skills/no-comments/SKILL.md) on the source code, scripts and configuration in the diff. Skip prose-only changes.
 
 ### Issue tracker
 
 Issues are local Markdown files under `.scratch/<feature>/`. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
+
+For Concord's product intent, read [Concord-context](https://github.com/razzeee/Concord-context) at the revision pinned by the task or the workspace's authoritative revision. Cite the commit SHA. Run `pnpm context:check <repository>` to validate a local context checkout, including uncommitted changes.
 
 ### Triage labels
 

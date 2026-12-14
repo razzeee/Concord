@@ -20,6 +20,7 @@ import {
   commandPolicyDecisions,
   commandRequests,
   commandReviews,
+  interactiveThreads,
   privateCommandResponses,
   type createDatabase,
   jobOutbox,
@@ -43,6 +44,7 @@ import {
 } from "@concord/contracts";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
 import { matchesRecordedRequest } from "./workbench-capture.js";
+import { matchingThreadGrant } from "./grants.js";
 import {
   collectBrowserCheck,
   blockBrowserCheckOnTransition,
@@ -178,6 +180,54 @@ async function authority(
       ).outcome !== "allow")
   )
     return null;
+  const capture = command.workbenchCapture;
+  if (capture && checkAccess) {
+    const query = tx
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.id, capture.threadId),
+          eq(interactiveThreads.workspaceId, command.workspaceId),
+          eq(interactiveThreads.status, "active"),
+        ),
+      );
+    const [thread] = await (lockAccess ? query.for("share") : query);
+    if (!thread) return null;
+    if (execution.reviewId) {
+      const [approval] = await tx
+        .select()
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, command.workspaceId),
+            eq(auditEvents.targetId, command.id),
+            eq(auditEvents.action, "command.review_approved"),
+            sql`${auditEvents.metadata}->>'reviewId' = ${execution.reviewId}`,
+          ),
+        );
+      if (!approval || approval.metadata.commandDigest !== command.digest)
+        return null;
+      if (approval.metadata.autoApproved) {
+        if (approval.metadata.permissionMode === "full_access") {
+          if (thread.permissionMode !== "full_access") return null;
+        } else {
+          const grantId = approval.metadata.grantId;
+          if (
+            typeof grantId !== "string" ||
+            !(await matchingThreadGrant(
+              tx,
+              command.workspaceId,
+              capture,
+              parsed.data.command,
+              grantId,
+            ))
+          )
+            return null;
+        }
+      }
+    }
+  }
   if (execution.reviewId) {
     const [review] = await tx
       .select()
@@ -196,6 +246,33 @@ async function authority(
       review.consumedAt.getTime() !== review.decidedAt.getTime()
     )
       return null;
+    if (checkAccess && review.reviewerUserId !== session.requestedByUserId) {
+      const query = tx
+        .select()
+        .from(workspaceMemberships)
+        .where(
+          and(
+            eq(workspaceMemberships.workspaceId, command.workspaceId),
+            eq(workspaceMemberships.userId, review.reviewerUserId),
+          ),
+        );
+      const [reviewer] = await (lockAccess ? query.for("share") : query);
+      if (
+        !workspace ||
+        decideWorkspaceAction(
+          reviewer?.roles ?? null,
+          workspace.capabilities as Capability[],
+          "reviews.manage",
+          workspace.archivedAt !== null,
+        ).outcome !== "allow" ||
+        !(await verifyRepositoryAccess(
+          tx,
+          review.reviewerUserId,
+          command.workspaceId,
+        ))
+      )
+        return null;
+    }
     if (
       command.privateRequest &&
       checkAccess &&

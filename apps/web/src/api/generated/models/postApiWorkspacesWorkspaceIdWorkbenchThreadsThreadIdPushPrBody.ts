@@ -9,4 +9,5 @@ export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody = {
   commitMessage?: string;
   prTitle?: string;
   prBody?: string;
+  applyDigest?: string;
 };

@@ -80,7 +80,7 @@ export function createSecretDelivery(
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size < 1 || stat.size > 8192)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size < 1 || stat.size > 8192)
       throw Error("command_secret_unavailable");
     const bytes = Buffer.alloc(stat.size + 1);
     try {

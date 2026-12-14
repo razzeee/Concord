@@ -41,7 +41,7 @@ import {
   responseKey,
   sealResponse,
 } from "./private-response.js";
-import { deriveCommandGrantPattern, matchesCommandGrant } from "./grants.js";
+import { deriveCommandGrantPattern, matchingThreadGrant } from "./grants.js";
 
 export { deriveCommandGrantPattern, matchesCommandGrant } from "./grants.js";
 
@@ -274,22 +274,12 @@ export async function recordCommandRequest(
       isSandboxedWorkbenchApproval && threadPermissionMode === "full_access";
     let matchedGrant: typeof workbenchCommandGrants.$inferSelect | null = null;
     if (isSandboxedWorkbenchApproval && !autoApproveFullAccess && capture) {
-      const candidateGrants = await tx
-        .select()
-        .from(workbenchCommandGrants)
-        .where(
-          and(
-            eq(workbenchCommandGrants.workspaceId, request.workspaceId),
-            eq(workbenchCommandGrants.threadId, capture.threadId),
-            eq(workbenchCommandGrants.executable, request.command.executable),
-            isNull(workbenchCommandGrants.revokedAt),
-          ),
-        )
-        .orderBy(asc(workbenchCommandGrants.createdAt));
-      matchedGrant =
-        candidateGrants.find((grant) =>
-          matchesCommandGrant(request.command, grant),
-        ) ?? null;
+      matchedGrant = await matchingThreadGrant(
+        tx,
+        request.workspaceId,
+        capture,
+        request.command,
+      );
     }
     const autoApprove = autoApproveFullAccess || matchedGrant !== null;
     const [command] = await tx
@@ -821,10 +811,28 @@ export async function reviewCommand(
             isNull(workbenchCommandGrants.revokedAt),
           ),
         )
-        .limit(1);
-      if (existingGrant) {
+        .limit(1)
+        .for("update");
+      if (
+        existingGrant &&
+        (await matchingThreadGrant(
+          tx,
+          input.workspaceId,
+          command.workbenchCapture,
+          parsedCommand.command,
+          existingGrant.id,
+        ))
+      ) {
         createdGrantId = existingGrant.id;
       } else {
+        if (existingGrant)
+          await revokeThreadCommandGrant(tx, {
+            workspaceId: input.workspaceId,
+            threadId: command.workbenchCapture.threadId,
+            grantId: existingGrant.id,
+            revokedByUserId: input.reviewerUserId,
+            requestId: input.requestId,
+          });
         const [insertedGrant] = await tx
           .insert(workbenchCommandGrants)
           .values({

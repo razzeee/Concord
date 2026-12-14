@@ -42,6 +42,7 @@ import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 import { CommandSourceDeadline } from "./command-source-deadline.js";
 import {
   createCommandAdmission,
+  openRuntimeJournal,
   type CommandAdmission,
   type ExecutionIdentity,
 } from "./command-admission.js";
@@ -152,7 +153,7 @@ export async function registerCommandRoutes(
   const workbenchOperation = (id: string) =>
     state
       .prepare(
-        "SELECT verification_digest,result,workbench_dispatch.id AS dispatched FROM operations LEFT JOIN workbench_dispatch USING(id) WHERE id=? AND action='workbench'",
+        "SELECT action,verification_digest,result,workbench_dispatch.id AS dispatched FROM operations LEFT JOIN workbench_dispatch USING(id) WHERE id=? AND action IN ('workbench','workbench_guest')",
       )
       .get(id);
   const stopped = (id: string) =>
@@ -164,11 +165,11 @@ export async function registerCommandRoutes(
   function publishWorkbenchResults() {
     state.exec(`UPDATE operations SET result = (
       SELECT pending_result FROM workbench_dispatch WHERE id=operations.id
-    ) WHERE action='workbench' AND result IS NULL AND id IN (
+    ) WHERE action IN ('workbench','workbench_guest') AND result IS NULL AND id IN (
       SELECT id FROM workbench_dispatch WHERE pending_result IS NOT NULL
     );
     DELETE FROM workbench_dispatch WHERE pending_result IS NOT NULL AND id IN (
-      SELECT id FROM operations WHERE action='workbench' AND result IS NOT NULL
+      SELECT id FROM operations WHERE action IN ('workbench','workbench_guest') AND result IS NOT NULL
     )`);
   }
   async function reconcileWorkbench(runtime: WorkbenchRuntime) {
@@ -389,7 +390,11 @@ export async function registerCommandRoutes(
           const row = state
             .prepare("SELECT action,digest FROM operations WHERE id=?")
             .get(body.requestOperationId);
-          if (row?.action !== "workbench" || row.digest !== auth.bodyDigest)
+          if (
+            (row?.action !== "workbench" &&
+              row?.action !== "workbench_guest") ||
+            row.digest !== auth.bodyDigest
+          )
             throw Error("command_operation_conflict");
         });
       } catch {
@@ -402,16 +407,59 @@ export async function registerCommandRoutes(
           return reply.code(503).send();
         }
         const row = workbenchOperation(body.requestOperationId)!;
+        using journal = await openRuntimeJournal(root, state);
+        const run = () =>
+          journal
+            .prepare("SELECT started,result FROM guest_runs WHERE id=?")
+            .get(body.executionOperationId);
         const parseReceipt = commandResultSchema.or(commandNotStartedSchema);
-        if (typeof row.result === "string")
-          return signed(parseReceipt.parse(JSON.parse(row.result)));
-        if (recovering || row.dispatched || row.verification_digest)
+        const deliver = (saved: typeof row) => {
+          if (typeof saved.result !== "string")
+            throw Error("command_checkpoint_missing");
+          const guest = run();
+          if (
+            saved.action === "workbench_guest"
+              ? guest?.started !== 1 || guest.result !== saved.result
+              : guest
+          )
+            return reply
+              .code(424)
+              .send({ error: { code: "workbench_journal_unavailable" } });
+          const receipt = parseReceipt.parse(JSON.parse(saved.result));
+          if (receipt.version === "command-result-v1") {
+            if (typeof saved.verification_digest !== "string")
+              throw Error("command_verification_missing");
+            return signed(
+              runtimeReceipt(body, saved.verification_digest, receipt),
+            );
+          }
+          if (
+            saved.verification_digest ||
+            receipt.signedBodyDigest !== auth.bodyDigest ||
+            receipt.executionOperationId !== body.executionOperationId ||
+            receipt.commandDigest !== body.commandDigest
+          )
+            throw Error("invalid_result");
+          return signed(receipt);
+        };
+        if (typeof row.result === "string") return deliver(row);
+        if (recovering || row.dispatched || row.verification_digest || run())
           return reply
             .code(409)
             .send({ error: { code: "workbench_dispatch_unconfirmed" } });
         let verificationDigest: string | undefined;
         if (stopped(body.executionOperationId)) return reply.code(409).send();
         function checkpoint(receipt: CommandResult | CommandNotStarted) {
+          if (
+            receipt.version === "command-result-v1" &&
+            journal
+              .prepare(
+                "UPDATE guest_runs SET result=? WHERE id=? AND started=1 AND result IS NULL",
+              )
+              .run(JSON.stringify(receipt), body.executionOperationId)
+              .changes !== 1
+          )
+            throw Error("command_checkpoint_conflict");
           const saved = state
             .prepare(
               "UPDATE workbench_dispatch SET pending_result=? WHERE id=? AND pending_result IS NULL",
@@ -453,9 +501,12 @@ export async function registerCommandRoutes(
                 }
                 state
                   .prepare(
-                    "UPDATE operations SET verification_digest=? WHERE id=?",
+                    "UPDATE operations SET action='workbench_guest',verification_digest=? WHERE id=?",
                   )
                   .run(decision.verificationDigest, body.requestOperationId);
+                journal
+                  .prepare("INSERT INTO guest_runs(id,started) VALUES(?,1)")
+                  .run(body.executionOperationId);
                 verificationDigest = decision.verificationDigest;
                 return verificationDigest;
               },
@@ -471,7 +522,7 @@ export async function registerCommandRoutes(
         const saved = workbenchOperation(body.requestOperationId);
         if (typeof saved?.result !== "string")
           throw Error("command_checkpoint_missing");
-        return signed(parseReceipt.parse(JSON.parse(saved.result)));
+        return deliver(saved);
       });
     }
     for (const action of ["prepare", "fail"] as const) {
@@ -863,6 +914,19 @@ export async function registerCommandRoutes(
             const terminal = commandExecutionResponseSchema.parse(
               JSON.parse(prior.result),
             );
+            if (terminal.version === "command-result-v1") {
+              try {
+                await admission.assertReceipt(
+                  state,
+                  body.executionOperationId,
+                  prior.result,
+                );
+              } catch {
+                return reply
+                  .code(424)
+                  .send({ error: { code: "command_journal_unavailable" } });
+              }
+            }
             if (
               terminal.version === "command-result-v1" ||
               terminal.version === "command-not-started-v1"
@@ -961,7 +1025,7 @@ export async function registerCommandRoutes(
         if (body.version === "command-cancellation-v1") {
           const workbench = state
             .prepare(
-              "SELECT body,result FROM operations WHERE id=? AND action='workbench'",
+              "SELECT body,result FROM operations WHERE id=? AND action IN ('workbench','workbench_guest')",
             )
             .get(body.executionOperationId);
           if (workbench && typeof workbench.body === "string") {

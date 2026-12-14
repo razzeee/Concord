@@ -599,6 +599,16 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         await role("viewer", "product_owner");
       }
       expect(handle.submitted).toEqual([]);
+      expect((await send("before-resume")).body.outcome).toBe("skipped");
+      expect((await read()).receipts[0]).toMatchObject({
+        deliveryId: "before-resume",
+        reason: "Delivery paused",
+      });
+      const resumed = await fetch(`${schedule}/resume`, {
+        method: "POST",
+        headers: { cookie: poCookie },
+      });
+      expect(resumed.status).toBe(200);
       const accepted = await Promise.all([send("sixth"), send("sixth")]);
       expect(accepted.map((result) => result.body.outcome)).toEqual([
         "accepted",

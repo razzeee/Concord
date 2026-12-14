@@ -1,3 +1,6 @@
+import { crc32 } from "node:zlib";
+import sharp from "sharp";
+import type { RepositorySnapshotReader } from "@concord/git";
 import {
   afterAll,
   beforeAll,
@@ -7,7 +10,10 @@ import {
   test,
   vi,
 } from "vitest";
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { and, asc, eq, sql } from "drizzle-orm";
 import {
   activateRepositoryAccess,
@@ -88,6 +94,7 @@ integration("walking-skeleton API", () => {
     provider: "concord",
   };
   let repositoryFiles: { path: string; content: string }[] = [];
+  let attachmentReader: RepositorySnapshotReader | undefined;
   let duringDraftPreview: (() => Promise<void>) | undefined;
   let forgejoAccount = { id: 42, username: "acceptance" };
   let forgejoRepositories: ForgejoRepository[] = [];
@@ -113,10 +120,13 @@ integration("walking-skeleton API", () => {
       rateLimitEnabled: false,
       cookieSecure: false,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
-      repositorySnapshotReader: async (input) => ({
-        revision: input.revision,
-        files: repositoryFiles,
-      }),
+      repositorySnapshotReader: async (input) =>
+        input.attachmentPaths && attachmentReader
+          ? attachmentReader(input)
+          : {
+              revision: input.revision,
+              files: repositoryFiles,
+            },
       repositoryDraftPreviewer: async () => {
         await duringDraftPreview?.();
         return { diff: "exact preview" };
@@ -159,6 +169,7 @@ integration("walking-skeleton API", () => {
 
   beforeEach(async () => {
     repositoryFiles = [];
+    attachmentReader = undefined;
     duringDraftPreview = undefined;
     forgejoAccount = { id: 42, username: "acceptance" };
     forgejoRepositories = [];
@@ -5386,6 +5397,100 @@ integration("walking-skeleton API", () => {
     expect(forgejoWebhookCalls).toEqual([]);
   });
 
+  test("GitHub App selection verifies the installation without creating a repository webhook", async () => {
+    const headers = { origin, cookie: await signIn() };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Pilot",
+          slug: "pilot",
+          capabilities: ["core", "delivery"],
+        },
+      })
+    ).json().id;
+    const url = `/api/workspaces/${workspaceId}/git-forge`;
+    const host = { baseUrl: "https://github.com", provider: "github" };
+    for (const [path, token] of [
+      ["", "service-token"],
+      ["/personal", "personal-73"],
+    ]) {
+      const saved = await app.inject({
+        method: "PUT",
+        url: url + path,
+        headers,
+        payload: { ...host, token },
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+    }
+    forgejoRepositories = [
+      {
+        id: 71,
+        fullName: "team/app",
+        cloneUrl: "https://github.com/team/app.git",
+        defaultBranch: "main",
+        permissions: { push: false, pull: true, admin: false },
+      },
+    ];
+    const dir = await mkdtemp(join(tmpdir(), "pilot-"));
+    const keyPath = join(dir, "app.pem");
+    await writeFile(
+      keyPath,
+      generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
+        format: "pem",
+        type: "pkcs8",
+      }),
+    );
+    vi.stubEnv(
+      "CONCORD_GITHUB_APP",
+      JSON.stringify({
+        workspaceId,
+        repositoryId: 71,
+        appId: 7,
+        installationId: 11,
+        keyPath,
+      }),
+    );
+    const installation = {
+      app_id: 7,
+      id: 11,
+      suspended_at: null,
+      permissions: { contents: "read" },
+    };
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ ...installation, id: 12 }))
+      .mockResolvedValueOnce(Response.json(installation))
+      .mockResolvedValueOnce(
+        Response.json({
+          permissions: installation.permissions,
+          token: "selected",
+          repositories: [{ id: 71, full_name: "team/app" }],
+        }),
+      )
+      .mockRejectedValue(new Error("Unexpected request"));
+    const select = () =>
+      app.inject({
+        method: "POST",
+        url: `${url}/repositories`,
+        headers,
+        payload: { kind: "primary_application", externalRepositoryId: 71 },
+      });
+    try {
+      expect((await select()).statusCode).toBe(502);
+      const selected = await select();
+      expect(selected.statusCode, selected.body).toBe(202);
+      expect(forgejoWebhookCalls).toEqual([]);
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally {
+      send.mockRestore();
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true });
+    }
+  });
+
   test("private source reads require both membership and current individual provider access", async () => {
     const cookie = await signIn();
     const headers = { origin, cookie };
@@ -5696,6 +5801,471 @@ integration("walking-skeleton API", () => {
       .delete(workspaceMemberships)
       .where(eq(workspaceMemberships.workspaceId, workspaceId));
     expect((await read(cookie)).statusCode).toBe(404);
+  });
+
+  async function publicationFixture() {
+    const cookie = await signIn();
+    const headers = { origin, cookie };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Checkout",
+          slug: "checkout",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const base = `/api/workspaces/${workspaceId}`;
+    const host = { baseUrl: "https://forge.example.test", provider: "forgejo" };
+    const url = `${host.baseUrl}/private/context.git`;
+    forgejoRepositories = [
+      {
+        id: 71,
+        fullName: "private/context",
+        cloneUrl: url,
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+        public: false,
+      },
+      {
+        id: 72,
+        fullName: "private/code",
+        cloneUrl: `${host.baseUrl}/private/code.git`,
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+        public: true,
+      },
+    ];
+    for (const [suffix, token] of [
+      ["", "shared-token"],
+      ["/personal", "personal-73"],
+    ]) {
+      expect(
+        (
+          await app.inject({
+            method: "PUT",
+            url: `${base}/git-forge${suffix}`,
+            headers,
+            payload: { ...host, token },
+          })
+        ).statusCode,
+      ).toBe(200);
+    }
+    await database.db.insert(repositoryAccessSources).values(
+      forgejoRepositories.map((repo) => ({
+        ...host,
+        workspaceId,
+        url: repo.cloneUrl,
+        externalRepositoryId: repo.id,
+      })),
+    );
+    const [context] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url,
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const connectionId = context!.id;
+    await database.db.insert(repositoryRevisions).values({
+      connectionId,
+      operationId: crypto.randomUUID(),
+      revision: pinnedRevision,
+      url,
+      ref: "main",
+      sourceTimestamp: new Date(),
+    });
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId,
+        revision: pinnedRevision,
+        jobId: "preview",
+        status: "completed",
+        current: true,
+      })
+      .returning();
+    const runId = run!.id;
+    const [story, feature] = await database.db
+      .insert(indexedContextArtifacts)
+      .values(
+        ["Checkout", "Billing", "Invalid"].map((title, i) => ({
+          runId,
+          title,
+          stableId: `internal-${i}`,
+          type: i === 0 ? ("story" as const) : ("feature" as const),
+          path: `context/product/${i === 0 ? "stories" : "features"}/${title}.md`,
+          status: "approved" as const,
+          authoritative: i !== 2,
+          owners: ["owner@example.test"],
+          capabilities: ["product" as const],
+          searchDocument: "hidden",
+          markdown:
+            i === 0
+              ? "Pay now.\n[[internal-1]]\n[private](../features/Billing.md)\nContact team@example.test\n[Receipt](data:text/plain;base64,UGFpZA==)"
+              : "Invoices",
+        })),
+      )
+      .returning();
+    await database.db.insert(indexedContextRelationships).values({
+      runId,
+      sourceArtifactId: story!.id,
+      resolvedTargetArtifactId: feature!.id,
+      target: "internal-1",
+      type: "part-of",
+      key: "parent",
+    });
+    const [author] = await database.db
+      .update(users)
+      .set({ name: "Ada" })
+      .where(eq(users.email, "admin@example.com"))
+      .returning();
+    await database.db.insert(contextDrafts).values({
+      workspaceId,
+      connectionId,
+      path: story!.path,
+      createdByUserId: author!.id,
+      baseRevision: "b".repeat(40),
+      status: "published",
+      publishedRevision: pinnedRevision,
+      renderedMarkdown: "Private draft",
+      artifact: {
+        id: "internal-0",
+        type: "story",
+        title: "Checkout",
+        status: "approved",
+        owners: [],
+        capabilities: ["product"],
+        relationships: [],
+        markdown: "Private draft",
+      },
+    });
+    const preview = (payload: object = {}, session = cookie) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/publication-preview`,
+        headers: { origin, cookie: session },
+        payload,
+      });
+    return { preview, story: story!, feature: feature!, workspaceId };
+  }
+
+  test("anonymous publication previews only selected parents' pinned images and rejects changed bytes", async () => {
+    const { preview, story, feature } = await publicationFixture();
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({ markdown: "![Checkout chart](assets/private-name.png)" })
+      .where(eq(indexedContextArtifacts.id, story.id));
+    const path = "context/product/stories/assets/private-name.png";
+    let background = "red";
+    const read = vi.fn<RepositorySnapshotReader>(async ({ revision }) => ({
+      revision,
+      files: [],
+      attachments: [
+        {
+          path,
+          base64: (
+            await sharp({
+              create: { width: 12, height: 8, channels: 3, background },
+            })
+              .png()
+              .toBuffer()
+          ).toString("base64"),
+        },
+      ],
+    }));
+    attachmentReader = read;
+    await preview({ selection: [feature.id] });
+    expect(read).not.toHaveBeenCalled();
+    const selection = [story.id];
+    const result = await preview({ selection });
+    expect(result.json().documents[0].attachments).toEqual([
+      { label: "Checkout chart", text: "", png: expect.any(String) },
+    ]);
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        revision: pinnedRevision,
+        attachmentPaths: [path],
+      }),
+    );
+    expect(result.body).not.toContain("private-name");
+    const approval = result.json().fingerprint;
+    expect(approval).toBeTruthy();
+    background = "blue";
+    expect((await preview({ selection, approval })).statusCode).toBe(409);
+  });
+
+  test("anonymous publication blocks unsafe or incomplete images without exposing paths or metadata", async () => {
+    const { preview, story } = await publicationFixture();
+    const selection = [story.id];
+    let bytes = Buffer.from("<svg onload='alert(1)'/>");
+    const reader = vi.fn<RepositorySnapshotReader>(
+      async ({ revision, attachmentPaths }) => ({
+        revision,
+        files: [],
+        attachments: [
+          { path: attachmentPaths![0]!, base64: bytes.toString("base64") },
+        ],
+      }),
+    );
+    attachmentReader = reader;
+    expect(
+      (await preview({ selection, attachmentPaths: ["private.png"] }))
+        .statusCode,
+    ).toBe(400);
+    for (const markdown of [
+      "![](../private.png)",
+      "![](https://example.test/private.png)",
+      "[![Chart](private.svg)](https://example.test)",
+      "[![Chart][image]][site]\n\n[image]: private.svg\n[site]: https://example.test",
+      "[Manual](private.pdf)",
+      "![[private.svg]]",
+      "[Manual](data:text/plain;base64,====)",
+      "[Manual][file]\n\n[file]: data:text/plain;base64,UGFpZA==",
+      "![](private.png)\n".repeat(9),
+      "![Chart](private.png)",
+    ]) {
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ markdown })
+        .where(eq(indexedContextArtifacts.id, story.id));
+      const result = await preview({ selection });
+      expect(result.json()).toMatchObject({
+        warnings: ["attachment"],
+        documents: [],
+        fingerprint: null,
+      });
+      expect(result.body).not.toContain("private.");
+    }
+    expect(reader).toHaveBeenCalledTimes(1);
+    const image = () =>
+      sharp({
+        create: { width: 12, height: 8, channels: 3, background: "red" },
+      });
+    bytes = await image()
+      .withExif({ IFD0: { Artist: "private-name" } })
+      .png()
+      .toBuffer();
+    const allowed = (await preview({ selection })).json();
+    const output = Buffer.from(
+      allowed.documents[0].attachments[0].png,
+      "base64",
+    );
+    expect((await sharp(output).metadata()).exif).toBeUndefined();
+    expect(allowed.warnings).toContain("personal");
+    const animation = Buffer.from(
+      "000000086163544c000000020000000000000000",
+      "hex",
+    );
+    animation.writeUInt32BE(crc32(animation.subarray(4, 16)), 16);
+    bytes = Buffer.concat([
+      output.subarray(0, 33),
+      animation,
+      output.subarray(33),
+    ]);
+    expect((await preview({ selection })).json()).toMatchObject({
+      warnings: ["attachment"],
+      documents: [],
+      fingerprint: null,
+    });
+    bytes = await image()
+      .withExif({ IFD0: { Artist: "password=private-value" } })
+      .png()
+      .toBuffer();
+    expect((await preview({ selection })).json()).toMatchObject({
+      warnings: ["secret"],
+      documents: [],
+      fingerprint: null,
+    });
+    bytes = await image().jpeg().toBuffer();
+    expect((await preview({ selection })).json()).toMatchObject({
+      warnings: ["attachment"],
+      documents: [],
+      fingerprint: null,
+    });
+  });
+
+  test.each(["parent", "access", "revision", "visibility"])(
+    "anonymous publication rejects loss of %s during the image read",
+    async (change) => {
+      const { preview, story } = await publicationFixture();
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ markdown: "![Chart](chart.png)" })
+        .where(eq(indexedContextArtifacts.id, story.id));
+      attachmentReader = async ({ revision, attachmentPaths }) => {
+        if (change === "parent")
+          await database.db
+            .update(indexedContextArtifacts)
+            .set({ authoritative: false })
+            .where(eq(indexedContextArtifacts.id, story.id));
+        if (change === "access") personalUnavailable = true;
+        if (change === "revision")
+          await database.db
+            .update(contextIndexRuns)
+            .set({ current: false })
+            .where(eq(contextIndexRuns.id, story.runId));
+        if (change === "visibility") forgejoRepositories[0]!.public = true;
+        return {
+          revision,
+          files: [],
+          attachments: [
+            {
+              path: attachmentPaths![0]!,
+              base64: (
+                await sharp({
+                  create: {
+                    width: 1,
+                    height: 1,
+                    channels: 3,
+                    background: "red",
+                  },
+                })
+                  .png()
+                  .toBuffer()
+              ).toString("base64"),
+            },
+          ],
+        };
+      };
+      const result = await preview({ selection: [story.id] });
+      expect(result.statusCode).toBe(change === "access" ? 404 : 409);
+      expect(result.body).not.toContain("Chart");
+    },
+  );
+
+  test("anonymous publication preview includes an embedded document only with its parent and target selected", async () => {
+    const { preview, story, feature } = await publicationFixture();
+    const markdown =
+      "![[../features/Billing.md|Private label]]\nref:internal-1 context/product/stories/Checkout.md";
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({ markdown })
+      .where(eq(indexedContextArtifacts.id, story.id));
+    await database.db.insert(indexedContextLinks).values({
+      runId: story.runId,
+      sourceArtifactId: story.id,
+      resolvedTargetArtifactId: feature.id,
+      key: "embed",
+      kind: "embed",
+      label: "Private label",
+      target: "../features/Billing.md",
+      start: 0,
+      end: markdown.indexOf("\n"),
+    });
+    const single = await preview({ selection: [story.id] });
+    expect(single.json().documents[0]).toMatchObject({
+      text: "",
+      attachments: [],
+    });
+    const both = await preview({ selection: [story.id, feature.id] });
+    expect(both.json().documents).toContainEqual(
+      expect.objectContaining({
+        title: "Checkout",
+        attachments: [{ label: "Billing", text: "Invoices" }],
+      }),
+    );
+    expect(
+      (await preview({ selection: [feature.id] })).json().documents,
+    ).toMatchObject([{ title: "Billing", attachments: [] }]);
+  });
+
+  test("anonymous publication preview selects private context explicitly and projects only visible content", async () => {
+    const { preview, story } = await publicationFixture();
+    const initial = await preview();
+    expect(initial.statusCode, initial.body).toBe(200);
+    expect(initial.json()).toMatchObject({
+      visibility: "private",
+      publicContext: false,
+      documents: [],
+    });
+    const result = await preview({ selection: [story.id] });
+    expect(result.headers["cache-control"]).toContain("no-store");
+    expect(result.json().documents).toEqual([
+      {
+        title: "Checkout",
+        type: "story",
+        status: "approved",
+        text: "Pay now.\nContact [email removed]",
+        contributors: [{ name: "Ada", avatarUrl: null }],
+        attachments: [{ label: "Receipt", text: "Paid" }],
+        relationships: [],
+      },
+    ]);
+    expect(result.json().warnings).toEqual(
+      expect.arrayContaining(["personal", "references"]),
+    );
+    expect((await preview()).json().documents).toEqual([]);
+  });
+
+  test("anonymous publication preview blocks secrets in attachments and titles without echoing them", async () => {
+    const { preview, story } = await publicationFixture();
+    const selection = [story.id];
+    for (const fields of [
+      {
+        markdown: `[Details](data:text/plain;base64,${Buffer.from("password=private-value").toString("base64")})`,
+      },
+      { markdown: "All clear", title: "concord_pat_private-value" },
+    ]) {
+      await database.db
+        .update(indexedContextArtifacts)
+        .set(fields)
+        .where(eq(indexedContextArtifacts.id, story.id));
+      const result = await preview({ selection });
+      expect(result.body).not.toContain("private-value");
+      expect(result.json()).toMatchObject({
+        warnings: ["secret"],
+        documents: [],
+        fingerprint: null,
+      });
+    }
+  });
+
+  test("anonymous publication preview rechecks context visibility and admin access on review", async () => {
+    const { preview, workspaceId, story } = await publicationFixture();
+    const outsider = await signIn("visitor@example.test");
+    const [visitor] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "visitor@example.test"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: visitor!.id, roles: ["viewer"] });
+    expect((await preview({}, outsider)).statusCode).toBe(403);
+    expect((await preview({}, "")).statusCode).toBe(401);
+    expect((await preview()).json().fingerprint).toBeNull();
+    forgejoRepositories[0]!.public = true;
+    forgejoRepositories[1]!.public = false;
+    personalUnavailable = true;
+    const result = await preview();
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json().documents).toHaveLength(2);
+    expect(result.json().documents).toContainEqual(
+      expect.objectContaining({
+        title: "Checkout",
+        relationships: [{ type: "part-of", title: "Billing" }],
+      }),
+    );
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    expect(approval).toBeTruthy();
+    expect((await preview({ selection, approval })).statusCode).toBe(200);
+    forgejoRepositories[0]!.public = false;
+    expect((await preview({ selection, approval })).statusCode).toBe(404);
+    personalUnavailable = false;
+    expect((await preview({ selection, approval })).statusCode).toBe(409);
+    expect(
+      (await preview({ selection: [crypto.randomUUID()] })).statusCode,
+    ).toBe(409);
+    expect((await preview({}, "")).statusCode).toBe(401);
   });
 
   test("project setup distinguishes credential reach from public choices and withholds private names", async () => {

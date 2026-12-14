@@ -13,6 +13,7 @@ import {
   type ApplicationRepositorySnapshotResponse,
   type RepositoryCredential,
   type RepositorySnapshotFile,
+  type SnapshotAttachment,
   type RunnerDraftPublication,
   type RunnerImportRepositoryRequest,
   type RunnerImportRepositoryResponse,
@@ -199,11 +200,16 @@ export type RepositoryResolver = (input: {
   credential?: RepositoryCredential;
 }) => Promise<{ revision: string; sourceTimestamp: string }>;
 export type RepositorySnapshotReader = (input: {
+  attachmentPaths?: string[];
   guidanceRepositoryId?: string;
   url: string;
   revision: string;
   credential?: RepositoryCredential;
-}) => Promise<{ revision: string; files: RepositorySnapshotFile[] }>;
+}) => Promise<{
+  revision: string;
+  files: RepositorySnapshotFile[];
+  attachments?: SnapshotAttachment[] | undefined;
+}>;
 export type ApplicationRepositorySnapshotReader = (input: {
   url: string;
   revision: string;

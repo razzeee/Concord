@@ -8,6 +8,7 @@ const statuses = new Set([
   "ready-for-human",
   "wontfix",
   "completed",
+  "unclaimed",
   "claimed",
   "resolved",
 ]);
@@ -21,7 +22,13 @@ function blockers(value) {
   });
 }
 
-export function frontier(files) {
+export function frontier(files, deferredFiles = []) {
+  const deferred = new Set(
+    deferredFiles.flatMap((file) => {
+      const match = file.match(/^(\d+)-.*\.md$/);
+      return match ? [Number(match[1])] : [];
+    }),
+  );
   const tickets = new Map();
   for (const [file, text] of files) {
     const heading = text.match(/^# (\d+)[:.] (.+)/);
@@ -30,10 +37,24 @@ export function frontier(files) {
     const id = Number(heading[1]);
     if (tickets.has(id)) throw new Error(`${file}: duplicate ticket ${id}`);
     const metadata = text.split(/^## Comments\b/m, 1)[0].replaceAll("**", "");
-    const field = (name) =>
-      metadata.match(new RegExp(`^${name}:[ \\t]*(.*)$`, "m"))?.[1].trim();
+    const field = (name) => {
+      const matches = [
+        ...metadata.matchAll(new RegExp(`^${name}:[ \\t]*(.*)$`, "gm")),
+      ];
+      if (matches.length > 1) throw new Error(`${file}: duplicate ${name}`);
+      return matches[0]?.[1].trim();
+    };
     const status = field("Status");
-    if (!statuses.has(status))
+    const type = field("Type");
+    if (
+      (type !== undefined || status === "unclaimed") &&
+      !["research", "prototype", "grilling", "task"].includes(type)
+    )
+      throw new Error(`${file}: invalid Wayfinder type ${type}`);
+    if (
+      !statuses.has(status) ||
+      (type && !["unclaimed", "claimed", "resolved"].includes(status))
+    )
       throw new Error(`${file}: invalid status ${status}`);
     tickets.set(id, {
       title: heading[0].slice(2),
@@ -44,6 +65,12 @@ export function frontier(files) {
   }
   const checked = new Set();
   function visit(id, path) {
+    if (deferred.has(id))
+      throw new Error(
+        path.length
+          ? `Ticket ${path.at(-1)} has deferred blocker ${id}`
+          : `Ticket ${id} is both active and deferred`,
+      );
     if (checked.has(id)) return;
     if (path.includes(id))
       throw new Error(`Dependency cycle: ${[...path, id].join(" -> ")}`);
@@ -55,13 +82,20 @@ export function frontier(files) {
     checked.add(id);
   }
   for (const id of tickets.keys()) visit(id, []);
-  return [...tickets.values()].filter(
-    (ticket) =>
-      ticket.status === "ready-for-agent" &&
-      ticket.dependencies.every((id) =>
-        ["completed", "resolved"].includes(tickets.get(id).status),
-      ),
+  const all = [...tickets.values()];
+  const ready = all.filter((ticket) =>
+    ticket.dependencies.every((id) =>
+      ["completed", "resolved"].includes(tickets.get(id).status),
+    ),
   );
+  return {
+    complete: all.every(({ status }) =>
+      ["completed", "resolved", "wontfix"].includes(status),
+    ),
+    agent: ready.filter(({ status }) => status === "ready-for-agent"),
+    human: ready.filter(({ status }) => status === "ready-for-human"),
+    decisions: ready.filter(({ status }) => status === "unclaimed"),
+  };
 }
 
 if (import.meta.main) {
@@ -73,12 +107,10 @@ if (import.meta.main) {
   for (const feature of requested.length ? requested : features) {
     try {
       if (!features.includes(feature)) throw new Error("Unknown feature");
-      const directory = join(root, feature, "issues");
-      if (
-        !requested.length &&
-        !readdirSync(join(root, feature)).includes("issues")
-      )
-        continue;
+      const folder = join(root, feature);
+      const entries = readdirSync(folder);
+      const directory = join(folder, "issues");
+      if (!requested.length && !entries.includes("issues")) continue;
       const files = readdirSync(directory)
         .filter((name) => name.endsWith(".md"))
         .sort();
@@ -88,13 +120,29 @@ if (import.meta.main) {
           file,
           readFileSync(join(directory, file), "utf8"),
         ]),
+        entries.includes("deferred")
+          ? readdirSync(join(folder, "deferred"))
+          : [],
       );
       console.log(
-        `${feature}: ${ready.length} of ${files.length} tickets unblocked by dependencies`,
+        `${feature}: ${ready.complete ? "complete" : "open"} (${files.length} tickets)`,
       );
-      for (const ticket of ready)
+      if (ready.complete) continue;
+      for (const [label, queue] of [
+        ["Agent", ready.agent],
+        ["Human", ready.human],
+        ["Wayfinder", ready.decisions],
+      ]) {
+        if (!queue.length) continue;
+        console.log(`  ${label}: ${queue.length} unblocked by dependencies`);
+        for (const ticket of queue)
+          console.log(
+            `    ${ticket.title}${ticket.requires ? ` (requires: ${ticket.requires})` : ""}`,
+          );
+      }
+      if (!ready.agent.length && !ready.human.length && !ready.decisions.length)
         console.log(
-          `  ${ticket.title}${ticket.requires ? ` (requires: ${ticket.requires})` : ""}`,
+          "  No available tickets. Check claims, triage and blockers.",
         );
     } catch (error) {
       console.error(`${feature}: ${error.message}`);

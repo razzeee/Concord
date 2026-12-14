@@ -1416,6 +1416,17 @@ integration("durable command approval", () => {
       reviewerUserId: reviewerId,
     });
 
+    const updated = {
+      ...threadA,
+      capture: { ...threadA.capture, worktreeChecksum: "f".repeat(64) },
+    };
+    const changed = await recordThreadCommand(updated, "pnpm-changed", {
+      executable: "pnpm",
+      arguments: ["test"],
+      workingDirectory: ".",
+    });
+    expect(changed.recorded.status).toBe("waiting_for_approval");
+
     const nonMatching = await recordThreadCommand(threadA, "pnpm-build", {
       executable: "pnpm",
       arguments: ["build"],
@@ -1458,6 +1469,19 @@ integration("durable command approval", () => {
     );
     expect(gitDiffDenied.recorded.status).toBe("policy_denied");
 
+    const [execution] = await database.db
+      .select()
+      .from(commandExecutions)
+      .where(eq(commandExecutions.commandId, second.recorded.id));
+    const body = await prepareCommandExecution(database.db, {
+      workspaceId,
+      analysisSessionId: second.sessionId,
+      attemptId: execution!.attemptId,
+      commandId: second.recorded.id,
+      policyDecisionId: execution!.policyDecisionId,
+      operationId: execution!.operationId,
+    });
+    expect(body?.version).toBe("workbench-execution-v1");
     const revoked = await revokeThreadCommandGrant(database.db, {
       workspaceId,
       threadId: threadA.thread.id,
@@ -1466,6 +1490,15 @@ integration("durable command approval", () => {
       requestId: "revoke-pnpm-test",
     });
     expect(revoked).toEqual({ id: grantId });
+    expect(
+      await verifyExecutionAuthority(
+        database.db,
+        execution!.policyDecisionId,
+        execution!.operationId,
+        commandBodyDigest(JSON.stringify(body)),
+        true,
+      ),
+    ).toBeNull();
 
     const remainingGrants = await listThreadCommandGrants(
       database.db,
@@ -1496,6 +1529,51 @@ integration("durable command approval", () => {
       workingDirectory: ".",
     });
     expect(afterRevoke.recorded.status).toBe("waiting_for_approval");
+
+    const approve = async (item: typeof changed) =>
+      reviewCommand(database.db, {
+        workspaceId,
+        analysisSessionId: item.sessionId,
+        commandId: item.recorded.id,
+        reviewerUserId: reviewerId,
+        outcome: "approved",
+        expectedDigest: item.recorded.digest,
+        alwaysAllow: true,
+        requestId: item.recorded.id,
+      });
+    await approve(afterRevoke);
+    await approve(changed);
+    const repeated = await recordThreadCommand(updated, "pnpm-updated", {
+      executable: "pnpm",
+      arguments: ["test"],
+      workingDirectory: ".",
+    });
+    expect(repeated.recorded.status).toBe("execution_queued");
+    const [pending] = await database.db
+      .select()
+      .from(commandExecutions)
+      .where(eq(commandExecutions.commandId, repeated.recorded.id));
+    const dispatched = await prepareCommandExecution(database.db, {
+      workspaceId,
+      analysisSessionId: repeated.sessionId,
+      attemptId: pending!.attemptId,
+      commandId: repeated.recorded.id,
+      policyDecisionId: pending!.policyDecisionId,
+      operationId: pending!.operationId,
+    });
+    expect(dispatched?.version).toBe("workbench-execution-v1");
+    await database.db
+      .delete(workspaceMemberships)
+      .where(eq(workspaceMemberships.userId, reviewerId));
+    expect(
+      await verifyExecutionAuthority(
+        database.db,
+        pending!.policyDecisionId,
+        pending!.operationId,
+        commandBodyDigest(JSON.stringify(dispatched)),
+        true,
+      ),
+    ).toBeNull();
   });
 
   test("concurrent approval and denial consume one decision and create only the winning outbox effect", async () => {

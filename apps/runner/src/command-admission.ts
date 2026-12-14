@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -132,10 +133,23 @@ export function requireJournalIdentity(db: DatabaseSync, journalId: string) {
     throw new Error("command_runtime_journal_lost");
 }
 
-async function readRuntimeJournalId(root: string) {
-  const id = await readJournalIdentity(root);
+export function requireMatchingReceipt(
+  result: unknown,
+  retainedResult: unknown,
+) {
+  if (typeof result !== "string" || typeof retainedResult !== "string")
+    throw Error("command_receipt_missing");
+  const original = JSON.parse(result);
+  const retained = JSON.parse(retainedResult);
+  delete original.sourceCleanup;
+  delete retained.sourceCleanup;
+  if (!isDeepStrictEqual(original, retained))
+    throw Error("command_receipt_mismatch");
+}
+
+function boundRuntimeJournal(root: string, id: string, readOnly: boolean) {
   const db = new DatabaseSync(join(root, "command-runtime", "runtime.sqlite"), {
-    readOnly: true,
+    readOnly,
   });
   try {
     requireJournalIdentity(db, id);
@@ -144,11 +158,29 @@ async function readRuntimeJournalId(root: string) {
         .prepare("SELECT 1 FROM guest_binding WHERE id=1 AND journal_id=?")
         .get(id)
     )
-      throw new Error("command_runtime_journal_lost");
-    return id;
-  } finally {
+      throw Error("command_runtime_journal_lost");
+    if (!readOnly) db.exec("PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000");
+    return db;
+  } catch (error) {
     db.close();
+    throw error;
   }
+}
+
+export async function openRuntimeJournal(
+  root: string,
+  state: DatabaseSync,
+  readOnly = false,
+) {
+  const id = await readJournalIdentity(root);
+  requireCommandStoreBinding(state, id);
+  return boundRuntimeJournal(root, id, readOnly);
+}
+
+async function readRuntimeJournalId(root: string) {
+  const id = await readJournalIdentity(root);
+  boundRuntimeJournal(root, id, true).close();
+  return id;
 }
 
 function withCommandStore<T>(
@@ -176,6 +208,13 @@ export async function verifyCommandStore(root: string, journalId: string) {
 
 export function createCommandAdmission(root: string) {
   return {
+    assertReceipt: async (state: DatabaseSync, id: string, result: string) => {
+      using journal = await openRuntimeJournal(root, state, true);
+      const saved = journal
+        .prepare("SELECT result FROM guest_runs WHERE id=? AND started=1")
+        .get(id);
+      requireMatchingReceipt(saved?.result, result);
+    },
     admit: async (
       db: DatabaseSync,
       identity: ExecutionIdentity,
