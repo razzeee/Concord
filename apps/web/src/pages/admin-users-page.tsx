@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import type { AdminUser, AdminUserOidcIdentity } from "@concord/contracts";
 import {
   KeyRoundIcon,
+  BanIcon,
   Link2Icon,
   PencilIcon,
   PlusIcon,
@@ -151,6 +152,88 @@ function EditUserDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function SuspensionDialog({
+  target,
+  onClose,
+  onUpdated,
+}: {
+  target: AdminUser;
+  onClose: () => void;
+  onUpdated: () => Promise<void>;
+}) {
+  const [reason, setReason] = useState("");
+  const action = target.suspended ? "Restore" : "Suspend";
+  const change = concord.usePatchApiAdminUsersUserId({
+    mutation: {
+      onSuccess: async (updated) => {
+        onClose();
+        toast({
+          title: `${updated.suspended ? "Suspended" : "Restored"} ${updated.name}`,
+        });
+        await onUpdated();
+      },
+    },
+  });
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {action} {target.name}?
+          </DialogTitle>
+          <DialogDescription>
+            {target.suspended
+              ? "This user can sign in again with their current permissions. They must reconnect personal Git accounts and replace revoked tokens."
+              : "This signs the user out and blocks sign-in. Concord disconnects personal Git accounts, revokes tokens and command grants, pauses Schedules and stops pending work."}
+          </DialogDescription>
+        </DialogHeader>
+        <Field>
+          <FieldLabel htmlFor="suspension-reason">Reason</FieldLabel>
+          <Input
+            id="suspension-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={500}
+            required
+          />
+          <p className="text-xs text-muted-foreground">
+            The audit log records this reason. Leave out private details.
+          </p>
+        </Field>
+        {change.error ? <ErrorAlert message={change.error.message} /> : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant={target.suspended ? "default" : "destructive"}
+            disabled={!reason.trim() || change.isPending}
+            onClick={() =>
+              change.mutate({
+                userId: target.id,
+                data: {
+                  suspension: {
+                    suspended: !target.suspended,
+                    reason: reason.trim(),
+                  },
+                },
+              })
+            }
+          >
+            {action} user
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -531,6 +614,9 @@ export function AdminUsersPage() {
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<AdminUser | null>(null);
+  const [suspensionTarget, setSuspensionTarget] = useState<AdminUser | null>(
+    null,
+  );
   const [deactivateTarget, setDeactivateTarget] = useState<AdminUser | null>(
     null,
   );
@@ -821,7 +907,7 @@ export function AdminUsersPage() {
                               ) : null}
                               {isDeactivated ? (
                                 <Badge variant="secondary" className="text-2xs">
-                                  Deactivated
+                                  {user.suspended ? "Suspended" : "Deactivated"}
                                 </Badge>
                               ) : null}
                               {isSelf ? (
@@ -837,7 +923,9 @@ export function AdminUsersPage() {
                               Created <RelativeTime iso={user.createdAt} />
                               {user.deactivatedAt ? (
                                 <>
-                                  {" · Deactivated "}
+                                  {user.suspended
+                                    ? " · Suspended "
+                                    : " · Deactivated "}
                                   <RelativeTime iso={user.deactivatedAt} />
                                 </>
                               ) : null}
@@ -845,7 +933,7 @@ export function AdminUsersPage() {
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:max-w-2/3 sm:justify-end lg:max-w-3/4">
                           {!user.isAdministrator &&
                           !isSelf &&
                           !isDeactivated ? (
@@ -921,7 +1009,25 @@ export function AdminUsersPage() {
                               </>
                             )}
                           </Button>
-                          {isDeactivated ? (
+                          {!isSelf && (!isDeactivated || user.suspended) ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={
+                                user.suspended ? "outline" : "ghost-destructive"
+                              }
+                              disabled={isLastActiveAdmin}
+                              onClick={() => setSuspensionTarget(user)}
+                            >
+                              {user.suspended ? (
+                                <UserCheckIcon data-icon="inline-start" />
+                              ) : (
+                                <BanIcon data-icon="inline-start" />
+                              )}
+                              {user.suspended ? "Restore" : "Suspend"}
+                            </Button>
+                          ) : null}
+                          {user.suspended ? null : isDeactivated ? (
                             <Button
                               type="button"
                               size="sm"
@@ -1049,6 +1155,13 @@ export function AdminUsersPage() {
         }}
       />
 
+      {suspensionTarget ? (
+        <SuspensionDialog
+          target={suspensionTarget}
+          onClose={() => setSuspensionTarget(null)}
+          onUpdated={refreshUsers}
+        />
+      ) : null}
       <DeactivateUserDialog
         target={deactivateTarget}
         onClose={() => {

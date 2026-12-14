@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PatchApiAdminUsersUserIdBodySuspension } from './patchApiAdminUsersUserIdBodySuspension';
 
 export type PatchApiAdminUsersUserIdBody = {
   /**
@@ -18,6 +19,7 @@ export type PatchApiAdminUsersUserIdBody = {
   email?: string;
   isAdministrator?: boolean;
   deactivated?: boolean;
+  suspension?: PatchApiAdminUsersUserIdBodySuspension;
   /**
      * @minLength 12
      * @maxLength 256

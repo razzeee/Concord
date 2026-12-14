@@ -256,7 +256,9 @@ export async function loadWorkspaceMembership(
     select ${workspaces.capabilities} as capabilities, ${workspaces.archivedAt} as "archivedAt",
       ${organization} as "organizationRole"
     from ${workspaces}
-    where ${workspaces.id} = ${workspaceId} limit 1${lock}
+    where ${workspaces.id} = ${workspaceId}
+      and exists (select 1 from ${users} where ${users.id}=${userId} and not ${users.suspended}${options.forUpdate || options.forShare ? sql` for share` : sql``})
+    limit 1${lock}
   `);
   if (!workspace.rows[0]) return null;
   const membership = await executor.execute<{

@@ -804,6 +804,7 @@ export * from './patchApiAccountThemeBodyThemePreference';
 export * from './patchApiAdminUsersUserId200';
 export * from './patchApiAdminUsersUserId200OidcIdentitiesItem';
 export * from './patchApiAdminUsersUserIdBody';
+export * from './patchApiAdminUsersUserIdBodySuspension';
 export * from './patchApiWorkspacesWorkspaceId200';
 export * from './patchApiWorkspacesWorkspaceId200ActionsItem';
 export * from './patchApiWorkspacesWorkspaceId200CapabilitiesItem';

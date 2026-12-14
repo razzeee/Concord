@@ -61,6 +61,7 @@ export const adminUserSchema = z
     avatarUrl: z.string().nullable().optional(),
     isAdministrator: z.boolean(),
     deactivatedAt: z.string().datetime().nullable().default(null),
+    suspended: z.boolean().default(false),
     createdAt: z.string().datetime(),
     oidcIdentities: z.array(adminUserOidcIdentitySchema),
   })
@@ -93,16 +94,25 @@ export const updateAdminUserSchema = z
     email: normalizedEmailSchema.optional(),
     isAdministrator: z.boolean().optional(),
     deactivated: z.boolean().optional(),
+    suspension: z
+      .object({
+        suspended: z.boolean(),
+        reason: z.string().trim().min(1).max(500),
+      })
+      .strict()
+      .optional(),
     password: z.string().min(12).max(256).optional(),
   })
   .strict()
   .refine(
     (value) =>
-      value.name !== undefined ||
-      value.email !== undefined ||
-      value.isAdministrator !== undefined ||
-      value.deactivated !== undefined ||
-      value.password !== undefined,
+      value.suspension
+        ? Object.keys(value).length === 1
+        : value.name !== undefined ||
+          value.email !== undefined ||
+          value.isAdministrator !== undefined ||
+          value.deactivated !== undefined ||
+          value.password !== undefined,
     { message: "Provide at least one account update" },
   );
 
