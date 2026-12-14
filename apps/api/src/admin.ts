@@ -1,3 +1,5 @@
+import { createHash, randomBytes } from "node:crypto";
+import { createTransport } from "nodemailer";
 import { recordAudit } from "@concord/audit";
 import {
   createImpersonationSession,
@@ -13,6 +15,8 @@ import {
   adminUserSchema,
   adminUsersResponseSchema,
   createAdminUserSchema,
+  inviteUserSchema,
+  acceptInvitationSchema,
   idSchema,
   linkOidcIdentitySchema,
   normalizeThemeConfig,
@@ -27,6 +31,7 @@ import {
 } from "@concord/contracts";
 import {
   oidcIdentities,
+  accountInvitations,
   oidcProviders,
   registrationPolicy,
   users,
@@ -77,6 +82,8 @@ export function registerAdminRoutes(
   db: Database,
   options: {
     registrationMode?: string | undefined;
+    smtpUrl?: string | undefined;
+    smtpFrom?: string | undefined;
     oidc?: OidcOptions | undefined;
     webOrigin: string;
     cookieSecure: boolean;
@@ -157,8 +164,7 @@ export function registerAdminRoutes(
     });
   }
 
-  app.get("/api/admin/auth/registration", async (request, reply) => {
-    if (!(await requireAdministrator(request, reply))) return;
+  async function readPolicy(executor: Pick<Database, "select"> = db) {
     if (options.registrationMode !== undefined) {
       return registrationPolicySchema.parse({
         source: "environment",
@@ -169,7 +175,11 @@ export function registerAdminRoutes(
       });
     }
     try {
-      const [row] = await db.select().from(registrationPolicy).limit(1);
+      const [row] = await executor
+        .select()
+        .from(registrationPolicy)
+        .limit(1)
+        .for("share");
       return registrationPolicySchema.parse({
         mode: row ? row.mode : "closed",
         revision: row ? row.revision : 0,
@@ -182,6 +192,138 @@ export function registerAdminRoutes(
         source: "unavailable",
       });
     }
+  }
+
+  app.get("/api/admin/auth/registration", async (request, reply) => {
+    if (!(await requireAdministrator(request, reply))) return;
+    return readPolicy();
+  });
+
+  async function requireInvitations(executor: Pick<Database, "select">) {
+    if ((await readPolicy(executor)).mode !== "invitation-only") {
+      throw new AdminHttpError(
+        403,
+        "registration_closed",
+        "Registration is closed.",
+      );
+    }
+  }
+
+  app.post("/api/admin/invitations", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const { email } = inviteUserSchema.parse(request.body);
+    await requireInvitations(db);
+    const [existing] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${email}`);
+    if (existing)
+      throw new AdminHttpError(
+        409,
+        "already_registered",
+        "This address already has an account.",
+      );
+    const token = randomBytes(32).toString("base64url");
+    const link = new URL(`/login#invite=${token}`, options.webOrigin);
+    if (
+      !options.smtpUrl ||
+      !/^smtps?:\/\//.test(options.smtpUrl) ||
+      !options.smtpFrom
+    ) {
+      throw new AdminHttpError(
+        503,
+        "smtp_unavailable",
+        "Configure SMTP before sending invitations.",
+      );
+    }
+    try {
+      await createTransport(options.smtpUrl).sendMail({
+        from: options.smtpFrom,
+        to: email,
+        subject: "Your invitation to Concord",
+        text: `Create your Concord account at ${link.host}. This invitation gives you no workspace or repository access.\n\n${link.href}\n\nOnly use this link yourself. It expires in seven days.`,
+      });
+    } catch {
+      throw new AdminHttpError(
+        503,
+        "delivery_failed",
+        "Concord could not send the invitation. Check SMTP and try again.",
+      );
+    }
+    if (!(await requireAdministrator(request, reply))) return;
+    await db.transaction(async (tx) => {
+      await requireInvitations(tx);
+      const [invitation] = await tx
+        .insert(accountInvitations)
+        .values({
+          email,
+          invitedBy: actor.id,
+          tokenHash: createHash("sha256").update(token).digest("hex"),
+        })
+        .returning({ id: accountInvitations.id });
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: actor.id,
+        action: "admin.invitation_sent",
+        targetType: "account_invitation",
+        targetId: invitation!.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: {},
+      });
+    });
+    return reply.code(204).send();
+  });
+
+  app.post("/api/auth/invitations/accept", async (request, reply) => {
+    const { email, name, token, password } = acceptInvitationSchema.parse(
+      request.body,
+    );
+    const invalid = new AdminHttpError(
+      400,
+      "invalid_invitation",
+      "Check the invited email address or ask for a new invitation.",
+    );
+    const matches = and(
+      eq(accountInvitations.email, email),
+      eq(
+        accountInvitations.tokenHash,
+        createHash("sha256").update(token).digest("hex"),
+      ),
+      sql`${accountInvitations.createdAt} > clock_timestamp() - interval '168 hours'`,
+    );
+    const [pending] = await db
+      .select({ id: accountInvitations.id })
+      .from(accountInvitations)
+      .where(matches);
+    if (!pending) throw invalid;
+    const passwordHash = await hashPassword(password);
+    await db.transaction(async (tx) => {
+      await requireInvitations(tx);
+      const [claimed] = await tx
+        .delete(accountInvitations)
+        .where(matches)
+        .returning({ id: accountInvitations.id });
+      if (!claimed) throw invalid;
+      const [user] = await tx
+        .insert(users)
+        .values({ email, name, passwordHash })
+        .onConflictDoNothing()
+        .returning({ id: users.id });
+      if (!user) throw invalid;
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: user.id,
+        action: "account.invitation_accepted",
+        targetType: "account_invitation",
+        targetId: claimed.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: {},
+      });
+    });
+    return reply.code(204).send();
   });
 
   app.put("/api/admin/auth/registration", async (request, reply) => {

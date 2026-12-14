@@ -1,5 +1,6 @@
 import * as concord from "@/api/generated/concord";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toast } from "@/components/ui/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -109,12 +110,120 @@ function WorkflowShowcase() {
   );
 }
 
+function InvitationPage({
+  token,
+  onAccepted,
+}: {
+  token: string;
+  onAccepted: () => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    window.history.replaceState(window.history.state, "", "/login");
+  }, []);
+  return (
+    <main className="grid min-h-dvh place-items-center bg-background p-6">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>
+            <h1 className="font-heading text-display font-medium">
+              Accept invitation
+            </h1>
+          </CardTitle>
+          <CardDescription>
+            Create a Concord account on {window.location.host}. You won&apos;t
+            join any workspaces or gain repository access.
+          </CardDescription>
+        </CardHeader>
+        <form
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            setPending(true);
+            try {
+              await concord.postApiAuthInvitationsAccept({
+                token,
+                name: String(data.get("name")),
+                email: String(data.get("email")),
+                password: String(data.get("password")),
+              });
+              onAccepted();
+            } catch (cause) {
+              setPending(false);
+              setError(
+                cause instanceof Error
+                  ? cause.message
+                  : "Concord could not create your account.",
+              );
+            }
+          }}
+        >
+          <CardContent>
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="invite-name">Name</FieldLabel>
+                <Input
+                  id="invite-name"
+                  name="name"
+                  autoComplete="name"
+                  maxLength={120}
+                  required
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="invite-email">
+                  Invited email address
+                </FieldLabel>
+                <Input
+                  id="invite-email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="invite-password">Password</FieldLabel>
+                <Input
+                  id="invite-password"
+                  name="password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={12}
+                  maxLength={256}
+                  required
+                />
+                <p className="text-xs text-muted-foreground">
+                  Use at least 12 characters.
+                </p>
+              </Field>
+              {error ? <ErrorAlert message={error} /> : null}
+            </FieldGroup>
+          </CardContent>
+          <CardFooter className="mt-6 flex-wrap gap-3">
+            <Button type="submit" disabled={pending}>
+              {pending ? "Creating account..." : "Create account"}
+            </Button>
+            <a className={buttonVariants({ variant: "ghost" })} href="/login">
+              Sign in instead
+            </a>
+          </CardFooter>
+        </form>
+      </Card>
+    </main>
+  );
+}
+
 export function LoginPage({
   onApplyTheme,
 }: {
   onApplyTheme: (next: ThemeApplyInput) => void;
 }) {
-  useDocumentTitle("Sign in");
+  const [invitation, setInvitation] = useState(() =>
+    new URLSearchParams(location.hash.slice(1)).get("invite"),
+  );
+  useDocumentTitle(invitation ? "Accept invitation" : "Sign in");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: options } = concord.useGetApiAuthOptions();
@@ -136,6 +245,16 @@ export function LoginPage({
       onError: (error) => setMessage(error.message),
     },
   });
+  if (invitation)
+    return (
+      <InvitationPage
+        token={invitation}
+        onAccepted={() => {
+          setInvitation(null);
+          toast({ title: "Account created. Sign in to continue." });
+        }}
+      />
+    );
   return (
     <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.25fr_minmax(380px,.75fr)]">
       <section className="flex flex-col justify-between gap-10 border-border bg-sidebar px-6 py-8 sm:px-10 lg:min-h-dvh lg:border-r lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-12">

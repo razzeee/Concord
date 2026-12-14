@@ -175,6 +175,7 @@ import type {
   PostApiAccountPenpotProvision200,
   PostApiAccountPenpotProvisionBody,
   PostApiAccountPenpotProvisionParams,
+  PostApiAdminInvitationsBody,
   PostApiAdminUsers201,
   PostApiAdminUsersBody,
   PostApiAdminUsersUserIdImpersonate200,
@@ -182,6 +183,7 @@ import type {
   PostApiAdminUsersUserIdOidcIdentities201,
   PostApiAdminUsersUserIdOidcIdentitiesBody,
   PostApiAdminUsersUserIdOidcIdentitiesUnlinkBody,
+  PostApiAuthInvitationsAcceptBody,
   PostApiAuthLogin200,
   PostApiAuthLoginBody,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench200,
@@ -14285,6 +14287,142 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPutApiAdminAuthRegistrationMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAdminInvitationsUrl = () => {
+
+
+
+
+  return `/api/admin/invitations`
+}
+
+export const postApiAdminInvitations = async (postApiAdminInvitationsBody: PostApiAdminInvitationsBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAdminInvitationsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAdminInvitationsBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAdminInvitationsMutationKey = () => ['postApiAdminInvitations'] as const;
+
+export const getPostApiAdminInvitationsMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAdminInvitations>>, TError,PostApiAdminInvitationsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAdminInvitations>>, TError,PostApiAdminInvitationsMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAdminInvitationsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAdminInvitations>>, PostApiAdminInvitationsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAdminInvitations(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAdminInvitationsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAdminInvitations>>>
+    export type PostApiAdminInvitationsMutationBody = PostApiAdminInvitationsBody
+    export type PostApiAdminInvitationsMutationError = ErrorType<ApiError>
+    export type PostApiAdminInvitationsMutationVariables = {data: PostApiAdminInvitationsBody}
+
+    export const usePostApiAdminInvitations = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAdminInvitations>>, TError,PostApiAdminInvitationsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAdminInvitations>>,
+        TError,
+        PostApiAdminInvitationsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAdminInvitationsMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAuthInvitationsAcceptUrl = () => {
+
+
+
+
+  return `/api/auth/invitations/accept`
+}
+
+export const postApiAuthInvitationsAccept = async (postApiAuthInvitationsAcceptBody: PostApiAuthInvitationsAcceptBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAuthInvitationsAcceptUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAuthInvitationsAcceptBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAuthInvitationsAcceptMutationKey = () => ['postApiAuthInvitationsAccept'] as const;
+
+export const getPostApiAuthInvitationsAcceptMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAuthInvitationsAccept>>, TError,PostApiAuthInvitationsAcceptMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAuthInvitationsAccept>>, TError,PostApiAuthInvitationsAcceptMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAuthInvitationsAcceptMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAuthInvitationsAccept>>, PostApiAuthInvitationsAcceptMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAuthInvitationsAccept(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAuthInvitationsAcceptMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAuthInvitationsAccept>>>
+    export type PostApiAuthInvitationsAcceptMutationBody = PostApiAuthInvitationsAcceptBody
+    export type PostApiAuthInvitationsAcceptMutationError = ErrorType<ApiError>
+    export type PostApiAuthInvitationsAcceptMutationVariables = {data: PostApiAuthInvitationsAcceptBody}
+
+    export const usePostApiAuthInvitationsAccept = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAuthInvitationsAccept>>, TError,PostApiAuthInvitationsAcceptMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAuthInvitationsAccept>>,
+        TError,
+        PostApiAuthInvitationsAcceptMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAuthInvitationsAcceptMutationOptions(options), queryClient);
     }
 
 export const getGetApiAdminAuthOidcUrl = () => {
