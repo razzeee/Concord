@@ -81,12 +81,22 @@ test("Owners and Admins manage an organization while Members read its workspaces
   await admin.getByLabel("Name", { exact: true }).fill(name);
   await admin.getByRole("button", { name: "Create workspace" }).click();
   await expect(admin).toHaveURL(new RegExp(`/orchard-${suffix}`));
+  await admin.goto(`/orchard-${suffix}/settings`);
+  await expect(
+    admin.getByRole("heading", { name: "Workspace settings" }),
+  ).toBeVisible();
+  await expect(admin.getByText("Remote MCP connections")).toHaveCount(0);
+  await expect(admin.getByText("Manage workspace access tokens")).toHaveCount(
+    0,
+  );
+  await admin.goto(`/orchard-${suffix}`);
   await admin.getByRole("link", { name: "Manage workspace members" }).click();
   await expect(admin.getByRole("button", { name: "Add member" })).toBeVisible();
   await member.goto("/");
   await member.getByRole("link", { name: new RegExp(name) }).click();
   await expect(member).toHaveURL(new RegExp(`/orchard-${suffix}`));
   await expect(member.getByText(`Owned by ${name}`)).toBeVisible();
+  await expect(member.getByText(/created this workspace/)).toBeVisible();
   await expect(
     member.getByRole("link", { name: "Manage workspace members" }),
   ).toHaveCount(0);
@@ -94,6 +104,30 @@ test("Owners and Admins manage an organization while Members read its workspaces
   await member.getByRole("button", { name: "Organizations" }).click();
   await expect(member.getByText("Your role: Member")).toBeVisible();
   await expect(member.getByLabel("Member email")).toHaveCount(0);
+  const row = admin.getByRole("article").filter({ hasText: reader });
+  await expect(row.getByText("Inherited access: Member")).toBeVisible();
+  await admin.getByLabel("Email", { exact: true }).fill(reader);
+  await admin.getByRole("button", { name: "Add member" }).click();
+  await expect(row.getByText("Direct assignment")).toBeVisible();
+  await expect(row.getByText("Inherited access: Member")).toBeVisible();
+  await page.getByLabel(`Remove ${reader}`).click();
+  const retain = page.getByLabel(`Keep ${name}`);
+  await expect(retain).not.toBeChecked();
+  await retain.check();
+  await page.getByRole("button", { name: "Confirm removal" }).click();
+  await expect(page.getByLabel(`Role for ${reader}`)).toHaveCount(0);
+  await admin.reload();
+  await expect(row.getByText("Outside collaborator")).toBeVisible();
+  await member.goto("/");
+  await expect(member.getByText("Outside collaborator")).toBeVisible();
+  await row.getByRole("button", { name: "Remove" }).click();
+  await admin
+    .getByRole("button", { name: "Remove member", exact: true })
+    .click();
+  await expect(row).toHaveCount(0);
+  await expect(
+    member.getByRole("link", { name: new RegExp(name) }),
+  ).toHaveCount(0, { timeout: 10000 });
   await page.getByRole("button", { name: "Delete organization" }).click();
   await page.getByRole("button", { name: "Confirm deletion" }).click();
   await expect(

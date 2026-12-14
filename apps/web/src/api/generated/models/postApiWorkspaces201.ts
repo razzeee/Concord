@@ -7,6 +7,7 @@
 import type { PostApiWorkspaces201ActionsItem } from './postApiWorkspaces201ActionsItem';
 import type { PostApiWorkspaces201CapabilitiesItem } from './postApiWorkspaces201CapabilitiesItem';
 import type { PostApiWorkspaces201ContextPublicationMode } from './postApiWorkspaces201ContextPublicationMode';
+import type { PostApiWorkspaces201OrganizationRole } from './postApiWorkspaces201OrganizationRole';
 import type { PostApiWorkspaces201RolesItem } from './postApiWorkspaces201RolesItem';
 import type { PostApiWorkspaces201WorkbenchPermissionMode } from './postApiWorkspaces201WorkbenchPermissionMode';
 
@@ -14,6 +15,7 @@ export type PostApiWorkspaces201 = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   organizationName?: string;
+  organizationRole?: PostApiWorkspaces201OrganizationRole;
   inheritedOnly?: boolean;
   /**
      * @minLength 2

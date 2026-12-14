@@ -990,6 +990,7 @@ export function registerPlatformExtensionRoutes(
       | boolean
       | {
           allowBearerMcp?: boolean;
+          includeOrganization?: boolean;
           patScope?: WorkspaceAccessTokenScope;
           requiredAction?: WorkspaceAction;
         } = false,
@@ -1090,7 +1091,11 @@ export function registerPlatformExtensionRoutes(
       });
       return null;
     }
-    const access = await loadWorkspaceAccess(db, user.id, workspaceId);
+    const access = await loadWorkspaceAccess(db, user.id, workspaceId, {
+      includeOrganization:
+        typeof authOptions === "object" &&
+        authOptions.includeOrganization === true,
+    });
     if (!access)
       throw new ExtensionHttpError(404, "not_found", "Workspace was not found");
     return { user, workspaceId, access };
@@ -9292,8 +9297,20 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.get("/api/workspaces/:workspaceId/activity", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
+    const ctx = await requireWorkspaceMember(request, reply, {
+      includeOrganization: true,
+    });
     if (!ctx) return;
+    const { inheritedOnly, roles, capabilities } = ctx.access;
+    if (
+      decideWorkspaceAction(roles, capabilities, "workspace.view").outcome !==
+      "allow"
+    )
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Workspace access is required",
+      );
     const rows = await db
       .select({
         id: auditEvents.id,
@@ -9314,6 +9331,15 @@ export function registerPlatformExtensionRoutes(
           eq(auditEvents.workspaceId, ctx.workspaceId),
           isNotNull(auditEvents.actorId),
           notInArray(auditEvents.action, AUTOMATED_ACTIVITY_ACTIONS),
+          inheritedOnly
+            ? inArray(auditEvents.action, [
+                "workspace.created",
+                "workspace.renamed",
+                "workspace.capabilities_changed",
+                "workspace.archived",
+                "workspace.restored",
+              ])
+            : undefined,
         ),
       )
       .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
@@ -9325,13 +9351,13 @@ export function registerPlatformExtensionRoutes(
       targetType: row.targetType,
       targetId: row.targetId,
       outcome: row.outcome,
-      metadata: row.metadata,
+      metadata: inheritedOnly ? {} : row.metadata,
       createdAt: row.createdAt.toISOString(),
       actor: row.actorId
         ? {
             id: row.actorId,
             name: row.actorName ?? "Workspace member",
-            email: row.actorEmail ?? "",
+            email: inheritedOnly ? "" : (row.actorEmail ?? ""),
           }
         : { id: "system", name: "Concord", email: "" },
     }));
@@ -14981,6 +15007,13 @@ export function registerPlatformExtensionRoutes(
       const tokenPrefix = secret.slice(0, 18);
       const tokenHash = createHash("sha256").update(secret).digest("hex");
       const created = await db.transaction(async (tx) => {
+        requireWritableWorkspace(
+          await requireCurrentWorkspaceActor(
+            tx,
+            ctx,
+            request.cookies[sessionCookieName],
+          ),
+        );
         const [row] = await tx
           .insert(mcpTokens)
           .values({
@@ -15114,6 +15147,13 @@ export function registerPlatformExtensionRoutes(
       const tokenPrefix = secret.slice(0, 18);
       const tokenHash = createHash("sha256").update(secret).digest("hex");
       const created = await db.transaction(async (tx) => {
+        requireWritableWorkspace(
+          await requireCurrentWorkspaceActor(
+            tx,
+            ctx,
+            request.cookies[sessionCookieName],
+          ),
+        );
         const [row] = await tx
           .insert(workspaceAccessTokens)
           .values({

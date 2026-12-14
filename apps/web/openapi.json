@@ -46057,12 +46057,50 @@
                                     "admin",
                                     "owner"
                                   ]
+                                },
+                                "directAssignments": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "roles": {
+                                        "minItems": 1,
+                                        "maxItems": 5,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "enum": [
+                                            "admin",
+                                            "product_owner",
+                                            "designer",
+                                            "engineer",
+                                            "viewer"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "roles"
+                                    ],
+                                    "additionalProperties": false
+                                  }
                                 }
                               },
                               "required": [
                                 "id",
                                 "email",
-                                "role"
+                                "role",
+                                "directAssignments"
                               ],
                               "additionalProperties": false
                             }
@@ -46433,6 +46471,14 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "retainWorkspaceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
                   }
                 },
                 "required": [
@@ -46580,6 +46626,14 @@
                       },
                       "organizationName": {
                         "type": "string"
+                      },
+                      "organizationRole": {
+                        "type": "string",
+                        "enum": [
+                          "member",
+                          "admin",
+                          "owner"
+                        ]
                       },
                       "inheritedOnly": {
                         "type": "boolean"
@@ -46817,6 +46871,14 @@
                     },
                     "organizationName": {
                       "type": "string"
+                    },
+                    "organizationRole": {
+                      "type": "string",
+                      "enum": [
+                        "member",
+                        "admin",
+                        "owner"
+                      ]
                     },
                     "inheritedOnly": {
                       "type": "boolean"
@@ -51559,6 +51621,14 @@
                     "organizationName": {
                       "type": "string"
                     },
+                    "organizationRole": {
+                      "type": "string",
+                      "enum": [
+                        "member",
+                        "admin",
+                        "owner"
+                      ]
+                    },
                     "inheritedOnly": {
                       "type": "boolean"
                     },
@@ -51813,6 +51883,42 @@
                           ]
                         }
                       },
+                      "organizationRole": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "member",
+                              "admin",
+                              "owner"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "inheritedOnly": {
+                        "type": "boolean"
+                      },
+                      "actions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "workspace.view",
+                            "workspace.setup",
+                            "members.manage",
+                            "repositories.manage",
+                            "product.use",
+                            "design.use",
+                            "delivery.use",
+                            "engineering.use",
+                            "reviews.manage",
+                            "schedules.manage"
+                          ]
+                        }
+                      },
                       "aiValidationEnabled": {
                         "type": "boolean"
                       },
@@ -52007,6 +52113,42 @@
                           "designer",
                           "engineer",
                           "viewer"
+                        ]
+                      }
+                    },
+                    "organizationRole": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "member",
+                            "admin",
+                            "owner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "inheritedOnly": {
+                      "type": "boolean"
+                    },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "workspace.view",
+                          "workspace.setup",
+                          "members.manage",
+                          "repositories.manage",
+                          "product.use",
+                          "design.use",
+                          "delivery.use",
+                          "engineering.use",
+                          "reviews.manage",
+                          "schedules.manage"
                         ]
                       }
                     },
@@ -52240,6 +52382,42 @@
                           "designer",
                           "engineer",
                           "viewer"
+                        ]
+                      }
+                    },
+                    "organizationRole": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "member",
+                            "admin",
+                            "owner"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "inheritedOnly": {
+                      "type": "boolean"
+                    },
+                    "actions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "workspace.view",
+                          "workspace.setup",
+                          "members.manage",
+                          "repositories.manage",
+                          "product.use",
+                          "design.use",
+                          "delivery.use",
+                          "engineering.use",
+                          "reviews.manage",
+                          "schedules.manage"
                         ]
                       }
                     },

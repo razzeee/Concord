@@ -4,6 +4,8 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdMembers201ActionsItem } from './postApiWorkspacesWorkspaceIdMembers201ActionsItem';
+import type { PostApiWorkspacesWorkspaceIdMembers201OrganizationRole } from './postApiWorkspacesWorkspaceIdMembers201OrganizationRole';
 import type { PostApiWorkspacesWorkspaceIdMembers201RolesItem } from './postApiWorkspacesWorkspaceIdMembers201RolesItem';
 
 export type PostApiWorkspacesWorkspaceIdMembers201 = {
@@ -20,6 +22,9 @@ export type PostApiWorkspacesWorkspaceIdMembers201 = {
      * @maxItems 5
      */
   roles: PostApiWorkspacesWorkspaceIdMembers201RolesItem[];
+  organizationRole?: PostApiWorkspacesWorkspaceIdMembers201OrganizationRole;
+  inheritedOnly?: boolean;
+  actions?: PostApiWorkspacesWorkspaceIdMembers201ActionsItem[];
   aiValidationEnabled: boolean;
   isAdministrator?: boolean;
 };

@@ -494,6 +494,10 @@ function normalizedEnumValues<T extends string>(
   );
 }
 
+const workspaceListOptions = concord.getGetApiWorkspacesQueryOptions({
+  query: { refetchInterval: 5000 },
+});
+
 const rootRoute = createRootRoute({ component: () => <Outlet /> });
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -1504,10 +1508,18 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
           <CardDescription>
             {workspace.organizationName ? (
               <span className="block truncate">
-                {workspace.organizationName}
+                {workspace.organizationName}:{" "}
+                {workspace.organizationRole ? (
+                  `Inherited access as ${workspace.organizationRole}`
+                ) : (
+                  <span>Outside collaborator</span>
+                )}
               </span>
             ) : null}
             <span className="capitalize">
+              {workspace.organizationName && !workspace.inheritedOnly
+                ? "Direct assignment: "
+                : null}
               {workspace.roles.join(", ").replaceAll("_", " ")}
             </span>
             {archived
@@ -1545,7 +1557,7 @@ function WorkspacesPage() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const session = concord.useGetApiSession(sessionOptions);
-  const workspaces = concord.useGetApiWorkspaces();
+  const workspaces = useQuery(workspaceListOptions);
   const organizations = concord.useGetApiOrganizations();
   const canCreate = organizations.data?.canCreate !== false;
   const create = concord.usePostApiWorkspaces({
@@ -1815,6 +1827,41 @@ function WorkspaceForm({
   );
 }
 
+function InheritedActivity({ workspaceId }: { workspaceId: string }) {
+  const activity = concord.useGetApiWorkspacesWorkspaceIdActivity(workspaceId, {
+    query: { refetchInterval: 15000 },
+  });
+  const verbs: Record<string, string> = {
+    "workspace.created": "created this workspace",
+    "workspace.renamed": "renamed this workspace",
+    "workspace.capabilities_changed": "updated workspace capabilities",
+    "workspace.archived": "archived this workspace",
+    "workspace.restored": "restored this workspace",
+  };
+  return (
+    <section className="mt-6 max-w-xl">
+      <h2 className="mb-2 font-medium">Workspace activity</h2>
+      <ul className="divide-y text-sm">
+        {activity.data?.slice(0, 10).map((item) =>
+          verbs[item.action] ? (
+            <li
+              className="flex flex-wrap justify-between gap-2 py-2"
+              key={item.id}
+            >
+              <span>
+                {item.actor.name} {verbs[item.action]}
+              </span>
+              <time className="text-muted-foreground" dateTime={item.createdAt}>
+                {new Date(item.createdAt).toLocaleDateString()}
+              </time>
+            </li>
+          ) : null,
+        )}
+      </ul>
+    </section>
+  );
+}
+
 function WorkspacePage() {
   const { workspaceId } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
@@ -1833,9 +1880,14 @@ function WorkspacePage() {
             ))}
           </ul>
           <p className="mt-4 text-sm text-muted-foreground">
-            Your organization gives you access to workspace details. Ask a
-            workspace administrator for a direct role to work with project
-            content.
+            You inherit read access as{" "}
+            {workspace.organizationRole === "member"
+              ? "a Member"
+              : workspace.organizationRole === "admin"
+                ? "an Admin"
+                : "an Owner"}{" "}
+            of {workspace.organizationName}. Ask a workspace administrator for a
+            direct assignment to work with project content.
           </p>
           {workspace.actions.includes("members.manage") ? (
             <Link
@@ -1846,6 +1898,7 @@ function WorkspacePage() {
               Manage workspace members
             </Link>
           ) : null}
+          <InheritedActivity workspaceId={workspaceId} />
         </section>
       </WorkspaceShell>
     );
@@ -3136,7 +3189,7 @@ function activeWorkspaceTab(
 
 function WorkspaceLayout() {
   const { workspaceSlug } = workspaceLayoutRoute.useParams();
-  const workspacesQuery = concord.useGetApiWorkspaces();
+  const workspacesQuery = useQuery(workspaceListOptions);
   const workspace = workspacesQuery.data?.find(
     (item) => item.slug === workspaceSlug,
   );

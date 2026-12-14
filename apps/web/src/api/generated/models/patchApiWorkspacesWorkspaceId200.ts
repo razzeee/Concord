@@ -7,6 +7,7 @@
 import type { PatchApiWorkspacesWorkspaceId200ActionsItem } from './patchApiWorkspacesWorkspaceId200ActionsItem';
 import type { PatchApiWorkspacesWorkspaceId200CapabilitiesItem } from './patchApiWorkspacesWorkspaceId200CapabilitiesItem';
 import type { PatchApiWorkspacesWorkspaceId200ContextPublicationMode } from './patchApiWorkspacesWorkspaceId200ContextPublicationMode';
+import type { PatchApiWorkspacesWorkspaceId200OrganizationRole } from './patchApiWorkspacesWorkspaceId200OrganizationRole';
 import type { PatchApiWorkspacesWorkspaceId200RolesItem } from './patchApiWorkspacesWorkspaceId200RolesItem';
 import type { PatchApiWorkspacesWorkspaceId200WorkbenchPermissionMode } from './patchApiWorkspacesWorkspaceId200WorkbenchPermissionMode';
 
@@ -14,6 +15,7 @@ export type PatchApiWorkspacesWorkspaceId200 = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   organizationName?: string;
+  organizationRole?: PatchApiWorkspacesWorkspaceId200OrganizationRole;
   inheritedOnly?: boolean;
   /**
      * @minLength 2

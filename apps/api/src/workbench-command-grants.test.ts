@@ -1126,6 +1126,31 @@ describe.skipIf(!url)(
       }
     });
 
+    test("restoring a role does not deliver results queued before revocation", async () => {
+      await database.db.insert(workbenchWatches).values({
+        threadId,
+        actorId: engineerId,
+        nextCheckAt: new Date(0),
+        target: { kind: "analysis", sessionId: randomUUID() },
+        outcome: "Earlier result",
+        expiresAt: new Date(Date.now() + 60000),
+      });
+      const change = (previous: string, next: string) =>
+        app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}/members/${engineerId}`,
+          headers: { cookie: ownerCookie, origin: "http://web.test" },
+          payload: { expectedRoles: [previous], roles: [next] },
+        });
+      expect((await change("engineer", "viewer")).statusCode).toBe(200);
+      expect((await change("viewer", "engineer")).statusCode).toBe(200);
+      const deliver = vi.fn(
+        async () => ({ delivered: true, outcome: "Finished" }) as const,
+      );
+      await checkWatches(database.db, async () => "Finished", deliver);
+      expect(deliver).not.toHaveBeenCalled();
+    });
+
     test("a revoked watch stops without recording a delivery", async () => {
       const [watch] = await database.db
         .insert(workbenchWatches)

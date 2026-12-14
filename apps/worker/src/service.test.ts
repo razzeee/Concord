@@ -36,6 +36,9 @@ import {
   interactiveThreads,
   jobOutbox,
   migrateDatabase,
+  organizations,
+  organizationMemberships,
+  workspaceOwners,
   repositoryConnections,
   repositoryRevisions,
   sessionEvents,
@@ -3695,6 +3698,45 @@ integration("workspace worker durability", () => {
     ]);
     expect(await database.db.select().from(auditEvents)).toMatchObject([
       { action: "workspace.ready", outcome: "succeeded" },
+    ]);
+  });
+
+  test("workspace setup uses current organization authority at dispatch", async () => {
+    const [organization] = await database.db
+      .insert(organizations)
+      .values({ name: "Studio" })
+      .returning();
+    const organizationId = organization!.id;
+    await database.db
+      .insert(workspaceOwners)
+      .values({ workspaceId, organizationId });
+    await database.db
+      .delete(workspaceMemberships)
+      .where(eq(workspaceMemberships.workspaceId, workspaceId));
+    await database.db
+      .insert(organizationMemberships)
+      .values({ organizationId, userId, role: "admin" });
+    const run = (job: string) =>
+      processWorkspaceCreated(
+        database.db,
+        {
+          workspaceId,
+          operationId: crypto.randomUUID(),
+          requestedByUserId: userId,
+          action: "workspace.setup",
+        },
+        job,
+      );
+    await run("before");
+    await database.db
+      .delete(organizationMemberships)
+      .where(eq(organizationMemberships.organizationId, organizationId));
+    await run("after");
+    expect(
+      await database.db.select().from(sessionEvents).orderBy(sessionEvents.id),
+    ).toMatchObject([
+      { type: "workspace.ready", payload: { jobId: "before" } },
+      { type: "workspace.setup_denied", payload: { jobId: "after" } },
     ]);
   });
 

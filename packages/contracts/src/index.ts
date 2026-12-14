@@ -458,6 +458,7 @@ export const changeOrganizationRoleSchema = z
     email: z.string().trim().email().toLowerCase(),
     role: organizationRoleSchema.nullable(),
     expectedRole: organizationRoleSchema.nullable(),
+    retainWorkspaceIds: z.array(idSchema).optional(),
   })
   .strict();
 export const createOrganizationSchema = z
@@ -476,6 +477,13 @@ export const organizationListSchema = z.object({
           id: idSchema,
           email: z.string(),
           role: organizationRoleSchema,
+          directAssignments: z.array(
+            z.object({
+              id: idSchema,
+              name: z.string(),
+              roles: workspaceRolesSchema,
+            }),
+          ),
         }),
       ),
     }),
@@ -485,6 +493,7 @@ export const organizationListSchema = z.object({
 export const workspaceSchema = z.object({
   id: idSchema,
   organizationName: z.string().optional(),
+  organizationRole: organizationRoleSchema.optional(),
   inheritedOnly: z.boolean().optional(),
   name: z.string().min(2).max(100),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
@@ -526,6 +535,9 @@ export const workspaceMemberSchema = userSchema
   .pick({ id: true, email: true, name: true, avatarUrl: true })
   .extend({
     roles: workspaceRolesSchema,
+    organizationRole: organizationRoleSchema.nullable().optional(),
+    inheritedOnly: z.boolean().optional(),
+    actions: z.array(workspaceActionSchema).optional(),
     aiValidationEnabled: z.boolean(),
     isAdministrator: z.boolean().optional(),
   });

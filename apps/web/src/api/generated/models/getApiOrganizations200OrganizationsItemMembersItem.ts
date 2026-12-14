@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiOrganizations200OrganizationsItemMembersItemDirectAssignmentsItem } from './getApiOrganizations200OrganizationsItemMembersItemDirectAssignmentsItem';
 import type { GetApiOrganizations200OrganizationsItemMembersItemRole } from './getApiOrganizations200OrganizationsItemMembersItemRole';
 
 export type GetApiOrganizations200OrganizationsItemMembersItem = {
@@ -11,4 +12,5 @@ export type GetApiOrganizations200OrganizationsItemMembersItem = {
   id: string;
   email: string;
   role: GetApiOrganizations200OrganizationsItemMembersItemRole;
+  directAssignments: GetApiOrganizations200OrganizationsItemMembersItemDirectAssignmentsItem[];
 };

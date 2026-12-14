@@ -94,6 +94,9 @@ export async function addWorkspaceMembership(
     targetId: input.userId,
     requestId: input.requestId,
     outcome: "succeeded",
-    metadata: { newRoles: input.roles },
+    metadata: {
+      newRoles: input.roles,
+      selfGrant: input.actorId === input.userId,
+    },
   });
 }

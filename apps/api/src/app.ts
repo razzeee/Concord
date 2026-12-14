@@ -64,6 +64,7 @@ import {
 } from "./oidc.js";
 import { registerAdminRoutes } from "./admin.js";
 import { isLastOrganizationOwner } from "./organization-owners.js";
+import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
   and,
   arrayContained,
@@ -371,13 +372,13 @@ async function authorizeWorkspace(
   userId: string,
   workspaceId: string,
   action: WorkspaceAction,
-  options: { allowArchived?: boolean } = {},
+  options: { allowArchived?: boolean; organizationSettings?: boolean } = {},
 ) {
   if (!idSchema.safeParse(workspaceId).success)
     throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
   const access = await loadWorkspaceAccess(executor, userId, workspaceId, {
-    organizationManagement:
-      action === "workspace.setup" || action === "members.manage",
+    includeOrganization:
+      options.organizationSettings || action === "members.manage",
   });
   if (!access) throw new HttpError(404, "not_found", "Workspace was not found");
   const decision = decideWorkspaceAction(
@@ -3205,6 +3206,12 @@ export async function createApp(options: AppOptions) {
           id: users.id,
           email: users.email,
           role: organizationMemberships.role,
+          directAssignments: sql`coalesce((
+            select json_agg(json_build_object('id',w.id,'name',w.name,'roles',m.roles) order by w.name)
+            from workspace_owners o join workspaces w on w.id=o.workspace_id
+            join workspace_memberships m on m.workspace_id=w.id
+            where o.organization_id=${organizationMemberships.organizationId} and m.user_id=${users.id}
+          ),'[]')`,
         })
         .from(organizationMemberships)
         .innerJoin(users, eq(users.id, organizationMemberships.userId))
@@ -3221,7 +3228,12 @@ export async function createApp(options: AppOptions) {
           ...row,
           members: members
             .filter((m) => m.organizationId === row.id)
-            .map(({ id, email, role }) => ({ id, email, role })),
+            .map(({ id, email, role, directAssignments }) => ({
+              id,
+              email,
+              role,
+              directAssignments,
+            })),
         })),
       };
     });
@@ -3342,8 +3354,18 @@ export async function createApp(options: AppOptions) {
         const organizationId = idSchema.parse(
           (request.params as { organizationId: string }).organizationId,
         );
-        const { email, role, expectedRole } =
-          changeOrganizationRoleSchema.parse(request.body);
+        const {
+          email,
+          role,
+          expectedRole,
+          retainWorkspaceIds = [],
+        } = changeOrganizationRoleSchema.parse(request.body);
+        if (role && retainWorkspaceIds.length)
+          throw new HttpError(
+            400,
+            "invalid_retention",
+            "Only departing members can keep direct assignments",
+          );
         await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
@@ -3421,6 +3443,54 @@ export async function createApp(options: AppOptions) {
                 set: { role },
               });
           } else {
+            const owned = await tx
+              .select({ id: workspaceOwners.workspaceId })
+              .from(workspaceOwners)
+              .where(eq(workspaceOwners.organizationId, organizationId))
+              .orderBy(asc(workspaceOwners.workspaceId));
+            const retained = new Set(retainWorkspaceIds);
+            for (const { id: workspaceId } of owned) {
+              await tx.execute(
+                sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
+              );
+              const [direct] = await tx
+                .select({ roles: workspaceMemberships.roles })
+                .from(workspaceMemberships)
+                .where(
+                  and(
+                    eq(workspaceMemberships.workspaceId, workspaceId),
+                    eq(workspaceMemberships.userId, target.id),
+                  ),
+                )
+                .for("update");
+              if (!direct) continue;
+              if (retained.delete(workspaceId)) continue;
+              await tx
+                .delete(workspaceMemberships)
+                .where(
+                  and(
+                    eq(workspaceMemberships.workspaceId, workspaceId),
+                    eq(workspaceMemberships.userId, target.id),
+                  ),
+                );
+              await revokeWorkspaceAccess(tx, workspaceId, target.id, user.id);
+              await recordAudit(tx, {
+                workspaceId,
+                actorId: user.id,
+                action: "workspace.member_removed",
+                targetType: "user",
+                targetId: target.id,
+                requestId: request.id,
+                outcome: "succeeded",
+                metadata: { oldRoles: direct.roles, organizationId },
+              });
+            }
+            if (retained.size)
+              throw new HttpError(
+                409,
+                "assignment_conflict",
+                "Check the direct assignments and try again",
+              );
             await tx
               .delete(organizationMemberships)
               .where(
@@ -3442,6 +3512,7 @@ export async function createApp(options: AppOptions) {
               userId: target.id,
               oldRole: target.role,
               newRole: role,
+              ...(role ? {} : { retainWorkspaceIds }),
             },
           });
         });
@@ -3500,8 +3571,12 @@ export async function createApp(options: AppOptions) {
       return rows.map(
         ({ roles, organizationRole, organizationName, ...row }) => ({
           ...serializeWorkspace(row, roles ?? ["viewer"], organizationRole),
-          ...(organizationName && organizationRole
-            ? { organizationName, inheritedOnly: roles === null }
+          ...(organizationName
+            ? {
+                organizationName,
+                organizationRole: organizationRole ?? undefined,
+                inheritedOnly: roles === null,
+              }
             : {}),
         }),
       );
@@ -4209,6 +4284,11 @@ export async function createApp(options: AppOptions) {
           user.id,
           workspaceId,
           "workspace.setup",
+          {
+            organizationSettings:
+              input.workbenchPermissionMode === undefined &&
+              input.contextPublicationMode === undefined,
+          },
         );
         const [current] = await tx
           .select()
@@ -4376,9 +4456,15 @@ export async function createApp(options: AppOptions) {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
-      await authorizeWorkspace(db, user.id, workspaceId, "members.manage", {
-        allowArchived: true,
-      });
+      const access = await authorizeWorkspace(
+        db,
+        user.id,
+        workspaceId,
+        "members.manage",
+        {
+          allowArchived: true,
+        },
+      );
       const rows = await db
         .select({
           id: users.id,
@@ -4386,15 +4472,58 @@ export async function createApp(options: AppOptions) {
           name: users.name,
           avatarUrl: users.avatarDataUrl,
           roles: workspaceMemberships.roles,
-          aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
+          organizationId: workspaceOwners.organizationId,
+          organizationRole: organizationMemberships.role,
+          aiValidationEnabled: sql<boolean>`coalesce(${workspaceMemberships.aiValidationEnabled},false)`,
           isAdministrator: users.isAdministrator,
         })
-        .from(workspaceMemberships)
-        .innerJoin(users, eq(users.id, workspaceMemberships.userId))
-        .where(eq(workspaceMemberships.workspaceId, workspaceId))
+        .from(users)
+        .leftJoin(
+          workspaceMemberships,
+          and(
+            eq(workspaceMemberships.workspaceId, workspaceId),
+            eq(workspaceMemberships.userId, users.id),
+          ),
+        )
+        .leftJoin(workspaceOwners, eq(workspaceOwners.workspaceId, workspaceId))
+        .leftJoin(
+          organizationMemberships,
+          and(
+            eq(
+              organizationMemberships.organizationId,
+              workspaceOwners.organizationId,
+            ),
+            eq(organizationMemberships.userId, users.id),
+          ),
+        )
+        .where(
+          sql`${workspaceMemberships.userId} is not null or ${organizationMemberships.userId} is not null`,
+        )
         .orderBy(asc(users.name), asc(users.email));
-      return rows.map(({ isAdministrator, ...member }) =>
-        user.isAdministrator ? { ...member, isAdministrator } : member,
+      return rows.map(
+        ({
+          isAdministrator,
+          organizationId,
+          organizationRole,
+          roles,
+          ...member
+        }) => ({
+          ...member,
+          roles: roles ?? ["viewer"],
+          ...(organizationId
+            ? {
+                organizationRole,
+                inheritedOnly: roles === null,
+                actions: getWorkspaceActions(
+                  roles ?? ["viewer"],
+                  access.capabilities,
+                  access.archived,
+                  organizationRole,
+                ),
+              }
+            : {}),
+          ...(user.isAdministrator ? { isAdministrator } : {}),
+        }),
       );
     });
 
@@ -4464,9 +4593,10 @@ export async function createApp(options: AppOptions) {
       workspaceId: string,
     ) {
       const admins = await executor.execute<{ count: string }>(
-        sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and 'admin' = any(${workspaceMemberships.roles})`,
+        sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and 'admin' = any(${workspaceMemberships.roles})
+          having not exists (select 1 from workspace_owners where workspace_id=${workspaceId} and organization_id is not null)`,
       );
-      if (Number(admins.rows[0]?.count) <= 1)
+      if (admins.rows[0] && Number(admins.rows[0].count) <= 1)
         throw new HttpError(
           409,
           "last_admin",
@@ -4490,7 +4620,12 @@ export async function createApp(options: AppOptions) {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
           );
-          await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
+          const access = await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "members.manage",
+          );
           const [current] = await tx
             .select({
               id: users.id,
@@ -4561,6 +4696,16 @@ export async function createApp(options: AppOptions) {
                 eq(workspaceMemberships.userId, memberId),
               ),
             );
+          const previousActions = getWorkspaceActions(
+            current.roles,
+            access.capabilities,
+          );
+          const nextActions = getWorkspaceActions(
+            input.roles,
+            access.capabilities,
+          );
+          if (previousActions.some((action) => !nextActions.includes(action)))
+            await revokeWorkspaceAccess(tx, workspaceId, memberId, user.id);
           await recordAudit(tx, {
             workspaceId,
             actorId: user.id,
@@ -4569,7 +4714,13 @@ export async function createApp(options: AppOptions) {
             targetId: memberId,
             requestId: request.id,
             outcome: "succeeded",
-            metadata: { oldRoles: current.roles, newRoles: input.roles },
+            metadata: {
+              oldRoles: current.roles,
+              newRoles: input.roles,
+              selfGrant:
+                memberId === user.id &&
+                input.roles.some((role) => !current.roles.includes(role)),
+            },
           });
           return { ...current, roles: input.roles };
         });
@@ -4620,6 +4771,7 @@ export async function createApp(options: AppOptions) {
                 eq(workspaceMemberships.userId, memberId),
               ),
             );
+          await revokeWorkspaceAccess(tx, workspaceId, memberId, user.id);
           await recordAudit(tx, {
             workspaceId,
             actorId: user.id,

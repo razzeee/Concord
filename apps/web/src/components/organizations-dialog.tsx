@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import * as concord from "@/api/generated/concord";
 import type { GetApiOrganizations200OrganizationsItem as Organization } from "@/api/generated/models";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -43,6 +44,10 @@ function OrganizationMembers({
   const { id: organizationId, role, members } = organization;
   const owner = role === "owner";
   const [confirm, setConfirm] = useState(false);
+  const [departure, setDeparture] = useState<{
+    id: string;
+    retained: string[];
+  }>();
   const update = concord.usePutApiOrganizationsOrganizationIdMembers({
     mutation: { onSettled: refresh },
   });
@@ -136,19 +141,79 @@ function OrganizationMembers({
                       aria-label={`Remove ${member.email}`}
                       disabled={!editable || update.isPending}
                       onClick={() =>
-                        update.mutate({
-                          organizationId,
-                          data: {
-                            email: member.email,
-                            role: null,
-                            expectedRole: member.role,
-                          },
-                        })
+                        setDeparture({ id: member.id, retained: [] })
                       }
                     >
                       Remove
                     </Button>
                   </div>
+                  {departure?.id === member.id ? (
+                    <div className="grid w-full gap-3 rounded-md bg-muted p-3">
+                      <p>
+                        Remove {member.email} from {organization.name}? They
+                        will lose inherited access to all its workspaces.
+                      </p>
+                      {member.directAssignments.length ? (
+                        <fieldset className="grid gap-2">
+                          <legend className="mb-2">
+                            Select any direct assignments to keep as an Outside
+                            collaborator.
+                          </legend>
+                          {member.directAssignments.map(
+                            ({ id, name, roles }) => (
+                              <FieldLabel key={id}>
+                                <Checkbox
+                                  checked={departure.retained.includes(id)}
+                                  onCheckedChange={(checked) =>
+                                    setDeparture({
+                                      ...departure,
+                                      retained: checked
+                                        ? [...departure.retained, id]
+                                        : departure.retained.filter(
+                                            (item) => item !== id,
+                                          ),
+                                    })
+                                  }
+                                />
+                                Keep {name}:{" "}
+                                {roles.join(", ").replaceAll("_", " ")}
+                              </FieldLabel>
+                            ),
+                          )}
+                        </fieldset>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={update.isPending}
+                          onClick={() =>
+                            update.mutate(
+                              {
+                                organizationId,
+                                data: {
+                                  email: member.email,
+                                  role: null,
+                                  expectedRole: member.role,
+                                  retainWorkspaceIds: departure.retained,
+                                },
+                              },
+                              { onSuccess: () => setDeparture(undefined) },
+                            )
+                          }
+                        >
+                          Confirm removal
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDeparture(undefined)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

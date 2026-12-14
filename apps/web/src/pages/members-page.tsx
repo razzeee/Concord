@@ -10,7 +10,11 @@ import {
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
-import type { ImpersonationActor, WorkspaceRole } from "@concord/contracts";
+import type {
+  ImpersonationActor,
+  WorkspaceRole,
+  WorkspaceAction,
+} from "@concord/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ImpersonateUserDialog } from "@/components/impersonate-user-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -36,6 +40,19 @@ import {
   sessionOptions,
   WorkspaceShell,
 } from "@/lib/page-primitives";
+
+const rights: Record<WorkspaceAction, string> = {
+  "workspace.view": "Read workspace",
+  "workspace.setup": "Manage settings",
+  "members.manage": "Manage members",
+  "repositories.manage": "Manage repositories",
+  "product.use": "Edit product",
+  "design.use": "Use design",
+  "delivery.use": "Use delivery",
+  "engineering.use": "Use engineering",
+  "reviews.manage": "Manage reviews",
+  "schedules.manage": "Manage schedules",
+};
 
 const roleOptions: { value: WorkspaceRole; label: string; summary: string }[] =
   [
@@ -165,7 +182,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     mutation: {
       onSuccess: async (_result, input) => {
         toast({ title: `Added ${input.data.email}` });
-        await refreshMembers();
+        await refreshAccess();
       },
     },
   });
@@ -196,21 +213,35 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     name: string;
     email: string;
     isSelf: boolean;
+    inherited: boolean;
   } | null>(null);
 
   const remove = concord.useDeleteApiWorkspacesWorkspaceIdMembersMemberId({
     mutation: {
       onSuccess: async (_result, { memberId }) => {
         setPendingRemoveMember(null);
-        toast({ title: "Member removed" });
+        toast({
+          title: pendingRemoveMember?.inherited
+            ? "Direct assignment removed"
+            : "Member removed",
+        });
         await refreshAccess();
-        if (memberId === session.data?.user.id) await navigate({ to: "/" });
+        if (
+          memberId === session.data?.user.id &&
+          !pendingRemoveMember?.inherited
+        )
+          await navigate({ to: "/" });
       },
     },
   });
 
   const memberList = members.data ?? [];
-  const adminCount = memberList.filter((m) => m.roles.includes("admin")).length;
+  const adminCount = memberList.filter(
+    (m) =>
+      m.roles.includes("admin") ||
+      m.organizationRole === "owner" ||
+      m.organizationRole === "admin",
+  ).length;
   const currentUserId = session.data?.user.id;
 
   const filteredMembers = useMemo(() => {
@@ -472,7 +503,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     {filteredMembers.map((member) => {
                       const isSelf = member.id === currentUserId;
                       const isLastAdmin =
-                        member.roles.includes("admin") && adminCount <= 1;
+                        !workspace?.organizationName &&
+                        member.roles.includes("admin") &&
+                        adminCount <= 1;
                       const showImpersonate =
                         canImpersonate && !isSelf && !member.isAdministrator;
                       return (
@@ -506,23 +539,46 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                               <p className="truncate text-xs text-muted-foreground">
                                 {member.email}
                               </p>
+                              {member.actions ? (
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  {member.actions
+                                    .map((action) => rights[action])
+                                    .join(", ")}
+                                </p>
+                              ) : null}
                             </div>
                           </div>
 
                           <div className="min-w-0">
-                            <RoleChoices
-                              legend={`Roles for ${member.name}`}
-                              roles={member.roles}
-                              disabled={changeRole.isPending}
-                              lastAdmin={isLastAdmin}
-                              onChange={(roles) =>
-                                changeRole.mutate({
-                                  workspaceId,
-                                  memberId: member.id,
-                                  data: { roles, expectedRoles: member.roles },
-                                })
-                              }
-                            />
+                            {member.actions ? (
+                              <p className="text-sm font-medium">
+                                {member.organizationRole
+                                  ? `Inherited access: ${member.organizationRole[0]!.toUpperCase()}${member.organizationRole.slice(1)}`
+                                  : "Outside collaborator"}
+                              </p>
+                            ) : null}
+                            {!member.inheritedOnly ? (
+                              <RoleChoices
+                                legend={
+                                  member.actions
+                                    ? "Direct assignment"
+                                    : `Roles for ${member.name}`
+                                }
+                                roles={member.roles}
+                                disabled={changeRole.isPending}
+                                lastAdmin={isLastAdmin}
+                                onChange={(roles) =>
+                                  changeRole.mutate({
+                                    workspaceId,
+                                    memberId: member.id,
+                                    data: {
+                                      roles,
+                                      expectedRoles: member.roles,
+                                    },
+                                  })
+                                }
+                              />
+                            ) : null}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 md:justify-end">
@@ -537,30 +593,33 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                 Impersonate
                               </Button>
                             ) : null}
-                            <Button
-                              size="sm"
-                              variant="ghost-destructive"
-                              disabled={remove.isPending || isLastAdmin}
-                              title={
-                                isLastAdmin
-                                  ? "Workspaces must retain at least one admin"
-                                  : isSelf
-                                    ? "Leave this workspace"
-                                    : `Remove ${member.name}`
-                              }
-                              onClick={() => {
-                                remove.reset();
-                                setPendingRemoveMember({
-                                  id: member.id,
-                                  name: member.name,
-                                  email: member.email,
-                                  isSelf,
-                                });
-                              }}
-                            >
-                              <Trash2Icon data-icon="inline-start" />
-                              Remove
-                            </Button>
+                            {!member.inheritedOnly ? (
+                              <Button
+                                size="sm"
+                                variant="ghost-destructive"
+                                disabled={remove.isPending || isLastAdmin}
+                                title={
+                                  isLastAdmin
+                                    ? "Workspaces must retain at least one admin"
+                                    : isSelf
+                                      ? "Leave this workspace"
+                                      : `Remove ${member.name}`
+                                }
+                                onClick={() => {
+                                  remove.reset();
+                                  setPendingRemoveMember({
+                                    id: member.id,
+                                    name: member.name,
+                                    email: member.email,
+                                    isSelf,
+                                    inherited: Boolean(member.organizationRole),
+                                  });
+                                }}
+                              >
+                                <Trash2Icon data-icon="inline-start" />
+                                Remove
+                              </Button>
+                            ) : null}
                           </div>
                         </article>
                       );
@@ -581,15 +640,19 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
             }
           }}
           title={
-            pendingRemoveMember?.isSelf
-              ? `Remove yourself from ${workspace?.name ?? "this workspace"}?`
-              : "Remove workspace member?"
+            pendingRemoveMember?.inherited
+              ? "Remove direct assignment?"
+              : pendingRemoveMember?.isSelf
+                ? `Remove yourself from ${workspace?.name ?? "this workspace"}?`
+                : "Remove workspace member?"
           }
           description={
             pendingRemoveMember
-              ? pendingRemoveMember.isSelf
-                ? "You will immediately lose access to this workspace and its repositories, stories, and threads unless another workspace admin adds you back."
-                : `${pendingRemoveMember.name} (${pendingRemoveMember.email}) will immediately lose access to this workspace.`
+              ? pendingRemoveMember.inherited
+                ? `${pendingRemoveMember.name} will keep inherited access through ${workspace?.organizationName}.`
+                : pendingRemoveMember.isSelf
+                  ? "You will immediately lose access to this workspace and its repositories, stories, and threads unless another workspace admin adds you back."
+                  : `${pendingRemoveMember.name} (${pendingRemoveMember.email}) will immediately lose access to this workspace.`
               : ""
           }
           confirmLabel={

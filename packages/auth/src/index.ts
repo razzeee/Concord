@@ -214,7 +214,7 @@ export async function loadWorkspaceAccess(
   options: {
     forUpdate?: boolean | "no key";
     forShare?: boolean;
-    organizationManagement?: boolean;
+    includeOrganization?: boolean;
   } = {},
 ) {
   const lock =
@@ -225,7 +225,7 @@ export async function loadWorkspaceAccess(
         : options.forShare
           ? sql` for share`
           : sql``;
-  const organization = options.organizationManagement
+  const organization = options.includeOrganization
     ? sql`(select m.role from workspace_owners o join organization_memberships m on m.organization_id=o.organization_id
        where o.workspace_id=${workspaces.id} and m.user_id=${userId}${lock})`
     : sql`null`;
@@ -252,6 +252,7 @@ export async function loadWorkspaceAccess(
   return membership.rows[0] || organizationRole
     ? {
         roles: membership.rows[0]?.roles ?? ["viewer" as const],
+        inheritedOnly: !membership.rows[0],
         aiValidationEnabled: membership.rows[0]?.aiValidationEnabled ?? false,
         organizationRole,
         capabilities: workspace.rows[0].capabilities,
