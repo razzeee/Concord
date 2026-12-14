@@ -8,6 +8,74 @@
   },
   "overrides": [
     {
+      "files": ["packages/*/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "@concord/api",
+              "@concord/web",
+              "@concord/runner",
+              "@concord/worker"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/web/src/**", "packages/policy/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": ["@concord/auth", "@concord/reporting/node"],
+            "patterns": [
+              "@concord/api",
+              "@concord/web",
+              "@concord/runner",
+              "@concord/worker",
+              "@concord/database",
+              "@concord/database/**",
+              "node:*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/api/src/**", "apps/worker/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "@concord/git/forgejo",
+              "@concord/git/github",
+              "@concord/git/gitlab"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/runner/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "@concord/database",
+              "@concord/database/**",
+              "@concord/git/forgejo",
+              "@concord/git/github",
+              "@concord/git/gitlab"
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": [
         "**/*.test.ts",
         "**/*.test.tsx",
@@ -15,7 +83,8 @@
         "**/*.spec.tsx"
       ],
       "rules": {
-        "concord/no-double-type-assertion": "off"
+        "concord/no-double-type-assertion": "off",
+        "no-restricted-imports": "off"
       }
     }
   ]

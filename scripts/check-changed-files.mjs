@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  globSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -97,9 +98,19 @@ function listWorkingTreeFiles(baseArg) {
 const files =
   target === "--staged" ? listStagedFiles() : listWorkingTreeFiles(target);
 
-if (files.length === 0) {
+if (target !== "--staged") {
+  runCheck(
+    [
+      ...globSync("{apps,packages}/*/src"),
+      ...files.filter(
+        (file) => !/^\.\/(apps|packages)\/[^/]+\/src\//.test(file),
+      ),
+    ],
+    process.cwd(),
+  );
+} else if (files.length === 0) {
   console.log("No changed files to check.");
-} else if (target === "--staged") {
+} else {
   const tempDir = mkdtempSync(join(tmpdir(), "concord-staged-lint-"));
   try {
     const stagedPaths = [];
@@ -116,6 +127,4 @@ if (files.length === 0) {
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
-} else {
-  runCheck(files, process.cwd());
 }
