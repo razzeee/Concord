@@ -1029,6 +1029,24 @@ export async function getOrOpenInteractiveSession(
   }
 }
 
+export async function abortAndCloseInteractiveSession(
+  threadId: string,
+  actorId: string,
+) {
+  try {
+    const handle = await getCachedInteractiveSession(threadId);
+    if (handle) {
+      try {
+        await handle.abort(actorId);
+      } catch {
+        await handle.abort(actorId);
+      }
+    }
+  } finally {
+    await closeInteractiveSession(threadId);
+  }
+}
+
 export async function closeInteractiveSession(threadId: string): Promise<void> {
   const existing = activeHandles.get(threadId);
   if (!existing) {

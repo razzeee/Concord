@@ -1722,7 +1722,8 @@ function WorkspaceList({
         {activeWorkspaces.map((workspace) => (
           <WorkspaceCard key={workspace.id} workspace={workspace} />
         ))}
-        {workspaces.data &&
+        {workspaces.isSuccess &&
+        owned.isSuccess &&
         activeWorkspaces.length === 0 &&
         deleted.length === 0 &&
         archivedWorkspaces.length === 0 ? (
@@ -1765,6 +1766,20 @@ function WorkspaceList({
           </div>
         </section>
       ) : null}
+      {owned.isPending && (
+        <p role="status" className="mt-6 text-sm text-muted-foreground">
+          Checking for deleted workspaces...
+        </p>
+      )}
+      {owned.error && (
+        <div className="mt-6">
+          <ErrorAlert
+            title="Could not load deleted workspaces"
+            message="Try again to see which workspaces you can recover."
+            onRetry={() => void owned.refetch()}
+          />
+        </div>
+      )}
       {recover.error && <ErrorAlert message={recover.error.message} />}
       {deleted.length > 0 && (
         <section className="mt-6 grid gap-3">

@@ -23,6 +23,7 @@ import {
 import { encryptRepositoryCredential } from "@concord/git";
 import type { PenpotProvider, PenpotSnapshot } from "@concord/penpot";
 import {
+  cleanupPenpotDocuments,
   processPenpotSynchronization,
   processPenpotWebhookDelivery,
   reconcilePenpotSources,
@@ -128,6 +129,25 @@ describe.skipIf(!url)("Penpot worker durability", () => {
       operationId: crypto.randomUUID(),
     };
   }
+
+  test("expired documents survive while referenced and are removed after workspace purge", async () => {
+    await processPenpotSynchronization(database.db, job(), "first", options);
+    const [key] = documents.keys();
+    const retention = {
+      async *expired() {
+        yield { key: key!, etag: "original" };
+      },
+      remove: vi.fn(async () => {}),
+    };
+    await cleanupPenpotDocuments(database.db, retention);
+    expect(retention.remove).not.toHaveBeenCalled();
+    await database.db
+      .execute(sql`insert into workspace_deletions(workspace_id,deleted_at)
+      select id, now()-interval '31 days' from workspaces where slug='design'`);
+    await database.db.execute(sql`select purge_deleted_workspaces()`);
+    await cleanupPenpotDocuments(database.db, retention);
+    expect(retention.remove).toHaveBeenCalledWith(key, "original");
+  });
 
   test("reconciliation retains history, reuses identical revisions, and rejects conflicting checksums", async () => {
     const historicalId = "33333333-3333-4333-8333-333333333333";

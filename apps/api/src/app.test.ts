@@ -11164,6 +11164,35 @@ integration("walking-skeleton API", () => {
       operationId: outbox!.id,
       action: "product.use",
     });
+    const url = `/api/workspaces/${workspaceId.toUpperCase()}`;
+    const headers = { cookie, origin };
+    expect(
+      (await app.inject({ method: "DELETE", url, headers })).statusCode,
+    ).toBe(200);
+    const recovered = await app.inject({
+      method: "POST",
+      url: `${url}/recover`,
+      headers,
+    });
+    expect(recovered.statusCode).toBe(200);
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.id, outbox!.id)),
+    ).toEqual([]);
+    expect(
+      await database.db
+        .select()
+        .from(contextDrafts)
+        .where(eq(contextDrafts.id, draftId)),
+    ).toMatchObject([
+      {
+        status: "draft",
+        publicationOperationId: null,
+        publishRequestedAt: null,
+      },
+    ]);
   });
 
   test("saving an update keeps the existing review and requires reconfirmation against that head", async () => {

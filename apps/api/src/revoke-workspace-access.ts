@@ -98,7 +98,6 @@ export async function revokeWorkspaceAccess(
   const cancelled = await tx.execute<{
     id: string;
     workspace_id: string;
-    status: string;
   }>(sql`
     with stopped as (
       update analysis_sessions set cancellation_requested_at=now(),
@@ -112,24 +111,27 @@ export async function revokeWorkspaceAccess(
       update analysis_session_attempts a set status='cancelled', completed_at=now(), updated_at=now()
       from stopped s where a.analysis_session_id=s.id and a.attempt_number=s.attempt_count and s.status='cancelled'
     )
-    select id,workspace_id,status from stopped`);
-  if (workspaceId === null || userId === null)
-    for (const session of cancelled.rows) {
-      if (session.status === "running")
-        await requestCommandCancellation(
-          tx,
-          session.workspace_id,
-          session.id,
-          actorId,
-        );
-      else
-        await cancelPendingCommands(
-          tx,
-          session.workspace_id,
-          session.id,
-          actorId,
-          `suspension:${session.id}`,
-          new Date(),
-        );
-    }
+    select id,workspace_id from stopped where status='cancelled'`);
+  if (workspaceId === null || userId === null) {
+    const running = await tx.execute<{ id: string; workspace_id: string }>(sql`
+      select analysis_session_id as id,workspace_id from command_executions
+      where ${scope} and state='running' and cancellation_operation_id is null
+        and ${userId === null ? sql`true` : sql`analysis_session_id in (select id from analysis_sessions where requested_by_user_id=${userId})`}`);
+    for (const session of running.rows)
+      await requestCommandCancellation(
+        tx,
+        session.workspace_id,
+        session.id,
+        actorId,
+      );
+    for (const session of cancelled.rows)
+      await cancelPendingCommands(
+        tx,
+        session.workspace_id,
+        session.id,
+        actorId,
+        `suspension:${session.id}`,
+        new Date(),
+      );
+  }
 }

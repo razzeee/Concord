@@ -7,6 +7,8 @@ import type {
 } from "pg-boss";
 import { reportException } from "@concord/reporting/node";
 
+export const cleanupQueues = ["command-cancel", "command-source-reconcile"];
+
 export function work<T>(
   boss: PgBoss,
   queue: string,
@@ -34,7 +36,7 @@ function withJobReporting<J extends Job<unknown>>(
 ) {
   return async (jobs: J[]) => {
     try {
-      if (queue !== "command-cancel") {
+      if (!cleanupQueues.includes(queue)) {
         for (const { data } of jobs) {
           if (
             data &&

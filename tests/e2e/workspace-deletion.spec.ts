@@ -77,7 +77,23 @@ test("only owners can delete in Settings and recover from Workspaces", async ({
   await expect(page).toHaveURL("/");
   await expect(link).toHaveCount(0);
   await expect(page.getByText(/2030/)).toBeVisible();
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/api/owned-workspaces", async (route) => {
+    await pending.promise;
+    await route.fulfill({ status: 503, json: { message: "Unavailable" } });
+  });
   await page.reload();
+  await expect(
+    page.getByText("Checking for deleted workspaces..."),
+  ).toBeVisible();
+  await expect(page.getByText("No workspaces yet")).toHaveCount(0);
+  pending.resolve();
+  await expect(
+    page.getByText("Could not load deleted workspaces"),
+  ).toBeVisible();
+  await expect(page.getByText("No workspaces yet")).toHaveCount(0);
+  await page.unroute("**/api/owned-workspaces");
+  await page.getByRole("button", { name: /retry|try again/i }).click();
   await page.getByRole("button", { name: "Recover Garden" }).click();
   await expect(link).toBeVisible();
 });

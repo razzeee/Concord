@@ -3563,18 +3563,24 @@ integration("workspace worker durability", () => {
       sql`insert into workspace_deletions(workspace_id,deleted_at) values (${workspaceId},now())`,
     );
     await database.db.insert(jobOutbox).values(
-      ["workspace-created", "command-cancel"].map((queue) => ({
+      [
+        "workspace-created",
+        "command-execute",
+        "command-cancel",
+        "command-source-reconcile",
+      ].map((queue) => ({
         queue,
         payload: { workspaceId },
       })),
     );
     const sender = { send: vi.fn().mockResolvedValue("job") };
-    await dispatchOutbox(database.db, sender);
+    await dispatchOutbox(database.db, sender, true);
     expect(
       sender.send.mock.calls
         .filter(([, payload]) => payload.workspaceId === workspaceId)
-        .map(([name]) => name),
-    ).toEqual(["command-cancel"]);
+        .map(([name]) => name)
+        .sort(),
+    ).toEqual(["command-cancel", "command-source-reconcile"]);
   });
 
   test("a lost Workbench response recovers the original receipt without another execution request", async () => {

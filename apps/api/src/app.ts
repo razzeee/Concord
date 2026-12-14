@@ -31,8 +31,7 @@ import {
   proposalReviewInputs,
 } from "@concord/database";
 import {
-  getCachedInteractiveSession,
-  closeInteractiveSession,
+  abortAndCloseInteractiveSession,
   getManagedWorkbenchThreadIds,
   removeExpiredWorktrees,
 } from "./interactive-workbench.js";
@@ -3901,9 +3900,9 @@ export async function createApp(options: AppOptions) {
         handler: async (request, reply) => {
           const user = await requireUser(request, reply);
           if (!user) return;
-          const workspaceId = idSchema.parse(
-            (request.params as { workspaceId: string }).workspaceId,
-          );
+          const workspaceId = idSchema
+            .parse((request.params as { workspaceId: string }).workspaceId)
+            .toLowerCase();
           const result = await db.transaction(async (tx) => {
             await tx.execute(
               sql`select pg_advisory_xact_lock(hashtext(${`workspace:${workspaceId}`}))`,
@@ -3935,6 +3934,13 @@ export async function createApp(options: AppOptions) {
                 })
                 .where(eq(workspaces.id, workspaceId));
             } else {
+              await tx.execute(sql`
+                delete from job_outbox where queue='context-draft-publish'
+                  and lower(payload->>'workspaceId')=${workspaceId} and dispatched_at is null`);
+              await tx.execute(sql`
+                update context_drafts set status='draft', publication_operation_id=null,
+                  publish_requested_at=null, updated_at=now()
+                where workspace_id=${workspaceId} and status='publishing'`);
               await tx.execute(sql`insert into workspace_deletions (workspace_id,deleted_at,archived_at)
                 select id,${now},archived_at from workspaces where id=${workspaceId}`);
               await tx
@@ -3951,30 +3957,36 @@ export async function createApp(options: AppOptions) {
               requestId: request.id,
               outcome: "succeeded",
             });
-            return ownedSummary({ ...row, deleted_at: recover ? null : now });
-          });
-          if (!recover) {
-            const threads = await db
-              .select({ id: interactiveThreads.id })
-              .from(interactiveThreads)
-              .where(
-                and(
-                  eq(interactiveThreads.workspaceId, workspaceId),
-                  inArray(
-                    interactiveThreads.id,
-                    getManagedWorkbenchThreadIds(),
-                  ),
-                ),
-              );
-            await Promise.all(
-              threads.map(async ({ id }) => {
-                const handle = await getCachedInteractiveSession(id);
-                await handle?.abort(user.id);
-                await closeInteractiveSession(id);
+            const threads = recover
+              ? []
+              : await tx
+                  .select({ id: interactiveThreads.id })
+                  .from(interactiveThreads)
+                  .where(
+                    and(
+                      eq(interactiveThreads.workspaceId, workspaceId),
+                      inArray(
+                        interactiveThreads.id,
+                        getManagedWorkbenchThreadIds(),
+                      ),
+                    ),
+                  );
+            return {
+              threads,
+              summary: ownedSummary({
+                ...row,
+                deleted_at: recover ? null : now,
               }),
-            );
-          }
-          return result;
+            };
+          });
+          await Promise.all(
+            result.threads.map(({ id }) =>
+              abortAndCloseInteractiveSession(id, user.id).catch((error) =>
+                reportException(error, { requestId: request.id }),
+              ),
+            ),
+          );
+          return result.summary;
         },
       });
     }

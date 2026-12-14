@@ -3,7 +3,7 @@ import {
   scheduleDispatchToken,
   workbenchNotificationToken,
 } from "@concord/commands/protocol";
-import { work, workWithMetadata } from "./work.js";
+import { cleanupQueues, work, workWithMetadata } from "./work.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
@@ -6825,8 +6825,11 @@ export async function dispatchOutbox(
       .where(
         and(
           isNull(jobOutbox.dispatchedAt),
-          sql`(${jobOutbox.queue}='command-cancel' or not exists (
-            select 1 from workspace_deletions d where d.workspace_id::text=${jobOutbox.payload}->>'workspaceId'))`,
+          or(
+            inArray(jobOutbox.queue, cleanupQueues),
+            sql`not exists (
+              select 1 from workspace_deletions d where d.workspace_id::text=lower(${jobOutbox.payload}->>'workspaceId'))`,
+          ),
           fairDispatch
             ? or(
                 notInArray(jobOutbox.queue, [
