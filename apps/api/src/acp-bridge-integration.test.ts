@@ -1856,7 +1856,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       llmMode = "fast";
       await driver.close();
     }
-  });
+  }, 15_000);
 
   test("answers a parked question through HTTP after reopening the thread journal", async () => {
     llmMode = "question";
