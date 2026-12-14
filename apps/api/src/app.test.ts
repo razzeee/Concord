@@ -205,7 +205,7 @@ integration("walking-skeleton API", () => {
     )[0]!;
   }
 
-  test.each(["closed", "invitation-only", "public"])(
+  test.each(["closed", "invitation-only", "public", "invalid"])(
     "deployment registration mode %s overrides stale administrator writes",
     async (registrationMode) => {
       const url = "/api/admin/auth/registration";
@@ -222,10 +222,7 @@ integration("walking-skeleton API", () => {
         expect((await restarted.inject({ url, headers })).json()).toMatchObject(
           {
             source: "environment",
-            mode:
-              registrationMode === "invitation-only"
-                ? registrationMode
-                : "closed",
+            mode: registrationMode === "invalid" ? "closed" : registrationMode,
           },
         );
         expect(
@@ -337,7 +334,7 @@ integration("walking-skeleton API", () => {
     await expectNoSignup();
     const save = (mode: string, revision: number) =>
       app.inject({ method: "PUT", url, headers, payload: { mode, revision } });
-    expect((await save("public", 0)).statusCode).toBe(400);
+    expect((await save("invalid", 0)).statusCode).toBe(400);
     expect((await save("invitation-only", 0)).json()).toMatchObject({
       mode: "invitation-only",
       revision: 1,

@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { recordAudit } from "@concord/audit";
 import { hashToken } from "@concord/auth";
-import { normalizedEmailSchema, oidcIssuerSchema } from "@concord/contracts";
+import {
+  normalizedEmailSchema,
+  oidcIssuerSchema,
+  oidcStartSchema,
+} from "@concord/contracts";
+import { requireSignup, signupVersion } from "./registration.js";
 import {
   oidcIdentities,
   oidcLoginAttempts,
@@ -75,6 +80,7 @@ export function registerOidcRoutes(
   db: Database,
   options: {
     oidc?: OidcOptions | undefined;
+    registrationMode?: string | undefined;
     webOrigin: string;
     cookieSecure: boolean;
     repositoryEncryptionKey: string;
@@ -153,6 +159,7 @@ export function registerOidcRoutes(
     issuer: string,
     subject: string,
     claims: Record<string, unknown>,
+    signup: string | null,
   ): Promise<string | null> {
     if (claims.email_verified !== true || typeof claims.email !== "string")
       return null;
@@ -184,7 +191,7 @@ export function registerOidcRoutes(
           ),
         )
         .limit(1);
-      if (concurrentIdentity) return concurrentIdentity.userId;
+      if (concurrentIdentity) return signup ? null : concurrentIdentity.userId;
 
       const [existingUser] = await tx
         .select({ id: users.id })
@@ -214,6 +221,7 @@ export function registerOidcRoutes(
         outcome: "succeeded",
         metadata: { issuer, subject, email },
       });
+      if (signup) await requireSignup(tx, options.registrationMode, signup);
       return userId;
     });
   }
@@ -221,6 +229,15 @@ export function registerOidcRoutes(
   app.get("/api/auth/options", async () => ({
     oidcEnabled: Boolean(await resolveActiveProvider()),
   }));
+  app.get("/api/auth/signup", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const version = await signupVersion(db, options.registrationMode);
+    if (!version) return { version: null };
+    return {
+      version,
+      oidc: Boolean((await resolveActiveProvider())?.autoProvisionUsers),
+    };
+  });
   const navigation = {
     exposeHeadRoute: false,
     config: { rateLimit: { max: 30 } },
@@ -230,6 +247,11 @@ export function registerOidcRoutes(
     const active = await resolveActiveProvider();
     if (!active) return reply.redirect(failureLocation);
     try {
+      const { signup } = oidcStartSchema.parse(request.query);
+      if (signup) {
+        if (!active.autoProvisionUsers) return reply.redirect(failureLocation);
+        await requireSignup(db, options.registrationMode, signup);
+      }
       const config = await discover(active);
       const verifier = client.randomPKCECodeVerifier();
       const nonce = client.randomNonce();
@@ -258,6 +280,7 @@ export function registerOidcRoutes(
           );
         await tx.insert(oidcLoginAttempts).values({
           cookieHash: hashToken(cookie),
+          signupVersion: signup ?? null,
           verifier,
           nonce,
           state,
@@ -322,7 +345,8 @@ export function registerOidcRoutes(
             eq(oidcIdentities.subject, claims.sub),
           ),
         );
-      if (identity?.deactivatedAt) return reply.redirect(failureLocation);
+      if (identity?.deactivatedAt || (identity && attempt.signupVersion))
+        return reply.redirect(failureLocation);
       let userId = identity?.userId ?? null;
       if (!userId && active.autoProvisionUsers) {
         userId = await provisionNewUserByVerifiedEmail(
@@ -331,9 +355,11 @@ export function registerOidcRoutes(
           claims.iss,
           claims.sub,
           claims as Record<string, unknown>,
+          attempt.signupVersion,
         );
       }
       if (!userId) return reply.redirect(failureLocation);
+      if (attempt.signupVersion) return reply.redirect("/login?oidc=created");
       await signIn(request, reply, userId);
       return reply.redirect("/");
     } catch {

@@ -252,6 +252,27 @@ export const invitationPolicy = pgTable(
   ],
 );
 
+export const signupPolicy = pgTable(
+  "signup_policy",
+  {
+    deploymentMode: text("deployment_mode"),
+    singleton: integer("singleton").primaryKey().default(1),
+    paused: boolean("paused").notNull().default(false),
+    revision: integer("revision").notNull().default(0),
+  },
+  (table) => [
+    check("signup_policy_singleton_check", sql`${table.singleton} = 1`),
+    check("signup_policy_revision_check", sql`${table.revision} >= 0`),
+  ],
+);
+
+export const signupVerifications = pgTable("signup_verifications", {
+  tokenHash: text("token_hash").primaryKey(),
+  email: text("email").notNull(),
+  version: text("version").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 export const registrationPolicy = pgTable(
   "registration_policy",
   {
@@ -263,7 +284,7 @@ export const registrationPolicy = pgTable(
     check("registration_policy_singleton_check", sql`${table.singleton} = 1`),
     check(
       "registration_policy_mode_check",
-      sql`${table.mode} in ('closed', 'invitation-only')`,
+      sql`${table.mode} in ('closed', 'invitation-only', 'public')`,
     ),
     check("registration_policy_revision_check", sql`${table.revision} > 0`),
   ],
@@ -308,6 +329,7 @@ export const oidcLoginAttempts = pgTable(
   "oidc_login_attempts",
   {
     cookieHash: text("cookie_hash").primaryKey(),
+    signupVersion: text("signup_version"),
     state: text("state").notNull(),
     nonce: text("nonce").notNull(),
     verifier: text("verifier").notNull(),

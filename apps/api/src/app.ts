@@ -66,6 +66,7 @@ import {
   type OidcOptions,
 } from "./oidc.js";
 import { readInvitationPolicy, registerAdminRoutes } from "./admin.js";
+import { syncRegistrationOverride } from "./registration.js";
 import {
   beginPairing,
   confirmPairing,
@@ -496,6 +497,7 @@ export async function createApp(options: AppOptions) {
         if (
           route.url === "/api/workspaces/:workspaceId/member-options" ||
           route.url === "/api/auth/login" ||
+          route.url.startsWith("/api/auth/signup/") ||
           route.url === "/api/auth/invitations/accept"
         ) {
           route.config = {
@@ -11460,6 +11462,18 @@ export async function createApp(options: AppOptions) {
     });
 
     app.addHook("onClose", async () => pool.end());
+    if ("registrationMode" in options) {
+      app.addHook("onReady", async () => {
+        try {
+          await syncRegistrationOverride(db, options.registrationMode);
+        } catch {
+          options.registrationMode = "closed";
+          app.log.error(
+            "Registration closed because the signup policy is unavailable",
+          );
+        }
+      });
+    }
     return app;
   } catch (error) {
     await app.close();

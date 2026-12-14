@@ -44,10 +44,13 @@ import type {
   GetApiAccountTheme200,
   GetApiAdminAuthOidc200,
   GetApiAdminAuthRegistration200,
+  GetApiAdminAuthSignup200,
   GetApiAdminInvitations200,
   GetApiAdminUsers200,
   GetApiAgentsviewAccess200,
+  GetApiAuthOidcStartParams,
   GetApiAuthOptions200,
+  GetApiAuthSignup200,
   GetApiOrganizations200,
   GetApiSession200,
   GetApiWorkspaceInvitations200Item,
@@ -194,6 +197,8 @@ import type {
   PostApiAuthInvitationsAcceptBody,
   PostApiAuthLogin200,
   PostApiAuthLoginBody,
+  PostApiAuthSignupRequestBody,
+  PostApiAuthSignupVerifyBody,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench200,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench403,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbenchBody,
@@ -399,6 +404,7 @@ import type {
   PutApiAdminAuthOidcBody,
   PutApiAdminAuthRegistration200,
   PutApiAdminAuthRegistrationBody,
+  PutApiAdminAuthSignupBody,
   PutApiAdminInvitationsPolicyBody,
   PutApiOrganizationsOrganizationIdMembers200,
   PutApiOrganizationsOrganizationIdMembersBody,
@@ -13117,17 +13123,17 @@ export function useGetApiAuthOptions<TData = Awaited<ReturnType<typeof getApiAut
 
 
 
-export const getGetApiAuthOidcStartUrl = () => {
+export const getGetApiAuthSignupUrl = () => {
 
 
 
 
-  return `/api/auth/oidc/start`
+  return `/api/auth/signup`
 }
 
-export const getApiAuthOidcStart = async ( options?: Parameters<typeof concordFetch>[1]): Promise<unknown> => {
+export const getApiAuthSignup = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAuthSignup200> => {
 
-  return concordFetch<unknown>(getGetApiAuthOidcStartUrl(),
+  return concordFetch<GetApiAuthSignup200>(getGetApiAuthSignupUrl(),
   {
     ...options,
     method: 'GET'
@@ -13140,23 +13146,124 @@ export const getApiAuthOidcStart = async ( options?: Parameters<typeof concordFe
 
 
 
-export const getGetApiAuthOidcStartQueryKey = () => {
+export const getGetApiAuthSignupQueryKey = () => {
     return [
-    'api','auth','oidc','start'
+    'api','auth','signup'
     ] as const;
     }
 
 
-export const getGetApiAuthOidcStartQueryOptions = <TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+export const getGetApiAuthSignupQueryOptions = <TData = Awaited<ReturnType<typeof getApiAuthSignup>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthSignup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetApiAuthOidcStartQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAuthSignupQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAuthOidcStart>>> = ({ signal }) => getApiAuthOidcStart({ signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAuthSignup>>> = ({ signal }) => getApiAuthSignup({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAuthSignup>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAuthSignupQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAuthSignup>>>
+export type GetApiAuthSignupQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAuthSignup<TData = Awaited<ReturnType<typeof getApiAuthSignup>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthSignup>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthSignup>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthSignup>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthSignup<TData = Awaited<ReturnType<typeof getApiAuthSignup>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthSignup>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthSignup>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthSignup>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthSignup<TData = Awaited<ReturnType<typeof getApiAuthSignup>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthSignup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthSignup<TData = Awaited<ReturnType<typeof getApiAuthSignup>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthSignup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAuthSignupQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiAuthOidcStartUrl = (params?: GetApiAuthOidcStartParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/auth/oidc/start?${stringifiedParams}` : `/api/auth/oidc/start`
+}
+
+export const getApiAuthOidcStart = async (params?: GetApiAuthOidcStartParams, options?: Parameters<typeof concordFetch>[1]): Promise<unknown> => {
+
+  return concordFetch<unknown>(getGetApiAuthOidcStartUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAuthOidcStartQueryKey = (params?: GetApiAuthOidcStartParams,) => {
+    return [
+    'api','auth','oidc','start', ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetApiAuthOidcStartQueryOptions = <TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(params?: GetApiAuthOidcStartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAuthOidcStartQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAuthOidcStart>>> = ({ signal }) => getApiAuthOidcStart(params, { signal, ...requestOptions });
 
 
 
@@ -13170,7 +13277,7 @@ export type GetApiAuthOidcStartQueryError = ErrorType<void | ApiError>
 
 
 export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>> & Pick<
+ params: undefined |  GetApiAuthOidcStartParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getApiAuthOidcStart>>,
           TError,
@@ -13180,7 +13287,7 @@ export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiA
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>> & Pick<
+ params?: GetApiAuthOidcStartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getApiAuthOidcStart>>,
           TError,
@@ -13190,15 +13297,15 @@ export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiA
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ params?: GetApiAuthOidcStartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ params?: GetApiAuthOidcStartParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetApiAuthOidcStartQueryOptions(options)
+  const queryOptions = getGetApiAuthOidcStartQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -15050,6 +15157,304 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPutApiAdminAuthRegistrationMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAdminAuthSignupUrl = () => {
+
+
+
+
+  return `/api/admin/auth/signup`
+}
+
+export const getApiAdminAuthSignup = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAdminAuthSignup200> => {
+
+  return concordFetch<GetApiAdminAuthSignup200>(getGetApiAdminAuthSignupUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAdminAuthSignupQueryKey = () => {
+    return [
+    'api','admin','auth','signup'
+    ] as const;
+    }
+
+
+export const getGetApiAdminAuthSignupQueryOptions = <TData = Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAdminAuthSignupQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAdminAuthSignup>>> = ({ signal }) => getApiAdminAuthSignup({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAdminAuthSignupQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAdminAuthSignup>>>
+export type GetApiAdminAuthSignupQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAdminAuthSignup<TData = Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminAuthSignup>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminAuthSignup>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminAuthSignup<TData = Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminAuthSignup>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminAuthSignup>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminAuthSignup<TData = Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminAuthSignup<TData = Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminAuthSignup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAdminAuthSignupQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiAdminAuthSignupUrl = () => {
+
+
+
+
+  return `/api/admin/auth/signup`
+}
+
+export const putApiAdminAuthSignup = async (putApiAdminAuthSignupBody: PutApiAdminAuthSignupBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPutApiAdminAuthSignupUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiAdminAuthSignupBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiAdminAuthSignupMutationKey = () => ['putApiAdminAuthSignup'] as const;
+
+export const getPutApiAdminAuthSignupMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminAuthSignup>>, TError,PutApiAdminAuthSignupMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAdminAuthSignup>>, TError,PutApiAdminAuthSignupMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAdminAuthSignupMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAdminAuthSignup>>, PutApiAdminAuthSignupMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putApiAdminAuthSignup(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAdminAuthSignupMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAdminAuthSignup>>>
+    export type PutApiAdminAuthSignupMutationBody = PutApiAdminAuthSignupBody
+    export type PutApiAdminAuthSignupMutationError = ErrorType<ApiError>
+    export type PutApiAdminAuthSignupMutationVariables = {data: PutApiAdminAuthSignupBody}
+
+    export const usePutApiAdminAuthSignup = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminAuthSignup>>, TError,PutApiAdminAuthSignupMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAdminAuthSignup>>,
+        TError,
+        PutApiAdminAuthSignupMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAdminAuthSignupMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAuthSignupRequestUrl = () => {
+
+
+
+
+  return `/api/auth/signup/request`
+}
+
+export const postApiAuthSignupRequest = async (postApiAuthSignupRequestBody: PostApiAuthSignupRequestBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAuthSignupRequestUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAuthSignupRequestBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAuthSignupRequestMutationKey = () => ['postApiAuthSignupRequest'] as const;
+
+export const getPostApiAuthSignupRequestMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAuthSignupRequest>>, TError,PostApiAuthSignupRequestMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAuthSignupRequest>>, TError,PostApiAuthSignupRequestMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAuthSignupRequestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAuthSignupRequest>>, PostApiAuthSignupRequestMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAuthSignupRequest(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAuthSignupRequestMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAuthSignupRequest>>>
+    export type PostApiAuthSignupRequestMutationBody = PostApiAuthSignupRequestBody
+    export type PostApiAuthSignupRequestMutationError = ErrorType<ApiError>
+    export type PostApiAuthSignupRequestMutationVariables = {data: PostApiAuthSignupRequestBody}
+
+    export const usePostApiAuthSignupRequest = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAuthSignupRequest>>, TError,PostApiAuthSignupRequestMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAuthSignupRequest>>,
+        TError,
+        PostApiAuthSignupRequestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAuthSignupRequestMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAuthSignupVerifyUrl = () => {
+
+
+
+
+  return `/api/auth/signup/verify`
+}
+
+export const postApiAuthSignupVerify = async (postApiAuthSignupVerifyBody: PostApiAuthSignupVerifyBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAuthSignupVerifyUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAuthSignupVerifyBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAuthSignupVerifyMutationKey = () => ['postApiAuthSignupVerify'] as const;
+
+export const getPostApiAuthSignupVerifyMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAuthSignupVerify>>, TError,PostApiAuthSignupVerifyMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAuthSignupVerify>>, TError,PostApiAuthSignupVerifyMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAuthSignupVerifyMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAuthSignupVerify>>, PostApiAuthSignupVerifyMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAuthSignupVerify(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAuthSignupVerifyMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAuthSignupVerify>>>
+    export type PostApiAuthSignupVerifyMutationBody = PostApiAuthSignupVerifyBody
+    export type PostApiAuthSignupVerifyMutationError = ErrorType<ApiError>
+    export type PostApiAuthSignupVerifyMutationVariables = {data: PostApiAuthSignupVerifyBody}
+
+    export const usePostApiAuthSignupVerify = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAuthSignupVerify>>, TError,PostApiAuthSignupVerifyMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAuthSignupVerify>>,
+        TError,
+        PostApiAuthSignupVerifyMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAuthSignupVerifyMutationOptions(options), queryClient);
     }
 
 export const getPutApiAdminInvitationsPolicyUrl = () => {

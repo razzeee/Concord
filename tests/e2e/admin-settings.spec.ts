@@ -178,6 +178,25 @@ test("administrators can change registration unless the deployment sets it", asy
   await expect(revoke).toHaveCount(0);
   await page.reload();
   await expect(mode).toHaveValue("invitation-only");
+  let signup = { paused: false, revision: 0 };
+  await page.route("**/api/admin/auth/signup", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: signup });
+    expect(route.request().postDataJSON()).toEqual({
+      paused: !signup.paused,
+      revision: signup.revision,
+    });
+    signup = { paused: !signup.paused, revision: signup.revision + 1 };
+    return route.fulfill({ status: 204 });
+  });
+  await mode.selectOption("public");
+  await page.getByRole("button", { name: "Pause signup" }).click();
+  await expect(send).toBeEnabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Resume signup" }).click();
+  await expect(
+    page.getByRole("button", { name: "Pause signup" }),
+  ).toBeEnabled();
   await mode.selectOption("closed");
   await expect(mode).toHaveValue("closed");
   await expect(send).toHaveCount(0);
@@ -185,6 +204,56 @@ test("administrators can change registration unless the deployment sets it", asy
   await page.reload();
   await expect(mode).toBeDisabled();
   await expect(mode).toHaveValue("closed");
+});
+
+test("public signup sends a verification link before asking for a password", async ({
+  page,
+}) => {
+  await page.route("**/api/auth/signup", (route) =>
+    route.fulfill({ json: { version: "database:2:0", oidc: true } }),
+  );
+  await page.route("**/api/auth/options", (route) =>
+    route.fulfill({ json: { oidcEnabled: true } }),
+  );
+  const email = "guest@example.org";
+  const token = "z".repeat(43);
+  await page.route("**/api/auth/signup/request", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      email,
+      version: "database:2:0",
+    });
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/auth/signup/verify", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      email,
+      token,
+      name: "Guest",
+      password: "private-password",
+    });
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/login");
+  await page
+    .getByRole("button", { name: "Create an account" })
+    .click({ timeout: 5000 });
+  await expect(page.getByLabel("Password")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Sign up with single sign-on" }),
+  ).toHaveAttribute("href", "/api/auth/oidc/start?signup=database%3A2%3A0");
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByRole("button", { name: "Send verification link" }).click();
+  await expect(
+    page.getByText("Check your email", { exact: true }),
+  ).toBeVisible();
+  await page.goto("about:blank");
+  await page.goto(`/login#verify=${token}`);
+  await page.getByLabel("Name", { exact: true }).fill("Guest");
+  expect(page.url()).not.toContain(token);
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password").fill("private-password");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
 test("the recipient confirms the invited address before signing in", async ({

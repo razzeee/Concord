@@ -110,11 +110,91 @@ function WorkflowShowcase() {
   );
 }
 
-function InvitationPage({
+function SignupPage({ version, oidc }: { version: string; oidc: boolean }) {
+  const signup = concord.usePostApiAuthSignupRequest();
+  return (
+    <main className="grid min-h-dvh place-items-center bg-background p-6">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>
+            <h1 className="font-heading text-display font-medium">
+              {signup.isSuccess ? "Check your email" : "Create an account"}
+            </h1>
+          </CardTitle>
+          <CardDescription role="status">
+            {signup.isSuccess
+              ? "Follow the instructions in your email. Verification links expire in 30 minutes."
+              : `Verify your email address to join ${window.location.host}.`}
+          </CardDescription>
+        </CardHeader>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            signup.mutate({
+              data: {
+                version,
+                email: String(new FormData(event.currentTarget).get("email")),
+              },
+            });
+          }}
+        >
+          {!signup.isSuccess ? (
+            <CardContent>
+              <Field>
+                <FieldLabel htmlFor="signup-email">Email</FieldLabel>
+                <Input
+                  id="signup-email"
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  required
+                />
+              </Field>
+              {signup.error ? (
+                <ErrorAlert message={signup.error.message} />
+              ) : null}
+            </CardContent>
+          ) : null}
+          <CardFooter className="mt-6 flex-col gap-3">
+            {!signup.isSuccess ? (
+              <>
+                <Button
+                  type="submit"
+                  className="w-full"
+                  disabled={signup.isPending}
+                >
+                  {signup.isPending ? "Sending..." : "Send verification link"}
+                </Button>
+                {oidc ? (
+                  <a
+                    className={buttonVariants({
+                      variant: "outline",
+                      className: "w-full",
+                    })}
+                    href={`/api/auth/oidc/start?signup=${encodeURIComponent(version)}`}
+                  >
+                    Sign up with single sign-on
+                  </a>
+                ) : null}
+              </>
+            ) : null}
+            <a className={buttonVariants({ variant: "ghost" })} href="/login">
+              Sign in instead
+            </a>
+          </CardFooter>
+        </form>
+      </Card>
+    </main>
+  );
+}
+
+function CreateAccountPage({
   token,
+  invited,
   onAccepted,
 }: {
   token: string;
+  invited: boolean;
   onAccepted: () => void;
 }) {
   const [pending, setPending] = useState(false);
@@ -128,7 +208,7 @@ function InvitationPage({
         <CardHeader>
           <CardTitle>
             <h1 className="font-heading text-display font-medium">
-              Accept invitation
+              {invited ? "Accept invitation" : "Create your account"}
             </h1>
           </CardTitle>
           <CardDescription>
@@ -142,7 +222,10 @@ function InvitationPage({
             const data = new FormData(event.currentTarget);
             setPending(true);
             try {
-              await concord.postApiAuthInvitationsAccept({
+              const submit = invited
+                ? concord.postApiAuthInvitationsAccept
+                : concord.postApiAuthSignupVerify;
+              await submit({
                 token,
                 name: String(data.get("name")),
                 email: String(data.get("email")),
@@ -173,7 +256,7 @@ function InvitationPage({
               </Field>
               <Field>
                 <FieldLabel htmlFor="invite-email">
-                  Invited email address
+                  {invited ? "Invited email address" : "Email"}
                 </FieldLabel>
                 <Input
                   id="invite-email"
@@ -220,10 +303,25 @@ export function LoginPage({
 }: {
   onApplyTheme: (next: ThemeApplyInput) => void;
 }) {
-  const [invitation, setInvitation] = useState(() =>
-    new URLSearchParams(location.hash.slice(1)).get("invite"),
+  const [link, setLink] = useState(() => {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const invitation = fragment.get("invite");
+    const token = invitation || fragment.get("verify");
+    return token ? { token, invited: Boolean(invitation) } : null;
+  });
+  const signup = concord.useGetApiAuthSignup({
+    query: { enabled: !link, retry: false, refetchInterval: 10_000 },
+  });
+  const [form, setForm] = useState<{ version: string; oidc: boolean } | null>(
+    null,
   );
-  useDocumentTitle(invitation ? "Accept invitation" : "Sign in");
+  useDocumentTitle(
+    link?.invited
+      ? "Accept invitation"
+      : link || form
+        ? "Create an account"
+        : "Sign in",
+  );
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: options } = concord.useGetApiAuthOptions();
@@ -245,16 +343,18 @@ export function LoginPage({
       onError: (error) => setMessage(error.message),
     },
   });
-  if (invitation)
+  if (link)
     return (
-      <InvitationPage
-        token={invitation}
+      <CreateAccountPage
+        {...link}
         onAccepted={() => {
-          setInvitation(null);
+          setLink(null);
           toast({ title: "Account created. Sign in to continue." });
         }}
       />
     );
+  if (form) return <SignupPage {...form} />;
+  const version = !signup.error && signup.data?.version;
   return (
     <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.25fr_minmax(380px,.75fr)]">
       <section className="flex flex-col justify-between gap-10 border-border bg-sidebar px-6 py-8 sm:px-10 lg:min-h-dvh lg:border-r lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-12">
@@ -297,7 +397,9 @@ export function LoginPage({
                 </h2>
               </CardTitle>
               <CardDescription>
-                Use your Concord account to open your workspaces.
+                {new URLSearchParams(location.search).get("oidc") === "created"
+                  ? "Account created. Sign in with single sign-on to continue."
+                  : "Use your Concord account to open your workspaces."}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -346,6 +448,17 @@ export function LoginPage({
                   Sign in with single sign-on
                 </a>
               )}
+              {version ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() =>
+                    setForm({ version, oidc: signup.data?.oidc === true })
+                  }
+                >
+                  Create an account
+                </Button>
+              ) : null}
             </CardFooter>
           </form>
         </Card>

@@ -359,7 +359,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
 
 describe
   .skipIf(!process.env.TEST_DATABASE_URL)
-  .each(["closed", "invitation-only"])(
+  .each(["closed", "invitation-only", "public"])(
   "DB-configured OIDC provider with JIT auto-provisioning and %s registration",
   (registrationMode) => {
     const database = createDatabase(
@@ -408,7 +408,10 @@ describe
       await database.pool.end();
     });
 
-    async function runOidcFlow(claimsOverride: Record<string, unknown>) {
+    async function runOidcFlow(
+      claimsOverride: Record<string, unknown>,
+      signup?: { version: string; duringExchange?: () => Promise<void> },
+    ) {
       let nonce = "";
       let challenge = "";
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -433,6 +436,7 @@ describe
               ],
             });
           case `${jitIssuer}/token`: {
+            await signup?.duringExchange?.();
             const body = new URLSearchParams(String(init?.body));
             expect(
               createHash("sha256")
@@ -473,7 +477,11 @@ describe
             throw new Error(`Unexpected fetch ${String(input)}`);
         }
       });
-      const started = await app.inject("/api/auth/oidc/start");
+      const started = await app.inject(
+        signup
+          ? `/api/auth/oidc/start?signup=${encodeURIComponent(signup.version)}`
+          : "/api/auth/oidc/start",
+      );
       expect(started.statusCode).toBe(302);
       const url = new URL(started.headers.location as string);
       expect(url.searchParams.get("scope")).toBe("openid profile email");
@@ -535,6 +543,44 @@ describe
       expect(existingLocal.headers.location).toBe("/login?oidc=failed");
 
       const subjectId = `jit-sub-${randomUUID()}`;
+      if (registrationMode === "public") {
+        const { version } = (await app.inject("/api/auth/signup")).json();
+        const url = "/api/admin/auth/signup";
+        const headers = { cookie: adminCookie, origin: options.webOrigin };
+        const { revision } = (await app.inject({ url, headers })).json();
+        const set = async (paused: boolean, revision: number) => {
+          expect(
+            (
+              await app.inject({
+                method: "PUT",
+                url,
+                headers,
+                payload: { paused, revision },
+              })
+            ).statusCode,
+          ).toBe(204);
+        };
+        const stopped = await runOidcFlow(
+          { sub: subjectId },
+          {
+            version,
+            duringExchange: async () => {
+              await set(true, revision);
+              await set(false, revision + 1);
+            },
+          },
+        );
+        expect(stopped.headers.location).toBe("/login?oidc=failed");
+        expect(stopped.cookies.some((c) => c.name === sessionCookieName)).toBe(
+          false,
+        );
+        expect(
+          (await app.inject({ url: "/api/admin/users", headers })).json().users,
+        ).not.toContainEqual(expect.objectContaining({ email: jitUserEmail }));
+        const current = (await app.inject("/api/auth/signup")).json();
+        const created = await runOidcFlow({ sub: subjectId }, current);
+        expect(created.headers.location).toBe("/login?oidc=created");
+      }
       const provisioned = await runOidcFlow({
         sub: subjectId,
         email: jitUserEmail,

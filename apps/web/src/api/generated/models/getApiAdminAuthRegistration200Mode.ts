@@ -11,4 +11,5 @@ export type GetApiAdminAuthRegistration200Mode = typeof GetApiAdminAuthRegistrat
 export const GetApiAdminAuthRegistration200Mode = {
   closed: 'closed',
   'invitation-only': 'invitation-only',
+  public: 'public',
 } as const;
