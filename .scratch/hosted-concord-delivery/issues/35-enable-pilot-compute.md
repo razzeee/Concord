@@ -4,6 +4,8 @@
 
 **Blocked by:** 33: Qualify remote execution; 34: Qualify bundled execution
 
+**Classification:** human-decision
+
 **Status:** ready-for-human
 
 **External prerequisites:** Hosted operator: inspect guest, provider, replay and upgrade evidence for the same candidate before activation.

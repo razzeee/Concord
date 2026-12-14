@@ -4,6 +4,8 @@
 
 **Blocked by:** 33: Qualify remote execution; 48: Qualify anonymous access; 51: Qualify sign-in and shutdown
 
+**Classification:** human-decision
+
 **Status:** ready-for-human
 
 **External prerequisites:** Independent reviewer: confirm authorized scope, staging access and test identities. Release maintainer verifies closure evidence.

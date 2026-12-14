@@ -20,7 +20,7 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 ## Steps
 
-1. Read the spec and tickets to understand the task graph. For local tickets, run `pnpm tickets:check <feature-slug>` before dispatch and after each merge. Check the listed prerequisites before assigning work. If access, infrastructure or a human decision is missing, report the blocker and continue with independent tickets. Leave blocked tickets open.
+1. Read the spec and tickets to understand the task graph. For local tickets, run `pnpm tickets:check <feature-slug>` before dispatch and after each merge. Check the listed prerequisites before assigning work. If access, infrastructure or a human decision is missing, report the blocker and continue with independent tickets. Leave blocked tickets open. Track pending qualification separately from work that blocks implementation. If a checklist mixes the two, ask the maintainer to confirm the split.
 
 2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
 
@@ -29,9 +29,13 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
    - confirms its worktree is based on the integration branch before starting and reports any mismatch;
    - calls the Skill tool with `tdd` to build the ticket;
-   - merges the integration branch tip into its own branch before reporting done
+   - merges the integration branch tip into its own branch before reporting done;
+   - returns a [completion report](REPORT.md) for a local ticket, even if work stopped early.
 
 5. Once an **implementer subagent** completes, use a **merger subagent** for the approved integration merge. Mark the ticket complete on the integration branch only after verifying all acceptance criteria. Simulations cannot replace live evidence. Never assign or close `ready-for-human` tickets automatically.
+   - Validate the implementer's [report](REPORT.md) in its worktree before merging. Give the merger the current integration SHA and the verified implementation SHA.
+   - Assign final migration numbers in merge order. Preserve existing journal entries and SQL. Give new entries consecutive indices and timestamps later than the integration tip. Run `pnpm migrations:check <pre-merge-sha>` against the combined tree. For migration changes add `--upgrade` with `TEST_DATABASE_URL` pointing to disposable local PostgreSQL with permission to create databases. Verify populated upgrades separately.
+   - Validate the merger's report in the integration worktree before dispatching dependent tickets. Check that the implementation commit is an ancestor of the result.
 
 6. Dispatch independent, unassigned agent tickets with verified prerequisites. When no work is running or executable and tickets remain open, stop. Report the integration branch, pending human decisions and missing evidence or access needed to resume.
 

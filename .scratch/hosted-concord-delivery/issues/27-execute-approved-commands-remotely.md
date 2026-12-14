@@ -4,7 +4,11 @@
 
 **Blocked by:** 26: Synchronize history across disconnects
 
+**Qualification blocked by:** 33: Qualify remote execution; 34: Qualify bundled execution
+
 **Status:** ready-for-agent
+
+**External prerequisites:** Runner operator: verify KVM access, the guest directory and independently pinned image hashes before testing isolation and interruption.
 
 Runner pilot | [Local acceptance](../spec.md#testing-decisions)
 

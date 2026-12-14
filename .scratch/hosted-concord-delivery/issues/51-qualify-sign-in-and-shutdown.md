@@ -4,6 +4,8 @@
 
 **Blocked by:** 49: Allow explicit public signup; 50: Link GitHub sign-in
 
+**Classification:** live-qualification
+
 **Status:** ready-for-agent
 
 **External prerequisites:** Integration maintainer: check test mail, callback URLs, provider test identities and OIDC domain fixtures. Record denied side effects.

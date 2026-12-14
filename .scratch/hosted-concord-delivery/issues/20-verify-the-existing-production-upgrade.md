@@ -4,6 +4,8 @@
 
 **Blocked by:** 17: Qualify the private candidate; 18: Verify mail and private Git live
 
+**Classification:** human-decision
+
 **Status:** ready-for-human
 
 **External prerequisites:** Installation owner: confirm release evidence, baseline, deployment access and a current recovery point before approving the rollout.

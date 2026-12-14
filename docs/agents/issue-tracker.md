@@ -12,6 +12,9 @@ Issues and specs for this repo live as Markdown files in `.scratch/`.
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading.
 - Run `pnpm tickets:check <feature-slug>` to validate one feature or `pnpm tickets:check` for all features. The checker lists agent work, human decisions and Wayfinder questions separately once their blockers are completed or resolved. Verify the listed prerequisites before starting. An empty agent queue does not mean the work is complete.
 - Write `Blocked by: None` or separate blockers with semicolons, for example `Blocked by: 01: Open a preview; 02: Select a viewport`. Put infrastructure, access checks and approvals under `External prerequisites:` instead.
+- Use `Qualification blocked by:` for release gates. The checker validates each graph separately. A completed implementation can unblock later work while its qualification remains pending. For example, a Runner can require a live check for release even when that check needs a Schedule built on the Runner.
+- Set `Classification:` to `local-acceptance`, `live-qualification` or `human-decision`. The checker treats older tickets without this field as `local-acceptance`.
+- Live qualification, human decisions and all tickets with `Status: ready-for-human` require `External prerequisites:`. Name who can verify access and what they must check. Keep missing evidence out of completion claims.
 
 ## When a skill says "publish to the issue tracker"
 
