@@ -1,5 +1,36 @@
 import { expect, test } from "@playwright/test";
 
+test("retrying a failed invitation list can return no invitations", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({
+    colorScheme: info.project.name === "desktop" ? "light" : "dark",
+  });
+  let available = false;
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/session")
+      return route.fulfill({
+        json: { user: { id: "sam", name: "Sam", email: "sam@example.com" } },
+      });
+    if (path === "/api/account/theme")
+      return route.fulfill({ json: { themePreference: "system" } });
+    if (path === "/api/workspace-invitations" && !available)
+      return route.fulfill({ status: 503, json: { message: "Unavailable" } });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/");
+  const error = page.getByText("Could not load workspace invitations");
+  await expect(error).toBeVisible();
+  await page.locator("main").screenshot({ path: info.outputPath("retry.png") });
+  available = true;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(error).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Workspace invitations" }),
+  ).toHaveCount(0);
+});
+
 test("an invited Product owner reconciles concurrent Story edits until the assignment ends", async ({
   page,
   browser,

@@ -1623,6 +1623,15 @@ function WorkspaceList({
         </div>
       </section>
       {accept.error && <ErrorAlert message={accept.error.message} />}
+      {invitations.error && (
+        <div className="mb-6">
+          <ErrorAlert
+            title="Could not load workspace invitations"
+            message="Try again to check for invitations."
+            onRetry={() => void invitations.refetch()}
+          />
+        </div>
+      )}
       {invitations.data?.length ? (
         <section aria-label="Workspace invitations" className="mb-6 grid gap-3">
           {invitations.data.map((invitation) => (
