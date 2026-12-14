@@ -76,7 +76,7 @@ export default defineConfig(({ mode }) => ({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {
     proxy: {
-      "/api": { target: "http://localhost:4100", changeOrigin: true },
+      "/api": { target: "http://localhost:4100", changeOrigin: true, ws: true },
       "/agentsview/": {
         target: process.env.CONCORD_WEB_PROXY_TARGET || "http://localhost:4180",
       },

@@ -4,13 +4,155 @@ import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AdminUserOidcIdentity, Session } from "@concord/contracts";
-import { KeyRoundIcon, Link2Icon, PenToolIcon } from "lucide-react";
+import { KeyRoundIcon, LaptopIcon, Link2Icon, PenToolIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+
+const runnerStatus = {
+  https: "Connected via HTTPS",
+  websocket: "Connected via WebSocket",
+  offline: "Offline",
+  revoked: "Revoked",
+};
+export function AccountRunnersSection() {
+  const runners = concord.useGetApiAccountRunners({
+    query: { refetchInterval: 5000 },
+  });
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [pairing, setPairing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const revoke = concord.useDeleteApiAccountRunnersRunnerId({
+    mutation: {
+      onSuccess: async () => {
+        setConfirmId(null);
+        toast({ title: "Runner revoked" });
+        await runners.refetch();
+      },
+      onError: (err) => setError(err.message),
+    },
+  });
+  return (
+    <section
+      className="flex flex-col gap-2.5"
+      aria-labelledby="account-runners-heading"
+    >
+      <h3
+        id="account-runners-heading"
+        className="flex items-center gap-1.5 text-sm font-semibold"
+      >
+        <LaptopIcon className="size-3.5 text-muted-foreground" /> Personal
+        runners
+      </h3>
+      <p className="text-xs text-muted-foreground">
+        Enter the code from your Linux CLI within five minutes. Only pair a
+        device you control.
+      </p>
+      <form
+        className="flex flex-wrap items-end gap-2.5"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const code = String(new FormData(form).get("code")).trim();
+          setError(null);
+          setPairing(true);
+          try {
+            await concord.postApiAccountRunners({ code });
+            form.reset();
+            toast({ title: "Runner paired" });
+            await runners.refetch();
+          } catch (err) {
+            setError(
+              err instanceof Error ? err.message : "Could not pair this runner",
+            );
+          } finally {
+            setPairing(false);
+          }
+        }}
+      >
+        <Field className="min-w-40 flex-1">
+          <FieldLabel
+            htmlFor="runner-code"
+            className="text-xs text-muted-foreground"
+          >
+            Pairing code
+          </FieldLabel>
+          <Input
+            id="runner-code"
+            name="code"
+            autoComplete="one-time-code"
+            required
+            pattern="[a-f0-9]{32}"
+            disabled={pairing}
+          />
+        </Field>
+        <Button type="submit" size="sm" disabled={pairing}>
+          Pair runner
+        </Button>
+      </form>
+      {error || runners.error ? (
+        <Alert variant="destructive">
+          <AlertDescription>{error ?? runners.error?.message}</AlertDescription>
+        </Alert>
+      ) : null}
+      {runners.data?.length ? (
+        <ul className="flex flex-col gap-3">
+          {runners.data.map(({ id, name, state }) => (
+            <li
+              key={id}
+              className="flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-medium wrap-anywhere">
+                  {name}{" "}
+                  <span className="text-xs text-muted-foreground">
+                    {id.slice(0, 8)}
+                  </span>
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {runners.isError ? "Status unavailable" : runnerStatus[state]}
+                </p>
+              </div>
+              {state === "revoked" ? null : confirmId === id ? (
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setConfirmId(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={revoke.isPending}
+                    onClick={() => revoke.mutate({ runnerId: id })}
+                  >
+                    Confirm revocation
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setError(null);
+                    setConfirmId(id);
+                  }}
+                >
+                  Revoke
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
 
 export function AccountProfileSection({
   user,

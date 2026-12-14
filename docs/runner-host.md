@@ -2,6 +2,19 @@
 
 Approved commands run in fresh QEMU/KVM guests. The runner never executes an approved command on the host. Repository imports still work without command execution.
 
+## Pair a Personal runner on Linux
+
+Configured Instance runners need no pairing. To register a separate device, run these commands from a Concord checkout with dependencies installed:
+
+```sh
+pnpm --filter @concord/contracts build
+node scripts/personal-runner.mjs pair https://concord.example.org "Linux laptop"
+```
+
+Use your installation's HTTPS origin. In Account settings, enter the CLI code under Personal runners within five minutes. Check the device ID against the CLI output. The CLI connects outbound over WebSocket and falls back to HTTPS if the proxy blocks upgrades. Pairing establishes connectivity only.
+
+To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the same Linux user. The CLI uses `secret-tool` with the session keyring when available. On a headless machine without a session bus or `secret-tool`, it stores the key in a private file under `$XDG_STATE_HOME/concord/runners` or `~/.local/state/concord/runners`. Keep the key on that device. If you lose the key, revoke the device in Account settings and pair again.
+
 ## Storage and deployment
 
 Use one non-root runner on x86-64 Linux. It needs read/write access to `/dev/kvm`, QEMU, Git, GNU tar, coreutils, util-linux and e2fsprogs. Use a private, persistent `RUNNER_CHECKOUT_ROOT` on a filesystem that supports `flock`, SQLite and preallocation. Keep the runner and its keys off public networks.

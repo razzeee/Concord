@@ -311,6 +311,19 @@ export const publicContracts: Record<string, HttpContract> = {
     body: c.changeAccountPasswordSchema,
   },
   "GET /api/account/identities": read(c.accountIdentitiesResponseSchema),
+  "POST /api/runner-devices/pair": response(
+    200,
+    c.runnerPairingSchema,
+    c.pairRunnerSchema,
+  ),
+  "POST /api/account/runners": { ...noContent, body: c.confirmRunnerSchema },
+  "GET /api/account/runners": read(c.personalRunnersSchema),
+  "DELETE /api/account/runners/:runnerId": noContent,
+  "POST /api/runner-devices/connect": response(
+    200,
+    c.runnerLeaseSchema,
+    c.runnerPulseSchema,
+  ),
   "GET /api/account/penpot": read(
     c.userPenpotAccountResponseSchema,
     accountQuery,

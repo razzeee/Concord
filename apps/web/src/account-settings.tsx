@@ -43,6 +43,7 @@ import {
   AccountPasswordSection,
   AccountPenpotSection,
   AccountProfileSection,
+  AccountRunnersSection,
 } from "@/account-settings-sections";
 import { ThemeImportDialog } from "@/components/theme-import-dialog";
 import { ThemePreviewCard } from "@/components/theme-preview-card";
@@ -741,6 +742,10 @@ export function AccountSettingsDialog({
                 error={identitiesQuery.error}
                 onRetry={() => void identitiesQuery.refetch()}
               />
+
+              <Separator />
+
+              {open && <AccountRunnersSection />}
 
               <Separator />
 

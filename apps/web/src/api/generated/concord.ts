@@ -40,6 +40,7 @@ import type {
   GetApiAccountIdentities200,
   GetApiAccountPenpot200,
   GetApiAccountPenpotParams,
+  GetApiAccountRunners200Item,
   GetApiAccountTheme200,
   GetApiAdminAuthOidc200,
   GetApiAdminAuthRegistration200,
@@ -181,6 +182,7 @@ import type {
   PostApiAccountPenpotProvision200,
   PostApiAccountPenpotProvisionBody,
   PostApiAccountPenpotProvisionParams,
+  PostApiAccountRunnersBody,
   PostApiAdminInvitationsBody,
   PostApiAdminUsers201,
   PostApiAdminUsersBody,
@@ -214,6 +216,10 @@ import type {
   PostApiInternalWorkbenchWatchesCheck403,
   PostApiOrganizations201,
   PostApiOrganizationsBody,
+  PostApiRunnerDevicesConnect200,
+  PostApiRunnerDevicesConnectBody,
+  PostApiRunnerDevicesPair200,
+  PostApiRunnerDevicesPairBody,
   PostApiSessionImpersonationStop200,
   PostApiSystemWorkspacesWorkspaceIdProvisioningRetry202,
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanup200,
@@ -13596,6 +13602,372 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getPostApiSessionImpersonationStopMutationOptions(options), queryClient);
     }
+
+export const getDeleteApiAccountRunnersRunnerIdUrl = (runnerId: string,) => {
+
+
+
+
+  return `/api/account/runners/${runnerId}`
+}
+
+export const deleteApiAccountRunnersRunnerId = async (runnerId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiAccountRunnersRunnerIdUrl(runnerId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiAccountRunnersRunnerIdMutationKey = () => ['deleteApiAccountRunnersRunnerId'] as const;
+
+export const getDeleteApiAccountRunnersRunnerIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiAccountRunnersRunnerId>>, TError,DeleteApiAccountRunnersRunnerIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiAccountRunnersRunnerId>>, TError,DeleteApiAccountRunnersRunnerIdMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiAccountRunnersRunnerIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiAccountRunnersRunnerId>>, DeleteApiAccountRunnersRunnerIdMutationVariables> = (props) => {
+          const {runnerId} = props ?? {};
+
+          return  deleteApiAccountRunnersRunnerId(runnerId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiAccountRunnersRunnerIdMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiAccountRunnersRunnerId>>>
+
+    export type DeleteApiAccountRunnersRunnerIdMutationError = ErrorType<ApiError>
+    export type DeleteApiAccountRunnersRunnerIdMutationVariables = {runnerId: string}
+
+    export const useDeleteApiAccountRunnersRunnerId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiAccountRunnersRunnerId>>, TError,DeleteApiAccountRunnersRunnerIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiAccountRunnersRunnerId>>,
+        TError,
+        DeleteApiAccountRunnersRunnerIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiAccountRunnersRunnerIdMutationOptions(options), queryClient);
+    }
+
+export const getPostApiRunnerDevicesConnectUrl = () => {
+
+
+
+
+  return `/api/runner-devices/connect`
+}
+
+export const postApiRunnerDevicesConnect = async (postApiRunnerDevicesConnectBody: PostApiRunnerDevicesConnectBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiRunnerDevicesConnect200> => {
+
+  return concordFetch<PostApiRunnerDevicesConnect200>(getPostApiRunnerDevicesConnectUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiRunnerDevicesConnectBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiRunnerDevicesConnectMutationKey = () => ['postApiRunnerDevicesConnect'] as const;
+
+export const getPostApiRunnerDevicesConnectMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesConnect>>, TError,PostApiRunnerDevicesConnectMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesConnect>>, TError,PostApiRunnerDevicesConnectMutationVariables, TContext> => {
+
+const mutationKey = getPostApiRunnerDevicesConnectMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiRunnerDevicesConnect>>, PostApiRunnerDevicesConnectMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiRunnerDevicesConnect(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiRunnerDevicesConnectMutationResult = NonNullable<Awaited<ReturnType<typeof postApiRunnerDevicesConnect>>>
+    export type PostApiRunnerDevicesConnectMutationBody = PostApiRunnerDevicesConnectBody
+    export type PostApiRunnerDevicesConnectMutationError = ErrorType<ApiError>
+    export type PostApiRunnerDevicesConnectMutationVariables = {data: PostApiRunnerDevicesConnectBody}
+
+    export const usePostApiRunnerDevicesConnect = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesConnect>>, TError,PostApiRunnerDevicesConnectMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiRunnerDevicesConnect>>,
+        TError,
+        PostApiRunnerDevicesConnectMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiRunnerDevicesConnectMutationOptions(options), queryClient);
+    }
+
+export const getPostApiRunnerDevicesPairUrl = () => {
+
+
+
+
+  return `/api/runner-devices/pair`
+}
+
+export const postApiRunnerDevicesPair = async (postApiRunnerDevicesPairBody: PostApiRunnerDevicesPairBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiRunnerDevicesPair200> => {
+
+  return concordFetch<PostApiRunnerDevicesPair200>(getPostApiRunnerDevicesPairUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiRunnerDevicesPairBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiRunnerDevicesPairMutationKey = () => ['postApiRunnerDevicesPair'] as const;
+
+export const getPostApiRunnerDevicesPairMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesPair>>, TError,PostApiRunnerDevicesPairMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesPair>>, TError,PostApiRunnerDevicesPairMutationVariables, TContext> => {
+
+const mutationKey = getPostApiRunnerDevicesPairMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiRunnerDevicesPair>>, PostApiRunnerDevicesPairMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiRunnerDevicesPair(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiRunnerDevicesPairMutationResult = NonNullable<Awaited<ReturnType<typeof postApiRunnerDevicesPair>>>
+    export type PostApiRunnerDevicesPairMutationBody = PostApiRunnerDevicesPairBody
+    export type PostApiRunnerDevicesPairMutationError = ErrorType<ApiError>
+    export type PostApiRunnerDevicesPairMutationVariables = {data: PostApiRunnerDevicesPairBody}
+
+    export const usePostApiRunnerDevicesPair = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesPair>>, TError,PostApiRunnerDevicesPairMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiRunnerDevicesPair>>,
+        TError,
+        PostApiRunnerDevicesPairMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiRunnerDevicesPairMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAccountRunnersUrl = () => {
+
+
+
+
+  return `/api/account/runners`
+}
+
+export const postApiAccountRunners = async (postApiAccountRunnersBody: PostApiAccountRunnersBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAccountRunnersUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountRunnersBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountRunnersMutationKey = () => ['postApiAccountRunners'] as const;
+
+export const getPostApiAccountRunnersMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountRunners>>, TError,PostApiAccountRunnersMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountRunners>>, TError,PostApiAccountRunnersMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountRunnersMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountRunners>>, PostApiAccountRunnersMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountRunners(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountRunnersMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountRunners>>>
+    export type PostApiAccountRunnersMutationBody = PostApiAccountRunnersBody
+    export type PostApiAccountRunnersMutationError = ErrorType<ApiError>
+    export type PostApiAccountRunnersMutationVariables = {data: PostApiAccountRunnersBody}
+
+    export const usePostApiAccountRunners = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountRunners>>, TError,PostApiAccountRunnersMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountRunners>>,
+        TError,
+        PostApiAccountRunnersMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountRunnersMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAccountRunnersUrl = () => {
+
+
+
+
+  return `/api/account/runners`
+}
+
+export const getApiAccountRunners = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAccountRunners200Item[]> => {
+
+  return concordFetch<GetApiAccountRunners200Item[]>(getGetApiAccountRunnersUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAccountRunnersQueryKey = () => {
+    return [
+    'api','account','runners'
+    ] as const;
+    }
+
+
+export const getGetApiAccountRunnersQueryOptions = <TData = Awaited<ReturnType<typeof getApiAccountRunners>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountRunners>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAccountRunnersQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAccountRunners>>> = ({ signal }) => getApiAccountRunners({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAccountRunners>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAccountRunnersQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAccountRunners>>>
+export type GetApiAccountRunnersQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAccountRunners<TData = Awaited<ReturnType<typeof getApiAccountRunners>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountRunners>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountRunners>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountRunners>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountRunners<TData = Awaited<ReturnType<typeof getApiAccountRunners>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountRunners>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountRunners>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountRunners>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountRunners<TData = Awaited<ReturnType<typeof getApiAccountRunners>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountRunners>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountRunners<TData = Awaited<ReturnType<typeof getApiAccountRunners>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountRunners>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAccountRunnersQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetApiAccountThemeUrl = () => {
 
