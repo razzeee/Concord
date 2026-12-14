@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createTransport } from "nodemailer";
 import { recordAudit } from "@concord/audit";
+import { isLastOrganizationOwner } from "./organization-owners.js";
 import {
   createImpersonationSession,
   getSessionContext,
@@ -717,6 +718,12 @@ export function registerAdminRoutes(
           updates.isAdministrator = input.isAdministrator;
         }
         if (deactivating) {
+          if (await isLastOrganizationOwner(tx, userId))
+            throw new AdminHttpError(
+              409,
+              "last_organization_owner",
+              "Assign another active Owner before deactivating this account",
+            );
           updates.deactivatedAt = nextDeactivatedAt;
         } else if (reactivating) {
           updates.deactivatedAt = null;

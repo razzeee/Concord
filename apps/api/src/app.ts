@@ -63,6 +63,7 @@ import {
   type OidcOptions,
 } from "./oidc.js";
 import { registerAdminRoutes } from "./admin.js";
+import { isLastOrganizationOwner } from "./organization-owners.js";
 import {
   and,
   arrayContained,
@@ -129,6 +130,9 @@ import {
   documentDirectories,
   followUpStoryPath,
   createWorkspaceSchema,
+  createOrganizationSchema,
+  type OrganizationRole,
+  changeOrganizationRoleSchema,
   draftArtifactInputSchema,
   gitForgeAccountSchema,
   gitForgeConnectionSchema,
@@ -207,6 +211,9 @@ import {
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
+  organizations,
+  organizationMemberships,
+  workspaceOwners,
   workspaceProvisioning,
   workspaces,
 } from "@concord/database";
@@ -232,6 +239,9 @@ import {
   decideAnalysisRead,
   decideSystemAction,
   decideWorkspaceAction,
+  canChangeOrganizationRole,
+  canManageOrganization,
+  canCreateWorkspaceOrOrganization,
   getWorkspaceActions,
 } from "@concord/policy";
 import {
@@ -279,6 +289,7 @@ declare module "fastify" {
 
 export type AppOptions = {
   registrationMode?: string | undefined;
+  creationPolicy?: string | undefined;
   smtpUrl?: string | undefined;
   smtpFrom?: string | undefined;
   oidc?: OidcOptions | undefined;
@@ -339,6 +350,7 @@ function sameRoles(left: WorkspaceRole[], right: WorkspaceRole[]) {
 function serializeWorkspace(
   row: typeof workspaces.$inferSelect,
   roles: WorkspaceRole[],
+  organizationRole: OrganizationRole | null = null,
 ) {
   return {
     ...row,
@@ -347,6 +359,7 @@ function serializeWorkspace(
       roles,
       row.capabilities as Capability[],
       row.archivedAt !== null,
+      organizationRole,
     ),
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -362,13 +375,17 @@ async function authorizeWorkspace(
 ) {
   if (!idSchema.safeParse(workspaceId).success)
     throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
-  const access = await loadWorkspaceAccess(executor, userId, workspaceId);
+  const access = await loadWorkspaceAccess(executor, userId, workspaceId, {
+    organizationManagement:
+      action === "workspace.setup" || action === "members.manage",
+  });
   if (!access) throw new HttpError(404, "not_found", "Workspace was not found");
   const decision = decideWorkspaceAction(
     access.roles,
     access.capabilities,
     action,
     options.allowArchived ? false : access.archived,
+    access.organizationRole,
   );
   if (decision.outcome !== "allow")
     throw new HttpError(
@@ -3166,6 +3183,272 @@ export async function createApp(options: AppOptions) {
       });
     });
 
+    app.get("/api/organizations", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const rows = await db
+        .select({
+          id: organizations.id,
+          name: organizations.name,
+          role: organizationMemberships.role,
+        })
+        .from(organizations)
+        .innerJoin(
+          organizationMemberships,
+          eq(organizationMemberships.organizationId, organizations.id),
+        )
+        .where(eq(organizationMemberships.userId, user.id))
+        .orderBy(asc(organizations.name));
+      const members = await db
+        .select({
+          organizationId: organizationMemberships.organizationId,
+          id: users.id,
+          email: users.email,
+          role: organizationMemberships.role,
+        })
+        .from(organizationMemberships)
+        .innerJoin(users, eq(users.id, organizationMemberships.userId))
+        .where(
+          sql`exists (select 1 from organization_memberships mine where mine.organization_id = ${organizationMemberships.organizationId} and mine.user_id = ${user.id} and mine.role in ('owner','admin'))`,
+        )
+        .orderBy(asc(users.email));
+      return {
+        canCreate: canCreateWorkspaceOrOrganization(
+          user.isAdministrator,
+          options.creationPolicy,
+        ),
+        organizations: rows.map((row) => ({
+          ...row,
+          members: members
+            .filter((m) => m.organizationId === row.id)
+            .map(({ id, email, role }) => ({ id, email, role })),
+        })),
+      };
+    });
+
+    app.post("/api/organizations", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = createOrganizationSchema.parse(request.body);
+      if (
+        !canCreateWorkspaceOrOrganization(
+          user.isAdministrator,
+          options.creationPolicy,
+        )
+      )
+        throw new HttpError(
+          403,
+          "role_forbidden",
+          "Only instance administrators can create organizations",
+        );
+      const organization = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
+        );
+        const [active] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.id, user.id), isNull(users.deactivatedAt)));
+        if (!active)
+          throw new HttpError(403, "inactive", "An active account is required");
+        const [created] = await tx
+          .insert(organizations)
+          .values(input)
+          .returning();
+        await tx.insert(organizationMemberships).values({
+          organizationId: created!.id,
+          userId: user.id,
+          role: "owner",
+        });
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: user.id,
+          action: "organization.created",
+          targetType: "organization",
+          targetId: created!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { role: "owner" },
+        });
+        return created;
+      });
+      return reply.code(201).send(organization);
+    });
+
+    app.delete("/api/organizations/:organizationId", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const organizationId = idSchema.parse(
+        (request.params as { organizationId: string }).organizationId,
+      );
+      await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
+        );
+        const [actor] = await tx
+          .select()
+          .from(organizationMemberships)
+          .where(
+            and(
+              eq(organizationMemberships.organizationId, organizationId),
+              eq(organizationMemberships.userId, user.id),
+            ),
+          );
+        if (!actor)
+          throw new HttpError(404, "not_found", "Organization not found");
+        if (actor.role !== "owner")
+          throw new HttpError(
+            403,
+            "role_forbidden",
+            "Only Owners can delete organizations",
+          );
+        await tx
+          .select()
+          .from(organizations)
+          .where(eq(organizations.id, organizationId))
+          .for("update");
+        const [owned] = await tx
+          .select()
+          .from(workspaceOwners)
+          .where(eq(workspaceOwners.organizationId, organizationId))
+          .limit(1);
+        if (owned)
+          throw new HttpError(
+            409,
+            "organization_not_empty",
+            "Transfer or delete the organization's workspaces first",
+          );
+        await tx
+          .delete(organizations)
+          .where(eq(organizations.id, organizationId));
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: user.id,
+          action: "organization.deleted",
+          targetType: "organization",
+          targetId: organizationId,
+          requestId: request.id,
+          outcome: "succeeded",
+        });
+      });
+      return { deleted: true };
+    });
+
+    app.put(
+      "/api/organizations/:organizationId/members",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const organizationId = idSchema.parse(
+          (request.params as { organizationId: string }).organizationId,
+        );
+        const { email, role, expectedRole } =
+          changeOrganizationRoleSchema.parse(request.body);
+        await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
+          );
+          const [actor] = await tx
+            .select({ role: organizationMemberships.role })
+            .from(organizationMemberships)
+            .innerJoin(users, eq(users.id, organizationMemberships.userId))
+            .where(
+              and(
+                eq(organizationMemberships.organizationId, organizationId),
+                eq(users.id, user.id),
+                isNull(users.deactivatedAt),
+              ),
+            );
+          if (!actor)
+            throw new HttpError(404, "not_found", "Organization not found");
+          if (!canManageOrganization(actor.role))
+            throw new HttpError(
+              403,
+              "role_forbidden",
+              "An Admin or Owner must change roles",
+            );
+          const [target] = await tx
+            .select({
+              id: users.id,
+              role: organizationMemberships.role,
+              deactivatedAt: users.deactivatedAt,
+            })
+            .from(users)
+            .leftJoin(
+              organizationMemberships,
+              and(
+                eq(organizationMemberships.userId, users.id),
+                eq(organizationMemberships.organizationId, organizationId),
+              ),
+            )
+            .where(sql`lower(${users.email})=${email}`);
+          if (!target || (target.deactivatedAt && role))
+            throw new HttpError(
+              404,
+              "not_found",
+              "No active account matches this email",
+            );
+          if (!canChangeOrganizationRole(actor.role, target.role, role))
+            throw new HttpError(
+              403,
+              "role_forbidden",
+              "Only Owners can change ownership",
+            );
+          if (target.role !== expectedRole || target.role === role)
+            throw new HttpError(
+              409,
+              "role_conflict",
+              "Check the current role and try again",
+            );
+          if (
+            target.role === "owner" &&
+            (await isLastOrganizationOwner(tx, target.id, organizationId))
+          )
+            throw new HttpError(
+              409,
+              "last_organization_owner",
+              "Assign another active Owner first",
+            );
+          if (role) {
+            await tx
+              .insert(organizationMemberships)
+              .values({ organizationId, userId: target.id, role })
+              .onConflictDoUpdate({
+                target: [
+                  organizationMemberships.organizationId,
+                  organizationMemberships.userId,
+                ],
+                set: { role },
+              });
+          } else {
+            await tx
+              .delete(organizationMemberships)
+              .where(
+                and(
+                  eq(organizationMemberships.organizationId, organizationId),
+                  eq(organizationMemberships.userId, target.id),
+                ),
+              );
+          }
+          await recordAudit(tx, {
+            workspaceId: null,
+            actorId: user.id,
+            action: "organization.role_changed",
+            targetType: "organization",
+            targetId: organizationId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              userId: target.id,
+              oldRole: target.role,
+              newRole: role,
+            },
+          });
+        });
+        return { updated: true };
+      },
+    );
+
     app.get("/api/workspaces", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -3179,31 +3462,107 @@ export async function createApp(options: AppOptions) {
           workbenchPermissionMode: workspaces.workbenchPermissionMode,
           archivedAt: workspaces.archivedAt,
           roles: workspaceMemberships.roles,
-          aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
+          organizationRole: organizationMemberships.role,
+          organizationName: organizations.name,
+          aiValidationEnabled: sql<boolean>`coalesce(${workspaceMemberships.aiValidationEnabled},false)`,
           createdAt: workspaces.createdAt,
         })
         .from(workspaces)
-        .innerJoin(
+        .leftJoin(
           workspaceMemberships,
-          eq(workspaceMemberships.workspaceId, workspaces.id),
+          and(
+            eq(workspaceMemberships.workspaceId, workspaces.id),
+            eq(workspaceMemberships.userId, user.id),
+          ),
         )
-        .where(eq(workspaceMemberships.userId, user.id))
+        .leftJoin(
+          workspaceOwners,
+          eq(workspaceOwners.workspaceId, workspaces.id),
+        )
+        .leftJoin(
+          organizations,
+          eq(organizations.id, workspaceOwners.organizationId),
+        )
+        .leftJoin(
+          organizationMemberships,
+          and(
+            eq(
+              organizationMemberships.organizationId,
+              workspaceOwners.organizationId,
+            ),
+            eq(organizationMemberships.userId, user.id),
+          ),
+        )
+        .where(
+          sql`${workspaceMemberships.userId} is not null or ${organizationMemberships.userId} is not null`,
+        )
         .orderBy(asc(workspaces.name));
-      return rows.map(({ roles, ...row }) => serializeWorkspace(row, roles));
+      return rows.map(
+        ({ roles, organizationRole, organizationName, ...row }) => ({
+          ...serializeWorkspace(row, roles ?? ["viewer"], organizationRole),
+          ...(organizationName && organizationRole
+            ? { organizationName, inheritedOnly: roles === null }
+            : {}),
+        }),
+      );
     });
 
     app.post("/api/workspaces", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
       const input = createWorkspaceSchema.parse(request.body);
-      const workspace = await db.transaction((tx) =>
-        createWorkspace(
-          tx,
-          input,
-          user.id,
-          request.id,
-          Boolean(options.provisioningEnabled),
-        ),
+      if (
+        !canCreateWorkspaceOrOrganization(
+          user.isAdministrator,
+          options.creationPolicy,
+        )
+      )
+        throw new HttpError(
+          403,
+          "role_forbidden",
+          "Only instance administrators can create workspaces",
+        );
+      const { workspace, organizationRole } = await db.transaction(
+        async (tx) => {
+          let organizationRole: OrganizationRole | null = null;
+          if (input.organizationId) {
+            await tx
+              .select()
+              .from(organizations)
+              .where(eq(organizations.id, input.organizationId))
+              .for("share");
+            const [membership] = await tx
+              .select()
+              .from(organizationMemberships)
+              .where(
+                and(
+                  eq(
+                    organizationMemberships.organizationId,
+                    input.organizationId,
+                  ),
+                  eq(organizationMemberships.userId, user.id),
+                ),
+              )
+              .for("share");
+            if (!membership)
+              throw new HttpError(404, "not_found", "Organization not found");
+            if (!canManageOrganization(membership.role))
+              throw new HttpError(
+                403,
+                "role_forbidden",
+                "An Admin or Owner must create the workspace",
+              );
+            organizationRole = membership.role;
+          }
+          const workspace = await createWorkspace(
+            tx,
+            input,
+            user.id,
+            request.id,
+            Boolean(options.provisioningEnabled),
+          );
+          return { workspace, organizationRole };
+        },
       );
       if (
         (workspace.capabilities as Capability[]).includes("design") &&
@@ -3226,7 +3585,15 @@ export async function createApp(options: AppOptions) {
           );
         }
       }
-      return reply.code(201).send(serializeWorkspace(workspace, ["admin"]));
+      return reply
+        .code(201)
+        .send(
+          serializeWorkspace(
+            workspace,
+            organizationRole ? ["viewer"] : ["admin"],
+            organizationRole,
+          ),
+        );
     });
 
     registerAdminRoutes(app, db, options);
@@ -3996,7 +4363,11 @@ export async function createApp(options: AppOptions) {
             outcome: "succeeded",
           });
         }
-        return serializeWorkspace(updated!, access.roles);
+        return serializeWorkspace(
+          updated!,
+          access.roles,
+          access.organizationRole,
+        );
       });
       return reply.send(workspace);
     });

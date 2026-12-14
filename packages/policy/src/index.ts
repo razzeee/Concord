@@ -2,6 +2,7 @@ import type {
   AgentProfileScope,
   Capability,
   ContextPublicationMode,
+  OrganizationRole,
   SystemAction,
   WorkspaceAction,
   WorkspaceRole,
@@ -13,6 +14,28 @@ import {
 } from "@concord/auth/workspace-roles";
 
 export { decideCommand } from "./commands.js";
+
+export function canCreateWorkspaceOrOrganization(
+  isAdministrator: boolean,
+  policy?: string,
+) {
+  return isAdministrator || policy === undefined || policy === "everyone";
+}
+
+export function canManageOrganization(role: OrganizationRole | null) {
+  return role === "owner" || role === "admin";
+}
+
+export function canChangeOrganizationRole(
+  actor: OrganizationRole,
+  current: OrganizationRole | null,
+  next: OrganizationRole | null,
+) {
+  return (
+    actor === "owner" ||
+    (actor === "admin" && current !== "owner" && next !== "owner")
+  );
+}
 
 export function workbenchProfileRestriction(
   profile: {
@@ -53,10 +76,14 @@ export function decideWorkspaceAction(
   capabilities: Capability[],
   action: WorkspaceAction,
   archived = false,
+  organizationRole: OrganizationRole | null = null,
 ) {
   if (!roles?.length)
     return { outcome: "deny", reason: "membership_required" } as const;
-  if (!roles.some((role) => roleAllowsAction(role, action)))
+  const management =
+    canManageOrganization(organizationRole) &&
+    (action === "workspace.setup" || action === "members.manage");
+  if (!management && !roles.some((role) => roleAllowsAction(role, action)))
     return { outcome: "deny", reason: "role_forbidden" } as const;
   if (archived && !archivedAllowedActions.has(action))
     return { outcome: "deny", reason: "workspace_archived" } as const;
@@ -69,11 +96,22 @@ export function getWorkspaceActions(
   roles: WorkspaceRole[],
   capabilities: Capability[],
   archived = false,
+  organizationRole: OrganizationRole | null = null,
 ) {
-  return [...new Set(roles.flatMap(getRoleActions))].filter(
+  const actions = new Set(roles.flatMap(getRoleActions));
+  if (canManageOrganization(organizationRole)) {
+    actions.add("workspace.setup");
+    actions.add("members.manage");
+  }
+  return [...actions].filter(
     (action) =>
-      decideWorkspaceAction(roles, capabilities, action, archived).outcome ===
-      "allow",
+      decideWorkspaceAction(
+        roles,
+        capabilities,
+        action,
+        archived,
+        organizationRole,
+      ).outcome === "allow",
   );
 }
 

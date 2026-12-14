@@ -1,0 +1,112 @@
+import { expect, test } from "@playwright/test";
+
+test("Owners and Admins manage an organization while Members read its workspaces", async ({
+  page: operator,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(90000);
+  const origin = new URL(baseURL!).origin;
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const name = `Orchard ${suffix}`;
+  const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
+  const login = await operator.request.post("/api/auth/login", {
+    headers: { origin },
+    data: {
+      email: process.env.BOOTSTRAP_EMAIL ?? "admin@example.com",
+      password,
+    },
+  });
+  expect(login.ok()).toBeTruthy();
+  const manager = `manager-${suffix}@example.com`;
+  const reader = `reader-${suffix}@example.com`;
+  async function participant(email: string) {
+    const data = { email, password: `local-${suffix}-password` };
+    const account = await operator.request.post("/api/admin/users", {
+      headers: { origin },
+      data: { name: email, ...data },
+    });
+    expect(account.ok()).toBeTruthy();
+    const participant = await browser.newPage({
+      baseURL,
+      viewport: operator.viewportSize(),
+    });
+    expect(
+      (
+        await participant.request.post("/api/auth/login", {
+          headers: { origin },
+          data,
+        })
+      ).ok(),
+    ).toBeTruthy();
+    return participant;
+  }
+  const page = await participant(`owner-${suffix}@example.com`);
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Organizations" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Organizations" }).click();
+  await page.getByLabel("Organization name").fill(name);
+  await page.getByRole("button", { name: "Create organization" }).click();
+  const [admin, member] = await Promise.all([
+    participant(manager),
+    participant(reader),
+  ]);
+  await page.getByLabel("Member email").fill(manager);
+  await page.getByLabel("New member role").selectOption("admin");
+  await page.getByRole("button", { name: "Add member" }).click();
+  await expect(page.getByLabel(`Role for ${manager}`)).toHaveValue("admin");
+  await admin.goto("/");
+  await admin.getByRole("button", { name: "Organizations" }).click();
+  await expect(
+    admin.getByRole("button", { name: "Delete organization" }),
+  ).toHaveCount(0);
+  await admin.getByLabel("Member email").fill(reader);
+  await admin.getByRole("button", { name: "Add member" }).click();
+  await expect(page.getByLabel(`Role for ${reader}`)).toHaveValue("member", {
+    timeout: 10000,
+  });
+  await page.getByLabel(`Role for ${reader}`).selectOption("owner");
+  await expect(admin.getByLabel(`Role for ${reader}`)).toBeDisabled({
+    timeout: 10000,
+  });
+  await page.getByLabel(`Role for ${reader}`).selectOption("member");
+  await expect(admin.getByLabel(`Role for ${reader}`)).toBeEnabled({
+    timeout: 10000,
+  });
+  await admin.keyboard.press("Escape");
+  await admin.getByRole("button", { name: "New workspace" }).first().click();
+  await admin.getByLabel("Workspace owner").selectOption({ label: name });
+  await admin.getByLabel("Name", { exact: true }).fill(name);
+  await admin.getByRole("button", { name: "Create workspace" }).click();
+  await expect(admin).toHaveURL(new RegExp(`/orchard-${suffix}`));
+  await admin.getByRole("link", { name: "Manage workspace members" }).click();
+  await expect(admin.getByRole("button", { name: "Add member" })).toBeVisible();
+  await member.goto("/");
+  await member.getByRole("link", { name: new RegExp(name) }).click();
+  await expect(member).toHaveURL(new RegExp(`/orchard-${suffix}`));
+  await expect(member.getByText(`Owned by ${name}`)).toBeVisible();
+  await expect(
+    member.getByRole("link", { name: "Manage workspace members" }),
+  ).toHaveCount(0);
+  await member.goto("/");
+  await member.getByRole("button", { name: "Organizations" }).click();
+  await expect(member.getByText("Your role: Member")).toBeVisible();
+  await expect(member.getByLabel("Member email")).toHaveCount(0);
+  await page.getByRole("button", { name: "Delete organization" }).click();
+  await page.getByRole("button", { name: "Confirm deletion" }).click();
+  await expect(
+    page.getByText("Transfer or delete the organization's workspaces first"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByLabel("Organization", { exact: true }).selectOption("");
+  await page.getByLabel("Organization name").fill("Empty organization");
+  await page.getByRole("button", { name: "Create organization" }).click();
+  await page.getByRole("button", { name: "Delete organization" }).click();
+  await page.getByRole("button", { name: "Confirm deletion" }).click();
+  await expect(page.getByLabel(`Role for ${manager}`)).toHaveValue("admin");
+  await admin.close();
+  await member.close();
+  await page.close();
+});
