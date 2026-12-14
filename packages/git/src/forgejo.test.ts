@@ -154,6 +154,8 @@ describe("createForgejoProvider", () => {
     const firstPage = Array.from({ length: 50 }, (_, index) => ({
       id: index + 1,
       full_name: `team/repository-${index + 1}`,
+      private: index !== 1,
+      internal: index === 1,
       clone_url: `https://forge.example.test/team/repository-${index + 1}.git`,
       default_branch: "main",
       permissions: { pull: true, push: index === 0, admin: false },
@@ -161,6 +163,7 @@ describe("createForgejoProvider", () => {
     const lastRepository = {
       id: 51,
       full_name: "team/repository-51",
+      private: false,
       clone_url: "https://forge.example.test/team/repository-51.git",
       default_branch: "trunk",
       permissions: { pull: true, push: true, admin: true },
@@ -177,6 +180,9 @@ describe("createForgejoProvider", () => {
     ).listRepositories();
 
     expect(repositories).toHaveLength(51);
+    expect(
+      repositories.filter((repo) => repo.public).map((repo) => repo.id),
+    ).toEqual([51]);
     expect(repositories[0]).toEqual({
       id: 1,
       fullName: "team/repository-1",
@@ -187,6 +193,7 @@ describe("createForgejoProvider", () => {
     expect(repositories[50]).toEqual({
       id: 51,
       fullName: "team/repository-51",
+      public: true,
       cloneUrl: "https://forge.example.test/team/repository-51.git",
       defaultBranch: "trunk",
       permissions: { push: true, admin: true },

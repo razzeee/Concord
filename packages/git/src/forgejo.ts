@@ -1226,6 +1226,9 @@ function parseRepository(value: unknown): ForgejoRepository {
     id: value.id as number,
     fullName: value.full_name,
     cloneUrl: value.clone_url,
+    ...(value.private === false && value.internal !== true
+      ? { public: true }
+      : {}),
     defaultBranch: value.default_branch,
     permissions: {
       push: value.permissions.push,

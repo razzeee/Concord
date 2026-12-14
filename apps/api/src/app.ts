@@ -134,6 +134,7 @@ import {
   gitForgeConnectionSchema,
   gitForgeRepositorySelectionSchema,
   gitForgeRepositorySummarySchema,
+  projectScopeSchema,
   idSchema,
   loginSchema,
   publishContextDraftSchema,
@@ -4689,6 +4690,56 @@ export async function createApp(options: AppOptions) {
       },
     );
 
+    async function projectScope(
+      userId: string,
+      workspaceId: string,
+      requestId: string,
+    ) {
+      await authorizeWorkspace(db, userId, workspaceId, "repositories.manage");
+      const { connection, repositories } = await listGitForgeRepositories(
+        userId,
+        workspaceId,
+        requestId,
+      );
+      await authorizeWorkspace(db, userId, workspaceId, "repositories.manage");
+      const host = new URL(connection.baseUrl);
+      const choices = repositories.filter((repo) => {
+        if (!repo.public || !repo.defaultBranch || !URL.canParse(repo.cloneUrl))
+          return false;
+        const url = new URL(repo.cloneUrl);
+        return (
+          url.origin === host.origin &&
+          !url.search &&
+          !url.hash &&
+          !url.username &&
+          !url.password
+        );
+      });
+      return projectScopeSchema.parse({
+        connectionId: connection.id,
+        generation: connection.generation,
+        accessible: repositories.length,
+        repositories: choices.map((repo) => ({
+          externalRepositoryId: repo.id,
+          fullName: repo.fullName,
+          defaultBranch: repo.defaultBranch,
+          url: repo.cloneUrl,
+          push: repo.permissions.push,
+          admin: repo.permissions.admin,
+        })),
+      });
+    }
+
+    app.get(
+      "/api/workspaces/:workspaceId/git-forge/project",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        return projectScope(user.id, workspaceId, request.id);
+      },
+    );
+
     app.get(
       "/api/workspaces/:workspaceId/git-forge/repositories",
       async (request, reply) => {
@@ -8185,10 +8236,50 @@ export async function createApp(options: AppOptions) {
           ? ("application" as const)
           : repositoryKindSchema.parse(rawKind);
         const input = saveRepositoryConnectionSchema.parse(request.body);
+        const project = input.project;
+        if (project) {
+          const scope = await projectScope(user.id, workspaceId, request.id);
+          if (
+            additional ||
+            input.credential ||
+            scope.connectionId !== project.connectionId ||
+            scope.generation !== project.generation ||
+            !scope.repositories.some(
+              (repo) =>
+                repo.externalRepositoryId === project.externalRepositoryId &&
+                repo.url === input.url &&
+                repo.defaultBranch === input.ref,
+            )
+          )
+            throw new HttpError(
+              404,
+              "project_source_unavailable",
+              "Reload the public repositories and choose an available source.",
+            );
+        }
         const connection = await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`,
           );
+          if (project) {
+            const [forge] = await tx
+              .select({ id: gitForgeConnections.id })
+              .from(gitForgeConnections)
+              .where(
+                and(
+                  eq(gitForgeConnections.id, project.connectionId),
+                  eq(gitForgeConnections.workspaceId, workspaceId),
+                  eq(gitForgeConnections.generation, project.generation),
+                ),
+              )
+              .for("update");
+            if (!forge)
+              throw new HttpError(
+                409,
+                "git_forge_connection_changed",
+                "Reload the Git host connection.",
+              );
+          }
           await authorizeWorkspace(
             tx,
             user.id,
@@ -8209,6 +8300,42 @@ export async function createApp(options: AppOptions) {
             )
             .limit(1)
             .for("update");
+          if (project) {
+            if (existing && !existing.deletedAt) {
+              if (
+                (existing.pendingUrl ?? existing.url) === input.url &&
+                (existing.pendingRef ?? existing.ref) === input.ref &&
+                !existing.pendingCredentialEncrypted &&
+                !existing.credentialEncrypted
+              )
+                return existing;
+              throw new HttpError(
+                409,
+                "repository_changed",
+                "Remove the existing connection before choosing another repository.",
+              );
+            }
+            const [duplicate] = await tx
+              .select({ id: repositoryConnections.id })
+              .from(repositoryConnections)
+              .where(
+                and(
+                  eq(repositoryConnections.workspaceId, workspaceId),
+                  isNull(repositoryConnections.deletedAt),
+                  or(
+                    eq(repositoryConnections.url, input.url),
+                    eq(repositoryConnections.pendingUrl, input.url),
+                  ),
+                ),
+              )
+              .limit(1);
+            if (duplicate)
+              throw new HttpError(
+                409,
+                "repository_already_connected",
+                "Choose separate application and context repositories.",
+              );
+          }
           const reusableCredential =
             existing?.pendingUrl === input.url
               ? existing.pendingCredentialEncrypted
@@ -8220,7 +8347,7 @@ export async function createApp(options: AppOptions) {
                 input.credential,
                 options.repositoryEncryptionKey,
               )
-            : input.clearCredential
+            : input.clearCredential || project
               ? null
               : reusableCredential;
           const generation = (existing?.generation ?? 0) + 1;
@@ -8263,6 +8390,18 @@ export async function createApp(options: AppOptions) {
             currentRevision: existing?.currentRevision ?? null,
             sourceTimestamp: existing?.sourceTimestamp ?? null,
             synchronizedAt: existing?.synchronizedAt ?? null,
+            ...(project && existing?.deletedAt
+              ? {
+                  ...detachedForgeRepository,
+                  managed: false,
+                  url: null,
+                  ref: null,
+                  status: "never_synchronized" as const,
+                  currentRevision: null,
+                  sourceTimestamp: null,
+                  synchronizedAt: null,
+                }
+              : {}),
             errorCode: null,
             deletedAt: null,
             updatedAt: new Date(),

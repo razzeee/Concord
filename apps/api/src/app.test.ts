@@ -4453,6 +4453,118 @@ integration("walking-skeleton API", () => {
     ).toMatchObject({ indexStatus: "current" });
   });
 
+  test("project setup distinguishes credential reach from public choices and withholds private names", async () => {
+    const cookie = await signIn();
+    const headers = { cookie, origin };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: { name: "Existing", slug: "existing", capabilities: ["core"] },
+      })
+    ).json().id;
+    const url = `/api/workspaces/${workspaceId}/git-forge`;
+    await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: {
+        baseUrl: "https://forge.example.test",
+        token: "selection-token",
+      },
+    });
+    forgejoRepositories = ["app", "context", "private", "unknown"].map(
+      (name, index) => ({
+        id: index + 1,
+        fullName: `team/${name}`,
+        cloneUrl: `https://forge.example.test/team/${name}.git`,
+        defaultBranch: "main",
+        permissions: { push: index === 0, admin: false },
+        ...(index === 3 ? {} : { public: index < 2 }),
+      }),
+    );
+    const scope = await app.inject({
+      method: "GET",
+      url: `${url}/project`,
+      headers,
+    });
+    expect(scope.statusCode, scope.body).toBe(200);
+    expect(scope.json()).toMatchObject({
+      accessible: 4,
+      repositories: [
+        { fullName: "team/app", push: true, admin: false },
+        { fullName: "team/context", push: false, admin: false },
+      ],
+    });
+    expect(scope.body).not.toMatch(/team\/(private|unknown)|selection-token/);
+    const outsider = await signIn("unrelated@example.com");
+    const denied = await app.inject({
+      method: "GET",
+      url: `${url}/project`,
+      headers: { cookie: outsider },
+    });
+    expect(denied.statusCode).toBe(404);
+    expect(denied.body).not.toContain("team/");
+    const repositories = `/api/workspaces/${workspaceId}/repositories`;
+    const connect = (kind: string, id: number) =>
+      app.inject({
+        method: "PUT",
+        url: `${repositories}/${kind}`,
+        headers,
+        payload: {
+          url: forgejoRepositories[id - 1]!.cloneUrl,
+          ref: "main",
+          project: {
+            connectionId: scope.json().connectionId,
+            generation: 1,
+            externalRepositoryId: id,
+          },
+        },
+      });
+    for (const id of [3, 4])
+      expect((await connect("context", id)).statusCode).toBe(404);
+    const [first, replay] = await Promise.all([
+      connect("primary_application", 1),
+      connect("primary_application", 1),
+    ]);
+    expect(first.statusCode, first.body).toBe(202);
+    expect(replay.json()).toMatchObject({ id: first.json().id, generation: 1 });
+    expect((await connect("context", 1)).statusCode).toBe(409);
+    expect((await connect("primary_application", 2)).statusCode).toBe(409);
+    forgejoRepositories[1]!.public = false;
+    expect((await connect("context", 2)).statusCode).toBe(404);
+    const resume = async () =>
+      (await app.inject({ method: "GET", url: repositories, headers })).json();
+    expect(await resume()).toMatchObject([
+      { kind: "primary_application", generation: 1 },
+    ]);
+    forgejoRepositories[1]!.public = true;
+    expect((await connect("context", 2)).statusCode).toBe(202);
+    expect(await resume()).toHaveLength(2);
+    for (const kind of ["primary_application", "context"]) {
+      expect(
+        (
+          await app.inject({
+            method: "DELETE",
+            url: `${repositories}/${kind}`,
+            headers,
+          })
+        ).statusCode,
+      ).toBe(204);
+    }
+    expect(await resume()).toEqual([]);
+    const restored = await connect("context", 2);
+    expect(restored.statusCode, restored.body).toBe(202);
+    expect(restored.json()).toMatchObject({
+      kind: "context",
+      status: "never_synchronized",
+      revision: null,
+      provider: null,
+    });
+    expect(forgejoWebhookCalls).toEqual([]);
+  });
+
   test("owners list only provider-visible Forgejo repositories and select one for synchronization", async () => {
     const ownerCookie = await signIn();
     const workspaceId = (

@@ -19,11 +19,63 @@ test("an admin can test, save and disconnect GitHub", async ({ page }) => {
     updatedAt: new Date().toISOString(),
   };
   let saved = false;
+  const sources = new Map<string, object>();
+  const choices = ["app", "context"].map((name, index) => ({
+    externalRepositoryId: index + 1,
+    fullName: `team/${name}`,
+    url: `https://github.com/team/${name}.git`,
+    defaultBranch: "main",
+    push: index === 0,
+    admin: false,
+  }));
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
+      if (path === `${base}/git-forge/project`)
+        return route.fulfill({
+          json: {
+            connectionId: id,
+            generation: 1,
+            accessible: 5,
+            repositories: choices,
+          },
+        });
+      if (path === `${base}/repositories`)
+        return route.fulfill({ json: [...sources.values()] });
+      if (path.startsWith(`${base}/repositories/`)) {
+        const kind = path.split("/").at(-1)!;
+        if (request.method() === "DELETE") {
+          sources.delete(kind);
+          return route.fulfill({ status: 204 });
+        }
+        const index = kind === "primary_application" ? 0 : 1;
+        const choice = choices[index]!;
+        expect(request.postDataJSON()).toEqual({
+          url: choice.url,
+          ref: "main",
+          project: {
+            connectionId: id,
+            generation: 1,
+            externalRepositoryId: index + 1,
+          },
+        });
+        const source = {
+          id: crypto.randomUUID(),
+          workspaceId: id,
+          kind,
+          url: choice.url,
+          ref: "main",
+          generation: 1,
+          sourceGeneration: 1,
+          status: "current",
+          revision: "a".repeat(40),
+          provider: null,
+        };
+        sources.set(kind, source);
+        return route.fulfill({ status: 202, json: source });
+      }
       if (path === `${base}/events`)
         return route.fulfill({ contentType: "text/event-stream", body: "" });
       if (path === `${base}/git-forge/test` || path === `${base}/git-forge`) {
@@ -82,6 +134,45 @@ test("an admin can test, save and disconnect GitHub", async ({ page }) => {
   await page.getByRole("button", { name: "Save connection" }).click();
   await expect(page.getByText("GitHub host", { exact: true })).toBeVisible();
   await expect(page.getByLabel("New access token")).toHaveValue("");
+  const setup = page
+    .locator("section")
+    .filter({
+      has: page.getByRole("heading", { name: "Connect an existing project" }),
+    })
+    .last();
+  const load = setup.getByRole("button", { name: "Check public repositories" });
+  await load.click({ timeout: 5000 });
+  await expect(
+    setup.getByText(/credential can list 5 repositories/i),
+  ).toBeVisible();
+  await setup.getByLabel("Application repository").selectOption("1");
+  await expect(setup.getByText(/push allowed/i)).toBeVisible();
+  await setup.getByRole("button", { name: "Connect application" }).click();
+  await expect(setup.getByText(/team\/app.git/)).toBeVisible();
+  await page.reload();
+  await load.click();
+  await expect(setup.getByText(/team\/app.git/)).toBeVisible();
+  await setup.getByLabel("Separate context repository").selectOption("2");
+  await expect(setup.getByText(/push unavailable/i)).toBeVisible();
+  await setup.getByRole("button", { name: "Connect context" }).click();
+  await expect(setup.getByText(/team\/context.git/)).toBeVisible();
+  for (const name of ["Primary application", "Context repository"]) {
+    await page
+      .getByRole("article")
+      .filter({ hasText: name })
+      .getByRole("button", { name: "Remove", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Remove repository", exact: true })
+      .click();
+    await expect(
+      setup.getByLabel(
+        name === "Primary application"
+          ? "Application repository"
+          : "Separate context repository",
+      ),
+    ).toBeVisible();
+  }
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();
   await page
     .getByRole("dialog")

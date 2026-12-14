@@ -178,6 +178,8 @@ export const gitHubWebhookAdapter: GitForgeWebhookAdapter = {
 };
 
 const repository = identity.extend({
+  visibility: z.string().optional(),
+  private: z.boolean().optional(),
   full_name: repositoryFullNameSchema,
   clone_url: z.httpUrl(),
   default_branch: z.string(),
@@ -358,6 +360,9 @@ export function createGitHubProvider(
           id: row.id,
           fullName: row.full_name,
           cloneUrl: row.clone_url,
+          ...(row.visibility === "public" && row.private === false
+            ? { public: true }
+            : {}),
           defaultBranch: row.default_branch,
           permissions: row.permissions,
         });
