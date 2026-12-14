@@ -4,6 +4,8 @@
 
 **Blocked by:** 09: Stop invitations and abuse; 13: Use a GitHub App for the pilot
 
+**Classification:** live-qualification
+
 **Status:** ready-for-agent
 
 **External prerequisites:** Integration maintainer: confirm a test inbox receives mail and two accounts have different rights on a disposable GitHub repository. Check current Forgejo access.

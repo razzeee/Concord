@@ -4,6 +4,8 @@
 
 **Blocked by:** 21: Admit the first invited team
 
+**Classification:** human-decision
+
 **Status:** ready-for-human
 
 **External prerequisites:** Hosted operator: verify willing external participants, feedback channels and redacted operational evidence.

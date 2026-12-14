@@ -56,10 +56,18 @@ export function frontier(files, deferredFiles = []) {
       (type && !["unclaimed", "claimed", "resolved"].includes(status))
     )
       throw new Error(`${file}: invalid status ${status}`);
+    const classification = field("Classification") ?? "local-acceptance";
+    if (
+      !["local-acceptance", "live-qualification", "human-decision"].includes(
+        classification,
+      )
+    )
+      throw new Error(`${file}: invalid classification ${classification}`);
     const requires = field("External prerequisites");
     if (
       requires === "" ||
-      (!requires && /\[(Live qualification|Human decision)\]\(/.test(metadata))
+      (!requires &&
+        (status === "ready-for-human" || classification !== "local-acceptance"))
     )
       throw new Error(`${file}: missing External prerequisites`);
     tickets.set(id, {

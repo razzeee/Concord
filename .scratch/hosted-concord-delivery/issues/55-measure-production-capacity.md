@@ -4,6 +4,8 @@
 
 **Blocked by:** 49: Allow explicit public signup; 15: Share background capacity fairly; 16: Warn about workspace storage
 
+**Classification:** live-qualification
+
 **Status:** ready-for-agent
 
 **External prerequisites:** Operator: check intended hardware, approved isolated load window, representative fixtures, stop controls and readable infrastructure metrics.

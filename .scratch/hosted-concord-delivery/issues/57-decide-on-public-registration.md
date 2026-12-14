@@ -4,6 +4,8 @@
 
 **Blocked by:** 35: Enable pilot compute; 53: Approve hosted policies; 54: Assess the invitation pilot; 55: Measure production capacity; 56: Obtain independent security review
 
+**Classification:** human-decision
+
 **Status:** ready-for-human
 
 **External prerequisites:** Hosted operator: confirm matching candidate evidence and live stop switches. No central approval applies to self-hosters.

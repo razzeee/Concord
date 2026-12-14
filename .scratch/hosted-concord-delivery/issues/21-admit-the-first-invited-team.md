@@ -4,6 +4,8 @@
 
 **Blocked by:** 19: Restore a complete installation; 20: Verify the existing production upgrade
 
+**Classification:** human-decision
+
 **Status:** ready-for-human
 
 **External prerequisites:** Hosted operator: verify the approved revision, working mail, monitoring, backups and willing participants. Record the admission decision.

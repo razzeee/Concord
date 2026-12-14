@@ -4,6 +4,8 @@
 
 **Blocked by:** 09: Stop invitations and abuse; 10: Collaborate by invitation; 13: Use a GitHub App for the pilot; 14: Suspend an abusive account; 15: Share background capacity fairly; 16: Warn about workspace storage
 
+**Classification:** live-qualification
+
 **Status:** ready-for-agent
 
 **External prerequisites:** Release operator: confirm image digests, disposable Linux stacks, previous volumes, configured Runner and isolated test identities. Record baseline and candidate results.

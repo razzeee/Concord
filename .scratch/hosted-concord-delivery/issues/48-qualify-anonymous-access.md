@@ -4,6 +4,8 @@
 
 **Blocked by:** 38: Expose public project progress; 40: Moderate a workspace or organization; 46: Preserve public attribution
 
+**Classification:** live-qualification
+
 **Status:** ready-for-agent
 
 **External prerequisites:** Release operator: check public and private fixtures, cache and proxy access, two independent browsers and direct API reachability.

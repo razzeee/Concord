@@ -4,6 +4,8 @@
 
 **Blocked by:** 28: Account for inference once; 29: Run a Schedule within grants; 30: Share an Organization runner; 31: Limit Runner capacity; 32: Upgrade the CLI manually
 
+**Classification:** live-qualification
+
 **Status:** ready-for-agent
 
 **External prerequisites:** Runner operator: check non-root x86-64 KVM, pinned image hashes, disk, two workspaces, proxy access, signed artifacts and permitted model endpoints.

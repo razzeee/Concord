@@ -4,6 +4,8 @@
 
 **Blocked by:** 22: Recognize configured Instance runners
 
+**Classification:** live-qualification
+
 **Status:** ready-for-agent
 
 **External prerequisites:** Runner operator: verify previous endpoint settings, disposable journals, pinned guest and Compose fixture before replay tests.

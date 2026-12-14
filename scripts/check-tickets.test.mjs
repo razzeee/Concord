@@ -13,16 +13,19 @@ test("separates unblocked agent and human work with prerequisites", () => {
   const pending = ticket("03", "01: First; 02: Second");
   pending[1] +=
     "\n**External prerequisites:** Staging access\n## Comments\nStatus: completed";
+  const human = ticket("05", "None", "ready-for-human");
+  human[1] += "\nExternal prerequisites: Release owner approval";
   const files = [
     ticket("01", "None", "completed"),
     ticket("02", "01", "resolved"),
     pending,
     ticket("04", "02, 03"),
-    ticket("05", "None", "ready-for-human"),
+    human,
     ticket("06", "[Issue #05](05-work.md)"),
     ticket("07", "None", "claimed"),
   ];
   const ready = frontier(files);
+  assert.equal(ready.complete, false);
   assert.deepEqual(
     ready.agent.map(({ title, requires }) => [title, requires]),
     [["03: Work", "Staging access"]],
@@ -33,8 +36,8 @@ test("separates unblocked agent and human work with prerequisites", () => {
   );
 });
 
-test("human decisions and claimed work keep a graph open", () => {
-  for (const status of ["ready-for-human", "claimed", "needs-info"]) {
+test("claimed work and missing information keep a graph open", () => {
+  for (const status of ["claimed", "needs-info"]) {
     assert.equal(frontier([ticket("01", "None", status)]).complete, false);
   }
   assert.equal(frontier([ticket("01", "None", "completed")]).complete, true);
@@ -62,6 +65,7 @@ test("duplicate metadata cannot override an earlier value", () => {
   for (const field of [
     "Status",
     "Type",
+    "Classification",
     "Blocked by",
     "Qualification blocked by",
     "External prerequisites",
@@ -90,7 +94,7 @@ test("qualification can depend on downstream implementation without blocking it"
   );
 });
 
-test("qualification rejects cycles, missing gates and unrecorded live prerequisites", () => {
+test("qualification rejects cycles and missing gates", () => {
   const one = ticket("01");
   one[1] += "\nQualification blocked by: 02";
   const two = ticket("02");
@@ -98,9 +102,26 @@ test("qualification rejects cycles, missing gates and unrecorded live prerequisi
   assert.throws(() => frontier([one, two]), /Qualification cycle/);
   assert.throws(() => frontier([one]), /missing blocker 2/);
   assert.throws(() => frontier([one], ["02-later.md"]), /deferred blocker/);
-  const live = ticket("03");
-  live[1] += "\nPilot | [Live qualification](../spec.md#live-checks)";
-  assert.throws(() => frontier([live]), /External prerequisites/);
+});
+
+test("status and classification require prerequisites independently of links", () => {
+  assert.throws(
+    () => frontier([ticket("01", "None", "ready-for-human")]),
+    /External prerequisites/,
+  );
+  for (const classification of ["live-qualification", "human-decision"]) {
+    const work = ticket("02");
+    work[1] += `\n**Classification:** ${classification}`;
+    assert.throws(() => frontier([work]), /External prerequisites/);
+    work[1] += "\nExternal prerequisites: Operator access";
+    assert.equal(frontier([work]).agent[0].requires, "Operator access");
+  }
+  const local = ticket("03");
+  local[1] +=
+    "\nClassification: local-acceptance\nSee [Live qualification](../spec.md#live-checks)";
+  assert.equal(frontier([local]).agent.length, 1);
+  local[1] = local[1].replace("local-acceptance", "live-qualificaton");
+  assert.throws(() => frontier([local]), /invalid classification/);
 });
 
 test("active work cannot depend on deferred proposals", () => {

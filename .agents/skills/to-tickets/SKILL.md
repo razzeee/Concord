@@ -82,9 +82,11 @@ Do NOT close or modify any parent issue.
 
 **Qualification blocked by:** use the same format for release gates. Omit if none apply.
 
+**Classification:** choose `local-acceptance`, `live-qualification` or `human-decision`.
+
 **Status:** ready-for-agent
 
-**External prerequisites:** omit this line if none apply.
+**External prerequisites:** name the required access or approval and who verifies it. Omit only for local acceptance with no prerequisites and a status other than `ready-for-human`.
 
 - [ ] Acceptance criterion 1
 - [ ] Acceptance criterion 2

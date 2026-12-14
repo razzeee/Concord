@@ -4,6 +4,8 @@
 
 **Blocked by:** 17: Qualify the private candidate
 
+**Classification:** live-qualification
+
 **Status:** ready-for-agent
 
 **External prerequisites:** Backup operator: verify independent host, matching images, keys and bundle checksums. Use existing recovery tools.

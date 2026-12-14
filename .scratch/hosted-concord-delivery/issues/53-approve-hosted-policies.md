@@ -4,6 +4,8 @@
 
 **Blocked by:** 52: Show operator legal and abuse links
 
+**Classification:** human-decision
+
 **Status:** ready-for-human
 
 **External prerequisites:** Hosted operator: confirm publishing access and review final texts against actual data use.
