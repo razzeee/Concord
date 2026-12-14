@@ -15,6 +15,7 @@ import {
   readdir,
   readFile,
   rm,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1843,6 +1844,24 @@ describe.skipIf(!url)(
           },
         ]);
         vi.stubEnv("CONCORD_ARTIFACT_DIR", dir);
+        vi.stubEnv("CONCORD_STORAGE_WARNINGS", "true");
+        const captures = join(dir, "workspaces", workspaceId);
+        await mkdir(captures, { recursive: true });
+        const capture = join(captures, "capture");
+        await writeFile(capture, "");
+        await truncate(capture, 1_000_000_001);
+        const usage = async () =>
+          (
+            await app.inject({
+              method: "GET",
+              url: `/api/workspaces/${workspaceId}/storage`,
+              headers,
+            })
+          ).json();
+        expect(await usage()).toEqual({
+          bytes: 1_000_000_001,
+          warning: "reached",
+        });
         const complete = () =>
           app.inject({
             method: "POST",
@@ -1852,7 +1871,10 @@ describe.skipIf(!url)(
         const completed = await complete();
         expect(completed.statusCode, completed.body).toBe(200);
         const { snapshotId } = completed.json();
+        const stored = await usage();
+        expect(stored.bytes).toBeGreaterThan(1_000_000_001);
         expect((await complete()).json()).toEqual({ snapshotId });
+        expect(await usage()).toEqual(stored);
         expect((await read()).links).toMatchObject([
           {
             penpotSourceId: target.id,
