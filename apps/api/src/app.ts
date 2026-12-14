@@ -470,10 +470,25 @@ export async function createApp(options: AppOptions) {
         const methods = Array.isArray(route.method)
           ? route.method
           : [route.method];
-        if (!methods.includes("POST")) return;
+        const recovery =
+          methods.includes("PATCH") && route.url === "/api/admin/users/:userId";
+        if (!methods.includes("POST") && !recovery) return;
+        if (
+          route.url === "/api/auth/login" ||
+          route.url === "/api/auth/invitations/accept"
+        ) {
+          route.config = {
+            ...route.config,
+            rateLimit: { max: route.url === "/api/auth/login" ? 60 : 10 },
+          };
+          return;
+        }
+        const invitation = route.url === "/api/admin/invitations";
         if (route.url.startsWith("/api/webhooks/")) {
           route.config = { ...route.config, rateLimit: { max: 120 } };
         } else if (
+          recovery ||
+          invitation ||
           /\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork|retry))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|code-reviews\/run|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(
             route.url,
           )
@@ -481,7 +496,14 @@ export async function createApp(options: AppOptions) {
           route.config = {
             ...route.config,
             rateLimit: {
-              max: 20,
+              max: recovery || invitation ? 10 : 20,
+              ...(recovery && {
+                hook: "preHandler",
+                allowList: (request: FastifyRequest) =>
+                  !request.body ||
+                  typeof request.body !== "object" ||
+                  !("password" in request.body),
+              }),
               keyGenerator: async (request) => {
                 const user = await getSessionUser(
                   db,
@@ -3036,14 +3058,15 @@ export async function createApp(options: AppOptions) {
       }
       const user = await authenticatePassword(db, input.email, input.password);
       if (!user) {
+        const expired = sql`${loginAttempts.updatedAt} <= ${new Date(Date.now() - 15 * 60000).toISOString()}::timestamptz`;
         await db
           .insert(loginAttempts)
           .values({ key: attemptKey, failures: 1 })
           .onConflictDoUpdate({
             target: loginAttempts.key,
             set: {
-              failures: sql`${loginAttempts.failures} + 1`,
-              blockedUntil: sql`case when ${loginAttempts.failures} + 1 >= 5 then now() + interval '15 minutes' else null end`,
+              failures: sql`case when ${expired} then 1 else ${loginAttempts.failures} + 1 end`,
+              blockedUntil: sql`case when not (${expired}) and ${loginAttempts.failures} + 1 >= 5 then now() + interval '15 minutes' else null end`,
               updatedAt: new Date(),
             },
           });

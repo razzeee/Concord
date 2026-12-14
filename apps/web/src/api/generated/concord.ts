@@ -43,6 +43,7 @@ import type {
   GetApiAccountTheme200,
   GetApiAdminAuthOidc200,
   GetApiAdminAuthRegistration200,
+  GetApiAdminInvitations200,
   GetApiAdminUsers200,
   GetApiAgentsviewAccess200,
   GetApiAuthOptions200,
@@ -383,6 +384,7 @@ import type {
   PutApiAdminAuthOidcBody,
   PutApiAdminAuthRegistration200,
   PutApiAdminAuthRegistrationBody,
+  PutApiAdminInvitationsPolicyBody,
   PutApiOrganizationsOrganizationIdMembers200,
   PutApiOrganizationsOrganizationIdMembersBody,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicy200,
@@ -14598,6 +14600,168 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getPutApiAdminAuthRegistrationMutationOptions(options), queryClient);
     }
 
+export const getPutApiAdminInvitationsPolicyUrl = () => {
+
+
+
+
+  return `/api/admin/invitations/policy`
+}
+
+export const putApiAdminInvitationsPolicy = async (putApiAdminInvitationsPolicyBody: PutApiAdminInvitationsPolicyBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPutApiAdminInvitationsPolicyUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiAdminInvitationsPolicyBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiAdminInvitationsPolicyMutationKey = () => ['putApiAdminInvitationsPolicy'] as const;
+
+export const getPutApiAdminInvitationsPolicyMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminInvitationsPolicy>>, TError,PutApiAdminInvitationsPolicyMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAdminInvitationsPolicy>>, TError,PutApiAdminInvitationsPolicyMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAdminInvitationsPolicyMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAdminInvitationsPolicy>>, PutApiAdminInvitationsPolicyMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putApiAdminInvitationsPolicy(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAdminInvitationsPolicyMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAdminInvitationsPolicy>>>
+    export type PutApiAdminInvitationsPolicyMutationBody = PutApiAdminInvitationsPolicyBody
+    export type PutApiAdminInvitationsPolicyMutationError = ErrorType<ApiError>
+    export type PutApiAdminInvitationsPolicyMutationVariables = {data: PutApiAdminInvitationsPolicyBody}
+
+    export const usePutApiAdminInvitationsPolicy = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAdminInvitationsPolicy>>, TError,PutApiAdminInvitationsPolicyMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAdminInvitationsPolicy>>,
+        TError,
+        PutApiAdminInvitationsPolicyMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAdminInvitationsPolicyMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAdminInvitationsUrl = () => {
+
+
+
+
+  return `/api/admin/invitations`
+}
+
+export const getApiAdminInvitations = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAdminInvitations200> => {
+
+  return concordFetch<GetApiAdminInvitations200>(getGetApiAdminInvitationsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAdminInvitationsQueryKey = () => {
+    return [
+    'api','admin','invitations'
+    ] as const;
+    }
+
+
+export const getGetApiAdminInvitationsQueryOptions = <TData = Awaited<ReturnType<typeof getApiAdminInvitations>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminInvitations>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAdminInvitationsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAdminInvitations>>> = ({ signal }) => getApiAdminInvitations({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAdminInvitations>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAdminInvitationsQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAdminInvitations>>>
+export type GetApiAdminInvitationsQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAdminInvitations<TData = Awaited<ReturnType<typeof getApiAdminInvitations>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminInvitations>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminInvitations>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminInvitations>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminInvitations<TData = Awaited<ReturnType<typeof getApiAdminInvitations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminInvitations>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminInvitations>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminInvitations>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminInvitations<TData = Awaited<ReturnType<typeof getApiAdminInvitations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminInvitations>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminInvitations<TData = Awaited<ReturnType<typeof getApiAdminInvitations>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminInvitations>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAdminInvitationsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getPostApiAdminInvitationsUrl = () => {
 
 
@@ -14664,6 +14828,74 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiAdminInvitationsMutationOptions(options), queryClient);
+    }
+
+export const getDeleteApiAdminInvitationsInvitationIdUrl = (invitationId: string,) => {
+
+
+
+
+  return `/api/admin/invitations/${invitationId}`
+}
+
+export const deleteApiAdminInvitationsInvitationId = async (invitationId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiAdminInvitationsInvitationIdUrl(invitationId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiAdminInvitationsInvitationIdMutationKey = () => ['deleteApiAdminInvitationsInvitationId'] as const;
+
+export const getDeleteApiAdminInvitationsInvitationIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiAdminInvitationsInvitationId>>, TError,DeleteApiAdminInvitationsInvitationIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiAdminInvitationsInvitationId>>, TError,DeleteApiAdminInvitationsInvitationIdMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiAdminInvitationsInvitationIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiAdminInvitationsInvitationId>>, DeleteApiAdminInvitationsInvitationIdMutationVariables> = (props) => {
+          const {invitationId} = props ?? {};
+
+          return  deleteApiAdminInvitationsInvitationId(invitationId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiAdminInvitationsInvitationIdMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiAdminInvitationsInvitationId>>>
+
+    export type DeleteApiAdminInvitationsInvitationIdMutationError = ErrorType<ApiError>
+    export type DeleteApiAdminInvitationsInvitationIdMutationVariables = {invitationId: string}
+
+    export const useDeleteApiAdminInvitationsInvitationId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiAdminInvitationsInvitationId>>, TError,DeleteApiAdminInvitationsInvitationIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiAdminInvitationsInvitationId>>,
+        TError,
+        DeleteApiAdminInvitationsInvitationIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiAdminInvitationsInvitationIdMutationOptions(options), queryClient);
     }
 
 export const getPostApiAuthInvitationsAcceptUrl = () => {
