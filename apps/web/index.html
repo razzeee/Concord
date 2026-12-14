@@ -6,65 +6,59 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta id="theme-color" name="theme-color" content="#f7f7f6" />
     <script>
-      (() => {
-        let preference = "system",
-          serverLightId,
-          serverDarkId;
+      window.concordThemeReady = (async () => {
         const isLogin = location.pathname === "/login";
-        if (!isLogin) {
-          try {
-            const request = new XMLHttpRequest();
-            request.open("GET", "/api/account/theme", false);
-            request.send();
-            if (request.status === 200) {
-              const data = JSON.parse(request.responseText);
-              preference = data.themePreference || "system";
-              serverLightId = data.themeConfig && data.themeConfig.lightThemeId;
-              serverDarkId = data.themeConfig && data.themeConfig.darkThemeId;
-            }
-          } catch {}
-        }
-        const dark =
-          preference === "dark" ||
-          (preference === "system" &&
-            matchMedia("(prefers-color-scheme: dark)").matches);
         const root = document.documentElement;
-        root.classList.toggle("dark", dark);
-        root.dataset.themePreference = preference;
-        root.dataset.themeAtBootstrap = dark ? "dark" : "light";
-        root.style.colorScheme = dark ? "dark" : "light";
-        let themeId = "default",
-          vars = null;
+        const meta = document.querySelector("#theme-color");
+        let cached;
         if (!isLogin) {
           try {
-            const cached = JSON.parse(
-              localStorage.getItem("concord:theme-boot:v1") || "null",
-            );
-            if (cached) {
-              const wantId = dark ? serverDarkId : serverLightId;
-              const cacheId = dark ? cached.darkId : cached.lightId;
-              if (!wantId || wantId === cacheId) {
-                themeId = cacheId || "default";
-                vars = dark ? cached.darkVars : cached.lightVars;
-              }
-            }
+            cached = JSON.parse(localStorage.getItem("concord:theme-boot:v1"));
           } catch {}
         }
-        root.dataset.themeId = themeId;
-        if (vars && typeof vars === "object") {
-          for (const k in vars) {
+        const applied = [];
+        function apply(preference = "system", config) {
+          const dark =
+            preference === "dark" ||
+            (preference === "system" &&
+              matchMedia("(prefers-color-scheme: dark)").matches);
+          const mode = dark ? "dark" : "light";
+          root.classList.toggle("dark", dark);
+          root.dataset.themePreference = preference;
+          root.dataset.themeAtBootstrap = mode;
+          root.style.colorScheme = mode;
+          const serverId = config?.[mode + "ThemeId"];
+          const cachedId = cached?.[mode + "Id"];
+          const matches = !serverId || serverId === cachedId;
+          root.dataset.themeId = (matches && cachedId) || "default";
+          for (const key of applied) root.style.removeProperty(key);
+          applied.length = 0;
+          const vars = matches && cached?.[mode + "Vars"];
+          for (const key in vars) {
+            const value = vars[key];
             if (
-              k.startsWith("--") &&
-              typeof vars[k] === "string" &&
-              /^#[0-9a-f]{6}$/.test(vars[k])
-            )
-              root.style.setProperty(k, vars[k]);
+              key.startsWith("--") &&
+              typeof value === "string" &&
+              /^#[0-9a-f]{6}$/.test(value)
+            ) {
+              root.style.setProperty(key, value);
+              applied.push(key);
+            }
           }
-        }
-        const meta = document.querySelector("#theme-color");
-        if (meta)
           meta.content =
-            (vars && vars["--sidebar"]) || (dark ? "#141415" : "#f7f7f6");
+            root.style.getPropertyValue("--sidebar") ||
+            (dark ? "#141415" : "#f7f7f6");
+        }
+        apply(cached?.themePreference);
+        if (isLogin) return;
+        let account;
+        try {
+          const response = await fetch("/api/account/theme", {
+            signal: AbortSignal.timeout(1500),
+          });
+          if (response.ok) account = await response.json();
+        } catch {}
+        apply(account?.themePreference, account?.themeConfig);
       })();
     </script>
     <title>Concord</title>

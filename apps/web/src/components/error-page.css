@@ -1,0 +1,231 @@
+[data-motion="stolen-zero"],
+[data-motion="goose-snatch"] {
+  transform-origin: 222px 49px;
+}
+
+[data-motion="stolen-zero"] {
+  transform: rotate(24deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="goose-snatch"] {
+    animation: snatch 1.65s ease-in-out;
+  }
+
+  [data-motion="stolen-zero"] {
+    animation: steal-zero 1.65s ease-in-out;
+  }
+
+  [data-motion="goose-burst"] {
+    transform-origin: 263px 42px;
+    animation: burst 0.32s 0.91s backwards;
+  }
+
+  [data-motion="goose-wing"] {
+    transform-origin: 121px 108px;
+    animation: flap 0.42s ease-in-out 4;
+  }
+
+  [data-motion="goose-tug"] {
+    transform-origin: 115px 135px;
+    animation: tug 2.25s ease-in-out;
+  }
+
+  [data-motion="trailing-plug"] {
+    transform-origin: 44px 130px;
+    animation: plug-swing 2.25s ease-in-out;
+  }
+
+  [data-motion="server-cables"] {
+    transform-origin: 275px 127px;
+    animation: stretch-cables 2.25s ease-in-out;
+  }
+
+  [data-motion="server-rack"] {
+    transform-origin: 262px 152px;
+    animation: rack-wobble 2.25s ease-in-out;
+  }
+
+  [data-motion="goose-sweat"] {
+    animation: scatter 2.25s ease-in-out;
+  }
+
+  [data-motion="server-sparks"] {
+    transform-origin: 300px 24px;
+    animation: spark 2.25s ease-in-out;
+  }
+
+  [data-motion="server-light"] {
+    animation: signal-loss 2.25s steps(1);
+  }
+}
+
+@keyframes snatch {
+  14% {
+    transform: translate(-6px, -6px) rotate(-5deg);
+  }
+  34%,
+  43% {
+    transform: translate(28px, 67.5px) rotate(30deg);
+  }
+  64% {
+    transform: translate(-6px, -14px) rotate(-6deg);
+  }
+  80% {
+    transform: translate(2px, 5px) rotate(2deg);
+  }
+}
+
+@keyframes steal-zero {
+  0%,
+  43% {
+    transform: translate(28px, 67.5px) rotate(0deg);
+  }
+  64% {
+    transform: translate(-6px, -14px) rotate(43deg);
+  }
+  80% {
+    transform: translate(2px, 5px) rotate(16deg);
+  }
+}
+
+@keyframes burst {
+  from {
+    transform: scale(0);
+  }
+  65% {
+    transform: scale(1.2);
+  }
+}
+
+@keyframes flap {
+  50% {
+    transform: rotate(20deg);
+  }
+}
+
+@keyframes tug {
+  10% {
+    transform: translateX(6px) rotate(4deg);
+  }
+  24%,
+  31% {
+    transform: translateX(-6px) rotate(-5deg);
+  }
+  43% {
+    transform: translateX(9px) rotate(6deg);
+  }
+  62%,
+  70% {
+    transform: translateX(-13px) rotate(-9deg);
+  }
+  79% {
+    transform: translateX(12px) rotate(7deg);
+  }
+  89% {
+    transform: translateX(-3px) rotate(-2deg);
+  }
+}
+
+@keyframes plug-swing {
+  13%,
+  46% {
+    transform: rotate(-8deg);
+  }
+  29%,
+  67% {
+    transform: rotate(12deg);
+  }
+  83% {
+    transform: rotate(-11deg);
+  }
+  93% {
+    transform: rotate(4deg);
+  }
+}
+
+@keyframes stretch-cables {
+  10%,
+  43%,
+  79% {
+    transform: scaleX(0.94) skewY(-3deg);
+  }
+  24%,
+  31% {
+    transform: scaleX(1.05) skewY(4deg);
+  }
+  62%,
+  70% {
+    transform: scaleX(1.09) skewY(8deg);
+  }
+}
+
+@keyframes rack-wobble {
+  12%,
+  46% {
+    transform: rotate(0deg);
+  }
+  29%,
+  34% {
+    transform: rotate(-3deg);
+  }
+  67%,
+  72% {
+    transform: rotate(-6deg);
+  }
+  82% {
+    transform: rotate(2deg);
+  }
+  90% {
+    transform: rotate(-1deg);
+  }
+}
+
+@keyframes scatter {
+  10%,
+  48% {
+    transform: translate(5px, 6px);
+    opacity: 0;
+  }
+  25%,
+  64% {
+    transform: translate(-9px, -7px);
+    opacity: 1;
+  }
+  39%,
+  80% {
+    transform: translate(-17px, -10px);
+    opacity: 0;
+  }
+}
+
+@keyframes spark {
+  0%,
+  23%,
+  43%,
+  61% {
+    transform: scale(0);
+  }
+  29%,
+  68% {
+    transform: scale(1.08);
+  }
+  82% {
+    transform: scale(0.8);
+  }
+}
+
+@keyframes signal-loss {
+  24%,
+  62% {
+    fill: var(--rack-warning);
+  }
+  31%,
+  70% {
+    fill: var(--illustration-ink);
+  }
+  43%,
+  82% {
+    fill: var(--rack-online);
+  }
+}

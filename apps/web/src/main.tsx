@@ -39,6 +39,7 @@ import {
   useQueries,
   useQuery,
   useQueryClient,
+  type UseQueryResult,
 } from "@tanstack/react-query";
 import {
   createRootRoute,
@@ -52,7 +53,6 @@ import {
   redirect,
   RouterProvider,
   useNavigate,
-  useParams,
   useRouterState,
 } from "@tanstack/react-router";
 import {
@@ -234,6 +234,7 @@ import { WorkspaceAvatarImage } from "@/components/workspace-avatar-image";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
+import { RouteNotFound, ServerError } from "@/components/error-page";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -260,10 +261,8 @@ import {
 } from "@/components/ui/dialog";
 import {
   Empty,
-  EmptyContent,
   EmptyDescription,
   EmptyHeader,
-  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import {
@@ -322,7 +321,6 @@ import {
   UserCheckIcon,
   UsersIcon,
   XIcon,
-  CompassIcon,
 } from "lucide-react";
 import { consumeImpersonationReturnPath } from "@/lib/impersonation";
 import { ApiError, isNotIndexedError } from "@/lib/api-client";
@@ -433,6 +431,12 @@ const themeController = createThemeController(
   window.matchMedia.bind(window),
   document.querySelector<HTMLMetaElement>("#theme-color") ?? undefined,
 );
+declare global {
+  interface Window {
+    concordThemeReady: Promise<void>;
+  }
+}
+await window.concordThemeReady;
 const bootstrappedTheme = document.documentElement.dataset.themePreference;
 themeController.apply(
   bootstrappedTheme === "light" || bootstrappedTheme === "dark"
@@ -494,8 +498,18 @@ function normalizedEnumValues<T extends string>(
   );
 }
 
+function navigationSignal(signal: AbortSignal) {
+  return AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+}
+
 const workspaceListOptions = concord.getGetApiWorkspacesQueryOptions({
-  query: { refetchInterval: 5000 },
+  query: {
+    networkMode: "always",
+    retry: false,
+    refetchInterval: ({ state }) => (state.data ? 5000 : false),
+    queryFn: ({ signal }) =>
+      concord.getApiWorkspaces({ signal: navigationSignal(signal) }),
+  },
 });
 
 const rootRoute = createRootRoute({ component: () => <Outlet /> });
@@ -510,9 +524,17 @@ const appRoute = createRoute({
   beforeLoad: async () => {
     try {
       await queryClient.ensureQueryData(
-        concord.getGetApiSessionQueryOptions(sessionOptions),
+        concord.getGetApiSessionQueryOptions({
+          query: {
+            ...sessionOptions.query,
+            networkMode: "always",
+            queryFn: ({ signal }) =>
+              concord.getApiSession({ signal: navigationSignal(signal) }),
+          },
+        }),
       );
-    } catch {
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) throw error;
       themeController.apply("system");
       throw redirect({ to: "/login" });
     }
@@ -523,8 +545,7 @@ const appRoute = createRoute({
 const workspacesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
-  loader: () =>
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesQueryOptions()),
+  loader: () => void queryClient.prefetchQuery(workspaceListOptions),
   component: WorkspacesPage,
 });
 const adminUsersRoute = createRoute({
@@ -546,9 +567,7 @@ const workspaceLayoutRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/$workspaceSlug",
   beforeLoad: async ({ params: { workspaceSlug } }) => {
-    const workspaces = await queryClient.ensureQueryData(
-      concord.getGetApiWorkspacesQueryOptions(),
-    );
+    const workspaces = await queryClient.ensureQueryData(workspaceListOptions);
     const workspace = workspaces.find((item) => item.slug === workspaceSlug);
     return {
       workspaceId: workspace?.id ?? null,
@@ -1102,6 +1121,11 @@ const legacyImportRoute = createRoute({
   },
 });
 const routeTree = rootRoute.addChildren([
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: "$",
+    component: RouteNotFound,
+  }),
   loginRoute,
   appRoute.addChildren([
     workspacesRoute,
@@ -1133,44 +1157,16 @@ const routeTree = rootRoute.addChildren([
     ]),
   ]),
 ]);
-function RouteNotFound() {
-  const { workspaceSlug } = useParams({ strict: false });
-  return (
-    <div className={`${pagePad} flex min-h-[60vh] items-center`}>
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <CompassIcon />
-          </EmptyMedia>
-          <EmptyTitle>Page not found</EmptyTitle>
-          <EmptyDescription>
-            This link doesn’t match any page. It may have moved, or the address
-            may be mistyped.
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          {workspaceSlug ? (
-            <Link
-              to="/$workspaceSlug"
-              params={{ workspaceSlug }}
-              className={buttonVariants({ size: "sm" })}
-            >
-              Go to overview
-            </Link>
-          ) : (
-            <Link to="/" className={buttonVariants({ size: "sm" })}>
-              Go to workspaces
-            </Link>
-          )}
-        </EmptyContent>
-      </Empty>
-    </div>
-  );
-}
 
 const router = createRouter({
   routeTree,
   defaultNotFoundComponent: RouteNotFound,
+  defaultErrorComponent: ({ error }) =>
+    error instanceof ApiError && [403, 404].includes(error.status) ? (
+      <RouteNotFound />
+    ) : (
+      <ServerError onRetry={() => void router.invalidate()} />
+    ),
   defaultPreload: "intent",
   defaultPreloadStaleTime: 0,
 });
@@ -1552,12 +1548,22 @@ function slugifyWorkspaceName(value: string): string {
 }
 
 function WorkspacesPage() {
+  const workspaces = useQuery(workspaceListOptions);
+  if (workspaces.isLoadingError)
+    return <ServerError onRetry={() => void workspaces.refetch()} />;
+  return <WorkspaceList workspaces={workspaces} />;
+}
+
+function WorkspaceList({
+  workspaces,
+}: {
+  workspaces: UseQueryResult<Workspace[]>;
+}) {
   useDocumentTitle("Workspaces");
   const client = useQueryClient();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const session = concord.useGetApiSession(sessionOptions);
-  const workspaces = useQuery(workspaceListOptions);
   const organizations = concord.useGetApiOrganizations();
   const invitations = concord.useGetApiWorkspaceInvitations({
     query: { refetchInterval: 15000 },
@@ -1657,7 +1663,7 @@ function WorkspacesPage() {
       {workspaces.isError ? (
         <ErrorAlert
           title="Could not load workspaces"
-          message={workspaces.error.message}
+          message="Try again in a moment."
         />
       ) : null}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -3321,16 +3327,7 @@ function WorkspaceLayout() {
     return <PageSkeleton />;
   }
   if (!workspace) {
-    return (
-      <main className={pagePad}>
-        <div className="mx-auto max-w-lg flex flex-col gap-4">
-          <ErrorAlert message="Workspace was not found." />
-          <Link to="/" className={buttonVariants({ variant: "outline" })}>
-            Back to workspaces
-          </Link>
-        </div>
-      </main>
-    );
+    return <RouteNotFound />;
   }
   return (
     <WorkspaceRouteContext.Provider
