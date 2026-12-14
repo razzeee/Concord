@@ -411,7 +411,7 @@ export function StoryForm({
         className="flex min-w-0 flex-col gap-5"
         onSubmit={async (event) => {
           event.preventDefault();
-          if (pending || localError) return;
+          if (pending || localError || saveDisabled) return;
           if (resolveMode) {
             resolveMode.onSubmit(artifact);
             return;

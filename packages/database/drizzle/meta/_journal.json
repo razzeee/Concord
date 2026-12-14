@@ -351,6 +351,13 @@
       "when": 1797047175440,
       "tag": "0049_invitation_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797047175441,
+      "tag": "0050_workspace_invitations",
+      "breakpoints": true
     }
   ]
 }

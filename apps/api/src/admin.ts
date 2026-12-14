@@ -81,6 +81,24 @@ function parseUserId(params: unknown): string {
   return userId;
 }
 
+export async function readInvitationPolicy(executor: Pick<Database, "select">) {
+  const [policy] = await executor
+    .select({
+      paused: invitationPolicy.paused,
+      revision: invitationPolicy.revision,
+    })
+    .from(invitationPolicy)
+    .where(eq(invitationPolicy.singleton, 1))
+    .for("share");
+  if (!policy)
+    throw new AdminHttpError(
+      503,
+      "invitations_unavailable",
+      "Concord could not read the invitation setting.",
+    );
+  return policy;
+}
+
 export function registerAdminRoutes(
   app: FastifyInstance,
   db: Database,
@@ -202,24 +220,6 @@ export function registerAdminRoutes(
     if (!(await requireAdministrator(request, reply))) return;
     return readPolicy();
   });
-
-  async function readInvitationPolicy(executor: Pick<Database, "select">) {
-    const [policy] = await executor
-      .select({
-        paused: invitationPolicy.paused,
-        revision: invitationPolicy.revision,
-      })
-      .from(invitationPolicy)
-      .where(eq(invitationPolicy.singleton, 1))
-      .for("share");
-    if (!policy)
-      throw new AdminHttpError(
-        503,
-        "invitations_unavailable",
-        "Concord could not read the invitation setting.",
-      );
-    return policy;
-  }
 
   async function requireInvitations(
     executor: Pick<Database, "select">,
@@ -859,8 +859,15 @@ export function registerAdminRoutes(
             newName: nextName,
           });
         }
+        if (updates.email !== undefined)
+          await tx.execute(
+            sql`delete from workspace_invitations where user_id=${userId}`,
+          );
         if (deactivating) {
           await revokeUserSessions(tx, userId);
+          await tx.execute(
+            sql`delete from workspace_invitations where invited_by=${userId} or user_id=${userId}`,
+          );
           await auditUser("admin.user_deactivated", { email: nextEmail });
         } else if (reactivating) {
           await auditUser("admin.user_reactivated", { email: nextEmail });

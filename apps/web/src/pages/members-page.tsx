@@ -186,6 +186,24 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
+  const invite = concord.usePostApiWorkspacesWorkspaceIdInvitations({
+    mutation: {
+      onSuccess: () =>
+        toast({
+          title:
+            "Registered users can accept the invitation on the Workspaces page.",
+        }),
+    },
+  });
+  const revoke = concord.usePostApiWorkspacesWorkspaceIdInvitationsRevoke({
+    mutation: {
+      onSuccess: () =>
+        toast({
+          title: "Any pending invitation for this email has been revoked.",
+        }),
+    },
+  });
+  const sending = invite.isPending || revoke.isPending || add.isPending;
 
   const changeRole = concord.usePatchApiWorkspacesWorkspaceIdMembersMemberId({
     mutation: {
@@ -259,6 +277,8 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
 
   const error =
     members.error ??
+    invite.error ??
+    revoke.error ??
     add.error ??
     changeRole.error ??
     (!pendingRemoveMember ? remove.error : null);
@@ -371,11 +391,29 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   event.preventDefault();
                   const form = event.currentTarget;
                   const data = new FormData(form);
+                  const email = String(data.get("email"));
+                  const action = (
+                    event.nativeEvent as SubmitEvent
+                  ).submitter?.getAttribute("value");
+                  add.reset();
+                  invite.reset();
+                  revoke.reset();
+                  if (action === "revoke") {
+                    revoke.mutate({ workspaceId, data: { email } });
+                    return;
+                  }
+                  if (action !== "add") {
+                    invite.mutate({
+                      workspaceId,
+                      data: { email, roles: inviteRoles },
+                    });
+                    return;
+                  }
                   add.mutate(
                     {
                       workspaceId,
                       data: {
-                        email: String(data.get("email")),
+                        email,
                         roles: inviteRoles,
                       },
                     },
@@ -409,10 +447,33 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     roles={inviteRoles}
                     onChange={setInviteRoles}
                   />
-                  <Button type="submit" disabled={add.isPending}>
-                    {add.isPending ? "Adding..." : "Add member"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2 md:flex-col">
+                    <Button type="submit" value="invite" disabled={sending}>
+                      Invite member
+                    </Button>
+                    <Button
+                      type="submit"
+                      value="revoke"
+                      variant="outline"
+                      disabled={sending}
+                    >
+                      Revoke invitation
+                    </Button>
+                    <Button
+                      type="submit"
+                      value="add"
+                      variant="outline"
+                      disabled={sending}
+                    >
+                      {add.isPending ? "Adding..." : "Add member"}
+                    </Button>
+                  </div>
                 </div>
+                <p className="mt-3 text-sm text-muted-foreground">
+                  Registered users have seven days to accept on the Workspaces
+                  page. Enter the same email to revoke an invitation. Add member
+                  grants access immediately.
+                </p>
                 <p className="mt-2.5 text-xs text-muted-foreground">
                   {inviteRoles
                     .map((role) => roleSummaryByValue[role])

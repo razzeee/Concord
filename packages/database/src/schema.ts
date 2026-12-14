@@ -439,6 +439,33 @@ export const commandAccessPolicies = pgTable("command_access_policies", {
   secretNames: text("secret_names").array().notNull(),
 });
 
+export const workspaceInvitations = pgTable(
+  "workspace_invitations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    roles: workspaceRole("roles").array().notNull(),
+    invitedBy: uuid("invited_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("workspace_invitations_recipient").on(
+      table.userId,
+      table.workspaceId,
+    ),
+  ],
+);
+
 export const workspaceMemberships = pgTable(
   "workspace_memberships",
   {

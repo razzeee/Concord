@@ -550,6 +550,17 @@ export const addWorkspaceMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   roles: workspaceRolesSchema,
 });
+export const revokeWorkspaceInvitationSchema = addWorkspaceMemberSchema.pick({
+  email: true,
+});
+export const workspaceInvitationSchema = z.object({
+  id: idSchema,
+  workspaceId: idSchema,
+  name: z.string(),
+  slug: z.string(),
+  roles: workspaceRolesSchema,
+  invitedBy: z.string(),
+});
 export const changeWorkspaceMemberRoleSchema = z.object({
   expectedRoles: workspaceRolesSchema,
   roles: workspaceRolesSchema,
