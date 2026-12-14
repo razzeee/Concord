@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -22,6 +28,48 @@ function createFixtureRunner(dir, config = ".oxlintrc.json") {
     };
   };
 }
+
+test("direct imports respect workspace boundaries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "concord-imports-"));
+  try {
+    for (const [workspace, source] of [
+      ["apps/web", 'export * from "@concord/reporting/node"'],
+      [
+        "apps/runner",
+        'export type { Account } from "@concord/database/schema"',
+      ],
+      ["packages/contracts", 'export * from "@concord/api"'],
+      ["packages/policy", 'export * from "@concord/auth"'],
+      [
+        "apps/api",
+        'export { createGitHubProvider as factory } from "@concord/git/github"',
+      ],
+      [
+        "apps/worker",
+        'import * as git from "@concord/git"; git.createGitForgeProvider();',
+      ],
+    ]) {
+      mkdirSync(join(dir, workspace, "src"), { recursive: true });
+      writeFileSync(join(dir, workspace, "src/imports.ts"), source);
+    }
+    mkdirSync(join(dir, "scripts"));
+    for (const file of [".oxlintrc.json", "scripts/oxlint-concord-plugin.mjs"])
+      copyFileSync(join(repoRoot, file), join(dir, file));
+    const result = spawnSync(
+      join(repoRoot, "node_modules/.bin/oxlint"),
+      ["apps", "packages"],
+      { cwd: dir, encoding: "utf8" },
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(
+      result.stdout.match(/no-restricted-imports/g)?.length,
+      5,
+      result.stdout,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("UI lint enforces shared styling and accessible composition", () => {
   const dir = mkdtempSync(join(repoRoot, "apps/web/lint-fixture-"));
