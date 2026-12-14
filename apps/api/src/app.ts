@@ -3,6 +3,7 @@ import {
   requestUser,
   workbenchRequestThread,
 } from "./workbench-actions.js";
+import { selectedInstallation } from "./workbench-pull-request.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { loadEnabledAgentProfiles } from "./agent-profiles.js";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
@@ -237,6 +238,7 @@ import {
   GitForgeError,
   getGitForgeWebhookAdapter,
   gitHttpUsername,
+  gitHubAppRepository,
   parseGitForgeType,
   type GitForgeCoreProvider,
   type GitForgeProviderType,
@@ -5701,15 +5703,28 @@ export async function createApp(options: AppOptions) {
           providerState.connection.provider,
         );
         try {
-          await gitForgeProviderFactory(
-            providerType,
-            providerState.connection.baseUrl,
-            providerState.token,
-          ).ensureRepositoryWebhook({
-            fullName: repository.fullName,
-            callbackUrl: `${publicApiUrl}/api/webhooks/git-forge/${providerState.connection.webhookId}`,
-            secret: webhookSecret,
-          });
+          const installation =
+            input.kind !== "context" &&
+            (await selectedInstallation(
+              providerState.connection,
+              repository.id,
+            ));
+          if (installation) {
+            await gitHubAppRepository(
+              installation,
+              repository.fullName,
+              "preview",
+            );
+          } else
+            await gitForgeProviderFactory(
+              providerType,
+              providerState.connection.baseUrl,
+              providerState.token,
+            ).ensureRepositoryWebhook({
+              fullName: repository.fullName,
+              callbackUrl: `${publicApiUrl}/api/webhooks/git-forge/${providerState.connection.webhookId}`,
+              secret: webhookSecret,
+            });
         } catch (error) {
           return recordGitForgeFailure(user.id, workspaceId, request.id, error);
         }

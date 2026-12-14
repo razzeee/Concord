@@ -492,7 +492,7 @@ export async function commitAndPushWorktree(input: {
     await runGit(
       [
         "push",
-        ...(input.expectedBranchHead
+        ...(input.expectedBranchHead !== undefined
           ? [`--force-with-lease=${destination}:${input.expectedBranchHead}`]
           : []),
         "--",
@@ -502,7 +502,7 @@ export async function commitAndPushWorktree(input: {
       gitOptions,
     );
   } catch (error) {
-    if (input.expectedBranchHead) {
+    if (input.expectedBranchHead !== undefined) {
       const current = await runGit(
         ["ls-remote", "--refs", "--", input.repositoryUrl, destination],
         gitOptions,

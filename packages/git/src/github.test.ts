@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync, verify } from "node:crypto";
 import { expect, test, vi } from "vitest";
 import {
   createGitForgeOperations,
@@ -6,6 +6,7 @@ import {
   getGitForgeWebhookAdapter,
   gitForgeIssueUrl,
   gitForgePullRequestUrl,
+  gitHubAppReview,
 } from "./index.js";
 
 const base = "https://github.com";
@@ -14,6 +15,120 @@ const api = "https://api.github.com/repos/team/app";
 const sha = "a".repeat(40);
 const now = "2026-10-10T00:00:00Z";
 const repo = { id: 3, full_name: name };
+const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+});
+const installation = {
+  appId: 7,
+  installationId: 11,
+  repositoryId: 3,
+  privateKey,
+};
+const destination = {
+  fullName: name,
+  base: "main",
+  revision: sha,
+  head: "topic",
+};
+const permissions = {
+  contents: "write",
+  pull_requests: "write",
+  metadata: "read",
+};
+test("the selected GitHub App repository previews protected main with a read-only token", async () => {
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ id: 11, app_id: 7, permissions, suspended_at: null }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        token: "read",
+        permissions: { contents: "read", metadata: "read" },
+        repositories: [repo],
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ name: "main", protected: true, commit: { sha } }),
+    );
+  const { preview } = await gitHubAppReview(
+    installation,
+    destination,
+    "preview",
+    send,
+  );
+  expect(preview).toEqual({
+    installationId: 11,
+    repositoryId: 3,
+    fullName: name,
+    permissions,
+    base: "main",
+    revision: sha,
+    protected: true,
+    head: "topic",
+  });
+  const [header, payload, signature] = new Headers(
+    send.mock.calls[0]![1]?.headers,
+  )
+    .get("authorization")!
+    .slice(7)
+    .split(".");
+  expect(
+    verify(
+      "sha256",
+      Buffer.from(`${header}.${payload}`),
+      publicKey,
+      Buffer.from(signature!, "base64url"),
+    ),
+  ).toBe(true);
+  expect(
+    JSON.parse(Buffer.from(payload!, "base64url").toString()),
+  ).toMatchObject({ iss: 7 });
+  expect(send.mock.calls[0]![0]).toBe(`${api}/installation`);
+  expect(send.mock.calls[1]![0]).toBe(
+    "https://api.github.com/app/installations/11/access_tokens",
+  );
+  expect(JSON.parse(String(send.mock.calls[1]![1]?.body))).toEqual({
+    repository_ids: [3],
+    permissions: { contents: "read" },
+  });
+  expect(
+    new Headers(send.mock.calls[2]![1]?.headers).get("authorization"),
+  ).toBe("Bearer read");
+});
+test("GitHub App review limits writes to the selected repository and never pushes the base", async () => {
+  const send = vi.fn<typeof fetch>();
+  const connect = (head: string, selected = repo) => {
+    send
+      .mockReset()
+      .mockResolvedValueOnce(
+        Response.json({ id: 11, app_id: 7, permissions, suspended_at: null }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          token: "scoped",
+          permissions,
+          repositories: [selected],
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ name: "main", protected: true, commit: { sha } }),
+      );
+    return gitHubAppReview(
+      installation,
+      { ...destination, head },
+      "submit",
+      send,
+    );
+  };
+  await expect(connect("topic")).resolves.toMatchObject({ token: "scoped" });
+  expect(JSON.parse(String(send.mock.calls[1]![1]?.body))).toEqual({
+    repository_ids: [3],
+    permissions: { contents: "write", pull_requests: "write" },
+  });
+  await expect(connect("main")).rejects.toThrow();
+  await expect(connect("topic", { ...repo, id: 4 })).rejects.toThrow();
+});
 const pull = {
   id: 9,
   number: 4,

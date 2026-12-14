@@ -1707,6 +1707,10 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200I
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStackBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrPreview200';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrPreview200Installation';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrPreview200InstallationPermissions';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrPreviewBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespondBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReset200';

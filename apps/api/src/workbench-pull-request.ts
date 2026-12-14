@@ -1,14 +1,80 @@
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { z } from "zod";
 import {
   type codeReviews,
+  type gitForgeConnections,
+  type repositoryConnections,
   interactiveThreads,
   workbenchForgeRequests as requests,
   type createDatabase,
 } from "@concord/database";
-import { forgeWriteRejected, type GitForgeProvider } from "@concord/git";
+import {
+  forgeWriteRejected,
+  gitHubAppReview,
+  type GitForgeProvider,
+} from "@concord/git";
 import { eq } from "drizzle-orm";
 
 type Database = ReturnType<typeof createDatabase>["db"];
+
+const pilot = z.object({
+  workspaceId: z.uuid(),
+  repositoryId: z.int().positive(),
+  appId: z.int().positive(),
+  installationId: z.int().positive(),
+  keyPath: z.string().min(1),
+});
+
+export async function selectedInstallation(
+  forge: typeof gitForgeConnections.$inferSelect,
+  repositoryId: number | null,
+) {
+  const raw = process.env.CONCORD_GITHUB_APP;
+  if (!raw || forge.provider !== "github") return;
+  const config = pilot.parse(JSON.parse(raw));
+  if (
+    config.workspaceId !== forge.workspaceId ||
+    repositoryId !== config.repositoryId
+  )
+    return;
+  if (forge.baseUrl !== "https://github.com")
+    throw new Error("GitHub App host unavailable");
+  return {
+    ...config,
+    privateKey: createPrivateKey(await readFile(config.keyPath)),
+  };
+}
+
+export async function reviewInstallation(
+  thread: typeof interactiveThreads.$inferSelect,
+  repository: typeof repositoryConnections.$inferSelect,
+  forge: typeof gitForgeConnections.$inferSelect,
+  operation: "preview" | "submit" | "recover",
+) {
+  const config = await selectedInstallation(
+    forge,
+    repository.externalRepositoryId,
+  );
+  if (!config) return;
+  if (
+    !repository.fullName ||
+    repository.url !== `https://github.com/${repository.fullName}.git` ||
+    !thread.baseRevision ||
+    thread.baseBranch !== repository.defaultBranch
+  )
+    throw new Error("GitHub App destination unavailable");
+  return gitHubAppReview(
+    config,
+    {
+      fullName: repository.fullName,
+      base: thread.baseBranch,
+      revision: thread.baseRevision,
+      head: thread.branch,
+    },
+    operation,
+  );
+}
 
 function requestKey(threadId: string) {
   return createHash("sha256")
@@ -31,7 +97,12 @@ export function workbenchPullRequest(
   threadId: string,
   actorId: string,
   repository: NonNullable<typeof codeReviews.$inferSelect.repositoryPin>,
-  target: { fullName: string; head: string; base: string },
+  target: {
+    fullName: string;
+    head: string;
+    base: string;
+    confirmation?: string;
+  },
   requireAccess: (
     tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
   ) => Promise<void>,

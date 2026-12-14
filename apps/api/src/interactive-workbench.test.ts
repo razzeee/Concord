@@ -310,6 +310,10 @@ test("opens the pinned application commit, preserves existing threads and includ
       username: input.username,
       token: input.token,
     };
+    await expect(
+      commitAndPushWorktree({ ...reviewPush, expectedBranchHead: "" }),
+    ).rejects.toThrow(WorkbenchReviewHeadChangedError);
+    expect(git(repo, "rev-parse", reviewBranch)).toBe(pinnedRevision);
     expect(
       await commitAndPushWorktree({
         ...reviewPush,
