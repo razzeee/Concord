@@ -32,9 +32,11 @@ export async function readRunnerCapabilities(
     headers: { authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(timeoutMs),
   });
-  return response.ok
-    ? commandCapabilitiesSchema.parse(await response.json())
-    : null;
+  if (!response.ok) return null;
+  return {
+    runnerKind: "instance" as const,
+    ...commandCapabilitiesSchema.parse(await response.json()),
+  };
 }
 
 type Identity = {
