@@ -591,6 +591,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
       path: string,
     }),
   ),
+  "POST /publication-preview": response(
+    200,
+    c.publicationPreviewSchema,
+    c.publicationPreviewInputSchema,
+  ),
   "GET /artifacts": read(
     c.artifactCollectionSchema,
     object({

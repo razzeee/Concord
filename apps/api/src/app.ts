@@ -11,6 +11,7 @@ import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
 import { reportException } from "@concord/reporting/node";
 import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
+import { publicationPreview } from "./publication-preview.js";
 import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
 import {
@@ -117,6 +118,7 @@ import {
   artifactNeighborhoodSchema,
   artifactRelationshipTypeSchema,
   artifactSearchFiltersSchema,
+  publicationPreviewInputSchema,
   artifactStatusSchema,
   artifactTypeSchema,
   cancelAnalysisSessionRequestSchema,
@@ -1393,6 +1395,7 @@ export async function createApp(options: AppOptions) {
     async function readContextRevision(
       connection: typeof repositoryConnections.$inferSelect,
       revision: string,
+      attachmentPaths?: string[],
     ) {
       if (!options.repositorySnapshotReader || !connection.url)
         throw new HttpError(
@@ -1410,6 +1413,7 @@ export async function createApp(options: AppOptions) {
       try {
         snapshot = await options.repositorySnapshotReader(
           omitUndefined({
+            attachmentPaths,
             url: connection.url,
             revision,
             credential,
@@ -1685,6 +1689,9 @@ export async function createApp(options: AppOptions) {
       return {
         run,
         access,
+        connection,
+        currentOrigin:
+          origins.length === 1 && origins[0]?.url === connection.url,
         visibleArtifacts: and(
           eq(indexedContextArtifacts.runId, run.id),
           arrayContained(
@@ -6312,6 +6319,90 @@ export async function createApp(options: AppOptions) {
           ),
           content: file.content,
         });
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/publication-preview",
+      async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = publicationPreviewInputSchema.parse(request.body);
+        async function previewSource(userId: string) {
+          const access = await authorizeWorkspace(
+            db,
+            userId,
+            workspaceId,
+            "workspace.setup",
+            { indexedRead: true },
+          );
+          if (!access.capabilities.includes("product"))
+            throw new HttpError(
+              403,
+              "capability_disabled",
+              "Enable Product to preview publication.",
+            );
+          const source = await indexedContext(userId, workspaceId);
+          const { connection, currentOrigin, metadata } = source;
+          if (
+            !currentOrigin ||
+            connection.kind !== "context" ||
+            !connection.url ||
+            connection.deletedAt ||
+            connection.pendingUrl ||
+            metadata.indexStatus !== "current"
+          )
+            throw new HttpError(
+              409,
+              "source_changed",
+              "Wait for the current context to finish indexing.",
+            );
+          return source;
+        }
+        const { run, connection, visibleArtifacts } = await previewSource(
+          user.id,
+        );
+        const result = await publicationPreview(
+          db,
+          user.id,
+          run,
+          connection,
+          visibleArtifacts,
+          async (paths) => {
+            const snapshot = await readContextRevision(
+              connection,
+              run.revision,
+              paths,
+            );
+            const current = await previewSource(user.id);
+            if (
+              current.run.id !== run.id ||
+              current.run.revision !== run.revision ||
+              current.connection.id !== connection.id ||
+              current.connection.url !== connection.url ||
+              current.connection.sourceGeneration !==
+                connection.sourceGeneration
+            )
+              return null;
+            return {
+              files: snapshot.attachments ?? [],
+              visible: current.visibleArtifacts,
+            };
+          },
+          input.selection,
+        );
+        if (
+          !result ||
+          (input.approval && input.approval !== result.fingerprint)
+        )
+          throw new HttpError(
+            409,
+            "preview_changed",
+            "The preview changed. Open it again.",
+          );
+        return result;
       },
     );
 

@@ -836,9 +836,29 @@ export const runnerCheckoutResponseSchema = z
   })
   .strict();
 export * from "./repository-guidance.js";
+export const attachmentLimits = { count: 8, bytes: 512 * 1024 };
+export const attachmentPathSchema = z
+  .string()
+  .max(512)
+  .regex(
+    /^context\/product\/(?:[a-z0-9_-][a-z0-9_.-]*\/)+[a-z0-9_-][a-z0-9_.-]*\.(?:png|jpe?g|webp)$/i,
+  );
 export const runnerSnapshotSchema = runnerCheckoutSchema.extend({
   guidanceRepositoryId: idSchema.optional(),
+  attachmentPaths: z
+    .array(attachmentPathSchema)
+    .min(1)
+    .max(attachmentLimits.count)
+    .optional(),
 });
+export const snapshotAttachmentSchema = z.object({
+  path: attachmentPathSchema,
+  base64: z
+    .string()
+    .max(4 * Math.ceil(attachmentLimits.bytes / 3))
+    .base64(),
+});
+export type SnapshotAttachment = z.infer<typeof snapshotAttachmentSchema>;
 export const repositorySnapshotFileSchema = z
   .object({
     path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),
@@ -847,6 +867,10 @@ export const repositorySnapshotFileSchema = z
   .strict();
 export const runnerSnapshotResponseSchema = z
   .object({
+    attachments: z
+      .array(snapshotAttachmentSchema)
+      .max(attachmentLimits.count)
+      .optional(),
     revision: z.string().regex(/^[0-9a-f]{40,64}$/),
     files: z
       .array(repositorySnapshotFileSchema)
@@ -1124,6 +1148,47 @@ export const artifactRelationshipTypeSchema = z.enum([
   "supersedes",
   "part-of",
 ]);
+export const publicationPreviewInputSchema = z
+  .object({
+    selection: z.array(idSchema).optional(),
+    approval: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
+  .strict();
+export const publicationPreviewSchema = z.object({
+  visibility: z.literal("private"),
+  publicContext: z.boolean(),
+  choices: z.array(
+    z.object({ id: idSchema, title: z.string(), selected: z.boolean() }),
+  ),
+  warnings: z.array(z.enum(["personal", "references", "secret", "attachment"])),
+  fingerprint: z.string().nullable(),
+  documents: z.array(
+    z.object({
+      title: z.string(),
+      type: artifactTypeSchema,
+      status: artifactStatusSchema,
+      text: z.string(),
+      attachments: z.array(
+        z.object({
+          label: z.string(),
+          text: z.string(),
+          png: z.string().optional(),
+        }),
+      ),
+      relationships: z.array(
+        z.object({ type: artifactRelationshipTypeSchema, title: z.string() }),
+      ),
+      contributors: z.array(
+        z.object({ name: z.string(), avatarUrl: z.string().nullable() }),
+      ),
+    }),
+  ),
+});
+export type PublicationPreview = z.infer<typeof publicationPreviewSchema>;
+
 export const artifactValidationErrorSchema = z
   .object({
     code: z.string(),

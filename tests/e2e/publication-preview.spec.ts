@@ -1,0 +1,140 @@
+import { expect, test } from "@playwright/test";
+
+test("an admin previews and removes a private Story without publishing it", async ({
+  page,
+}, info) => {
+  const id = "10000000-0000-4000-8000-000000000042";
+  const base = `/api/workspaces/${id}`;
+  const responses: Record<string, unknown> = {
+    "/api/session": {
+      user: {
+        name: "Ada",
+        email: "ada@example.test",
+        themePreference: "system",
+      },
+    },
+    "/api/account/theme": { themePreference: "system" },
+    "/api/workspaces": [
+      {
+        id,
+        name: "Billing",
+        slug: "billing",
+        capabilities: ["core", "product"],
+        roles: ["admin"],
+        actions: ["workspace.view", "workspace.setup", "product.use"],
+        contextPublicationMode: "direct",
+        workbenchPermissionMode: "supervised",
+        archivedAt: null,
+      },
+    ],
+    [`${base}/repositories`]: [],
+    [`${base}/workbench/threads`]: [],
+    [`${base}/git-forge`]: null,
+  };
+  await page.route("**/api/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (!path.startsWith("/api/")) return route.continue();
+    if (path === `${base}/events`)
+      return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (path === `${base}/publication-preview`) {
+      const { selection, approval } = request.postDataJSON();
+      const selected = selection?.includes("story") ?? false;
+      const blocked = selection?.includes("secret") ?? false;
+      const missing = selection?.includes("unsupported") ?? false;
+      if (approval) expect(approval).toBe("review");
+      return route.fulfill({
+        json: {
+          visibility: "private",
+          publicContext: false,
+          choices: [
+            { id: "story", title: "Checkout", selected },
+            { id: "secret", title: "Setup", selected: blocked },
+            { id: "unsupported", title: "Manual", selected: missing },
+          ],
+          warnings: missing
+            ? ["attachment"]
+            : blocked
+              ? ["secret"]
+              : selected
+                ? ["personal", "references"]
+                : [],
+          documents:
+            selected && !blocked && !missing
+              ? [
+                  {
+                    title: "Checkout",
+                    type: "story",
+                    status: "approved",
+                    text: "Pay now.",
+                    attachments: [
+                      { label: "Receipt", text: "Paid" },
+                      {
+                        label: "Payment totals",
+                        text: "",
+                        png: "iVBORw0KGgoAAAANSUhEUgAAAPAAAABECAMAAACI0EjDAAAABlBMVEXt8/Yjd2pUNk2rAAAACXBIWXMAAAsTAAALEwEAmpwYAAAAd0lEQVR4nO3PsQ3DQAwEwdv+m3bORMCDMsjXTgeTSJIkSWrBZWK44DJ5wmViuOAyecJlYrjgMpEkSRqDNQyfYY3DYMUa6cEahs+wxmGwYo304GthSZKkv2EYw90Ypj1YMUzexjCGuzFMe7BimLyNr4UlSZKkHPkBWZ8SW5rRywIAAAAASUVORK5CYII=",
+                      },
+                    ],
+                    contributors: [{ name: "Ada", avatarUrl: null }],
+                    relationships: [],
+                  },
+                ]
+              : [],
+          fingerprint: selected && !blocked && !missing ? "review" : null,
+        },
+      });
+    }
+    return path in responses
+      ? route.fulfill({ json: responses[path] })
+      : route.fulfill({
+          status: 404,
+          json: { error: { message: "Unavailable" } },
+        });
+  });
+  await page.emulateMedia({
+    reducedMotion: "reduce",
+    colorScheme: info.project.name === "narrow" ? "dark" : "light",
+  });
+  await page.goto("/billing/settings");
+  await expect(
+    page.getByRole("button", { name: "Preview as a visitor" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Preview as a visitor" }).click();
+  const story = page.getByRole("checkbox", { name: "Checkout" });
+  await expect(story).not.toBeChecked();
+  await story.press("Space");
+  const result = page.getByRole("region", { name: "Visitor view" });
+  await expect(result).toHaveText(/Pay now\./);
+  await expect(result).toContainText("Paid");
+  await expect(result).toContainText("Ada");
+  await expect(page.getByText(/Review personal information/)).toBeVisible();
+  await expect(page.getByText(/omitted private references/)).toBeVisible();
+  const image = result.getByRole("img", { name: "Payment totals" });
+  await expect(image).toHaveJSProperty("naturalWidth", 240);
+  await page.getByRole("button", { name: "Confirm review" }).click();
+  await expect(
+    page.getByText("Review confirmed. This workspace is still private."),
+  ).toBeVisible();
+  const setup = page.getByRole("checkbox", { name: "Setup" });
+  await setup.click();
+  await expect(page.getByText(/secret detected/i)).toBeVisible();
+  await expect(result).not.toBeVisible();
+  await setup.click();
+  await expect(result).toContainText("Paid");
+  const manual = page.getByRole("checkbox", { name: "Manual" });
+  await manual.click();
+  await expect(page.getByText("Attachment unavailable")).toBeVisible();
+  await expect(image).not.toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Confirm review" }),
+  ).not.toBeVisible();
+  await manual.click();
+  await expect(image).toBeVisible();
+  await story.click();
+  await expect(result).not.toBeVisible();
+  await expect(story).not.toBeChecked();
+  await page.getByRole("button", { name: "Close preview" }).click();
+  await expect(
+    page.getByRole("button", { name: "Preview as a visitor" }),
+  ).toBeVisible();
+});

@@ -110,6 +110,9 @@ importers:
       parse5:
         specifier: 8.1.1
         version: 8.1.1
+      sharp:
+        specifier: ^0.35.6
+        version: 0.35.6(@types/node@26.6.11)
       unicode-case-folding:
         specifier: ^2.1.0
         version: 2.1.0
