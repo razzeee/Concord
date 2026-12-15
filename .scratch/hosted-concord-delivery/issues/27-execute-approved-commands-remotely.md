@@ -31,8 +31,6 @@ No PostgreSQL migration is needed. Drain work before upgrading the runner. Keep 
 
 The command package passed 53 tests and skipped nine. All 24 selected runner tests, six API and ACP tests and four worker tests passed. Both package type checks, UI lint, focused lint and formatting passed.
 
-Keep this ticket open. The guest image directory and independent image digests were unavailable. The [guest qualification](../../../docs/runner-host.md#qualify-command-guests) still needs to verify fresh KVM launches, network isolation, sealed secret delivery, output redaction and recovery after a real interruption. These checks used no hosted credentials or live providers.
-
 ### Local dispatch and recovery, 2026-12-14
 
 Six [dispatch tests](../../../apps/api/test/command-dispatch.test.ts) passed on `f5e94a15` with the new tests, Linux, Node 24.22.0 and disposable PostgreSQL 19.0. Fastify accepted the review and the worker processed its `command-execute` outbox payload over signed loopback HTTP. The Instance runner used both SQLite journals. The fixture supplied prepared source paths and simulated the guest and readiness checks. It ran no approved command on the host.
@@ -41,4 +39,4 @@ The legacy journal upgrade preserved the identity and the queued review, includi
 
 Separate analysis command reviews covered the sensitive grants. The secret callback received the approved workspace's bytes once. The runner cleared the bytes and withheld both output streams, the diff and filenames. The synthetic value appeared in neither SQLite database, the dropped response nor either participant's session detail. Revoking the secret policy before launch prevented delivery even after the policy returned. The HTTPS relay rejected a different origin and plain HTTP. The approved origin saw one loopback connection. TLS failed and the runner refused another read after restart.
 
-The 20 runner command tests and seven architecture tests passed. CI runs the dispatch tests in `check` through `pnpm test:integration`. No migration or hosted credentials were needed. The upgrade used a legacy journal fixture, not a previous Compose release. `CONCORD_WORKBENCH_GUEST_DIR` and `CONCORD_WORKBENCH_GUEST_SHA256` were unset. Keep the remaining criteria open pending pinned guest and deployment evidence under [Ticket 33](33-qualify-remote-execution.md) and [Ticket 34](34-qualify-bundled-execution.md).
+The 20 runner command tests and seven architecture tests passed. CI runs the dispatch tests in `check` through `pnpm test:integration`. No migration or hosted credentials were needed. The upgrade used a legacy journal fixture, not a previous Compose release. `CONCORD_WORKBENCH_GUEST_DIR` and `CONCORD_WORKBENCH_GUEST_SHA256` were unset.
