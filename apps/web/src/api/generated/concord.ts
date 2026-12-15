@@ -313,6 +313,8 @@ import type {
   PostApiWorkspacesWorkspaceIdDraftsDraftIdResolveBody,
   PostApiWorkspacesWorkspaceIdGapScans202,
   PostApiWorkspacesWorkspaceIdGapScansBody,
+  PostApiWorkspacesWorkspaceIdGapScansPreview200,
+  PostApiWorkspacesWorkspaceIdGapScansPreviewBody,
   PostApiWorkspacesWorkspaceIdGitForgeRepositories202,
   PostApiWorkspacesWorkspaceIdGitForgeRepositoriesBody,
   PostApiWorkspacesWorkspaceIdGitForgeTest200,
@@ -21475,6 +21477,75 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdPublicationPreviewMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdGapScansPreviewUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/gap-scans/preview`
+}
+
+export const postApiWorkspacesWorkspaceIdGapScansPreview = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdGapScansPreviewBody: PostApiWorkspacesWorkspaceIdGapScansPreviewBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdGapScansPreview200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdGapScansPreview200>(getPostApiWorkspacesWorkspaceIdGapScansPreviewUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdGapScansPreviewBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdGapScansPreviewMutationKey = () => ['postApiWorkspacesWorkspaceIdGapScansPreview'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdGapScansPreviewMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGapScansPreview>>, TError,PostApiWorkspacesWorkspaceIdGapScansPreviewMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGapScansPreview>>, TError,PostApiWorkspacesWorkspaceIdGapScansPreviewMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdGapScansPreviewMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGapScansPreview>>, PostApiWorkspacesWorkspaceIdGapScansPreviewMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdGapScansPreview(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdGapScansPreviewMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGapScansPreview>>>
+    export type PostApiWorkspacesWorkspaceIdGapScansPreviewMutationBody = PostApiWorkspacesWorkspaceIdGapScansPreviewBody
+    export type PostApiWorkspacesWorkspaceIdGapScansPreviewMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdGapScansPreviewMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdGapScansPreviewBody}
+
+    export const usePostApiWorkspacesWorkspaceIdGapScansPreview = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGapScansPreview>>, TError,PostApiWorkspacesWorkspaceIdGapScansPreviewMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGapScansPreview>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdGapScansPreviewMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdGapScansPreviewMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdGapScansUrl = (workspaceId: string,) => {

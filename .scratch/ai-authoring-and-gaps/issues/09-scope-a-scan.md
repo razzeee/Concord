@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Offer Find gaps as a secondary action with defaults from workspace, filtered list or current document. Apply optional natural language focus and source selection.
-- [ ] Preview accessible source counts and only show cost with reliable pricing. Confirm the executed scope matches the preview and rejects unauthorized additions.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Offer Find gaps as a secondary action with defaults from workspace, filtered list or current document. Apply optional natural language focus and source selection.
+- [x] Preview accessible source counts and only show cost with reliable pricing. Confirm the executed scope matches the preview and rejects unauthorized additions.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

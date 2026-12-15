@@ -30,6 +30,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { FindGaps } from "@/components/find-gaps";
 import { SubmitContextChange } from "@/components/submit-context-change";
 import {
   ContextReviewList,
@@ -264,20 +265,28 @@ export function DocumentsPage({
               as versioned Markdown in Git.
             </p>
           </div>
-          {canStartDocument ? (
-            <Button
-              size="default"
-              render={
-                <Link
-                  to="/$workspaceSlug/drafts/new"
-                  params={{ workspaceSlug }}
-                />
-              }
-            >
-              <PlusIcon data-icon="inline-start" />
-              New document
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {canStartDocument ? (
+              <Button
+                size="default"
+                render={
+                  <Link
+                    to="/$workspaceSlug/drafts/new"
+                    params={{ workspaceSlug }}
+                  />
+                }
+              >
+                <PlusIcon data-icon="inline-start" />
+                New document
+              </Button>
+            ) : null}
+            {activeTab === "published" && artifacts.data && (
+              <FindGaps
+                workspaceId={workspaceId}
+                documents={artifacts.data.artifacts}
+              />
+            )}
+          </div>
         </header>
         {showSetupHint ? (
           <WorkspaceSetupHint
