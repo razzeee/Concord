@@ -97,7 +97,7 @@ export function registerGithubSignIn(
     request: FastifyRequest,
     reply: FastifyReply,
     userId: string,
-    githubSubject: string,
+    verifyLink: (tx: Pick<Database, "select">) => Promise<void>,
   ) => Promise<void>,
   activeOidcIssuer: () => Promise<string | undefined>,
 ) {
@@ -316,7 +316,19 @@ export function registerGithubSignIn(
         .from(identities)
         .where(eq(identities.subject, subject));
       if (!identity) return reply.redirect(failure);
-      await signIn(request, reply, identity.userId, subject);
+      await signIn(request, reply, identity.userId, async (tx) => {
+        const [linked] = await tx
+          .select()
+          .from(identities)
+          .where(
+            and(
+              eq(identities.userId, identity.userId),
+              eq(identities.subject, subject),
+            ),
+          )
+          .for("share");
+        if (!linked) throw new Error("GitHub identity changed");
+      });
       return reply.redirect("/");
     } catch {
       return reply.redirect(failure);
