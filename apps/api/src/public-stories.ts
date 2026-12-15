@@ -1,4 +1,14 @@
-import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { containsSecret } from "./publication-preview.js";
 import { reviewedSuggestionDraft } from "./suggestion-publication.js";
 import { visibleComments } from "./discussions.js";
@@ -111,6 +121,19 @@ export function registerPublicStories(
 ) {
   function visible(storyId: string) {
     return and(eq(revisions.storyId, storyId), publicStoryVisible());
+  }
+  async function lockPublicationWorkspace(
+    tx: Pick<Database, "select">,
+    filter: SQL,
+  ) {
+    const [workspace] = await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .innerJoin(revisions, eq(workspaces.id, revisions.workspaceId))
+      .where(filter)
+      .limit(1)
+      .for("share", { of: workspaces });
+    return workspace;
   }
   async function suggestion(request: FastifyRequest, reply: FastifyReply) {
     protect(reply);
@@ -275,29 +298,35 @@ export function registerPublicStories(
     const { revision, target, reason, contributor } = submitReportSchema.parse(
       request.body,
     );
-    const [row] = await db
-      .select({
-        workspaceId: revisions.workspaceId,
-        document: revisions.document,
-      })
-      .from(revisions)
-      .where(and(eq(revisions.id, revision), publicStoryVisible()));
-    if (!row) return reply.code(404).send();
-    let targetId = target === "workspace" ? row.workspaceId : revision;
-    if (target === "account") {
-      const id = row.document.contributorIds[contributor ?? -1];
-      if (!id) return reply.code(404).send();
-      const [person] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(and(eq(users.id, id), isNull(users.deletedAt)));
-      if (!person) return reply.code(404).send();
-      targetId = id;
-    }
-    await db
-      .insert(abuseReports)
-      .values({ reporterId: user.id, revision, target, targetId, reason });
-    return reply.code(204).send();
+    const reported = await db.transaction(async (tx) => {
+      const match = eq(revisions.id, revision);
+      if (!(await lockPublicationWorkspace(tx, match))) return false;
+      const [row] = await tx
+        .select({
+          workspaceId: revisions.workspaceId,
+          document: revisions.document,
+        })
+        .from(revisions)
+        .where(and(match, publicStoryVisible()));
+      if (!row) return false;
+      let targetId = target === "workspace" ? row.workspaceId : revision;
+      if (target === "account") {
+        const id = row.document.contributorIds[contributor ?? -1];
+        if (!id) return false;
+        const [person] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.id, id), isNull(users.deletedAt)))
+          .for("share");
+        if (!person) return false;
+        targetId = id;
+      }
+      await tx
+        .insert(abuseReports)
+        .values({ reporterId: user.id, revision, target, targetId, reason });
+      return true;
+    });
+    return reply.code(reported ? 204 : 404).send();
   });
   app.get("/api/account/story-notifications", async (request, reply) => {
     const user = await requireUser(request, reply);
@@ -328,13 +357,10 @@ export function registerPublicStories(
         (request.params as { storyId: string }).storyId,
       );
       const followed = await db.transaction(async (tx) => {
-        const [workspace] = await tx
-          .select({ id: workspaces.id })
-          .from(workspaces)
-          .innerJoin(revisions, eq(workspaces.id, revisions.workspaceId))
-          .where(eq(revisions.storyId, storyId))
-          .limit(1)
-          .for("share", { of: workspaces });
+        const workspace = await lockPublicationWorkspace(
+          tx,
+          eq(revisions.storyId, storyId),
+        );
         if (!workspace) return false;
         const [revision] = await tx
           .select({ id: revisions.id })
