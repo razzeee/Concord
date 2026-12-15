@@ -38,6 +38,7 @@ import {
   interactiveThreads,
   jobOutbox,
   migrateDatabase,
+  personalRunners,
   repositoryConnections,
   users,
   workspaceAgentProfiles,
@@ -372,6 +373,20 @@ async function createReview(scope?: Scope) {
     outsider,
     job,
     changeRole,
+    assignPersonalRunner: async () => {
+      const personalRunnerId = randomUUID();
+      await db.insert(personalRunners).values({
+        id: personalRunnerId,
+        ownerId: author.id,
+        name: "Laptop",
+        publicKey: randomBytes(32).toString("base64"),
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      await db
+        .update(interactiveThreads)
+        .set({ personalRunnerId })
+        .where(sql`${interactiveThreads.id} = ${threadId}`);
+    },
     setPolicy,
     verify,
   };
@@ -737,6 +752,27 @@ test.skipIf(!url)(
     await (await start()).dispatch();
     expect(claimWorkbench).toHaveBeenCalledTimes(1);
     expect(execute).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!url)(
+  "assigning a Personal runner between dispatch and claim prevents launch",
+  async () => {
+    const { start, execute, claimWorkbench, receipt, assignPersonalRunner } =
+      await fixture();
+    const first = await start();
+    const send = first.client.executeWorkbench!;
+    first.client.executeWorkbench = async (body) => {
+      await assignPersonalRunner();
+      return send(body);
+    };
+    await first.dispatch();
+    expect(claimWorkbench).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+    expect((await receipt()).execution).toMatchObject({
+      state: "failed",
+      result: null,
+    });
   },
 );
 
