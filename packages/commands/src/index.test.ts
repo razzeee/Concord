@@ -286,7 +286,10 @@ integration("durable command approval", () => {
       destinations: secret ? [] : [access.destination],
       secretNames: secret && !access.privateValue ? [access.secretName] : [],
     });
-    const code = readFileSync("../../tests/guest/grant.mjs", "utf8");
+    const code = readFileSync(
+      new URL("../../../tests/guest/grant.mjs", import.meta.url),
+      "utf8",
+    );
     const pin = await pinGuestSource(root);
     const input = request("node", [
       "--input-type=module",
@@ -436,12 +439,12 @@ integration("durable command approval", () => {
         ? { NODE_EXTRA_CA_CERTS: join(root, "cert") }
         : {}),
     };
+    const signed = join(import.meta.dirname, "../../../tests/guest/signed.mjs");
     if (interrupt) {
-      const first = promisify(execFile)(
-        process.execPath,
-        ["../../tests/guest/signed.mjs", interrupt],
-        { env, timeout },
-      );
+      const first = promisify(execFile)(process.execPath, [signed, interrupt], {
+        env,
+        timeout,
+      });
       first.child.stdin!.end(JSON.stringify(body) + "\n");
       await first.then(
         () => {
@@ -455,10 +458,7 @@ integration("durable command approval", () => {
     }
     const pending = promisify(execFile)(
       process.execPath,
-      [
-        "../../tests/guest/signed.mjs",
-        ...(cancel ? ["cancel"] : interrupt ? ["retry"] : []),
-      ],
+      [signed, ...(cancel ? ["cancel"] : interrupt ? ["retry"] : [])],
       { env, timeout },
     );
     const stdin = pending.child.stdin!;

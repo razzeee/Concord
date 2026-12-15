@@ -59,7 +59,7 @@ jobs:
       - run: pnpm test:runner-host
       - run: pnpm test:scripts
       - name: Test packages, web, and runner
-        run: pnpm --filter '!.' --filter '!@concord/api' --filter '!@concord/worker' -r test
+        run: pnpm test:workspace --project '!@concord/api' --project '!@concord/worker'
       - name: Test API and worker with PostgreSQL
         env:
           DATABASE_URL: postgres://concord:concord@localhost:${{ job.services.postgres.ports['5432'] }}/concord_test
