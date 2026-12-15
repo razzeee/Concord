@@ -436,7 +436,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
 
     async function runOidcFlow(
       claimsOverride: Record<string, unknown>,
-      signup?: { version: string; duringExchange?: () => Promise<void> },
+      flow?: { version?: string; duringExchange?: () => Promise<void> },
     ) {
       let nonce = "";
       let challenge = "";
@@ -462,7 +462,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
               ],
             });
           case `${jitIssuer}/token`: {
-            await signup?.duringExchange?.();
+            await flow?.duringExchange?.();
             const body = new URLSearchParams(String(init?.body));
             expect(
               createHash("sha256")
@@ -504,8 +504,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
         }
       });
       const started = await app.inject(
-        signup
-          ? `/api/auth/oidc/start?signup=${encodeURIComponent(signup.version)}`
+        flow?.version
+          ? `/api/auth/oidc/start?signup=${encodeURIComponent(flow.version)}`
           : "/api/auth/oidc/start",
       );
       expect(started.statusCode).toBe(302);
@@ -519,6 +519,59 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
         cookies: { [cookie.name]: cookie.value },
       });
     }
+
+    test.each([
+      { autoProvisionUsers: false, allowedEmailDomains: ["acme.test"] },
+      { autoProvisionUsers: true, allowedEmailDomains: ["other.test"] },
+    ])("rechecks provisioning after the token exchange: %o", async (policy) => {
+      const email = `changing-${randomUUID()}@acme.test`;
+      const headers = { cookie: adminCookie, origin: options.webOrigin };
+      const url = "/api/admin/auth/oidc";
+      const save = (settings: typeof policy) =>
+        app.inject({
+          method: "PUT",
+          url,
+          headers,
+          payload: {
+            enabled: true,
+            issuer: jitIssuer,
+            clientId: "concord-jit",
+            clientSecret: "super-secret-client-secret",
+            ...settings,
+          },
+        });
+      const initial = await save({
+        autoProvisionUsers: true,
+        allowedEmailDomains: ["acme.test"],
+      });
+      expect(initial.statusCode).toBe(200);
+      try {
+        let updated: number | undefined;
+        const { version } = (await app.inject("/api/auth/signup")).json();
+        const result = await runOidcFlow(
+          { email },
+          {
+            version,
+            duringExchange: async () => {
+              updated = (await save(policy)).statusCode;
+            },
+          },
+        );
+        expect(updated).toBe(200);
+        expect(result.headers.location).toBe("/login?oidc=failed");
+        expect(result.cookies.some((c) => c.name === sessionCookieName)).toBe(
+          false,
+        );
+        const accounts = await database.db
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.email, email));
+        expect(accounts).toEqual([]);
+      } finally {
+        await app.inject({ method: "DELETE", url, headers });
+        await database.db.delete(users).where(eq(users.email, email));
+      }
+    });
 
     test("saves provider config, auto-provisions verified allowed users, rejects unverified/disallowed, and removes config", async () => {
       expect((await app.inject("/api/auth/options")).json()).toEqual({
