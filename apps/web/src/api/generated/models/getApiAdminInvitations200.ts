@@ -4,7 +4,6 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { GetApiAdminInvitations200PendingItem } from './getApiAdminInvitations200PendingItem';
 
 export type GetApiAdminInvitations200 = {
   paused: boolean;
@@ -13,5 +12,4 @@ export type GetApiAdminInvitations200 = {
      * @maximum 9007199254740991
      */
   revision: number;
-  pending: GetApiAdminInvitations200PendingItem[];
 };

@@ -7,7 +7,7 @@ test("retrying a failed invitation list can return no invitations", async ({
     colorScheme: info.project.name === "desktop" ? "light" : "dark",
   });
   let available = false;
-  await page.route("**/api/**", (route) => {
+  await page.route("/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/session")
       return route.fulfill({

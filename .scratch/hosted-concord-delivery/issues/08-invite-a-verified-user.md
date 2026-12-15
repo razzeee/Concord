@@ -15,6 +15,8 @@ Private pilot | [Local acceptance](../spec.md#testing-decisions)
 
 ## Comments
 
+The maintainer retired account invitations. Migration `0081_retire_account_invitations` invalidates outstanding links and switches invitation-only registration to closed. Drain previous API processes before applying it. Existing accounts keep their access. Use [Issue #10](10-collaborate-by-invitation.md) for in-app workspace invitations. The earlier implementation notes below describe the retired workflow.
+
 The invitation endpoints first returned 404. The browser lacked both forms. A later test showed that signing out during delivery left a valid link. Concord now rechecks administrator access and registration before it stores the link digest. The recipient proves mailbox access with the emailed secret and enters the same address. Concord removes the fragment from browser history and consumes the invitation in the account creation transaction.
 
 At `5e9a5fd4`, 12 focused Fastify, registration and OpenAPI tests passed. They covered unauthorized requests, mismatched addresses, concurrent reuse, seven-day expiry, policy changes, session loss, SMTP failure and secret redaction. API and web type checks passed. Regenerating the client after the integration merge produced no diff.

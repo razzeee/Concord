@@ -25,119 +25,40 @@ import {
   useDocumentTitle,
 } from "@/lib/page-primitives";
 
-function InvitationForm() {
-  const [email, setEmail] = useState("");
-  const invitations = concord.useGetApiAdminInvitations({
+function WorkspaceInvitationSettings() {
+  const policy = concord.useGetApiAdminInvitations({
     query: { refetchInterval: 10_000 },
   });
-  const refresh = async () => {
-    await invitations.refetch();
-  };
-  const policy = concord.usePutApiAdminInvitationsPolicy({
-    mutation: { onSettled: refresh },
-  });
-  const revoke = concord.useDeleteApiAdminInvitationsInvitationId({
+  const save = concord.usePutApiAdminInvitationsPolicy({
     mutation: {
-      onSuccess: async () => {
-        await refresh();
-        toast({ title: "Invitation revoked" });
+      onSettled: async () => {
+        await policy.refetch();
       },
     },
   });
-  const invite = concord.usePostApiAdminInvitations({
-    mutation: {
-      onSuccess: () => {
-        setEmail("");
-        toast({ title: "Invitation requested" });
-        return refresh();
-      },
-    },
-  });
-  if (invitations.error)
-    return <ErrorAlert message={invitations.error.message} />;
-  if (!invitations.data) return <Skeleton className="h-24 w-full" />;
-  const { pending, paused, revision } = invitations.data;
-  const disabled = paused || policy.isPending || invite.isPending;
+  if (policy.error) return <ErrorAlert message={policy.error.message} />;
+  if (!policy.data) return <Skeleton className="h-16 w-full" />;
+  const { paused, revision } = policy.data;
   return (
-    <div className="flex w-full flex-col gap-4 border-t pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">
-            {paused ? "Invitations paused" : "Invitations"}
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {paused
-              ? "No one can send or accept invitations. Unexpired links work again when you resume."
-              : "Pause to stop sending and accepting invitations. People can still sign in."}
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          disabled={policy.isPending}
-          onClick={() => policy.mutate({ data: { paused: !paused, revision } })}
-        >
-          {paused ? "Resume invitations" : "Pause invitations"}
-        </Button>
-      </div>
-      {policy.error ? <ErrorAlert message={policy.error.message} /> : null}
-      <form
-        className="flex w-full flex-wrap items-end gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!disabled) invite.mutate({ data: { email } });
-        }}
-      >
-        <Field className="min-w-0 basis-56 grow">
-          <FieldLabel htmlFor="invite-email">Invite by email</FieldLabel>
-          <Input
-            type="email"
-            id="invite-email"
-            required
-            value={email}
-            disabled={disabled}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </Field>
-        <Button type="submit" disabled={disabled}>
-          {invite.isPending ? "Sending..." : "Send invitation"}
-        </Button>
-        <p className="w-full text-xs text-muted-foreground">
-          Concord only emails unregistered addresses. The link expires in seven
-          days. The account starts without workspace or repository access.
+    <div className="flex w-full flex-wrap items-center justify-between gap-3 border-t pt-4">
+      <div className="max-w-[62ch]">
+        <h3 className="text-sm font-semibold">
+          {paused ? "Workspace invitations paused" : "Workspace invitations"}
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {paused
+            ? "No one can send or accept workspace invitations until you resume."
+            : "Pause to stop people from sending or accepting workspace invitations."}
         </p>
-        {invite.error ? <ErrorAlert message={invite.error.message} /> : null}
-      </form>
-      {pending.length ? (
-        <ul aria-label="Pending invitations" className="divide-y border-t">
-          {pending.map(({ id, email: address, createdAt }) => (
-            <li
-              key={id}
-              className="flex flex-wrap items-center justify-between gap-2 pt-3 pb-2 last:pb-0"
-            >
-              <div className="min-w-0">
-                <p className="text-sm break-all">{address}</p>
-                <p className="text-xs text-muted-foreground">
-                  Sent {new Date(createdAt).toLocaleString()}
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={revoke.isPending}
-                onClick={() => revoke.mutate({ invitationId: id })}
-              >
-                Revoke
-                <span className="sr-only">
-                  {" "}
-                  invitation for {address} sent{" "}
-                  {new Date(createdAt).toLocaleString()}
-                </span>
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {revoke.error ? <ErrorAlert message={revoke.error.message} /> : null}
+      </div>
+      <Button
+        variant="outline"
+        disabled={save.isPending}
+        onClick={() => save.mutate({ data: { paused: !paused, revision } })}
+      >
+        {paused ? "Resume invitations" : "Pause invitations"}
+      </Button>
+      {save.error ? <ErrorAlert message={save.error.message} /> : null}
     </div>
   );
 }
@@ -164,7 +85,7 @@ function SignupSettings() {
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {paused
-            ? "People can still sign in and accept invitations. Resume to allow new signup requests."
+            ? "People can still sign in. Resume to allow new signup requests."
             : "Anyone can create an account with a verified email address. Pausing invalidates pending signup links."}
         </p>
       </div>
@@ -223,23 +144,16 @@ function RegistrationSettings() {
         disabled={source !== "database" || save.isPending}
         onChange={(event) => {
           const value = event.currentTarget.value;
-          if (
-            value === "closed" ||
-            value === "invitation-only" ||
-            value === "public"
-          ) {
+          if (value === "closed" || value === "public") {
             save.mutate({ data: { mode: value, revision } });
           }
         }}
       >
         <NativeSelectOption value="closed">Closed</NativeSelectOption>
-        <NativeSelectOption value="invitation-only">
-          Invitation only
-        </NativeSelectOption>
         <NativeSelectOption value="public">Public</NativeSelectOption>
       </NativeSelect>
       {mode === "public" ? <SignupSettings /> : null}
-      {mode !== "closed" ? <InvitationForm /> : null}
+      <WorkspaceInvitationSettings />
       {source === "unavailable" ? (
         <ErrorAlert message="Concord could not read the registration setting. Registration is closed." />
       ) : null}

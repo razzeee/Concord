@@ -10,6 +10,5 @@ export type PutApiAdminAuthRegistration200Mode = typeof PutApiAdminAuthRegistrat
 
 export const PutApiAdminAuthRegistration200Mode = {
   closed: 'closed',
-  'invitation-only': 'invitation-only',
   public: 'public',
 } as const;

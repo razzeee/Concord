@@ -292,18 +292,6 @@ export const personalRunners = pgTable(
   ],
 );
 
-export const accountInvitations = pgTable("account_invitations", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  email: text("email").notNull(),
-  tokenHash: text("token_hash").notNull().unique(),
-  invitedBy: uuid("invited_by")
-    .notNull()
-    .references(() => users.id),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
-
 export const invitationPolicy = pgTable(
   "invitation_policy",
   {
@@ -349,7 +337,7 @@ export const registrationPolicy = pgTable(
     check("registration_policy_singleton_check", sql`${table.singleton} = 1`),
     check(
       "registration_policy_mode_check",
-      sql`${table.mode} in ('closed', 'invitation-only', 'public')`,
+      sql`${table.mode} in ('closed', 'public')`,
     ),
     check("registration_policy_revision_check", sql`${table.revision} > 0`),
   ],

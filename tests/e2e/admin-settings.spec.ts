@@ -233,28 +233,14 @@ test("administrators can change registration unless the deployment sets it", asy
       },
     }),
   );
-  await page.goto("/admin/auth");
-  const mode = page.getByRole("combobox", { name: "Registration" });
-  await expect(mode).toHaveValue("closed");
-  const send = page.getByRole("button", { name: "Send invitation" });
-  await expect(send).toHaveCount(0);
   let paused = false;
   let revision = 0;
-  const pending: { id: string; email: string; createdAt: string }[] = [];
   await page.route("**/api/admin/invitations", (route) => {
-    if (route.request().method() === "GET")
-      return route.fulfill({ json: { pending, paused, revision } });
-    expect(route.request().postDataJSON()).toEqual({
-      email: "guest@example.org",
-    });
-    pending.push({
-      id: "20000000-0000-4000-8000-000000000002",
-      email: "guest@example.org",
-      createdAt: new Date().toISOString(),
-    });
-    return route.fulfill({ status: 204 });
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: { paused, revision } });
   });
   await page.route("**/api/admin/invitations/policy", (route) => {
+    expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataJSON()).toEqual({
       paused: !paused,
       revision,
@@ -263,30 +249,18 @@ test("administrators can change registration unless the deployment sets it", asy
     revision++;
     return route.fulfill({ status: 204 });
   });
-  await page.route(
-    "**/api/admin/invitations/20000000-0000-4000-8000-000000000002",
-    (route) => {
-      expect(route.request().method()).toBe("DELETE");
-      pending.pop();
-      return route.fulfill({ status: 204 });
-    },
-  );
-  await mode.selectOption("invitation-only");
-  await expect(mode).toHaveValue("invitation-only");
-  await page.getByLabel("Invite by email").fill("guest@example.org");
-  await send.click();
-  await expect(page.getByText("Invitation requested")).toBeVisible();
-  const revoke = page.getByRole("button", { name: /Revoke/ });
-  await expect(revoke).toBeVisible();
-  await page.getByRole("button", { name: "Pause invitations" }).click();
-  await expect(send).toBeDisabled();
-  await revoke.click();
-  await expect(revoke).toHaveCount(0);
-  await page.getByRole("button", { name: "Resume invitations" }).click();
-  await expect(send).toBeEnabled();
-  await expect(revoke).toHaveCount(0);
+  await page.goto("/admin/auth");
+  const mode = page.getByRole("combobox", { name: "Registration" });
+  await expect(mode).toHaveValue("closed");
+  await expect(mode.locator("option")).toHaveText(["Closed", "Public"]);
+  const pause = page.getByRole("button", { name: "Pause invitations" });
+  const resume = page.getByRole("button", { name: "Resume invitations" });
+  await pause.click();
+  await expect(resume).toBeEnabled();
   await page.reload();
-  await expect(mode).toHaveValue("invitation-only");
+  await expect(mode).toHaveValue("closed");
+  await resume.click();
+  await expect(pause).toBeEnabled();
   let signup = { paused: false, revision: 0 };
   await page.route("**/api/admin/auth/signup", (route) => {
     if (route.request().method() === "GET")
@@ -299,8 +273,12 @@ test("administrators can change registration unless the deployment sets it", asy
     return route.fulfill({ status: 204 });
   });
   await mode.selectOption("public");
+  await expect(page.getByLabel("Invite by email")).toHaveCount(0);
   await page.getByRole("button", { name: "Pause signup" }).click();
-  await expect(send).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Resume signup" }),
+  ).toBeEnabled();
+  await expect(pause).toBeEnabled();
   await page.reload();
   await page.getByRole("button", { name: "Resume signup" }).click();
   await expect(
@@ -308,7 +286,7 @@ test("administrators can change registration unless the deployment sets it", asy
   ).toBeEnabled();
   await mode.selectOption("closed");
   await expect(mode).toHaveValue("closed");
-  await expect(send).toHaveCount(0);
+  await expect(pause).toBeEnabled();
   policy.source = "environment";
   await page.reload();
   await expect(mode).toBeDisabled();
@@ -365,32 +343,28 @@ test("public signup sends a verification link before asking for a password", asy
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
-test("the recipient confirms the invited address before signing in", async ({
+test("old account invitation links clear the token and show sign-in", async ({
   page,
 }) => {
   const token = "a".repeat(43);
   await page.route("**/api/auth/options", (route) =>
     route.fulfill({ json: { oidcEnabled: false } }),
   );
-  await page.route("**/api/auth/invitations/accept", (route) => {
-    expect(route.request().postDataJSON()).toEqual({
-      token,
-      name: "Guest",
-      email: "guest@example.org",
-      password: "private-password",
-    });
-    return route.fulfill({ status: 204 });
+  await page.route("**/api/auth/signup", (route) =>
+    route.fulfill({ json: { version: null } }),
+  );
+  const posts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/api/auth/"))
+      posts.push(request.url());
   });
   await page.goto(`/login#invite=${token}`);
-  await expect(
-    page.getByRole("heading", { name: "Accept invitation" }),
-  ).toBeVisible();
-  expect(page.url()).not.toContain(token);
-  await page.getByLabel("Name").fill("Guest");
-  await page.getByLabel("Email").fill("guest@example.org");
-  await page.getByLabel("Password").fill("private-password");
-  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL("/login");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Create account" }),
+  ).toHaveCount(0);
+  expect(posts).toEqual([]);
 });
 
 test("administrators find the build in System settings", async ({ page }) => {

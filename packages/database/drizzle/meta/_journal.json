@@ -568,6 +568,13 @@
       "when": 1797349333233,
       "tag": "0080_comment_replies",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797349333234,
+      "tag": "0081_retire_account_invitations",
+      "breakpoints": true
     }
   ]
 }

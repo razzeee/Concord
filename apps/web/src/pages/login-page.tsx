@@ -229,26 +229,21 @@ function SignupPage({
 
 function CreateAccountPage({
   token,
-  invited,
-  onAccepted,
+  onCreated,
   links,
 }: LinkProps & {
   token: string;
-  invited: boolean;
-  onAccepted: () => void;
+  onCreated: () => void;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    window.history.replaceState(window.history.state, "", "/login");
-  }, []);
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-6">
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle>
             <h1 className="font-heading text-display font-medium">
-              {invited ? "Accept invitation" : "Create your account"}
+              Create your account
             </h1>
           </CardTitle>
           <CardDescription>
@@ -262,16 +257,13 @@ function CreateAccountPage({
             const data = new FormData(event.currentTarget);
             setPending(true);
             try {
-              const submit = invited
-                ? concord.postApiAuthInvitationsAccept
-                : concord.postApiAuthSignupVerify;
-              await submit({
+              await concord.postApiAuthSignupVerify({
                 token,
                 name: String(data.get("name")),
                 email: String(data.get("email")),
                 password: String(data.get("password")),
               });
-              onAccepted();
+              onCreated();
             } catch (cause) {
               setPending(false);
               setError(
@@ -285,9 +277,9 @@ function CreateAccountPage({
           <CardContent>
             <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="invite-name">Name</FieldLabel>
+                <FieldLabel htmlFor="signup-name">Name</FieldLabel>
                 <Input
-                  id="invite-name"
+                  id="signup-name"
                   name="name"
                   autoComplete="name"
                   maxLength={120}
@@ -295,11 +287,9 @@ function CreateAccountPage({
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="invite-email">
-                  {invited ? "Invited email address" : "Email"}
-                </FieldLabel>
+                <FieldLabel htmlFor="signup-email">Email</FieldLabel>
                 <Input
-                  id="invite-email"
+                  id="signup-email"
                   name="email"
                   type="email"
                   autoComplete="email"
@@ -307,9 +297,9 @@ function CreateAccountPage({
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="invite-password">Password</FieldLabel>
+                <FieldLabel htmlFor="signup-password">Password</FieldLabel>
                 <Input
-                  id="invite-password"
+                  id="signup-password"
                   name="password"
                   type="password"
                   autoComplete="new-password"
@@ -339,30 +329,37 @@ function CreateAccountPage({
   );
 }
 
+function verificationToken() {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  return fragment.has("invite") ? null : (fragment.get("verify") ?? undefined);
+}
+
 export function LoginPage({
   onApplyTheme,
 }: {
   onApplyTheme: (next: ThemeApplyInput) => void;
 }) {
-  const [link, setLink] = useState(() => {
-    const fragment = new URLSearchParams(location.hash.slice(1));
-    const invitation = fragment.get("invite");
-    const token = invitation || fragment.get("verify");
-    return token ? { token, invited: Boolean(invitation) } : null;
-  });
-  const signup = concord.useGetApiAuthSignup({
-    query: { enabled: !link, retry: false, refetchInterval: 10_000 },
-  });
+  const [token, setToken] = useState(verificationToken);
   const [form, setForm] = useState<{ version: string; oidc: boolean } | null>(
     null,
   );
-  useDocumentTitle(
-    link?.invited
-      ? "Accept invitation"
-      : link || form
-        ? "Create an account"
-        : "Sign in",
-  );
+  useEffect(() => {
+    function readFragment() {
+      const next = verificationToken();
+      if (next !== undefined) {
+        setForm(null);
+        setToken(next);
+        window.history.replaceState(window.history.state, "", "/login");
+      }
+    }
+    readFragment();
+    window.addEventListener("hashchange", readFragment);
+    return () => window.removeEventListener("hashchange", readFragment);
+  }, []);
+  const signup = concord.useGetApiAuthSignup({
+    query: { enabled: !token, retry: false, refetchInterval: 10_000 },
+  });
+  useDocumentTitle(token || form ? "Create an account" : "Sign in");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: options } = concord.useGetApiAuthOptions();
@@ -386,13 +383,13 @@ export function LoginPage({
       onError: (error) => setMessage(error.message),
     },
   });
-  if (link)
+  if (token)
     return (
       <CreateAccountPage
-        {...link}
+        token={token}
         links={options?.operatorLinks}
-        onAccepted={() => {
-          setLink(null);
+        onCreated={() => {
+          setToken(null);
           toast({ title: "Account created. Sign in to continue." });
         }}
       />
