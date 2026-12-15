@@ -80,6 +80,7 @@ export function registerOidcRoutes(
   db: Database,
   options: {
     oidc?: OidcOptions | undefined;
+    githubSignIn?: object | undefined;
     registrationMode?: string | undefined;
     webOrigin: string;
     cookieSecure: boolean;
@@ -228,6 +229,7 @@ export function registerOidcRoutes(
 
   app.get("/api/auth/options", async () => ({
     oidcEnabled: Boolean(await resolveActiveProvider()),
+    githubEnabled: options.githubSignIn ? true : undefined,
   }));
   app.get("/api/auth/signup", async (_request, reply) => {
     reply.header("Cache-Control", "no-store");
@@ -367,6 +369,7 @@ export function registerOidcRoutes(
       return reply.redirect(failureLocation);
     }
   });
+  return async () => (await resolveActiveProvider())?.issuer;
 }
 
 export async function cancelOidcLogin(

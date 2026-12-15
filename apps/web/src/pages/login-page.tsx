@@ -326,9 +326,11 @@ export function LoginPage({
   const navigate = useNavigate();
   const { data: options } = concord.useGetApiAuthOptions();
   const [message, setMessage] = useState(() =>
-    new URLSearchParams(window.location.search).get("oidc") === "failed"
-      ? "Single sign-on failed. Try again, use your password, or ask your administrator to check your account link."
-      : "",
+    new URLSearchParams(window.location.search).get("github") === "failed"
+      ? "GitHub sign-in failed. Sign in another way and check your GitHub link in Account settings."
+      : new URLSearchParams(window.location.search).get("oidc") === "failed"
+        ? "Single sign-on failed. Try again, use your password, or ask your administrator to check your account link."
+        : "",
   );
   const login = concord.usePostApiAuthLogin({
     mutation: {
@@ -436,6 +438,18 @@ export function LoginPage({
               >
                 {login.isPending ? "Signing in..." : "Sign in"}
               </Button>
+              {options?.githubEnabled && (
+                <a
+                  className={buttonVariants({
+                    variant: "outline",
+                    size: "lg",
+                    className: "w-full",
+                  })}
+                  href="/api/auth/github/start"
+                >
+                  Sign in with GitHub
+                </a>
+              )}
               {options?.oidcEnabled && (
                 <a
                   className={buttonVariants({

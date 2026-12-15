@@ -115,7 +115,12 @@ import {
   runWithAuditContext,
   setAuditImpersonatorId,
 } from "@concord/audit";
-import { oidcIdentities } from "@concord/database";
+import { githubSignInIdentities, oidcIdentities } from "@concord/database";
+import {
+  cancelGithubSignIn,
+  registerGithubSignIn,
+  type GithubSignIn,
+} from "./github-sign-in.js";
 import {
   authenticatePassword,
   createSession,
@@ -341,6 +346,7 @@ export type AppOptions = {
   smtpUrl?: string | undefined;
   smtpFrom?: string | undefined;
   oidc?: OidcOptions | undefined;
+  githubSignIn?: GithubSignIn | undefined;
   rateLimitEnabled?: boolean;
   databaseUrl: string;
   runnerVerificationToken?: string | undefined;
@@ -693,6 +699,7 @@ export async function createApp(options: AppOptions) {
             routeUrl,
           )) ||
         routeUrl === "/api/auth/oidc/start" ||
+        routeUrl.startsWith("/api/auth/github/") ||
         routeUrl === "/api/auth/oidc/callback" ||
         routeUrl.startsWith("/api/admin/")
       );
@@ -3078,8 +3085,28 @@ export async function createApp(options: AppOptions) {
       request: FastifyRequest,
       reply: FastifyReply,
       userId: string,
+      githubSubject?: string,
     ) {
+      await cancelGithubSignIn(db, request, reply);
       const session = await db.transaction(async (tx) => {
+        if (githubSubject) {
+          const [linked] = await tx
+            .select()
+            .from(githubSignInIdentities)
+            .where(
+              and(
+                eq(githubSignInIdentities.userId, userId),
+                eq(githubSignInIdentities.subject, githubSubject),
+              ),
+            )
+            .for("share");
+          if (!linked)
+            throw new HttpError(
+              401,
+              "invalid_credentials",
+              "GitHub sign-in failed",
+            );
+        }
         const [active] = await tx
           .select({ id: users.id })
           .from(users)
@@ -3103,7 +3130,8 @@ export async function createApp(options: AppOptions) {
       });
     }
 
-    registerOidcRoutes(app, db, options, signIn);
+    const activeOidcIssuer = registerOidcRoutes(app, db, options, signIn);
+    registerGithubSignIn(app, db, options, signIn, activeOidcIssuer);
     app.post("/api/auth/login", async (request, reply) => {
       const input = loginSchema.parse(request.body);
       const attemptKey = `${request.ip}:${input.email.toLowerCase()}`;
@@ -3161,6 +3189,7 @@ export async function createApp(options: AppOptions) {
     });
 
     app.post("/api/auth/logout", async (request, reply) => {
+      await cancelGithubSignIn(db, request, reply);
       await cancelOidcLogin(db, request, reply);
       await revokeSession(db, request.cookies[sessionCookieName]);
       reply.clearCookie(sessionCookieName, { path: "/" });
@@ -3605,6 +3634,9 @@ export async function createApp(options: AppOptions) {
         await tx.execute(
           sql`delete from oidc_identities where user_id=${user.id}`,
         );
+        await tx
+          .delete(githubSignInIdentities)
+          .where(eq(githubSignInIdentities.userId, user.id));
         await tx.execute(
           sql`delete from user_penpot_accounts where user_id=${user.id}`,
         );
@@ -3710,8 +3742,15 @@ export async function createApp(options: AppOptions) {
       if (!user) return;
       const [[account], rows] = await Promise.all([
         db
-          .select({ passwordHash: users.passwordHash })
+          .select({
+            passwordHash: users.passwordHash,
+            githubSubject: githubSignInIdentities.subject,
+          })
           .from(users)
+          .leftJoin(
+            githubSignInIdentities,
+            eq(githubSignInIdentities.userId, users.id),
+          )
           .where(eq(users.id, user.id))
           .limit(1),
         db
@@ -3726,6 +3765,13 @@ export async function createApp(options: AppOptions) {
       return accountIdentitiesResponseSchema.parse({
         hasLocalPassword: Boolean(account?.passwordHash),
         oidcIdentities: rows,
+        github:
+          options.githubSignIn || account?.githubSubject
+            ? {
+                enabled: Boolean(options.githubSignIn),
+                subject: account?.githubSubject ?? null,
+              }
+            : undefined,
       });
     });
 

@@ -248,6 +248,14 @@ describe.skipIf(!databaseUrl)("user impersonation", () => {
       },
       {
         method: "GET" as const,
+        url: "/api/auth/github/start",
+      },
+      {
+        method: "GET" as const,
+        url: "/api/auth/github/callback",
+      },
+      {
+        method: "GET" as const,
         url: "/api/admin/users",
       },
       {

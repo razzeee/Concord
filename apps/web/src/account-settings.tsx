@@ -50,6 +50,7 @@ import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
+  AccountGithubSection,
   AccountIdentitiesSection,
   AccountPasswordSection,
   AccountPenpotSection,
@@ -876,6 +877,15 @@ export function AccountSettingsPage({
 
                 <Separator />
 
+                {identitiesQuery.data?.github && (
+                  <>
+                    <AccountGithubSection
+                      key={identitiesQuery.data.github.subject}
+                      github={identitiesQuery.data.github}
+                    />
+                    <Separator />
+                  </>
+                )}
                 <AccountIdentitiesSection
                   identities={identitiesQuery.data?.oidcIdentities ?? []}
                   loading={identitiesQuery.isPending}

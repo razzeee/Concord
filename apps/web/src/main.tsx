@@ -548,6 +548,14 @@ const appRoute = createRoute({
 const workspacesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
+  beforeLoad: ({ location }) => {
+    const github = new URLSearchParams(location.searchStr).get("github");
+    if (github === "linked" || github === "failed")
+      throw redirect({
+        href: `/-/settings/security?github=${github}`,
+        replace: true,
+      });
+  },
   loader: () => void queryClient.prefetchQuery(workspaceListOptions),
   component: WorkspacesPage,
 });

@@ -9,6 +9,7 @@ import {
   workbenchNotificationToken,
 } from "@concord/commands/protocol";
 import { readOidcOptions } from "./oidc.js";
+import { readGithubSignIn } from "./github-sign-in.js";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { createPenpotProvider } from "@concord/penpot";
 import {
@@ -55,6 +56,7 @@ const allowDeterministicFallback =
 const app = await createApp({
   databaseUrl,
   oidc: readOidcOptions(process.env),
+  githubSignIn: readGithubSignIn(process.env),
   registrationMode: process.env.CONCORD_REGISTRATION_MODE,
   creationPolicy: process.env.CONCORD_CREATION_POLICY,
   smtpUrl: process.env.CONCORD_SMTP_URL,

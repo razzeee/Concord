@@ -14,10 +14,12 @@ function sensitivePath(path: string) {
 }
 const penpotCallback = sensitivePath("/api/webhooks/penpot");
 const oidcCallback = sensitivePath("/api/auth/oidc/callback");
+const githubCallback = sensitivePath("/api/auth/github/callback");
 function redactCallback(value: string) {
   return value
     .replace(penpotCallback, "/api/webhooks/penpot/[redacted]")
-    .replace(oidcCallback, "/api/auth/oidc/callback");
+    .replace(oidcCallback, "/api/auth/oidc/callback")
+    .replace(githubCallback, "/api/auth/github/callback");
 }
 
 export function apiLogger(

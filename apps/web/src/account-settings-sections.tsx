@@ -1,7 +1,10 @@
 import * as concord from "@/api/generated/concord";
-import type { PostApiAccountPenpotCredentials200 } from "@/api/generated/models";
+import type {
+  GetApiAccountIdentities200Github,
+  PostApiAccountPenpotCredentials200,
+} from "@/api/generated/models";
 import { toast } from "@/components/ui/toast";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AdminUserOidcIdentity, Session } from "@concord/contracts";
 import {
@@ -602,6 +605,117 @@ export function AccountProfileSection({
           {updateProfile.isPending ? "Saving..." : "Save name"}
         </Button>
       </form>
+    </section>
+  );
+}
+
+export function AccountGithubSection({
+  github,
+}: {
+  github: GetApiAccountIdentities200Github;
+}) {
+  const client = useQueryClient();
+  const section = useRef<HTMLElement>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(() =>
+    new URLSearchParams(location.search).get("github") === "failed"
+      ? "Could not link GitHub. Try again with an account that isn't linked to another user."
+      : null,
+  );
+  useEffect(() => {
+    const url = new URL(location.href);
+    if (!url.searchParams.has("github")) return;
+    section.current?.scrollIntoView({ block: "center" });
+    url.searchParams.delete("github");
+    history.replaceState(history.state, "", url);
+  }, []);
+  const onError = (err: Error) => setError(err.message);
+  const link = concord.usePostApiAccountGithubLink({
+    mutation: { onSuccess: ({ url }) => window.location.assign(url), onError },
+  });
+  const unlink = concord.usePostApiAccountGithubUnlink({
+    mutation: {
+      onSuccess: async () => {
+        await client.invalidateQueries({
+          queryKey: concord.getGetApiAccountIdentitiesQueryKey(),
+        });
+        toast({ title: "GitHub unlinked" });
+      },
+      onError,
+    },
+  });
+  const pending = link.isPending || unlink.isPending;
+  return (
+    <section
+      ref={section}
+      className="flex flex-col gap-2.5"
+      aria-labelledby="github-heading"
+    >
+      <h3
+        id="github-heading"
+        className="flex items-center gap-1.5 text-sm font-semibold"
+      >
+        <Link2Icon className="size-3.5 text-muted-foreground" />
+        GitHub sign-in
+      </h3>
+      <p className="text-xs text-muted-foreground">
+        {github.subject
+          ? `Linked to GitHub account ID ${github.subject}.`
+          : "Link your GitHub account to sign in without granting repository access."}
+        {!github.enabled && " GitHub sign-in is disabled on this instance."}
+      </p>
+      {confirm && (
+        <p className="text-sm">
+          {github.subject
+            ? "After you unlink GitHub, you must sign in another way."
+            : "Choose your own GitHub account. Anyone who can sign in to that account can access your Concord account."}
+        </p>
+      )}
+      {error && (
+        <Alert variant="destructive">
+          <AlertTitle>Could not update GitHub sign-in</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {confirm ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              disabled={pending}
+              onClick={() => {
+                setError(null);
+                if (github.subject)
+                  unlink.mutate({
+                    data: { confirm: true, subject: github.subject },
+                  });
+                else link.mutate({ data: { confirm: true } });
+              }}
+            >
+              {github.subject ? "Confirm unlink" : "Continue to GitHub"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setConfirm(false)}
+            >
+              Cancel
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setConfirm(true)}
+          >
+            {github.subject ? "Unlink GitHub" : "Link GitHub"}
+          </Button>
+        )}
+      </div>
     </section>
   );
 }
