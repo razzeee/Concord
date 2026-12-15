@@ -385,7 +385,7 @@ import {
   parseAuthoringResponse,
   proposeChanges,
 } from "./document-authoring.js";
-import { relatedWork } from "./related-work.js";
+import { relatedWork, unfinishedPassage } from "./related-work.js";
 import { registerCommandVerification } from "./command-verification.js";
 import { requestCommandCancellation } from "@concord/commands/execution";
 import { readCommandReceipts } from "@concord/commands/receipts";
@@ -8593,18 +8593,25 @@ export async function createApp(options: AppOptions) {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
-      const { artifactId, quote, reason, kind, impact, impactReason } =
-        reportGapSchema.parse(request.body);
+      const report = reportGapSchema.parse(request.body);
       const context = await indexedContext(user.id, workspaceId);
       const id = await db.transaction(async (tx) => {
         await lockGapSource(tx, user.id, context);
+        if ("revision" in report && report.revision !== context.run.revision)
+          throw new HttpError(
+            409,
+            "source_changed",
+            "Check the latest published document before sharing.",
+          );
         const [artifact] = await tx
           .select()
           .from(indexedContextArtifacts)
           .where(
             and(
               context.visibleArtifacts,
-              eq(indexedContextArtifacts.id, artifactId),
+              "path" in report
+                ? eq(indexedContextArtifacts.path, report.path)
+                : eq(indexedContextArtifacts.id, report.artifactId),
               eq(indexedContextArtifacts.authoritative, true),
             ),
           );
@@ -8614,7 +8621,18 @@ export async function createApp(options: AppOptions) {
             "not_found",
             "Published document not found.",
           );
-        if (!artifact.markdown.includes(quote))
+        const { quote, reason, kind, impact, impactReason } =
+          "path" in report
+            ? {
+                quote: unfinishedPassage(artifact.markdown),
+                reason: "The published document marks this item as unfinished.",
+                kind: "incomplete" as const,
+                impact: "Medium" as const,
+                impactReason:
+                  "Readers may have to guess how to handle the unfinished item.",
+              }
+            : report;
+        if (!quote || !artifact.markdown.includes(quote))
           throw new HttpError(
             400,
             "invalid_quote",
@@ -8654,7 +8672,7 @@ export async function createApp(options: AppOptions) {
           );
         await tx.insert(gapReports).values({
           gapId: id,
-          artifactId,
+          artifactId: artifact.id,
           quote,
           reason,
           sourceGeneration: context.connection.sourceGeneration,
@@ -10716,13 +10734,20 @@ export async function createApp(options: AppOptions) {
               ),
             };
           }),
-          related: await findRelated(db, current.source, type, {
-            title: suggestion.title,
-            markdown:
-              "markdown" in suggestion
-                ? suggestion.markdown
-                : `${suggestion.description}\n${suggestion.acceptanceCriteria}`,
-          }),
+          related: {
+            ...(await findRelated(db, current.source, type, {
+              title: suggestion.title,
+              markdown:
+                "markdown" in suggestion
+                  ? suggestion.markdown
+                  : `${suggestion.description}\n${suggestion.acceptanceCriteria}`,
+            })),
+            gaps: current.available.flatMap(({ path, title, markdown }) => {
+              if (!title || !sources.includes(path)) return [];
+              const quote = unfinishedPassage(markdown);
+              return quote ? [{ path, title, quote }] : [];
+            }),
+          },
         };
       };
     }

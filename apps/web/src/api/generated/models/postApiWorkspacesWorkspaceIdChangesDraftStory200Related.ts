@@ -4,9 +4,11 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdChangesDraftStory200RelatedGapsItem } from './postApiWorkspacesWorkspaceIdChangesDraftStory200RelatedGapsItem';
 import type { PostApiWorkspacesWorkspaceIdChangesDraftStory200RelatedMatchesItem } from './postApiWorkspacesWorkspaceIdChangesDraftStory200RelatedMatchesItem';
 
 export type PostApiWorkspacesWorkspaceIdChangesDraftStory200Related = {
   version: string;
+  gaps?: PostApiWorkspacesWorkspaceIdChangesDraftStory200RelatedGapsItem[];
   matches: PostApiWorkspacesWorkspaceIdChangesDraftStory200RelatedMatchesItem[];
 };

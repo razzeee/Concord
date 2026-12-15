@@ -13015,16 +13015,58 @@ integration("walking-skeleton API", () => {
     });
     const workspaceId = created.json().id;
     const base = `/api/workspaces/${workspaceId}`;
-    await database.db.insert(repositoryConnections).values({
-      workspaceId,
-      kind: "context",
-      url: "https://git.example/context.git",
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: connection!.id,
+      operationId: crypto.randomUUID(),
+      revision: pinnedRevision,
+      url: connection!.url!,
       ref: "main",
-      status: "current",
-      currentRevision: pinnedRevision,
+      sourceTimestamp: new Date(),
     });
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        jobId: "writing",
+        status: "completed",
+        current: true,
+        artifactCount: 2,
+      })
+      .returning();
     const path = "context/product/features/refunds.md";
     const extra = "context/product/features/ledger.md";
+    await database.db.insert(indexedContextArtifacts).values(
+      [
+        {
+          path,
+          title: "Refunds",
+          markdown: "Show the refunded amount.\nTODO: Specify the currency.",
+        },
+        { path: extra, title: "Ledger", markdown: "Amounts include tax." },
+      ].map((item) => ({
+        ...item,
+        runId: run!.id,
+        stableId: `feature-${item.title.toLowerCase()}`,
+        type: "feature" as const,
+        searchDocument: item.markdown,
+        authoritative: true,
+        status: "approved" as const,
+        capabilities: ["product" as const],
+      })),
+    );
     repositoryFiles = [
       {
         path: extra,
@@ -13034,7 +13076,7 @@ integration("walking-skeleton API", () => {
       {
         path,
         content:
-          "---\nid: feature-refunds\ntype: feature\ntitle: Refunds\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nShow the refunded amount.\n",
+          "---\nid: feature-refunds\ntype: feature\ntitle: Refunds\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nShow the refunded amount.\nTODO: Specify the currency.\n",
       },
     ];
     const requestId = crypto.randomUUID();
@@ -13174,6 +13216,10 @@ integration("walking-skeleton API", () => {
       const result = await generate();
       expect(result.statusCode, result.body).toBe(200);
       expect(result.json()).toMatchObject(suggestion);
+      const gaps = [
+        { path, title: "Refunds", quote: "TODO: Specify the currency." },
+      ];
+      expect(result.json().related.gaps).toEqual(gaps);
       const refine = (instruction: string) =>
         app.inject({
           method: "POST",
@@ -13319,6 +13365,52 @@ integration("walking-skeleton API", () => {
         "## Context\n\nShow the refunded amount.\n\n## Decision\n\nShow refunds in order history.\n\n## Consequences\n",
       );
       expect(decision.json().citations).toEqual([path]);
+      expect(decision.json().related.gaps).toEqual(gaps);
+      const viewer = await signIn("viewer@example.com");
+      const [member] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "viewer@example.com"));
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: member!.id, roles: ["viewer"] });
+      const shared = () =>
+        app.inject({ url: `${base}/gaps`, headers: { cookie: viewer } });
+      const evidence = { path, revision: pinnedRevision };
+      const share = (payload: object, cookie = headers.cookie) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/gaps`,
+          headers: { cookie, origin },
+          payload,
+        });
+      expect(await get("gap-scans")).toEqual([]);
+      expect((await shared()).json().items).toEqual([]);
+      expect((await share(evidence, viewer)).statusCode).toBe(403);
+      expect(
+        (await share({ ...evidence, reason: "Show refunds in order history." }))
+          .statusCode,
+      ).toBe(400);
+      expect(
+        (await share({ ...evidence, revision: "f".repeat(40) })).statusCode,
+      ).toBe(409);
+      expect((await share({ ...evidence, path: extra })).statusCode).toBe(400);
+      const reported = await share(evidence);
+      expect(reported.statusCode, reported.body).toBe(201);
+      expect((await share(evidence)).statusCode).toBe(409);
+      const seen = await shared();
+      expect(seen.json()).toMatchObject({
+        openCount: 1,
+        items: [
+          {
+            kind: "incomplete",
+            evidence: { path, quote: "TODO: Specify the currency." },
+          },
+        ],
+      });
+      expect(seen.body).not.toContain("Show refunds in order history.");
+      expect(seen.body).not.toContain("Show a receipt for refunds");
+      expect(await get("gap-scans")).toEqual([]);
       expect(decision.json().questions).toHaveLength(1);
       const refineDecision = () =>
         app.inject({
@@ -13575,6 +13667,14 @@ integration("walking-skeleton API", () => {
         .set({ capabilities: ["core"] })
         .where(eq(workspaces.id, workspaceId));
       expect((await createLinked(parent, [])).statusCode).toBe(403);
+      expect((await shared()).json()).toEqual({ items: [], openCount: 0 });
+      expect((await share(evidence)).statusCode).toBe(403);
+      const restricted = await app.inject({
+        url: `${base}/artifact?path=${path}`,
+        headers: { cookie: viewer },
+      });
+      expect(restricted.statusCode).toBe(404);
+      expect(restricted.body).not.toContain("Specify the currency");
       await database.db
         .update(workspaces)
         .set({ capabilities: ["core", "product", "design", "delivery"] })

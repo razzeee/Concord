@@ -4,8 +4,6 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { PostApiWorkspacesWorkspaceIdGapsBodyImpact } from './postApiWorkspacesWorkspaceIdGapsBodyImpact';
-import type { PostApiWorkspacesWorkspaceIdGapsBodyKind } from './postApiWorkspacesWorkspaceIdGapsBodyKind';
 
 export type PostApiWorkspacesWorkspaceIdGapsBody = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
@@ -20,11 +18,22 @@ export type PostApiWorkspacesWorkspaceIdGapsBody = {
      * @maxLength 2000
      */
   reason: string;
-  kind: PostApiWorkspacesWorkspaceIdGapsBodyKind;
-  impact: PostApiWorkspacesWorkspaceIdGapsBodyImpact;
+  kind: 'missing' | 'unlinked' | 'incomplete' | 'inconsistent';
+  impact: 'High' | 'Medium' | 'Low';
   /**
      * @minLength 1
      * @maxLength 2000
      */
   impactReason: string;
+} | {
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  path: string;
+  /**
+     * @minLength 1
+     * @maxLength 64
+     */
+  revision: string;
 };

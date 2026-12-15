@@ -383,6 +383,9 @@ for (const kind of ["story", "document"]) {
     };
     const related = {
       version: "c".repeat(64),
+      gaps: [
+        { path, title: "Refund ledger", quote: "TODO: Specify the currency." },
+      ],
       matches: [
         { kind: "published", path, title: "Refund ledger", number: null },
       ],
@@ -417,6 +420,12 @@ for (const kind of ["story", "document"]) {
       }),
     );
     const confirmations: string[] = [];
+    const reports: unknown[] = [];
+    await page.route(`${base}/gaps`, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      reports.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { id: draftId } });
+    });
     await page.route(`${base}/drafts`, (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       confirmations.push(route.request().postDataJSON().confirmedRelated);
@@ -456,8 +465,17 @@ for (const kind of ["story", "document"]) {
     await page.getByRole("button", { name: "Draft with AI" }).click();
     expect((await generated).postDataJSON().references).toEqual([path]);
     await expect(page.getByText(revision, { exact: false })).toBeVisible();
+    const relatedHeading = page.getByText("Related work", { exact: true });
+    await relatedHeading.evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await capture("private");
+    await expect(page.getByText("TODO: Specify the currency.")).toBeVisible();
+    expect(reports).toEqual([]);
+    await page.getByRole("button", { name: "Add to gaps" }).click();
+    await expect(page.getByText("Added to gaps")).toBeVisible();
+    expect(reports).toEqual([{ path, revision }]);
+    await capture("shared");
     await expect(
-      page.getByRole("link", { name: /Refund ledger/ }),
+      page.getByRole("link", { name: /Refund ledger/ }).first(),
     ).toHaveAttribute("href", `/product-workspace/artifacts/${path}`);
     await page.context().route(`**${base}/artifact?*`, (route) =>
       route.fulfill({

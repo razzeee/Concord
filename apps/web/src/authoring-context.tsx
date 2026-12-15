@@ -5,7 +5,12 @@ import type {
   RelatedWork,
   StoryAssistance,
 } from "@concord/contracts";
-import { postApiWorkspacesWorkspaceIdChangesAuthoringContext as loadContext } from "@/api/generated/concord";
+import {
+  postApiWorkspacesWorkspaceIdChangesAuthoringContext as loadContext,
+  usePostApiWorkspacesWorkspaceIdGaps,
+} from "@/api/generated/concord";
+import { useRefreshGaps } from "@/components/gap-triage";
+import { useWorkspace } from "@/lib/page-primitives";
 import { ApiError } from "@/lib/api-client";
 import { createUuid } from "@/lib/uuid";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
@@ -16,6 +21,72 @@ type Context = Awaited<ReturnType<typeof loadContext>>;
 
 function revealMatches(node: HTMLParagraphElement | null) {
   node?.scrollIntoView({ block: "center" });
+}
+
+function RelatedGap({
+  workspaceId,
+  revision,
+  gap,
+}: {
+  workspaceId: string;
+  revision: string;
+  gap: NonNullable<RelatedWork["gaps"]>[number];
+}) {
+  const { data: workspace } = useWorkspace(workspaceId);
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const refresh = useRefreshGaps(workspaceId);
+  const report = usePostApiWorkspacesWorkspaceIdGaps({
+    mutation: { onSuccess: refresh },
+  });
+  const canReport =
+    workspace?.actions.includes("product.use") && !workspace.archivedAt;
+  return (
+    <div className="grid gap-2 rounded-md border p-3 wrap-anywhere motion-safe:animate-in motion-safe:fade-in">
+      <p className="font-medium">
+        Unfinished item in{" "}
+        <Link
+          className="underline"
+          to="/$workspaceSlug/artifacts/$"
+          params={{ workspaceSlug, _splat: gap.path }}
+          target="_blank"
+          rel="noopener"
+        >
+          {gap.title}
+        </Link>
+      </p>
+      <blockquote className="border-s-2 ps-3">{gap.quote}</blockquote>
+      {report.isSuccess ? (
+        <p role="status" className="motion-safe:animate-in motion-safe:fade-in">
+          Added to gaps
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            {canReport
+              ? "Only you see this finding. Share the published passage without your notes."
+              : "Only you see this finding."}
+          </p>
+          {canReport && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={report.isPending}
+              onClick={() =>
+                report.mutate({
+                  workspaceId,
+                  data: { path: gap.path, revision },
+                })
+              }
+            >
+              Add to gaps
+            </Button>
+          )}
+        </div>
+      )}
+      {report.error && <p role="alert">{report.error.message}</p>}
+    </div>
+  );
 }
 
 function SuggestMatch({
@@ -173,6 +244,14 @@ export function useAuthoringContext(
             })}
           </div>
         )}
+        {related?.gaps?.map((gap) => (
+          <RelatedGap
+            key={`${baseRevision}:${gap.path}`}
+            workspaceId={workspaceId}
+            revision={baseRevision}
+            gap={gap}
+          />
+        ))}
         {related && related.matches.length > 0 && (
           <div className="grid gap-2 rounded-md border p-3 wrap-anywhere motion-safe:animate-in motion-safe:fade-in">
             <p className="font-medium">Related work</p>

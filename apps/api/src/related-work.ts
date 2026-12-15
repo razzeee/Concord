@@ -1,7 +1,20 @@
 import { createHash } from "node:crypto";
+import { publicationText } from "@concord/context";
 import type { DraftArtifactInput, RelatedWork } from "@concord/contracts";
 
 type Outcome = Pick<DraftArtifactInput, "title" | "markdown">;
+
+export function unfinishedPassage(markdown: string) {
+  return publicationText(markdown)
+    .text.split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(
+      (line) =>
+        /^(?:TODO|TBD):\s+\S/i.test(line) &&
+        line.length <= 2000 &&
+        markdown.includes(line),
+    );
+}
 type Candidate = RelatedWork["matches"][number] & {
   markdown: string;
   revision: string;

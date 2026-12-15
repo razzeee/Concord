@@ -66175,55 +66175,79 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "artifactId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "artifactId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "quote": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "missing",
+                          "unlinked",
+                          "incomplete",
+                          "inconsistent"
+                        ]
+                      },
+                      "impact": {
+                        "type": "string",
+                        "enum": [
+                          "High",
+                          "Medium",
+                          "Low"
+                        ]
+                      },
+                      "impactReason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      }
+                    },
+                    "required": [
+                      "artifactId",
+                      "quote",
+                      "reason",
+                      "kind",
+                      "impact",
+                      "impactReason"
+                    ],
+                    "additionalProperties": false
                   },
-                  "quote": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000
-                  },
-                  "reason": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "missing",
-                      "unlinked",
-                      "incomplete",
-                      "inconsistent"
-                    ]
-                  },
-                  "impact": {
-                    "type": "string",
-                    "enum": [
-                      "High",
-                      "Medium",
-                      "Low"
-                    ]
-                  },
-                  "impactReason": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "revision"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "artifactId",
-                  "quote",
-                  "reason",
-                  "kind",
-                  "impact",
-                  "impactReason"
-                ],
-                "additionalProperties": false
+                ]
               }
             }
           }
@@ -75770,6 +75794,29 @@
                         "version": {
                           "type": "string"
                         },
+                        "gaps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "quote": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "title",
+                              "quote"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "matches": {
                           "type": "array",
                           "items": {
@@ -76437,6 +76484,29 @@
                         "version": {
                           "type": "string"
                         },
+                        "gaps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "quote": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "title",
+                              "quote"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
                         "matches": {
                           "type": "array",
                           "items": {
@@ -76784,6 +76854,29 @@
                       "properties": {
                         "version": {
                           "type": "string"
+                        },
+                        "gaps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "quote": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "title",
+                              "quote"
+                            ],
+                            "additionalProperties": false
+                          }
                         },
                         "matches": {
                           "type": "array",

@@ -1847,6 +1847,9 @@ export const storyAssistanceSchema = storySourcesSchema.extend({
 export type StoryAssistance = z.infer<typeof storyAssistanceSchema>;
 const relatedWorkSchema = z.object({
   version: z.string(),
+  gaps: z
+    .array(z.object({ path: z.string(), title: z.string(), quote: z.string() }))
+    .optional(),
   matches: z.array(
     z.object({
       kind: z.enum(["published", "draft", "review"]),
