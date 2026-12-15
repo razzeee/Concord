@@ -2112,6 +2112,20 @@ describe.skipIf(!url)(
         });
         expect(started.isError, started.text).toBe(false);
         id = JSON.parse(started.text).id;
+        const child = (await workbench.getCachedInteractiveSession(id!))!;
+        await vi.waitFor(
+          async () => {
+            const view = await child.snapshot();
+            expect(view.busy).toBe(false);
+            expect(view.items).toContainEqual(
+              expect.objectContaining({
+                kind: "assistant",
+                text: "Acknowledged.",
+              }),
+            );
+          },
+          { timeout: 5000 },
+        );
         await send(parent, "tool_search", {
           query: "wait_for_workbench_thread",
         });
