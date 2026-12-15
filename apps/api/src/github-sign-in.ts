@@ -97,6 +97,7 @@ export function registerGithubSignIn(
     request: FastifyRequest,
     reply: FastifyReply,
     userId: string,
+    attempt: { expiresAt: Date },
     verifyLink: (tx: Pick<Database, "select">) => Promise<void>,
   ) => Promise<void>,
   activeOidcIssuer: () => Promise<string | undefined>,
@@ -308,6 +309,8 @@ export function registerGithubSignIn(
             outcome: "succeeded",
             metadata: {},
           });
+          if (attempt.expiresAt <= new Date())
+            throw new Error("GitHub link attempt expired");
         });
         return reply.redirect("/?github=linked");
       }
@@ -316,7 +319,7 @@ export function registerGithubSignIn(
         .from(identities)
         .where(eq(identities.subject, subject));
       if (!identity) return reply.redirect(failure);
-      await signIn(request, reply, identity.userId, async (tx) => {
+      await signIn(request, reply, identity.userId, attempt, async (tx) => {
         const [linked] = await tx
           .select()
           .from(identities)
