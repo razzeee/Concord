@@ -223,6 +223,7 @@ export const personalRunners = pgTable(
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     connectionId: uuid("connection_id"),
     worktree: boolean("worktree").notNull().default(false),
+    model: text("model"),
     transport: text("transport").$type<"websocket" | "https">(),
     lastSignedAt: bigint("last_signed_at", { mode: "number" })
       .notNull()
@@ -3113,6 +3114,7 @@ export const workbenchPrStacks = pgTable("workbench_pr_stacks", {
 export const interactiveThreads = pgTable(
   "interactive_threads",
   {
+    personalRunnerId: uuid("personal_runner_id"),
     resultSchema: jsonb("result_schema").$type<Record<string, unknown>>(),
     toolAuthorities: toolAuthorities(),
     id: uuid("id").primaryKey().defaultRandom(),

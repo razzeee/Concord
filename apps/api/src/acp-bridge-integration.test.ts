@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   mkdir,
@@ -47,6 +47,9 @@ import {
   indexedContextArtifacts,
   interactiveThreads,
   migrateDatabase,
+  personalRunnerGrants,
+  personalRunnerPreferences,
+  personalRunners,
   repositoryConnections,
   users,
   workspaceAgentProfiles,
@@ -1857,6 +1860,238 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       await driver.close();
     }
   }, 15_000);
+
+  test("ACP prompts stay on the selected read-only Runner after a preference change", async () => {
+    const runnerId = randomUUID();
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const state = join(tempDir, "concord", "runners");
+    await mkdir(state, { recursive: true });
+    await writeFile(
+      join(state, runnerId),
+      JSON.stringify({
+        origin: serverUrl,
+        localKey: privateKey.export({ format: "pem", type: "pkcs8" }),
+      }),
+    );
+    await database.db.insert(personalRunners).values({
+      id: runnerId,
+      name: "Laptop",
+      ownerId: ownerUserId,
+      publicKey: publicKey.export({ format: "jwk" }).x!,
+      expiresAt: new Date(),
+    });
+    const grant = { workspaceId, runnerId, userId: ownerUserId };
+    await database.db.insert(personalRunnerGrants).values(grant);
+    const calls: string[] = [];
+    const model = createServer(async (req, res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      calls.push(raw);
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: "Read-only answer" } }],
+        }),
+      );
+    });
+    model.listen(0, "127.0.0.1");
+    await once(model, "listening");
+    const address = model.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing model address");
+    const cli = spawn(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL("../../../scripts/personal-runner.mjs", import.meta.url),
+        ),
+        "connect",
+        runnerId,
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          XDG_STATE_HOME: tempDir,
+          CONCORD_RUNNER_MODEL: "gpt-4o-mini",
+          CONCORD_RUNNER_MODEL_URL: `http://127.0.0.1:${address.port}/v1`,
+        },
+      },
+    );
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: writePatSecret,
+    });
+    const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+    const headers = { authorization: `Bearer ${writePatSecret}` };
+    const create = () =>
+      app.inject({
+        method: "POST",
+        url: threads,
+        headers,
+        payload: { agentProfileId: botProfileId },
+      });
+    try {
+      const original = await create();
+      expect(original.statusCode, original.body).toBe(201);
+      await expect
+        .poll(
+          async () =>
+            (
+              await app.inject({
+                url: `/api/workspaces/${workspaceId}/personal-runners`,
+                headers: { cookie: ownerCookie },
+              })
+            )
+              .json()
+              .available.some(
+                (r: { id: string; worktree: boolean }) =>
+                  r.id === runnerId && r.worktree,
+              ),
+          { timeout: 5000 },
+        )
+        .toBe(true);
+      await database.db.insert(personalRunnerPreferences).values(grant);
+      const created = await create();
+      expect(created.statusCode, created.body).toBe(201);
+      const id = created.json().id;
+      const path = `${threads}/${id}`;
+      await database.db
+        .delete(personalRunnerPreferences)
+        .where(eq(personalRunnerPreferences.runnerId, runnerId));
+      await closeInteractiveSession(id);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: `${path}/messages`,
+            headers: { authorization: `Bearer ${patSecret}` },
+            payload: { content: "Denied" },
+          })
+        ).statusCode,
+      ).toBe(403);
+      driver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/load",
+        params: { sessionId: id, cwd: state, mcpServers: [] },
+      });
+      expect(await driver.waitForMessage((m) => m.id === 1)).toHaveProperty(
+        "result",
+      );
+      driver.send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "session/prompt",
+        params: {
+          sessionId: id,
+          prompt: [{ type: "text", text: "Explain @README.md" }],
+        },
+      });
+      expect(await driver.waitForMessage((m) => m.id === 2)).toMatchObject({
+        result: { stopReason: "end_turn" },
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toContain("ACP E2E App");
+      expect(calls[0]).not.toContain(tempDir);
+      expect(JSON.stringify(driver.received)).toContain("Read-only answer");
+      expect(JSON.stringify(driver.received)).not.toContain(tempDir);
+      const sessionHeaders = { cookie: ownerCookie, origin: "http://web.test" };
+      for (const suffix of ["preview", "push-pr", "attachments"]) {
+        const denied = await app.inject({
+          method: "POST",
+          url: `${path}/${suffix}`,
+          headers: sessionHeaders,
+          payload: {},
+        });
+        expect(denied.statusCode, denied.body).toBe(403);
+      }
+      expect(
+        (
+          await app.inject({
+            method: "PATCH",
+            url: path,
+            headers: { authorization: `Bearer ${approvePatSecret}` },
+            payload: { permissionMode: "full_access" },
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (await app.inject({ url: `${path}/journal`, headers })).statusCode,
+      ).toBe(404);
+      const followup = await app.inject({
+        method: "POST",
+        url: `${path}/messages`,
+        headers,
+        payload: {
+          content: "Continue",
+          agentProfileId: botProfileId,
+          model: "gpt-4o-mini",
+        },
+      });
+      expect(followup.statusCode, followup.body).toBe(202);
+      await expect.poll(() => calls.length, { timeout: 5000 }).toBe(2);
+      expect(calls[1]).toContain("Read-only answer");
+      await expect
+        .poll(
+          async () =>
+            (await app.inject({ url: path, headers })).json().view.busy,
+          { timeout: 5000 },
+        )
+        .toBe(false);
+      await database.db
+        .delete(personalRunnerGrants)
+        .where(eq(personalRunnerGrants.runnerId, runnerId));
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: `${path}/messages`,
+            headers,
+            payload: { content: "Denied" },
+          })
+        ).statusCode,
+      ).toBe(403);
+      await database.db.insert(personalRunnerPreferences).values(grant);
+      expect((await create()).statusCode).toBe(403);
+      const mcp = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: ownerCookie },
+        payload: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "start_workbench_thread",
+            arguments: { agentProfileId: botProfileId, prompt: "Denied" },
+          },
+        },
+      });
+      expect(mcp.json().error, mcp.body).toMatchObject({
+        code: -32001,
+        message: expect.stringContaining("selected Personal runner"),
+      });
+      const count = llmRequests.length;
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url: `${threads}/${original.json().id}/messages`,
+            headers,
+            payload: { content: "Original executor" },
+          })
+        ).statusCode,
+      ).toBe(202);
+      await expect.poll(() => llmRequests.length).toBe(count + 1);
+    } finally {
+      await driver.close();
+      cli.kill();
+      model.close();
+      await database.db
+        .delete(personalRunnerPreferences)
+        .where(eq(personalRunnerPreferences.runnerId, runnerId));
+    }
+  }, 20000);
 
   test("answers a parked question through HTTP after reopening the thread journal", async () => {
     llmMode = "question";

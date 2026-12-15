@@ -33,6 +33,7 @@ import {
 import type { ProviderUsageReport } from "@concord/contracts";
 import { withUsageAccounting } from "./provider-usage.js";
 import { withProviderStreamTimeouts } from "./provider-stream-timeouts.js";
+import { runnerStreams, type RunnerCompletion } from "./runner-streams.js";
 export { createModels };
 
 export const OPENROUTER_MAX_TOKENS_CAP = 32_768;
@@ -41,6 +42,7 @@ const DEFAULT_MAX_TOKENS = 16_384;
 const DEFAULT_MODEL_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 export interface ConfiguredModel {
+  runnerCompletion?: RunnerCompletion;
   provider: string;
   model: string;
   baseUrl?: string | null;
@@ -311,7 +313,11 @@ export async function registerConfiguredModel(
   const accountedStreams = config.recordUsage
     ? withUsageAccounting(guardedStreams, config.recordUsage)
     : guardedStreams;
-  const effectiveStreams = withProviderStreamTimeouts(accountedStreams);
+  const effectiveStreams = withProviderStreamTimeouts(
+    config.runnerCompletion
+      ? runnerStreams(config.runnerCompletion)
+      : accountedStreams,
+  );
   const metadata = resolveConfiguredModelMetadata({
     ...config,
     provider: providerId,
