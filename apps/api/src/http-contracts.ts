@@ -252,6 +252,7 @@ export const publicContracts: Record<string, HttpContract> = {
         content: { "text/html": { schema: string } },
         description: "Published Story",
       },
+      404: z.null().describe("Story or revision not found"),
     },
   },
   "GET /api/public/stories/:storyId/:revision/attachments/:index": {
@@ -263,6 +264,7 @@ export const publicContracts: Record<string, HttpContract> = {
         },
         description: "Reviewed Story attachment",
       },
+      404: z.null().describe("Attachment not found"),
     },
   },
   "GET /health/live": read(c.healthSchema),

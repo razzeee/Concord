@@ -61084,6 +61084,9 @@
               }
             }
           },
+          "404": {
+            "description": "Story or revision not found"
+          },
           "429": {
             "description": "Default Response",
             "content": {
@@ -61191,6 +61194,9 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "Attachment not found"
           },
           "429": {
             "description": "Default Response",

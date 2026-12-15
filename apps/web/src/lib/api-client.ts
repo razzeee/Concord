@@ -65,6 +65,8 @@ export async function concordFetch<T>(
   if (response.status === 204) return undefined as T;
   const mediaType = response.headers.get("content-type")?.split(";")[0];
   if (mediaType === "application/x-ndjson") return response as T;
+  if (mediaType === "text/html" || mediaType === "text/plain")
+    return response.text() as Promise<T>;
   if (mediaType === "image/png" || mediaType === "application/octet-stream")
     return response.blob() as Promise<T>;
   return response.json() as Promise<T>;

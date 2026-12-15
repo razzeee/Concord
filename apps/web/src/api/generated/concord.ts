@@ -20757,7 +20757,7 @@ export const getGetApiPublicStoriesStoryIdQueryKey = (storyId: string,
     }
 
 
-export const getGetApiPublicStoriesStoryIdQueryOptions = <TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError>>(storyId: string,
+export const getGetApiPublicStoriesStoryIdQueryOptions = <TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError | void>>(storyId: string,
     params?: GetApiPublicStoriesStoryIdParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
 ) => {
 
@@ -20777,10 +20777,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type GetApiPublicStoriesStoryIdQueryResult = NonNullable<Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>>
-export type GetApiPublicStoriesStoryIdQueryError = ErrorType<ApiError>
+export type GetApiPublicStoriesStoryIdQueryError = ErrorType<ApiError | void>
 
 
-export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError>>(
+export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError | void>>(
  storyId: string,
     params: undefined |  GetApiPublicStoriesStoryIdParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -20791,7 +20791,7 @@ export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof 
       >, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError>>(
+export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError | void>>(
  storyId: string,
     params?: GetApiPublicStoriesStoryIdParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -20802,12 +20802,12 @@ export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof 
       >, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError>>(
+export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError | void>>(
  storyId: string,
     params?: GetApiPublicStoriesStoryIdParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError>>(
+export function useGetApiPublicStoriesStoryId<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError = ErrorType<ApiError | void>>(
  storyId: string,
     params?: GetApiPublicStoriesStoryIdParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
@@ -20862,7 +20862,7 @@ export const getGetApiPublicStoriesStoryIdRevisionAttachmentsIndexQueryKey = (st
     }
 
 
-export const getGetApiPublicStoriesStoryIdRevisionAttachmentsIndexQueryOptions = <TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError>>(storyId: string,
+export const getGetApiPublicStoriesStoryIdRevisionAttachmentsIndexQueryOptions = <TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError | void>>(storyId: string,
     revision: string,
     index: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
 ) => {
@@ -20883,10 +20883,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type GetApiPublicStoriesStoryIdRevisionAttachmentsIndexQueryResult = NonNullable<Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>>
-export type GetApiPublicStoriesStoryIdRevisionAttachmentsIndexQueryError = ErrorType<ApiError>
+export type GetApiPublicStoriesStoryIdRevisionAttachmentsIndexQueryError = ErrorType<ApiError | void>
 
 
-export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError>>(
+export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError | void>>(
  storyId: string,
     revision: string,
     index: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError, TData>> & Pick<
@@ -20898,7 +20898,7 @@ export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Aw
       >, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError>>(
+export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError | void>>(
  storyId: string,
     revision: string,
     index: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError, TData>> & Pick<
@@ -20910,13 +20910,13 @@ export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Aw
       >, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError>>(
+export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError | void>>(
  storyId: string,
     revision: string,
     index: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError>>(
+export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError = ErrorType<ApiError | void>>(
  storyId: string,
     revision: string,
     index: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicStoriesStoryIdRevisionAttachmentsIndex>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}

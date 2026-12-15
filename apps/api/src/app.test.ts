@@ -6574,6 +6574,35 @@ integration("walking-skeleton API", () => {
     expect((await app.inject(attachment)).body).toBe("Paid");
   });
 
+  test("anonymous publication rejects a context removed while waiting to publish", async () => {
+    const { preview, publish, story, workspaceId, headers, base } =
+      await publicationFixture();
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    const pending = await database.db.transaction(async (tx) => {
+      const lock = await tx.execute<{ pid: number }>(
+        sql`select pg_backend_pid() as pid from workspaces where id = ${workspaceId} for update`,
+      );
+      const request = publish({ selection, approval, confirm: true });
+      await vi.waitFor(async () => {
+        const blocked = await database.db.execute(sql`
+          select 1 from pg_stat_activity
+          where ${lock.rows[0]!.pid} = any(pg_blocking_pids(pid))
+            and query like '%workspaces%for update%'`);
+        expect(blocked.rowCount).toBe(1);
+      });
+      await tx
+        .update(repositoryConnections)
+        .set({ deletedAt: new Date() })
+        .where(eq(repositoryConnections.workspaceId, workspaceId));
+      return { request };
+    });
+    expect((await pending.request).statusCode).toBe(409);
+    expect(
+      (await app.inject({ url: `${base}/public-stories`, headers })).json(),
+    ).toEqual([]);
+  });
+
   test("anonymous publication rejects stale confirmations, concurrent duplicates and unauthorized publication", async () => {
     const { preview, publish, story, feature, workspaceId } =
       await publicationFixture();

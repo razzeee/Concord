@@ -7594,11 +7594,29 @@ export async function createApp(options: AppOptions) {
             contextIndexRuns,
             eq(contextIndexRuns.id, indexedContextArtifacts.runId),
           )
+          .innerJoin(
+            repositoryConnections,
+            eq(repositoryConnections.id, contextIndexRuns.connectionId),
+          )
           .where(
             and(
               eq(indexedContextArtifacts.id, selected!),
               eq(contextIndexRuns.id, run.id),
               eq(contextIndexRuns.current, true),
+              eq(contextIndexRuns.status, "completed"),
+              eq(contextIndexRuns.revision, run.revision),
+              eq(repositoryConnections.id, connection.id),
+              eq(repositoryConnections.workspaceId, workspaceId),
+              eq(repositoryConnections.kind, "context"),
+              isNull(repositoryConnections.deletedAt),
+              isNull(repositoryConnections.pendingUrl),
+              eq(repositoryConnections.url, connection.url!),
+              eq(repositoryConnections.currentRevision, run.revision),
+              eq(repositoryConnections.status, "current"),
+              eq(
+                repositoryConnections.sourceGeneration,
+                connection.sourceGeneration,
+              ),
               eq(indexedContextArtifacts.authoritative, true),
             ),
           )
