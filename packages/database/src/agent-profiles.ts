@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, or } from "drizzle-orm";
-import { workspaceAgentProfiles, type createDatabase } from "@concord/database";
+import type { createDatabase } from "./index.js";
+import { workspaceAgentProfiles } from "./schema.js";
 
 export function loadEnabledAgentProfiles(
   db: Pick<ReturnType<typeof createDatabase>["db"], "select">,

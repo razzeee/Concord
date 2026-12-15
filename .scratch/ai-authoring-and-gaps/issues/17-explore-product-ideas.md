@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Keep ideas off by default. When requested, separate them from evidence-backed findings in that scan only.
-- [ ] Preview a selected idea in the editor and explicitly save a draft. Verify ideas do not change shared gap counts or create a separate backlog.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Keep ideas off by default. When requested, separate them from evidence-backed findings in that scan only.
+- [x] Preview a selected idea in the editor and explicitly save a draft. Verify ideas do not change shared gap counts or create a separate backlog.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

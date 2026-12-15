@@ -7466,7 +7466,8 @@ export async function startWorker(
       }
     });
     await work(boss, "gap-scan", async (jobs) => {
-      for (const job of jobs) await processGapScan(db, job.data);
+      for (const job of jobs)
+        await processGapScan(db, job.data, repositoryOptions?.encryptionKey);
     });
     await work<AnalysisSessionJob>(boss, "analysis-session", async (jobs) => {
       const job = jobs[0];

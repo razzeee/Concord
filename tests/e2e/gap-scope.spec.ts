@@ -8,10 +8,10 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   const revision = "a".repeat(40);
   const artifact = {
     artifactId: "11111111-2222-4333-8444-555555555556",
-    id: "story-receipt",
-    title: "Download receipts",
+    id: "story-eclipse",
+    title: "Track lunar eclipses",
     type: "story",
-    path: "context/product/stories/receipt.md",
+    path: "context/product/stories/eclipse.md",
     authoritative: true,
     status: "approved",
     capabilities: ["product"],
@@ -20,7 +20,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     links: [],
     relationships: [],
     errors: [],
-    markdown: "Customers can download receipts.",
+    markdown: "Observers can track lunar eclipses.",
   };
   const repositories = ["Web", "Mobile"].map((name, i) => ({
     name,
@@ -40,9 +40,23 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     completedAt: status === "queued" ? null : "2026-07-14T12:01:00Z",
     errorCode: status === "partial" ? "design_unavailable" : null,
     storyCount: ["partial", "completed"].includes(status) ? 1 : null,
+    includeIdeas: scans.has(`${base}/gap-scans/${id}`),
     retryId: null as string | null,
   });
   const previous: ReturnType<typeof scan>[] = [];
+  const saved: unknown[] = [];
+  const idea = {
+    sourceTitle: artifact.title,
+    title: "Plan an observation",
+    description:
+      "As an observer, I want a reminder before a lunar eclipse so I have time to set up my telescope.",
+  };
+  const scans = new Map<string, object>();
+  const results = [
+    { ideasUnavailable: true, ideas: [] },
+    { ideas: [] },
+    { ideas: [idea] },
+  ];
   await page.route("/api/**", (route) => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
@@ -68,7 +82,19 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
         return route.fulfill({
           json: started.length ? [scan(), ...previous] : [],
         });
-      started.push(request.postDataJSON());
+      const input = request.postDataJSON();
+      if (input.includeIdeas) {
+        previous.unshift(scan());
+        id = crypto.randomUUID();
+        status = "completed";
+        scans.set(`${base}/gap-scans/${id}`, {
+          ...scan(),
+          includeIdeas: true,
+          selection: { includeIdeas: true },
+          ...results.shift(),
+        });
+      }
+      started.push(input);
       return route.fulfill({ status: 202, json: scan() });
     }
     if (
@@ -83,6 +109,12 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
       }
       status = cancel ? "cancelled" : "queued";
       return route.fulfill({ status: cancel ? 200 : 202, json: scan() });
+    }
+    if (scans.has(pathname))
+      return route.fulfill({ json: scans.get(pathname) });
+    if (pathname === `${base}/drafts` && request.method() === "POST") {
+      saved.push(request.postDataJSON());
+      return route.fulfill({ status: 201, json: { number: 1 } });
     }
     const responses: Record<string, unknown> = {
       "/api/session": {
@@ -142,20 +174,21 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   for (const [path, label] of [
     ["", "Workspace"],
     ["/artifacts", "Current list"],
-    [`/artifacts/${artifact.path}`, "Download receipts"],
-    ["/product?q=receipts", "Current list"],
+    [`/artifacts/${artifact.path}`, artifact.title],
+    ["/product?q=eclipses", "Current list"],
   ] as const) {
     await page.goto(`/atlas${path}`);
     await find.click({ timeout: 8000 });
     await expect(dialog).toContainText(label);
     await expect(dialog).toContainText(path ? "1 document" : "4 documents");
     await expect(dialog).toContainText("2 repositories");
+    await expect(dialog.getByLabel("Include product ideas")).not.toBeChecked();
     if (!path.startsWith("/product")) {
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
     }
   }
-  await dialog.getByLabel("Focus").fill("Download receipts");
+  await dialog.getByLabel("Focus").fill(artifact.title);
   await dialog.getByRole("button", { name: "Clear repositories" }).click();
   await expect(dialog).toContainText("0 repositories");
   await dialog.getByRole("button", { name: "Select all repositories" }).click();
@@ -167,7 +200,8 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   expect(started).toEqual([
     {
       documentIds: [artifact.artifactId],
-      focus: "Download receipts",
+      focus: artifact.title,
+      includeIdeas: false,
       repositoryIds: [repositories[0]!.id],
       designIds: [],
       previewId: "b".repeat(64),
@@ -195,4 +229,53 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   status = "completed";
   await page.reload();
   await expect(find).toContainText("Scan complete");
+  await find.click();
+  const toggle = dialog.getByLabel("Include product ideas");
+  await toggle.click();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  for (const message of [
+    "Product ideas are unavailable",
+    "No product ideas for this scan.",
+  ]) {
+    await toggle.click();
+    await dialog.getByRole("button", { name: "Start scan" }).click();
+    await expect(dialog).toContainText(message);
+    await expect(
+      dialog.getByRole("button", { name: "Preview story" }),
+    ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await find.click();
+    await expect(toggle).not.toBeChecked();
+  }
+  await toggle.click();
+  await dialog.getByRole("button", { name: "Start scan" }).click();
+  await expect(dialog).toContainText(idea.title);
+  await page.reload();
+  await find.click();
+  await expect(dialog).toContainText(idea.title);
+  await dialog.getByRole("button", { name: "Hide ideas" }).click();
+  await expect(dialog).not.toContainText(idea.title);
+  await dialog.getByRole("button", { name: "Show ideas" }).nth(1).click();
+  await expect(dialog).toContainText("No product ideas for this scan.");
+  await dialog.getByRole("button", { name: "Show ideas" }).first().click();
+  await expect(dialog).toContainText(idea.title);
+  expect(started[1]).toMatchObject({ includeIdeas: true });
+  await dialog.getByRole("button", { name: "Preview story" }).click();
+  const title = page.getByLabel("Title", { exact: true });
+  await expect(title).toHaveValue(idea.title);
+  expect(saved).toEqual([]);
+  await title.fill("Remind me before an eclipse");
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect
+    .poll(() => saved)
+    .toMatchObject([
+      {
+        artifact: {
+          type: "story",
+          title: "Remind me before an eclipse",
+          markdown: expect.stringContaining(idea.description),
+        },
+      },
+    ]);
 });

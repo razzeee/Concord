@@ -5,7 +5,6 @@ import {
 } from "./workbench-actions.js";
 import { selectedInstallation } from "./workbench-pull-request.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
-import { loadEnabledAgentProfiles } from "./agent-profiles.js";
 import { generateModelText } from "@concord/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
 import { piDurableAdapterName } from "@concord/agents";
@@ -312,6 +311,7 @@ import {
   workspaceOwners,
   workspaceProvisioning,
   workspaces,
+  loadEnabledAgentProfiles,
 } from "@concord/database";
 import {
   createGitForgeProvider,
@@ -7945,6 +7945,7 @@ export async function createApp(options: AppOptions) {
             createdAt: gapScans.createdAt,
             completedAt: gapScans.completedAt,
             retryId: gapScans.retryId,
+            includeIdeas: sql<boolean>`coalesce(${gapScans.selection}->>'includeIdeas' = 'true', false)`,
           })
           .from(gapScans)
           .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
@@ -8019,7 +8020,7 @@ export async function createApp(options: AppOptions) {
             "scan_finished",
             "This scan already finished.",
           );
-        return { ...cancelled, revision, selection: null };
+        return { ...cancelled, revision, selection: null, ideas: [] };
       },
     );
 
@@ -8069,6 +8070,7 @@ export async function createApp(options: AppOptions) {
             "scope_changed",
             "Sources changed. Preview a new scan.",
           );
+        const selection = { ...scan.selection, includeIdeas: false };
         const retry = await db.transaction(async (tx) => {
           const id = randomUUID();
           const [claimed] = await tx
@@ -8095,10 +8097,10 @@ export async function createApp(options: AppOptions) {
             runId: scan.runId,
             sourceGeneration: scan.sourceGeneration,
             capabilities: scan.capabilities,
-            selection: scan.selection,
+            selection,
           });
         });
-        return reply.code(202).send({ ...retry, revision });
+        return reply.code(202).send({ ...retry, revision, ideas: [] });
       },
     );
 
@@ -8186,6 +8188,7 @@ export async function createApp(options: AppOptions) {
         documentIds,
         documentCount: documentIds.length,
         focus: input.focus ?? "",
+        includeIdeas: input.includeIdeas ?? false,
         repositories,
         designs,
       };
@@ -8250,6 +8253,7 @@ export async function createApp(options: AppOptions) {
           id: scan.id,
           scope: scan.scope,
           selection,
+          ideas: [],
           revision: run.revision,
           status: scan.status,
           storyCount: null,
@@ -8267,15 +8271,16 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           scanId: string;
         };
-        const visible = visibleGapScans(
-          await indexedContext(user.id, workspaceId),
-        );
-        const [scan] = await db
+        const context = await indexedContext(user.id, workspaceId);
+        const visible = visibleGapScans(context);
+        const [row] = await db
           .select({
             id: gapScans.id,
             scope: gapScans.scope,
             selection: gapScans.selection,
             requestedBy: gapScans.requestedByUserId,
+            ideaResult: gapScans.ideaResult,
+            runId: gapScans.runId,
             revision: contextIndexRuns.revision,
             status: gapScans.status,
             storyCount: gapScans.storyCount,
@@ -8284,10 +8289,11 @@ export async function createApp(options: AppOptions) {
           .from(gapScans)
           .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
           .where(and(visible, eq(gapScans.id, idSchema.parse(scanId))));
-        if (!scan) throw new HttpError(404, "not_found", "Scan was not found");
+        if (!row) throw new HttpError(404, "not_found", "Scan was not found");
+        const { requestedBy, ideaResult, runId, ...scan } = row;
         if (scan.selection) {
           const access =
-            scan.requestedBy === user.id &&
+            requestedBy === user.id &&
             (await loadWorkspaceAccess(db, user.id, workspaceId));
           if (
             !access ||
@@ -8301,8 +8307,23 @@ export async function createApp(options: AppOptions) {
             )
           )
             scan.selection = null;
+          if (scan.status === "completed" && scan.selection?.includeIdeas) {
+            const available =
+              access &&
+              access.aiValidationEnabled &&
+              runId === context.run.id &&
+              context.metadata.indexStatus === "current" &&
+              decideWorkspaceAction(
+                access.roles,
+                access.capabilities,
+                "product.use",
+                access.archived,
+              ).outcome === "allow";
+            const ideas = available ? ideaResult?.ideas : null;
+            return { ...scan, ideas: ideas ?? [], ideasUnavailable: !ideas };
+          }
         }
-        return scan;
+        return { ...scan, ideas: [] };
       },
     );
 
