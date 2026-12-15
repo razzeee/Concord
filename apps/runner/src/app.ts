@@ -1,7 +1,8 @@
 import { reportException } from "@concord/reporting/node";
 import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmod,
   lstat,
@@ -613,8 +614,13 @@ async function ensureRevision(
   }
 }
 
-async function readStoryDates(mirror: string, revision: string) {
-  const { stdout } = await git(
+async function readStoryDates(
+  mirror: string,
+  revision: string,
+  paths: Set<string>,
+) {
+  const child = spawn(
+    "git",
     [
       "--git-dir",
       mirror,
@@ -629,28 +635,42 @@ async function readStoryDates(mirror: string, revision: string) {
       "--",
       "context/product/stories/",
     ],
-    { maxBuffer: repositorySnapshotLimits.maxTotalBytes },
+    { env: gitEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
   );
-  const fields = stdout.split("\0");
+  const closed = once(child, "close");
   const dates = new Map<string, { createdAt: string; updatedAt: string }>();
   const updated = new Map<string, string>();
   let timestamp = "";
-  for (let i = 0; i < fields.length; i++) {
-    const field = fields[i]!.trim();
-    if (/^\d+$/.test(field)) {
-      timestamp = new Date(Number(field) * 1000).toISOString();
-    } else if (field) {
-      const path = fields[++i]!;
-      if (dates.has(path)) continue;
-      if (!updated.has(path)) updated.set(path, timestamp);
-      if (field === "A") {
-        dates.set(path, {
-          createdAt: timestamp,
-          updatedAt: updated.get(path)!,
-        });
+  let status = "";
+  let remainder = "";
+  try {
+    for await (const chunk of child.stdout.setEncoding("utf8")) {
+      const fields = (remainder + chunk).split("\0");
+      remainder = fields.pop()!;
+      for (const field of fields) {
+        if (!status) {
+          const value = field.trim();
+          if (/^\d+$/.test(value))
+            timestamp = new Date(Number(value) * 1000).toISOString();
+          else status = value;
+          continue;
+        }
+        if (paths.has(field) && !dates.has(field)) {
+          if (!updated.has(field)) updated.set(field, timestamp);
+          if (status === "A")
+            dates.set(field, {
+              createdAt: timestamp,
+              updatedAt: updated.get(field)!,
+            });
+        }
+        status = "";
       }
     }
+  } finally {
+    if (!child.stdout.readableEnded) child.kill();
   }
+  const [code] = await closed;
+  if (code !== 0) throw new RepositoryError("repository_unavailable");
   return dates;
 }
 
@@ -739,7 +759,11 @@ async function readContextSnapshot(
     throw new RepositoryError("snapshot_too_large");
   const dates =
     includeStoryDates && !guidanceRepositoryId
-      ? await readStoryDates(mirror, revision).catch(() => undefined)
+      ? await readStoryDates(
+          mirror,
+          revision,
+          new Set(entries.map((entry) => entry.path)),
+        ).catch(() => undefined)
       : undefined;
   let totalBytes = 0;
   const files = [];

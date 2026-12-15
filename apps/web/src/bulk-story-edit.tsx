@@ -37,6 +37,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
+import { ApiError } from "@/lib/api-client";
 import { createUuid } from "@/lib/uuid";
 
 type StoryEdit = {
@@ -183,6 +184,13 @@ export function useBulkStoryEdit({
   return { selected, selecting: Boolean(selection), checkbox, toolbar, dialog };
 }
 
+type SaveFailure = {
+  edit: StoryEdit;
+  requestId: string;
+  message: string;
+  retryable: boolean;
+};
+
 function BulkStoryDialog({
   workspaceId,
   edits,
@@ -201,7 +209,7 @@ function BulkStoryDialog({
   const [feature, setFeature] = useState("");
   const [owners, setOwners] = useState<string[]>([]);
   const [progress, setProgress] = useState<number>();
-  const [failures, setFailures] = useState<string[]>();
+  const [failures, setFailures] = useState<SaveFailure[]>();
   const current =
     features?.indexStatus === "current" &&
     edits.every((edit) => edit.baseRevision === features.indexedRevision);
@@ -224,11 +232,15 @@ function BulkStoryDialog({
       ? []
       : [{ ...edit, artifact }];
   });
-  const saving = progress !== undefined && !failures;
+  const saving = progress !== undefined;
+  const retries = failures?.filter((failure) => failure.retryable);
   async function save() {
-    const errors: string[] = [];
+    const errors = failures?.filter((failure) => !failure.retryable) ?? [];
+    const pending =
+      retries ?? changes.map((edit) => ({ edit, requestId: createUuid() }));
     setProgress(0);
-    for (const { draft, artifact, path, baseRevision } of changes) {
+    for (const { edit, requestId } of pending) {
+      const { draft, artifact, path, baseRevision } = edit;
       try {
         if (draft) {
           await update.mutateAsync({
@@ -243,7 +255,7 @@ function BulkStoryDialog({
           await create.mutateAsync({
             workspaceId,
             data: {
-              requestId: createUuid(),
+              requestId,
               existing: true,
               baseRevision,
               path,
@@ -252,9 +264,16 @@ function BulkStoryDialog({
           });
         }
       } catch (error) {
-        errors.push(
-          `${artifact.title || path}: ${error instanceof Error ? error.message : "Could not save draft."}`,
-        );
+        const retryable =
+          !(error instanceof ApiError) ||
+          error.status >= 500 ||
+          [408, 429].includes(error.status);
+        errors.push({
+          edit,
+          requestId,
+          retryable,
+          message: `${artifact.title || path}: ${retryable ? "Could not confirm the save." : error.message}`,
+        });
       }
       setProgress((count) => (count ?? 0) + 1);
     }
@@ -268,6 +287,7 @@ function BulkStoryDialog({
       queryKey:
         concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
     });
+    setProgress(undefined);
     if (errors.length) setFailures(errors);
     else {
       toast({
@@ -298,7 +318,9 @@ function BulkStoryDialog({
           </DialogTitle>
           <DialogDescription>
             {failures
-              ? "Check these stories before trying again."
+              ? retries?.length
+                ? "You can retry unconfirmed saves without creating duplicate drafts."
+                : "Check these stories before trying again."
               : edits[0]?.draft
                 ? "Changes apply to the selected drafts."
                 : "Save a new draft for each changed story. Nothing gets published."}
@@ -306,8 +328,8 @@ function BulkStoryDialog({
         </DialogHeader>
         {failures ? (
           <ul role="alert" className="flex flex-col gap-2 break-words">
-            {failures.map((error, index) => (
-              <li key={index}>{error}</li>
+            {failures.map(({ requestId, message }) => (
+              <li key={requestId}>{message}</li>
             ))}
           </ul>
         ) : (
@@ -390,21 +412,29 @@ function BulkStoryDialog({
           >
             {failures ? "Done" : "Cancel"}
           </Button>
-          {!failures && (
-            <Button
-              disabled={
-                saving || !changes.length || Boolean(feature && !current)
-              }
-              onClick={() => void save()}
-            >
+          {retries?.length ? (
+            <Button disabled={saving} onClick={() => void save()}>
               {saving
-                ? `Saving ${progress} of ${changes.length}`
-                : changes.length === 1
-                  ? "Save 1 draft"
-                  : changes.length
-                    ? `Save ${changes.length} drafts`
-                    : "Save drafts"}
+                ? `Retrying ${progress} of ${retries.length}`
+                : "Retry failed saves"}
             </Button>
+          ) : (
+            !failures && (
+              <Button
+                disabled={
+                  saving || !changes.length || Boolean(feature && !current)
+                }
+                onClick={() => void save()}
+              >
+                {saving
+                  ? `Saving ${progress} of ${changes.length}`
+                  : changes.length === 1
+                    ? "Save 1 draft"
+                    : changes.length
+                      ? `Save ${changes.length} drafts`
+                      : "Save drafts"}
+              </Button>
+            )
           )}
         </DialogFooter>
       </DialogContent>

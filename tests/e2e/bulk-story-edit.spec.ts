@@ -54,7 +54,8 @@ test("bulk edits create separate drafts and report concurrent draft changes", as
     const { pathname, searchParams } = new URL(request.url());
     if (pathname === `${base}/drafts` && request.method() === "POST") {
       created.push(request.postDataJSON());
-      return route.fulfill({ json: drafts[created.length - 1] });
+      if (created.length === 2) return route.abort("connectionreset");
+      return route.fulfill({ json: drafts[created.length === 1 ? 0 : 1] });
     }
     if (request.method() === "PATCH") {
       updated.push(request.postDataJSON());
@@ -155,8 +156,13 @@ test("bulk edits create separate drafts and report concurrent draft changes", as
   await dialog.getByRole("button", { name: /Sam Lee/ }).click();
   await expect(dialog.getByText("View payment history")).toHaveCount(0);
   await button("Save 2 drafts").click();
-  await expect(dialog).toBeHidden();
+  await expect(dialog).toContainText("Saved 1 of 2 drafts");
   expect(created).toHaveLength(2);
+  await button("Retry failed saves").click();
+  await expect(dialog).toBeHidden();
+  expect(created).toHaveLength(3);
+  expect(created[1]).toMatchObject({ requestId: expect.any(String) });
+  expect(created[2]).toEqual(created[1]);
   for (const [index, story] of stories.slice(0, 2).entries()) {
     expect(created[index]).toMatchObject({
       existing: true,
@@ -187,6 +193,7 @@ test("bulk edits create separate drafts and report concurrent draft changes", as
   await button("Save 2 drafts").click();
   await expect(dialog).toContainText("Saved 1 of 2 drafts");
   await expect(dialog.getByRole("alert")).toContainText("Download invoices");
+  await expect(button("Retry failed saves")).toHaveCount(0);
   expect(updated).toHaveLength(2);
   expect(updated[0]).toMatchObject({
     expectedUpdatedAt: drafts[0]!.updatedAt,
