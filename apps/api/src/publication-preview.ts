@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
-import { and, asc, eq, type SQL } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { verifyRepositoryAccess } from "@concord/auth";
 import { redactToolSecrets } from "@concord/agents/interactive";
 import { publicationText } from "@concord/context";
@@ -18,6 +18,7 @@ import {
   type contextIndexRuns,
   type repositoryConnections,
   contextDrafts,
+  documentSuggestions,
   indexedContextArtifacts as artifacts,
   indexedContextLinks as links,
   indexedContextRelationships as relationships,
@@ -197,7 +198,21 @@ export async function publicationPreview(
       avatarUrl: users.avatarDataUrl,
     })
     .from(contextDrafts)
-    .innerJoin(users, eq(users.id, contextDrafts.createdByUserId))
+    .leftJoin(
+      documentSuggestions,
+      and(
+        sql`${documentSuggestions.acceptedChange}->>'requestId' = ${contextDrafts.id}::text`,
+        eq(contextDrafts.publicationOperationId, contextDrafts.id),
+        eq(documentSuggestions.publisherId, contextDrafts.createdByUserId),
+      ),
+    )
+    .innerJoin(
+      users,
+      eq(
+        users.id,
+        sql`coalesce(${documentSuggestions.contributorId},${contextDrafts.createdByUserId})`,
+      ),
+    )
     .where(
       and(
         eq(contextDrafts.workspaceId, run.workspaceId),

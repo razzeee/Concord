@@ -13,6 +13,7 @@ import type {
   GapActivity,
   CommentDecision,
   CommentStatus,
+  ReviewSuggestion,
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
@@ -561,6 +562,13 @@ export const suggestionPolicies = pgTable("suggestion_policies", {
 export const documentSuggestions = pgTable(
   "document_suggestions",
   {
+    id: uuid("id").defaultRandom().notNull().unique(),
+    reviewerId: uuid("reviewer_id").references(() => users.id),
+    publisherId: uuid("publisher_id").references(() => users.id),
+    acceptedChange:
+      jsonb("accepted_change").$type<NonNullable<ReviewSuggestion["change"]>>(),
+    reviewedHead: uuid("reviewed_head"),
+    feedback: text("feedback"),
     revision: uuid("revision")
       .notNull()
       .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),

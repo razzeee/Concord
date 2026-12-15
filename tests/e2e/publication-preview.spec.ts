@@ -13,6 +13,9 @@ test("an admin previews, publishes and withdraws a Story", async ({
   };
   let published = false;
   let mode = "disabled";
+  let decision = "submitted";
+  let version = 1;
+  let publishing = false;
   let projectPublished = false;
   const projectLink = { revision: "two", url: "/api/public/projects/billing" };
   const responses: Record<string, unknown> = {
@@ -53,6 +56,56 @@ test("an admin previews, publishes and withdraws a Story", async ({
         mode = request.postDataJSON().mode;
       }
       return route.fulfill({ json: { mode } });
+    }
+    if (path === `${base}/suggestions`) {
+      if (request.method() === "POST") {
+        const input = request.postDataJSON();
+        decision = input.decision;
+        if (decision === "changes_requested")
+          expect(input.feedback).toBe("Which address?");
+        if (decision === "accepted")
+          expect(input.markdown).toBe("Send a receipt.");
+        return route.fulfill({ status: 204 });
+      }
+      return route.fulfill({
+        json: [
+          {
+            title: "Checkout",
+            contributor: "Sam",
+            version,
+            original: "Pay now.",
+            latest: "Pay by card.",
+            current: "Pay by card.",
+            text: version === 1 ? "Email a receipt." : "Send a receipt.",
+            pin: {
+              id: `proposal-${version}`,
+              baseRevision: "source",
+              latest: "new",
+            },
+            status: decision,
+            reviewer: decision === "submitted" ? null : "Ada",
+            feedback:
+              decision === "changes_requested" ? "Which address?" : null,
+            change: decision === "accepted" ? { requestId: "operation" } : null,
+            publicationMode: "direct",
+            publication: publishing ? "publishing" : null,
+          },
+        ],
+      });
+    }
+    if (path === `${base}/changes/preview`)
+      return route.fulfill({
+        json: { diff: "+Send a receipt.", errors: [], contentHash: "checked" },
+      });
+    if (path === `${base}/changes/submit`) {
+      expect(request.postDataJSON()).toEqual({
+        requestId: "operation",
+        suggestionId: "proposal-2",
+        publicationMode: "direct",
+        contentHash: "checked",
+      });
+      publishing = true;
+      return route.abort();
     }
     if (path === `${base}/public-project`) {
       if (request.method() === "POST") {
@@ -180,6 +233,27 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(suggestions).toHaveValue("disabled");
   await suggestions.selectOption("review-all");
   await expect(suggestions).toHaveValue("review-all");
+  await page.getByRole("button", { name: "Review suggestions" }).click();
+  await expect(page.getByText("Pay now.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Pay by card.", { exact: true }).first(),
+  ).toBeVisible();
+  await page.getByLabel("Feedback for the contributor").fill("Which address?");
+  await page.getByRole("button", { name: "Request changes" }).click();
+  await expect(page.getByText(/Changes requested by/)).toBeVisible();
+  await page.getByRole("button", { name: "Hide suggestions" }).click();
+  decision = "submitted";
+  version = 2;
+  await page.getByRole("button", { name: "Review suggestions" }).click();
+  await page.getByLabel("Reviewed Markdown").fill("Send a receipt.");
+  await page.getByRole("button", { name: "Accept suggestion" }).click();
+  await expect(page.getByText("Accepted by Ada")).toBeVisible();
+  expect(publishing).toBe(false);
+  await page.getByRole("button", { name: "Check publication" }).click();
+  await page
+    .getByRole("button", { name: "Publish story", exact: true })
+    .click();
+  await expect(page.getByText("Publication in progress")).toBeVisible();
   await suggestions.selectOption("disabled");
   await expect(suggestions).toHaveValue("disabled");
   await expect(
@@ -258,6 +332,7 @@ test("a nonmember previews, revises and withdraws a suggestion", async ({
 }, info) => {
   const revision = "10000000-0000-4000-8000-000000000042";
   const original = "Send a receipt after payment.";
+  let requested = false;
   let proposal: {
     version: number;
     status: string;
@@ -299,7 +374,13 @@ test("a nonmember previews, revises and withdraws a suggestion", async ({
           url: "/api/public/stories/checkout",
           mode: "review-all",
           original,
-          proposal,
+          proposal: requested
+            ? {
+                ...proposal,
+                status: "changes_requested",
+                feedback: "Include a printable option.",
+              }
+            : proposal,
           lastSubmission: null,
         },
       });
@@ -322,6 +403,10 @@ test("a nonmember previews, revises and withdraws a suggestion", async ({
   await button("Preview changes").click();
   await button("Submit proposal").click();
   await expect(page.getByText("Submitted by Sam")).toBeVisible();
+  requested = true;
+  await page.reload();
+  await expect(page.getByText("Include a printable option.")).toBeVisible();
+  requested = false;
   await button("Revise").click();
   await text.fill("Offer a printable receipt.");
   await button("Preview changes").click();

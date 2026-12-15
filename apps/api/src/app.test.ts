@@ -6951,6 +6951,7 @@ integration("walking-skeleton API", () => {
       preview,
       workspaceId,
       policy,
+      publish,
       edit,
       load,
       headers,
@@ -6963,6 +6964,271 @@ integration("walking-skeleton API", () => {
       story,
     };
   }
+
+  async function reviewFixture() {
+    const fixture = await suggestionFixture();
+    const { policy, edit, story, headers, base } = fixture;
+    repositoryFiles = [
+      {
+        path: story.path.toLowerCase(),
+        content:
+          "---\nid: internal-0\ntype: story\ntitle: Checkout\nstatus: proposed\nowners: [po@example.test]\ncapabilities: [product]\nrelationships: []\n---\n## Description\nPrivate update\n\n## Acceptance criteria\n- Paid\n",
+      },
+    ];
+    await policy("review-all");
+    const submit = (version: number, text: string) =>
+      edit({ action: "submit", version, text, mode: "review-all" });
+    await submit(0, "Send a receipt.");
+    const url = `${base}/suggestions`;
+    const list = (session = headers) => app.inject({ url, headers: session });
+    const decide = (payload: object, session = headers) =>
+      app.inject({ method: "POST", url, headers: session, payload });
+    return { ...fixture, submit, list, decide };
+  }
+
+  test("document suggestions require a fresh decision after edits and keep the changed source private", async () => {
+    const { list, decide, visitor, load, submit, url } = await reviewFixture();
+    expect((await list(visitor)).statusCode).toBe(404);
+    const [item] = (await list()).json();
+    expect(item.original).toContain("Pay now.");
+    expect(item.current).toContain("Private update");
+    const request = {
+      ...item.pin,
+      decision: "changes_requested",
+      feedback: "Which address?",
+    };
+    expect((await decide(request, visitor)).statusCode).toBe(404);
+    expect((await decide(request)).statusCode).toBe(204);
+    expect((await load()).json().proposal).toMatchObject({
+      status: "changes_requested",
+      feedback: "Which address?",
+    });
+    expect((await load()).body).not.toContain("Private update");
+    await submit(1, "Send a receipt to the billing address.");
+    expect((await decide(request)).statusCode).toBe(409);
+    const [revision] = (await list()).json();
+    expect(revision.text).toContain("billing address");
+    const decline = { ...revision.pin, decision: "declined" };
+    const results = await Promise.all([decide(decline), decide(decline)]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([204, 409]);
+    expect((await load()).json().proposal.status).toBe("declined");
+    expect((await app.inject(url)).body).not.toContain("billing address");
+  });
+
+  test("document suggestions bind acceptance to one reviewed change and recover the publisher's receipt", async () => {
+    const {
+      list,
+      decide,
+      base,
+      headers,
+      visitor,
+      load,
+      story,
+      preview: publicPreview,
+    } = await reviewFixture();
+    const [item] = (await list()).json();
+    const markdown = item.current.replace("Private update", item.text);
+    const accept = { ...item.pin, decision: "accepted", markdown };
+    expect(
+      (await decide({ ...accept, baseRevision: "c".repeat(40) })).statusCode,
+    ).toBe(409);
+    expect((await decide(accept)).statusCode).toBe(204);
+    const [accepted] = (await list()).json();
+    expect(accepted).toMatchObject({
+      status: "accepted",
+      contributor: "Sam",
+      reviewer: "Ada",
+      publisher: null,
+      publication: null,
+    });
+    expect((await load()).body).not.toContain("Acceptance criteria");
+    const publisher = {
+      origin,
+      cookie: await signIn("publisher@example.test"),
+    };
+    const post = (path: string, payload: object, session = publisher) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/${path}`,
+        headers: session,
+        payload,
+      });
+    expect(
+      (
+        await post(
+          "members",
+          { email: "publisher@example.test", roles: ["product_owner"] },
+          headers,
+        )
+      ).statusCode,
+    ).toBe(201);
+    await app.inject({
+      method: "PUT",
+      url: `${base}/git-forge/personal`,
+      headers: publisher,
+      payload: {
+        provider: "forgejo",
+        baseUrl: "https://forge.example.test",
+        token: "personal-74",
+      },
+    });
+    const change = accepted.change;
+    const preview = await post("changes/preview", change);
+    expect(preview.statusCode, preview.body).toBe(200);
+    const input = {
+      ...change,
+      suggestionId: item.pin.id,
+      contentHash: preview.json().contentHash,
+      publicationMode: "direct",
+    };
+    expect((await post("changes/submit", input, visitor)).statusCode).toBe(404);
+    expect(preview.json().errors).toEqual([]);
+    expect(
+      (await post("changes/submit", { ...input, suggestionId: undefined }))
+        .statusCode,
+    ).toBe(409);
+    const altered = {
+      ...change,
+      artifact: {
+        ...change.artifact,
+        markdown: markdown.replace(item.text, "Other text"),
+      },
+    };
+    const other = await post("changes/preview", altered);
+    expect(
+      (
+        await post("changes/submit", {
+          ...input,
+          ...altered,
+          contentHash: other.json().contentHash,
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (
+        await post("changes/submit", {
+          ...input,
+          publicationMode: "forge_review",
+        })
+      ).statusCode,
+    ).toBe(409);
+    duringDraftPreview = async () => {
+      personalRepositories = [];
+    };
+    expect((await post("changes/submit", input)).statusCode).toBe(404);
+    personalRepositories = undefined;
+    duringDraftPreview = undefined;
+    const sent = await post("changes/submit", input);
+    expect(sent.statusCode, sent.body).toBe(202);
+    const replay = await post("changes/submit", input);
+    expect(replay.json().id).toBe(change.requestId);
+    const [receipt] = (await list()).json();
+    expect(receipt).toMatchObject({
+      contributor: "Sam",
+      reviewer: "Ada",
+      publisher: expect.any(String),
+      publication: "publishing",
+    });
+    expect(receipt.publisher).not.toBe("Ada");
+    expect((await load()).body).not.toContain(change.requestId);
+    expect((await load()).json().proposal).toMatchObject({
+      status: "accepted",
+      publication: "pending",
+    });
+    const publishedRevision = "d".repeat(40);
+    await database.db
+      .update(contextDrafts)
+      .set({ status: "published", publishedRevision })
+      .where(eq(contextDrafts.id, change.requestId));
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: publishedRevision });
+    await database.db
+      .update(repositoryRevisions)
+      .set({ revision: publishedRevision });
+    await database.db
+      .update(contextIndexRuns)
+      .set({ revision: publishedRevision });
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({ path: change.path, markdown })
+      .where(eq(indexedContextArtifacts.id, story.id));
+    expect((await load()).json().proposal.publication).toBe("published");
+    const exposed = await publicPreview({ selection: [story.id] });
+    expect(exposed.statusCode, exposed.body).toBe(200);
+    expect(exposed.json().documents[0].contributors).toMatchObject([
+      { name: "Sam" },
+    ]);
+  });
+
+  test("document suggestions compare intervening public revisions and reject a superseded acceptance", async () => {
+    const {
+      list,
+      decide,
+      base,
+      story,
+      publish,
+      preview,
+      headers,
+      edit,
+      load,
+      policy,
+    } = await reviewFixture();
+    const [item] = (await list()).json();
+    const markdown = item.current.replace("Private update", item.text);
+    const accept = { ...item.pin, decision: "accepted", markdown };
+    await policy("disabled", "review-all");
+    expect((await decide(accept)).statusCode).toBe(409);
+    await policy("review-all");
+    expect((await decide(accept)).statusCode).toBe(204);
+    const [accepted] = (await list()).json();
+    const post = (path: string, payload: object) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/changes/${path}`,
+        headers,
+        payload,
+      });
+    const input = {
+      ...accepted.change,
+      suggestionId: item.pin.id,
+      publicationMode: "direct",
+      contentHash: (await post("preview", accepted.change)).json().contentHash,
+    };
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({ markdown: "Pay later." })
+      .where(eq(indexedContextArtifacts.id, story.id));
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    await publish({ selection, approval, confirm: true });
+    const [moved] = (await list()).json();
+    expect(moved).toMatchObject({
+      original: item.original,
+      latest: "Pay later.",
+      stale: true,
+    });
+    expect(moved.change).toBeNull();
+    expect((await post("submit", input)).statusCode).toBe(409);
+    expect((await decide({ ...accept, ...moved.pin })).statusCode).toBe(204);
+    const [updated] = (await list()).json();
+    expect(updated.stale).toBe(false);
+    expect(updated.change.requestId).not.toEqual(input.requestId);
+    expect((await edit({ action: "withdraw", version: 1 })).statusCode).toBe(
+      200,
+    );
+    expect(
+      (
+        await post("submit", {
+          ...input,
+          ...updated.change,
+          contentHash: (await post("preview", updated.change)).json()
+            .contentHash,
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect((await load()).json().lastSubmission.posted).toBe(false);
+  });
 
   test("document suggestions preserve a nonmember's draft and submitted version without publishing", async () => {
     const { policy, edit, load, headers, url, revision } =

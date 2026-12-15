@@ -13,7 +13,7 @@ import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
 import { reportException } from "@concord/reporting/node";
 import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
-import { publicationPreview } from "./publication-preview.js";
+import { containsSecret, publicationPreview } from "./publication-preview.js";
 import {
   projectSummary,
   registerPublicProjects,
@@ -28,6 +28,8 @@ import {
   publicProjectRevisions as projects,
   publicStoryFollows,
   suggestionPolicies,
+  documentSuggestions as suggestions,
+  publicStoryVisible,
 } from "@concord/database";
 import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
@@ -37,6 +39,7 @@ import {
 } from "./workspace-creation.js";
 import cors from "@fastify/cors";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   commandAccessPolicies,
   remoteConnections,
@@ -220,6 +223,7 @@ import {
   type OrganizationRole,
   changeOrganizationRoleSchema,
   draftArtifactInputSchema,
+  decideSuggestionSchema,
   gitForgeAccountSchema,
   gitForgeConnectionSchema,
   gitForgeRepositorySelectionSchema,
@@ -7477,6 +7481,253 @@ export async function createApp(options: AppOptions) {
     );
 
     registerPublicStories(app, db, requireUser);
+    async function submissions(tx: SqlExecutor, workspaceId: string) {
+      const rows = await tx
+        .selectDistinctOn([suggestions.revision, suggestions.contributorId], {
+          suggestion: suggestions,
+          base: {
+            storyId: publications.storyId,
+            stableId: publications.stableId,
+            title: sql<string>`${publications.document}->>'title'`,
+            text: sql<string>`${publications.document}->>'text'`,
+          },
+          name: users.name,
+          deleted: users.deletedAt,
+        })
+        .from(suggestions)
+        .innerJoin(publications, eq(publications.id, suggestions.revision))
+        .innerJoin(users, eq(users.id, suggestions.contributorId))
+        .where(
+          and(
+            eq(publications.workspaceId, workspaceId),
+            publicStoryVisible(),
+            sql`${suggestions.status} <> 'draft'`,
+          ),
+        )
+        .orderBy(
+          suggestions.revision,
+          suggestions.contributorId,
+          desc(suggestions.version),
+        );
+      const latest = await tx
+        .selectDistinctOn([publications.storyId], {
+          storyId: publications.storyId,
+          id: publications.id,
+          text: sql<string>`${publications.document}->>'text'`,
+        })
+        .from(publications)
+        .where(
+          and(eq(publications.workspaceId, workspaceId), publicStoryVisible()),
+        )
+        .orderBy(publications.storyId, desc(publications.sequence));
+      const byStory = new Map(latest.map((r) => [r.storyId, r]));
+      return rows.flatMap((row) => {
+        const head = byStory.get(row.base.storyId);
+        return head && row.suggestion.status !== "withdrawn"
+          ? [{ ...row, head }]
+          : [];
+      });
+    }
+    app.get(
+      "/api/workspaces/:workspaceId/suggestions",
+      async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const source = await contextSource(user.id, workspaceId, "product.use");
+        await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+        const rows = await submissions(db, workspaceId);
+        const policy = await suggestionPolicy(db, workspaceId);
+        const [workspace] = await db
+          .select({ mode: workspaces.contextPublicationMode })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId));
+        const actors = await db
+          .select({ id: users.id, name: users.name, deleted: users.deletedAt })
+          .from(users)
+          .where(
+            inArray(
+              users.id,
+              rows.flatMap(({ suggestion: s }) =>
+                [s.reviewerId, s.publisherId].filter(
+                  (id): id is string => !!id,
+                ),
+              ),
+            ),
+          );
+        const actor = (id: string | null) =>
+          id
+            ? (actors.find((a) => a.id === id && !a.deleted)?.name ?? "Ghost")
+            : null;
+        const drafts = await db
+          .select({ id: contextDrafts.id, status: contextDrafts.status })
+          .from(contextDrafts)
+          .where(
+            and(
+              eq(contextDrafts.workspaceId, workspaceId),
+              eq(contextDrafts.publicationOperationId, contextDrafts.id),
+              inArray(
+                contextDrafts.id,
+                rows.flatMap(({ suggestion: s }) =>
+                  s.acceptedChange ? [s.acceptedChange.requestId] : [],
+                ),
+              ),
+            ),
+          );
+        return rows.map(({ suggestion, base, name, deleted, head }) => {
+          const story = source.artifacts.find(
+            (a) => a.id === base.stableId && a.type === "story",
+          );
+          const stale =
+            !!suggestion.acceptedChange &&
+            (suggestion.reviewedHead !== head.id ||
+              suggestion.acceptedChange.baseRevision !== source.revision);
+          return {
+            pin: {
+              id: suggestion.id,
+              baseRevision: source.revision,
+              latest: head.id,
+            },
+            title: base.title,
+            original: base.text,
+            latest: head.text,
+            contributor: deleted ? "Ghost" : name,
+            current: story?.markdown ?? null,
+            disabled: policy.mode === "disabled",
+            reviewer: actor(suggestion.reviewerId),
+            publisher: actor(suggestion.publisherId),
+            publication:
+              drafts.find((d) => d.id === suggestion.acceptedChange?.requestId)
+                ?.status ?? null,
+            change:
+              stale || suggestion.publisherId
+                ? null
+                : suggestion.acceptedChange,
+            publicationMode: workspace!.mode,
+            stale,
+            status: suggestion.status,
+            feedback: suggestion.feedback,
+            version: suggestion.version,
+            text: suggestion.text,
+            posted: suggestion.posted,
+          };
+        });
+      },
+    );
+    const changedSuggestion = () =>
+      new HttpError(
+        409,
+        "suggestion_changed",
+        "Reload and compare the latest suggestion and story.",
+      );
+    app.post(
+      "/api/workspaces/:workspaceId/suggestions",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = decideSuggestionSchema.parse(request.body);
+        const feedback =
+          input.decision === "changes_requested" ? input.feedback : null;
+        if (feedback && containsSecret(feedback)) return reply.code(400).send();
+        const source =
+          input.decision === "accepted"
+            ? await contextSource(user.id, workspaceId, "product.use")
+            : null;
+        await db.transaction(async (tx) => {
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+          await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+          const [connection] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.kind, "context"),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .for("share");
+          const row = (await submissions(tx, workspaceId)).find(
+            (r) => r.suggestion.id === input.id,
+          );
+          if (
+            !row ||
+            row.head.id !== input.latest ||
+            connection?.currentRevision !== input.baseRevision ||
+            connection.status !== "current"
+          )
+            throw changedSuggestion();
+          const previous = row.suggestion.acceptedChange;
+          if (
+            row.suggestion.status !== "submitted" &&
+            !(
+              previous &&
+              !row.suggestion.publisherId &&
+              (previous.baseRevision !== input.baseRevision ||
+                row.suggestion.reviewedHead !== input.latest)
+            )
+          )
+            throw changedSuggestion();
+          let acceptedChange = null;
+          if (input.decision === "accepted") {
+            if ((await suggestionPolicy(tx, workspaceId)).mode === "disabled")
+              throw changedSuggestion();
+            const story = source?.artifacts.find(
+              (a) => a.id === row.base.stableId && a.type === "story",
+            );
+            const artifact = editableArtifactFields(story);
+            if (
+              !story ||
+              !artifact ||
+              source?.revision !== input.baseRevision ||
+              source.connection.id !== connection.id ||
+              input.markdown === artifact.markdown ||
+              !input.markdown.includes(row.suggestion.text)
+            )
+              throw changedSuggestion();
+            acceptedChange = contextChangeSchema.parse({
+              requestId: randomUUID(),
+              existing: true,
+              path: story.path,
+              baseRevision: input.baseRevision,
+              artifact: { ...artifact, markdown: input.markdown },
+            });
+          }
+          await tx
+            .update(suggestions)
+            .set({
+              status: input.decision,
+              feedback,
+              reviewerId: user.id,
+              posted: !!acceptedChange,
+              acceptedChange,
+              reviewedHead: input.latest,
+            })
+            .where(eq(suggestions.id, input.id));
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: `suggestion.${input.decision}`,
+            targetType: "suggestion",
+            targetId: input.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              contributorId: row.suggestion.contributorId,
+              version: row.suggestion.version,
+              baseRevision: input.baseRevision,
+            },
+          });
+        });
+        return reply.code(204).send();
+      },
+    );
     app.get(
       "/api/workspaces/:workspaceId/suggestion-policy",
       async (request, reply) => {
@@ -11069,6 +11320,56 @@ export async function createApp(options: AppOptions) {
             await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
           const existing = await submitted(tx);
           if (existing) return existing;
+          const [reserved] = await tx
+            .select({ id: suggestions.id })
+            .from(suggestions)
+            .where(
+              sql`${suggestions.acceptedChange}->>'requestId' = ${input.requestId}`,
+            );
+          if (reserved?.id !== input.suggestionId) throw changedSuggestion();
+          if (input.suggestionId) {
+            await tx
+              .select({ id: workspaces.id })
+              .from(workspaces)
+              .where(eq(workspaces.id, workspaceId))
+              .for("update");
+            const row = (await submissions(tx, workspaceId)).find(
+              (r) => r.suggestion.id === input.suggestionId,
+            );
+            const accepted = row?.suggestion.acceptedChange;
+            if (
+              !row ||
+              !accepted ||
+              row.suggestion.publisherId ||
+              row.head.id !== row.suggestion.reviewedHead ||
+              accepted.requestId !== input.requestId ||
+              accepted.path !== input.path ||
+              accepted.baseRevision !== input.baseRevision ||
+              !isDeepStrictEqual(accepted.artifact, input.artifact) ||
+              input.savedDraft ||
+              input.reviewUpdate ||
+              input.mergeReceiptId
+            )
+              throw changedSuggestion();
+            await tx
+              .update(suggestions)
+              .set({ publisherId: user.id })
+              .where(eq(suggestions.id, input.suggestionId));
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "suggestion.publication_requested",
+              targetType: "suggestion",
+              targetId: input.suggestionId,
+              requestId: request.id,
+              outcome: "succeeded",
+              metadata: {
+                operationId: input.requestId,
+                contributorId: row.suggestion.contributorId,
+                reviewerId: row.suggestion.reviewerId,
+              },
+            });
+          }
           const [workspace] = await tx
             .select({ mode: workspaces.contextPublicationMode })
             .from(workspaces)
