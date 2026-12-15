@@ -20,6 +20,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import {
+  type Capability,
   contextDraftCollectionSchema,
   scheduleDetailQuerySchema,
   codeReviewSourceQuerySchema,
@@ -28,6 +29,12 @@ import {
   createAnalysisSessionRequestSchema,
   createContextDraftSchema,
   createScheduleInputSchema,
+  authoringContextInputSchema,
+  storyNotesSchema,
+  documentNotesSchema,
+  suggestChangesSchema,
+  gapScanRequestSchema,
+  startGapScanSchema,
   idSchema,
   previewScheduleTimingInputSchema,
   requestCommandSecretSchema,
@@ -40,12 +47,19 @@ import {
 import type { ToolAuthority } from "@concord/database";
 
 abstract class WorkbenchRequest extends IncomingMessage {
+  abstract get gapScope():
+    { capabilities: Capability[]; scanId?: string } | undefined;
   abstract get resultSchema(): Record<string, unknown> | undefined;
   abstract get toolAuthority(): ToolAuthority | undefined;
   abstract get threadId(): string;
   abstract get pushPin(): PushPin | undefined;
   abstract get actor(): SessionUser;
   abstract get requestId(): string | undefined;
+}
+export function workbenchGapScope(request: FastifyRequest) {
+  return request.raw instanceof WorkbenchRequest
+    ? request.raw.gapScope
+    : undefined;
 }
 export function workbenchResultSchema(request: FastifyRequest) {
   return request.raw instanceof WorkbenchRequest
@@ -176,6 +190,25 @@ export function linkedSearchResults(
 const source = codeReviewSourceQuerySchema.strict();
 const pr = source.extend({ number: z.int().positive() });
 
+function confirmDraft(args: Record<string, unknown>) {
+  const input =
+    "draftId" in args
+      ? updateContextDraftSchema.extend(draft.shape).strict().parse(args)
+      : createContextDraftSchema.parse(args);
+  const artifact = "path" in input ? input.artifact : input;
+  const target = "path" in input ? input.path : input.draftId;
+  const gap =
+    "gap" in input && input.gap ? ` This links it to gap ${input.gap.id}.` : "";
+  const preview = artifact
+    ? [
+        artifact.title,
+        artifact.markdown,
+        ...artifact.relationships.map((edge) => `${edge.type}: ${edge.target}`),
+      ].join("\n\n")
+    : "";
+  return `Save this unpublished Context draft?${gap}\n${target}\n\n${preview.length > 3000 ? preview.slice(0, 3000) + "… (partial preview)" : preview}`.trim();
+}
+
 function routeAction(
   name: string,
   description: string,
@@ -188,8 +221,13 @@ function routeAction(
     name === "create_schedule" || name === "run_schedule_now";
   const paged = "resultDigest" in schema.shape;
   return {
+    gap: path.startsWith("gap"),
+    authoring: path.startsWith("changes/"),
     definition: {
       name,
+      ...(name === "create_context_draft" || name === "update_context_draft"
+        ? { draftConfirmation: confirmDraft }
+        : {}),
       requestIdentity,
       description: paged
         ? `${description} Continue with resultDigest and nextTextOffset as textOffset.`
@@ -206,8 +244,14 @@ function routeAction(
       args: Record<string, unknown>,
       pushPin?: PushPin,
       authority?: ToolAuthority,
+      gapCapabilities?: Capability[],
     ) {
       const input: Record<string, unknown> = schema.parse(args);
+      const scanId =
+        name === "list_gaps"
+          ? idSchema.optional().parse(input.scanId)
+          : undefined;
+      if (scanId) delete input.scanId;
       const requestedResult = resultSchema.optional().parse(input.resultSchema);
       delete input.resultSchema;
       delete input.textOffset;
@@ -246,6 +290,11 @@ function routeAction(
         method,
         url: `/api/workspaces/${idSchema.parse(workspaceId)}/${route}${query.size ? `?${query}` : ""}`,
         Request: class extends WorkbenchRequest {
+          get gapScope() {
+            return gapCapabilities
+              ? { capabilities: gapCapabilities, ...(scanId ? { scanId } : {}) }
+              : undefined;
+          }
           get resultSchema() {
             return requestedResult;
           }
@@ -265,7 +314,8 @@ function routeAction(
             return requestId;
           }
         },
-        ...(method !== "GET" && Object.keys(input).length
+        ...(method !== "GET" &&
+        (Object.keys(input).length || name === "preview_gap_scan")
           ? { payload: input }
           : {}),
       });
@@ -338,6 +388,64 @@ function routeAction(
 }
 
 const actions = [
+  routeAction(
+    "preview_gap_scan",
+    "Preview published documents and sources for a gap scan. Narrow by focus or IDs. Pass the same scope and previewId to start_gap_scan.",
+    "POST",
+    "gap-scans/preview",
+    gapScanRequestSchema.extend(readPage),
+    true,
+  ),
+  routeAction(
+    "start_gap_scan",
+    "Queue the previewed gap scan. Findings are shared. No drafts are created.",
+    "POST",
+    "gap-scans",
+    startGapScanSchema.required({ previewId: true }),
+  ),
+  routeAction(
+    "get_gap_scan",
+    "Check scan progress, scope, revision and requested product ideas.",
+    "GET",
+    "gap-scans/:scanId",
+    z.strictObject({ scanId: idSchema, ...readPage }),
+  ),
+  routeAction(
+    "list_gaps",
+    "Read visible gaps, evidence and versions for proposed corrections. Pass scanId to limit results to one scan.",
+    "GET",
+    "gaps",
+    z.strictObject({ scanId: idSchema.optional(), ...readPage }),
+  ),
+  routeAction(
+    "get_authoring_context",
+    "Find permitted references and related work at the current revision before preparing a proposal.",
+    "POST",
+    "changes/authoring-context",
+    authoringContextInputSchema.extend(readPage),
+    true,
+  ),
+  routeAction(
+    "prepare_story_proposal",
+    "Prepare an unsaved Story from notes. Show the proposal, questions and citations before requesting a save. Reuse requestId and assistance when saving.",
+    "POST",
+    "changes/draft-story",
+    storyNotesSchema,
+  ),
+  routeAction(
+    "prepare_document_proposal",
+    "Prepare an unsaved document from notes. Show the proposal, questions and citations before requesting a save. Reuse requestId and assistance when saving.",
+    "POST",
+    "changes/draft-document",
+    documentNotesSchema,
+  ),
+  routeAction(
+    "suggest_document_changes",
+    "Propose edits or refine a Story or document without saving. Show the edits and questions to the requester.",
+    "POST",
+    "changes/suggest",
+    suggestChangesSchema,
+  ),
   routeAction(
     "list_context_revisions",
     "Read indexed revision history for the context repository.",

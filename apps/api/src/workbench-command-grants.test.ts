@@ -21,6 +21,7 @@ import {
 } from "@concord/auth";
 import { openInteractivePiSession } from "@concord/agents/interactive";
 import * as interactive from "@concord/agents/interactive";
+import * as provider from "@concord/agents/pi-durable";
 import {
   createGitForgeOperations,
   encryptRepositoryCredential,
@@ -39,6 +40,10 @@ import {
   analysisSessionSources,
   analysisSessions,
   contextDrafts,
+  contextIndexRuns,
+  indexedContextArtifacts,
+  repositoryRevisions,
+  workspaceAccessTokens,
   codeReviews,
   codeReviewFindings,
   applicationIndexRuns,
@@ -272,6 +277,7 @@ describe.skipIf(!url)(
       app = await startApp();
     });
 
+    let contextFiles: { path: string; content: string }[] = [];
     function startApp() {
       return createApp({
         databaseUrl: url!,
@@ -281,7 +287,7 @@ describe.skipIf(!url)(
         repositoryEncryptionKey: encryptionKey,
         repositorySnapshotReader: async ({ revision }) => ({
           revision,
-          files: [],
+          files: contextFiles,
         }),
         repositoryDraftPreviewer: async () => ({
           diff: "+Billing\n".repeat(4000),
@@ -2388,6 +2394,396 @@ describe.skipIf(!url)(
           .update(workspaces)
           .set({ capabilities: ["core", "product"] })
           .where(eq(workspaces.id, workspaceId));
+      }
+    });
+
+    test("Workbench scans a participant's scope and saves only an approved proposal", async () => {
+      const session = await openInteractivePiSession({
+        storageDir: join(tempRoot, "authoring"),
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      const open = vi
+        .spyOn(workbench, "getOrOpenInteractiveSession")
+        .mockResolvedValue(session);
+      const { db } = database;
+      const repos: string[] = [];
+      const forges: string[] = [];
+      const member = and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, engineerId),
+      );
+      const thread = eq(interactiveThreads.id, threadId);
+      const profile = eq(workspaceAgentProfiles.workspaceId, workspaceId);
+      const [context] = await db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          url: "https://example.test/context",
+          ref: "main",
+          status: "current",
+          currentRevision: baseRevision,
+        })
+        .returning();
+      const generate = vi.spyOn(provider, "generateModelText");
+      try {
+        const { connectionId } = await connectForge("forgejo", repos, forges);
+        await db
+          .update(interactiveThreads)
+          .set({ applicationConnectionId: connectionId })
+          .where(thread);
+        await db
+          .update(workspaceMemberships)
+          .set({ roles: ["engineer", "product_owner"] })
+          .where(member);
+        await db
+          .update(workspaceAgentProfiles)
+          .set({ allowedCapabilities: ["core", "product"] })
+          .where(profile);
+        await db.insert(repositoryRevisions).values({
+          connectionId: context!.id,
+          operationId: randomUUID(),
+          revision: baseRevision,
+          url: context!.url!,
+          ref: "main",
+          sourceTimestamp: new Date(),
+        });
+        const [run] = await db
+          .insert(contextIndexRuns)
+          .values({
+            workspaceId,
+            connectionId: context!.id,
+            revision: baseRevision,
+            jobId: "authoring",
+            status: "completed",
+            current: true,
+            artifactCount: 3,
+          })
+          .returning();
+        const [receipt] = await db
+          .insert(indexedContextArtifacts)
+          .values(
+            ["receipts", "tickets"].map((item) => ({
+              runId: run!.id,
+              path: `context/product/requirements/${item}.md`,
+              stableId: `requirement-${item}`,
+              type: "requirement" as const,
+              title: `Download ${item}`,
+              markdown: `Customers must be able to download ${item}.`,
+              searchDocument: item,
+              authoritative: true,
+              status: "approved" as const,
+              capabilities: ["product" as const],
+            })),
+          )
+          .returning();
+        vi.spyOn(session, "compact").mockResolvedValue({ taskId: "compact" });
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/compact`,
+          headers: { cookie: engineerCookie },
+          payload: {},
+        });
+        expect(response.statusCode, response.body).toBe(202);
+        const { mcp } = await open.mock.lastCall![1]();
+        const actor = { kind: "user" as const, userId: engineerId };
+        const call = async (
+          name: string,
+          args: Record<string, unknown>,
+          approvedBy?: string,
+        ) => {
+          const result = await mcp!.callTool(name, args, actor, approvedBy);
+          expect(result.isError, result.content[0]?.text).not.toBe(true);
+          return JSON.parse(result.content[0]!.text);
+        };
+        const scope = { documentIds: [receipt!.id], repositoryIds: [] };
+        await db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product", "design"] })
+          .where(eq(workspaces.id, workspaceId));
+        await db.insert(indexedContextArtifacts).values({
+          runId: run!.id,
+          path: "context/design/screens/private.md",
+          stableId: "screen-private",
+          type: "screen",
+          title: "Private",
+          markdown: "Private",
+          searchDocument: "Private",
+          authoritative: true,
+          status: "approved",
+          capabilities: ["design"],
+        });
+        expect((await call("preview_gap_scan", {})).documentCount).toBe(2);
+        const preview = await call("preview_gap_scan", scope);
+        expect(preview.documentCount).toBe(1);
+        const scan = await call("start_gap_scan", {
+          ...scope,
+          previewId: preview.previewId,
+        });
+        await execFileAsync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `
+          import {createDatabase} from "@concord/database";
+          import {processGapScan} from "../worker/src/gap-scans.ts";
+          const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
+          await processGapScan(db,{scanId:process.argv[1]});
+          await pool.end();
+        `,
+            scan.id,
+          ],
+          { cwd: new URL("../", import.meta.url) },
+        );
+        expect(await call("get_gap_scan", { scanId: scan.id })).toMatchObject({
+          status: "completed",
+          selection: preview,
+        });
+        expect(
+          (await call("list_gaps", { scanId: randomUUID() })).items,
+        ).toEqual([]);
+        const gaps = await call("list_gaps", { scanId: scan.id });
+        expect(gaps.items).toMatchObject([
+          { evidence: { stableId: "requirement-receipts" } },
+        ]);
+        const requestId = randomUUID();
+        contextFiles = [
+          {
+            path: receipt!.path,
+            content: `---\nid: requirement-receipts\ntype: requirement\ntitle: Download receipts\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\n${receipt!.markdown}\n`,
+          },
+        ];
+        const proposal = {
+          title: "Download a receipt",
+          description: "Customers can download a receipt.",
+          acceptanceCriteria: "The receipt downloads.",
+          questions: [],
+          citations: [receipt!.path],
+        };
+        generate.mockResolvedValue(JSON.stringify(proposal));
+        const notes = {
+          requestId,
+          baseRevision,
+          title: "",
+          description: "Download receipts",
+          acceptanceCriteria: "",
+          references: [receipt!.path],
+        };
+        const prepared = await call("prepare_story_proposal", notes);
+        expect(prepared).toMatchObject(proposal);
+        const document = {
+          requestId: randomUUID(),
+          baseRevision,
+          type: "decision",
+          title: "",
+          markdown: "Keep receipts available.",
+        };
+        expect(
+          await call("get_authoring_context", {
+            type: "decision",
+            baseRevision,
+          }),
+        ).toMatchObject({ references: [{ path: receipt!.path }] });
+        generate.mockResolvedValueOnce(
+          JSON.stringify({
+            title: "Receipt access",
+            sections: [
+              { heading: "Context", quotes: [receipt!.markdown] },
+              { heading: "Decision", quotes: [document.markdown] },
+              { heading: "Consequences", quotes: [] },
+            ],
+            questions: [],
+          }),
+        );
+        expect(
+          await call("prepare_document_proposal", {
+            ...document,
+            references: [receipt!.path],
+          }),
+        ).toMatchObject({
+          citations: [receipt!.path],
+          markdown: expect.stringContaining(document.markdown),
+        });
+        const edits = [
+          { field: "description", before: "Download", after: "Save" },
+        ];
+        generate.mockResolvedValueOnce(
+          JSON.stringify({ edits, citations: [] }),
+        );
+        expect(
+          await call("suggest_document_changes", {
+            type: "story",
+            requestId: randomUUID(),
+            baseRevision,
+            fields: { description: notes.description },
+          }),
+        ).toMatchObject({ edits });
+        expect(await call("list_context_drafts", {})).toEqual({ drafts: [] });
+        const save = {
+          requestId,
+          baseRevision,
+          path: `context/product/stories/story-${requestId}.md`,
+          assistance: prepared.assistance,
+          confirmedRelated: prepared.related.version,
+          gap: { id: gaps.items[0].id, version: gaps.items[0].version },
+          artifact: {
+            id: `story-${requestId}`,
+            type: "story",
+            title: prepared.title,
+            status: "proposed",
+            owners: [engineerEmail],
+            capabilities: ["product"],
+            relationships: [
+              { type: "implements", target: "requirement-receipts" },
+            ],
+            markdown: `## Description\n\n${prepared.description}\n\n## Acceptance criteria\n\n${prepared.acceptanceCriteria}`,
+          },
+        };
+        for (const approver of [undefined, ownerId]) {
+          expect(
+            (await mcp!.callTool("create_context_draft", save, actor, approver))
+              .isError,
+          ).toBe(true);
+        }
+        expect(await call("list_context_drafts", {})).toEqual({ drafts: [] });
+        await db
+          .update(workspaceMemberships)
+          .set({ aiValidationEnabled: false })
+          .where(member);
+        expect(
+          (await mcp!.callTool("create_context_draft", save, actor, engineerId))
+            .isError,
+        ).toBe(true);
+        await db
+          .update(workspaceMemberships)
+          .set({ aiValidationEnabled: true })
+          .where(member);
+        const saved = await call("create_context_draft", save, engineerId);
+        expect(saved.draft).toMatchObject({
+          status: "draft",
+          publicationOperationId: null,
+        });
+        expect(
+          (await call("get_context_draft", { draftId: saved.draftId })).draft,
+        ).toMatchObject({
+          assistance: { requester: engineerEmail, sources: [receipt!.path] },
+        });
+        expect((await call("list_gaps", {})).items).toMatchObject([
+          {
+            status: "in_progress",
+            activity: expect.arrayContaining([
+              expect.objectContaining({
+                actor: expect.objectContaining({ id: engineerId }),
+                action: expect.objectContaining({ type: "draft_created" }),
+              }),
+            ]),
+          },
+        ]);
+        const denied = async (
+          participant: interactive.InteractiveMcpActor = actor,
+        ) => {
+          const result = await mcp!.callTool("list_gaps", {}, participant);
+          expect(result.isError).toBe(true);
+          expect(result.content[0]?.text).not.toContain("receipts");
+        };
+        await denied({ kind: "ambiguous" });
+        await denied({ kind: "user", userId: viewerId });
+        const [token] = await db
+          .insert(workspaceAccessTokens)
+          .values({
+            workspaceId,
+            userId: engineerId,
+            name: "Workbench",
+            tokenHash: sha256(randomUUID()),
+            tokenPrefix: "concord_pat_",
+            scopes: ["workbench:read"],
+          })
+          .returning();
+        const bearer = { ...actor, patId: token!.id };
+        await denied(bearer);
+        await db
+          .update(workspaceAccessTokens)
+          .set({ scopes: ["workbench:write"] })
+          .where(eq(workspaceAccessTokens.id, token!.id));
+        expect((await mcp!.callTool("list_gaps", {}, bearer)).isError).not.toBe(
+          true,
+        );
+        await db
+          .update(workspaceAccessTokens)
+          .set({ revokedAt: new Date() })
+          .where(eq(workspaceAccessTokens.id, token!.id));
+        await denied(bearer);
+        await db
+          .update(workspaceAgentProfiles)
+          .set({ disabledTools: ["list_gaps"] })
+          .where(profile);
+        await denied();
+        await db
+          .update(workspaceAgentProfiles)
+          .set({ disabledTools: [], allowedCapabilities: ["core"] })
+          .where(profile);
+        await denied();
+        expect(
+          (await mcp!.callTool("create_context_draft", save, actor, engineerId))
+            .isError,
+        ).toBe(true);
+        await db
+          .update(workspaceAgentProfiles)
+          .set({ allowedCapabilities: ["core", "product"] })
+          .where(profile);
+        await db
+          .update(workspaces)
+          .set({ archivedAt: new Date() })
+          .where(eq(workspaces.id, workspaceId));
+        await denied();
+        await db
+          .update(workspaces)
+          .set({ archivedAt: null })
+          .where(eq(workspaces.id, workspaceId));
+        await db
+          .update(workspaceMemberships)
+          .set({ roles: ["engineer"] })
+          .where(member);
+        await denied();
+        expect(
+          (await mcp!.callTool("prepare_story_proposal", notes, actor)).isError,
+        ).toBe(true);
+        expect(generate).toHaveBeenCalledTimes(3);
+      } finally {
+        await db
+          .update(workspaces)
+          .set({ archivedAt: null, capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
+        generate.mockRestore();
+        contextFiles = [];
+        await db
+          .delete(contextDrafts)
+          .where(eq(contextDrafts.connectionId, context!.id));
+        await db
+          .update(interactiveThreads)
+          .set({ applicationConnectionId: repoId })
+          .where(thread);
+        await db
+          .update(workspaceMemberships)
+          .set({ roles: ["engineer"], aiValidationEnabled: true })
+          .where(member);
+        await db
+          .update(workspaceAgentProfiles)
+          .set({ allowedCapabilities: ["core"], disabledTools: [] })
+          .where(profile);
+        await db
+          .delete(repositoryConnections)
+          .where(inArray(repositoryConnections.id, [context!.id, ...repos]));
+        await db
+          .delete(gitForgeConnections)
+          .where(inArray(gitForgeConnections.id, forges));
+        open.mockRestore();
+        await session.close();
       }
     });
 

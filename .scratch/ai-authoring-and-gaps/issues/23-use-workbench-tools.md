@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Exercise a scoped Workbench request to find gaps and prepare proposals. Apply participant, profile, capability, archive and token restrictions through existing tools.
-- [ ] Verify preparation alone saves nothing. Require explicit action to create a draft, attribute it to the requester and preserve normal publication rules. Reject access after revocation.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Exercise a scoped Workbench request to find gaps and prepare proposals. Apply participant, profile, capability, archive and token restrictions through existing tools.
+- [x] Verify preparation alone saves nothing. Require explicit action to create a draft, attribute it to the requester and preserve normal publication rules. Reject access after revocation.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

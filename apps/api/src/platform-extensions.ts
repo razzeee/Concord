@@ -254,6 +254,8 @@ import {
   workspacePromptKeySchema,
   type AgentSkillUseCase,
   type Capability,
+  artifactTypeSchema,
+  documentDirectories,
   type MergeReceipt,
   mergeReceiptSchema,
   followUpStoryPath,
@@ -9084,12 +9086,18 @@ export function registerPlatformExtensionRoutes(
             );
           }
           const read = reads.find((entry) => entry.name === toolName);
+          let gapCapabilities: Capability[] | undefined;
           const allowed = async () => {
+            if (actor?.kind !== "user") return false;
+            const restricted = await threadToolRestrictions(
+              thread,
+              actor,
+              undefined,
+              reads,
+            );
             if (
-              actor?.kind !== "user" ||
-              (await threadToolRestrictions(thread, actor, undefined, reads))(
-                toolName,
-              )
+              restricted(toolName, args) ||
+              gapCapabilities?.some((cap) => restricted(toolName, args, cap))
             )
               return false;
             if (!templateDigest) return true;
@@ -9103,6 +9111,26 @@ export function registerPlatformExtensionRoutes(
                 templateDigest
             );
           };
+          const action = workbenchActions.get(toolName);
+          const draftSave = action?.definition.draftConfirmation;
+          if (draftSave && (approvedBy !== requesterId || templateDigest))
+            return mcpError("The requester must approve this draft save.");
+          if (draftSave || action?.gap || action?.authoring) {
+            if (actor?.kind !== "user" || templateDigest)
+              return mcpError("Workbench participant required.");
+            const restricted = await threadToolRestrictions(
+              thread,
+              actor,
+              undefined,
+              reads,
+            );
+            if (restricted(toolName, args))
+              return mcpError("Workbench access unavailable.");
+            if (action?.gap)
+              gapCapabilities = access.capabilities.filter(
+                (cap) => !restricted(toolName, args, cap),
+              );
+          }
           if (read) {
             if (!approvedBy || actor?.kind !== "user")
               return mcpError("Participant approval required");
@@ -9145,6 +9173,7 @@ export function registerPlatformExtensionRoutes(
               kind: "workbench",
               threadId: thread.id,
               actor: actorUser,
+              ...(gapCapabilities ? { gapCapabilities } : {}),
               ...(approvedBy && actor?.kind === "user"
                 ? {
                     approval: {
@@ -9155,7 +9184,14 @@ export function registerPlatformExtensionRoutes(
                 : {}),
             },
           );
-          if (approvedBy && !(await allowed()))
+          if (
+            (draftSave || action?.authoring || action?.gap) &&
+            !(await allowed())
+          )
+            return mcpError(
+              "Workbench access changed. Check the result before retrying.",
+            );
+          if (approvedBy && !draftSave && !(await allowed()))
             return mcpError(
               "External access changed. Sent data cannot be retracted.",
             );
@@ -11647,7 +11683,7 @@ export function registerPlatformExtensionRoutes(
       active,
       selectedProfileId,
     );
-    const inherited: Array<(name: string) => string | null> = [];
+    const inherited: Array<typeof current> = [];
     const pending = [...binding.toolAuthorities];
     const checked = new Set<string>();
     for (const authority of pending) {
@@ -11678,9 +11714,13 @@ export function registerPlatformExtensionRoutes(
           );
       }
     }
-    return (name: string) =>
-      current(name) ??
-      (inherited.some((reason) => reason(name))
+    return (
+      name: string,
+      args?: Record<string, unknown>,
+      capability?: Capability,
+    ) =>
+      current(name, args, capability) ??
+      (inherited.some((reason) => reason(name, args, capability))
         ? "Restricted by initiating access"
         : null);
   }
@@ -11798,6 +11838,7 @@ export function registerPlatformExtensionRoutes(
       "Agent profile unavailable",
     );
     const limits = new Set([...profile.disabledTools, ...thread.disabledTools]);
+    let capabilities = profile.allowedCapabilities;
     const profiles = new Set([profile.id]);
     for (const id of new Set([
       selectedProfileId,
@@ -11811,9 +11852,16 @@ export function registerPlatformExtensionRoutes(
         id,
         "Agent profile unavailable",
       );
+      capabilities = capabilities.filter((cap) =>
+        other.allowedCapabilities.includes(cap),
+      );
       for (const name of other.disabledTools) limits.add(name);
     }
-    return (name: string) => {
+    return (
+      name: string,
+      args?: Record<string, unknown>,
+      source?: Capability,
+    ) => {
       if (
         name.startsWith("remote_") &&
         !reads.some(
@@ -11838,6 +11886,48 @@ export function registerPlatformExtensionRoutes(
       if (name === webSearch.name && user.searchProvider !== "tavily")
         return "Web search disabled in this workspace";
       if (limits.has(name)) return "Disabled by profile";
+      const action = workbenchActions.get(name);
+      if (
+        (action?.authoring ||
+          (action?.definition.draftConfirmation &&
+            (args?.assistance || args?.gap))) &&
+        !access.aiValidationEnabled
+      )
+        return "AI validation required.";
+      if (
+        action?.gap &&
+        (!capabilities.includes("product") ||
+          (source &&
+            (!capabilities.includes(source) ||
+              !access.capabilities.includes(source))) ||
+          !allows("product.use") ||
+          !access.aiValidationEnabled)
+      )
+        return "Gap scans require product access and AI validation.";
+      if (args && (action?.authoring || action?.definition.draftConfirmation)) {
+        const type = artifactTypeSchema.safeParse(
+          name === "prepare_story_proposal"
+            ? "story"
+            : (args.type ??
+                (args.artifact &&
+                typeof args.artifact === "object" &&
+                "type" in args.artifact
+                  ? args.artifact.type
+                  : undefined)),
+        );
+        const capability = type.success
+          ? documentDirectories[type.data].capability
+          : String(args.path).split("/")[1];
+        if (
+          !capabilities.some(
+            (cap) =>
+              cap === capability && cap !== "core" && allows(`${cap}.use`),
+          ) ||
+          (args.gap &&
+            (!capabilities.includes("product") || !allows("product.use")))
+        )
+          return "Document access required.";
+      }
       if (
         (forgeTools.some((tool) => tool.name === name) ||
           [
@@ -16545,6 +16635,7 @@ export function registerPlatformExtensionRoutes(
         kind: "workbench";
         threadId: string;
         actor: SessionUser;
+        gapCapabilities?: Capability[];
         approval?: { approvedBy: string; allowed: () => Promise<boolean> };
       };
 
@@ -16944,7 +17035,9 @@ export function registerPlatformExtensionRoutes(
       source.actor,
       args,
       undefined,
-      toolName.endsWith("_schedule") || toolName === "run_schedule_now"
+      toolName.endsWith("_schedule") ||
+        toolName === "run_schedule_now" ||
+        action.authoring
         ? {
             userId: ctx.user.id,
             threadId: source.threadId,
@@ -16955,6 +17048,7 @@ export function registerPlatformExtensionRoutes(
             ...(ctx.patId ? { patId: ctx.patId } : {}),
           }
         : undefined,
+      source.gapCapabilities,
     );
     if (!result.ok) return result;
     if (toolName === "search_workbench_threads") {
