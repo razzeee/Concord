@@ -20,9 +20,9 @@ const saved = park ? {} : JSON.parse(await readFile(receipt));
 const password = "private-fixture";
 function client() {
   let cookie = "";
-  return async (path, body, expected = 200) => {
+  return async (path, body, expected = 200, method = body ? "POST" : "GET") => {
     const response = await fetch(`http://web:8080/api${path}`, {
-      method: body ? "POST" : "GET",
+      method,
       headers: {
         origin: process.env.WEB_ORIGIN,
         cookie,
@@ -36,10 +36,10 @@ function client() {
       .getSetCookie()
       .find((c) => c.startsWith("concord_session="));
     if (session) cookie = session.split(";")[0];
-    const data = await response.json();
+    const data = response.status === 204 ? undefined : await response.json();
     assert.ok(
       [expected].flat().includes(response.status),
-      `${path}: ${response.status} ${data.error?.code}`,
+      `${method} ${path}: ${response.status} ${data?.error?.code ?? ""}`,
     );
     return data;
   };
@@ -72,7 +72,7 @@ if (park) {
 }
 const participant = await login(member, "member");
 assert.equal(participant.isAdministrator, false);
-await login(outsider, "outsider");
+const recipient = await login(outsider, "outsider");
 for (const path of ["/auth/signup", "/auth/register"]) {
   await anonymous(
     path,
@@ -245,6 +245,48 @@ if (park) {
 const { base, threadId, draftId, scheduleId } = saved;
 const threadPath = `${base}/workbench/threads/${threadId}`;
 const draftPath = `${base}/drafts/${draftId}`;
+if (phase === "compare") {
+  assert.equal((await anonymous("/auth/signup")).version, null);
+  assert.equal((await admin("/admin/auth/registration")).mode, "closed");
+  const inbox = "/workspace-invitations";
+  const invitations = `${base}/invitations`;
+  const roles = ["product_owner"];
+  const invite = async () => {
+    await admin(
+      invitations,
+      { userId: recipient.id, email: recipient.email, roles },
+      204,
+    );
+    const pending = await outsider(inbox);
+    assert.equal(pending.length, 1);
+    assert.equal(`/workspaces/${pending[0].workspaceId}`, base);
+    assert.deepEqual(pending[0].roles, roles);
+    assert.deepEqual(await member(inbox), []);
+    assert.deepEqual(await admin(inbox), []);
+    assert.deepEqual(await outsider("/workspaces"), []);
+    await outsider(draftPath, undefined, 404);
+    return `${invitations}/${pending[0].id}/accept`;
+  };
+  const revoked = await invite();
+  await member(revoked, {}, 404);
+  await admin(`${invitations}/revoke`, { email: recipient.email }, 204);
+  assert.deepEqual(await outsider(inbox), []);
+  await outsider(revoked, {}, 404);
+  const fresh = await invite();
+  await outsider(revoked, {}, 404);
+  await outsider(fresh, {}, 204);
+  await outsider(fresh, {}, 404);
+  assert.deepEqual(await outsider(inbox), []);
+  const memberships = await outsider("/workspaces");
+  assert.equal(memberships.length, 1);
+  assert.equal(`/workspaces/${memberships[0].id}`, base);
+  assert.deepEqual(memberships[0].roles, roles);
+  assert.equal((await outsider(draftPath)).id, draftId);
+  await admin(`${base}/members/${recipient.id}`, undefined, 204, "DELETE");
+  assert.deepEqual(await outsider("/workspaces"), []);
+  await outsider(draftPath, undefined, 404);
+  console.log(phase, "closed registration, private invitation, revoked access");
+}
 const readThread = () => member(threadPath);
 const history = () => member(`${base}/schedules/${scheduleId}`);
 const calls = async () => (await fetch("http://model:8081/calls")).json();
