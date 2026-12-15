@@ -3196,6 +3196,7 @@ export async function createApp(options: AppOptions) {
       request: FastifyRequest,
       reply: FastifyReply,
       userId: string,
+      attempt?: { expiresAt: Date },
       verifyLink?: (tx: Transaction) => Promise<void>,
     ) {
       await cancelGithubSignIn(db, request, reply);
@@ -3213,7 +3214,10 @@ export async function createApp(options: AppOptions) {
             "Email or password is incorrect",
           );
         await revokeSession(tx, request.cookies[sessionCookieName]);
-        return createSession(tx, userId);
+        const created = await createSession(tx, userId);
+        if (attempt && attempt.expiresAt <= new Date())
+          throw new Error("Sign-in attempt expired");
+        return created;
       });
       reply.setCookie(sessionCookieName, session.token, {
         httpOnly: true,

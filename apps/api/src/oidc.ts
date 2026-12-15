@@ -120,6 +120,7 @@ export function registerOidcRoutes(
     request: FastifyRequest,
     reply: FastifyReply,
     userId: string,
+    attempt: { expiresAt: Date },
     verifyLink: (tx: Pick<Database, "select">) => Promise<void>,
   ) => Promise<void>,
 ) {
@@ -209,8 +210,9 @@ export function registerOidcRoutes(
     issuer: string,
     subject: string,
     claims: Record<string, unknown>,
-    signup: string | null,
+    attempt: { signupVersion: string | null; expiresAt: Date },
   ): Promise<string | null> {
+    const signup = attempt.signupVersion;
     if (claims.email_verified !== true || typeof claims.email !== "string")
       return null;
     const parsedEmail = normalizedEmailSchema.safeParse(claims.email);
@@ -274,6 +276,8 @@ export function registerOidcRoutes(
         metadata: { issuer, subject, email },
       });
       if (signup) await requireSignup(tx, options.registrationMode, signup);
+      if (attempt.expiresAt <= new Date())
+        throw new Error("OIDC provisioning attempt expired");
       return userId;
     });
   }
@@ -413,13 +417,13 @@ export function registerOidcRoutes(
           claims.iss,
           claims.sub,
           claims as Record<string, unknown>,
-          attempt.signupVersion,
+          attempt,
         );
       }
       if (!userId) return reply.redirect(failureLocation);
       if (attempt.signupVersion) return reply.redirect("/login?oidc=created");
       const linkedUserId = userId;
-      await signIn(request, reply, linkedUserId, async (tx) => {
+      await signIn(request, reply, linkedUserId, attempt, async (tx) => {
         await lockProvider(tx, active);
         const [linked] = await tx
           .select({ userId: oidcIdentities.userId })
