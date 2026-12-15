@@ -1,6 +1,7 @@
 import * as concord from "@/api/generated/concord";
 import { ConsultedSources, useAuthoringContext } from "@/authoring-context";
 import { ProposedEdits } from "@/proposed-edits";
+import { LinkedDrafts } from "@/linked-drafts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import { replaceEqualDeep } from "@tanstack/react-query";
@@ -621,6 +622,15 @@ export function StoryForm({
                   </div>
                 )}
                 <ConsultedSources result={suggestion.result} />
+                {!!suggestion.result.breakdown?.length && (
+                  <LinkedDrafts
+                    key={suggestion.result.assistance.runId}
+                    workspaceId={workspaceId}
+                    proposals={suggestion.result.breakdown}
+                    assistance={suggestion.result.assistance}
+                    owners={artifact.owners}
+                  />
+                )}
               </div>
             )}
             {context.panel}

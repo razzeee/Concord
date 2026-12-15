@@ -12425,6 +12425,38 @@ integration("walking-skeleton API", () => {
         (await app.inject({ url: `${base}/${suffix}`, headers })).json();
       expect(await get("drafts")).toMatchObject({ drafts: [] });
       expect(await get("workbench/threads")).toEqual([]);
+      response = {
+        ...suggestion,
+        breakdown: [
+          {
+            type: "feature",
+            title: "Receipt history",
+            description: "List receipts.",
+          },
+          {
+            type: "story",
+            title: "Download receipt",
+            description: "Download a receipt.",
+            criteria: "The receipt opens.",
+            feature: 0,
+          },
+          {
+            type: "story",
+            title: "Print a copy",
+            description: "Open the print dialog.",
+            feature: 0,
+          },
+        ],
+      };
+      const split = await generate();
+      expect(split.statusCode, split.body).toBe(200);
+      expect(split.json().breakdown).toMatchObject([
+        { type: "feature", title: "Receipt history" },
+        { type: "story", feature: 0 },
+        { type: "story", feature: 0 },
+      ]);
+      expect(await get("drafts")).toMatchObject({ drafts: [] });
+      response = suggestion;
       const { assistance } = result.json();
       expect(
         await get(`ai-usage?scope=workspace_bot&runId=${assistance.runId}`),
@@ -12670,6 +12702,69 @@ integration("walking-skeleton API", () => {
       expect((await check()).json().related.matches).not.toContainEqual(
         expect.objectContaining({ kind: "review" }),
       );
+      const [parent, child] = split.json().breakdown;
+      const createLinked = (item: typeof parent, targets: string[]) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/drafts`,
+          headers,
+          payload: {
+            requestId: item.requestId,
+            path: `context/product/${item.type === "feature" ? "features" : "stories"}/${item.type}-${item.requestId}.md`,
+            baseRevision: pinnedRevision,
+            assistance: {
+              ...split.json().assistance,
+              signature: item.signature,
+            },
+            artifact: {
+              id: `${item.type}-${item.requestId}`,
+              type: item.type,
+              title: item.title,
+              status: "proposed",
+              owners: [],
+              capabilities: ["product"],
+              relationships: targets.map((target) => ({
+                type: "part-of",
+                target,
+              })),
+              markdown: item.description,
+            },
+          },
+        });
+      const target = `feature-${parent.requestId}`;
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: ["core"] })
+        .where(eq(workspaces.id, workspaceId));
+      expect((await createLinked(parent, [])).statusCode).toBe(403);
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: ["core", "product", "design", "delivery"] })
+        .where(eq(workspaces.id, workspaceId));
+      expect((await createLinked(child, [target])).statusCode).toBe(409);
+      expect((await createLinked(parent, [])).statusCode).toBe(201);
+      expect((await createLinked(child, [target, target])).statusCode).toBe(
+        409,
+      );
+      const linked = await createLinked(child, [target]);
+      expect(linked.statusCode, linked.body).toBe(201);
+      expect((await createLinked(child, [target])).json().id).toBe(
+        child.requestId,
+      );
+      expect(await get(`drafts/${child.requestId}`)).toMatchObject({
+        artifact: { relationships: [{ type: "part-of", target }] },
+        assistance: { requester: "admin@example.com", sources: [path] },
+      });
+      await database.db
+        .update(contextDrafts)
+        .set({ updatedAt: new Date() })
+        .where(eq(contextDrafts.id, parent.requestId));
+      const print = split.json().breakdown[2];
+      expect((await createLinked(print, [target])).statusCode).toBe(409);
+      expect((await createLinked(print, [])).statusCode).toBe(201);
+      expect(await get(`drafts/${print.requestId}`)).toMatchObject({
+        artifact: { relationships: [] },
+      });
       beforeResponse = async () => {
         await app.inject({
           method: "PATCH",
