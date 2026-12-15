@@ -1224,11 +1224,6 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.workbenchThreadCreatedSchema,
     createWorkbenchRequestSchema,
   ),
-  "POST /workbench/threads/:threadId/imports": response(
-    200,
-    c.workbenchImportSchema,
-    c.workbenchImportInputSchema,
-  ),
   "GET /workbench/threads/:threadId/pr-stack": read(c.prStackSchema),
   "POST /workbench/threads/:threadId/pr-stack": response(
     200,
@@ -1251,11 +1246,6 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "DELETE /workbench/threads/:threadId/command-grants/:grantId": noContent,
   "GET /workbench/threads/:threadId/tools": read(c.threadToolsSchema),
-  "PATCH /workbench/threads/:threadId/tools": response(
-    204,
-    z.null(),
-    c.changeThreadToolSchema,
-  ),
   "POST /workbench/threads/:threadId/preview": {
     response: {
       200: {

@@ -2471,29 +2471,6 @@ export async function readInteractiveModelContext(conversation: Conversation) {
     .filter((message) => message.text);
 }
 
-export async function appendWorkbenchImport(
-  handle: InteractiveSessionHandle,
-  author: Actor,
-  summary: string,
-  digest: string,
-) {
-  const requestId = `import:${digest}`;
-  if (await handle.findSubmission(author.id, requestId)) return false;
-  await handle.conversation.submit(
-    {
-      type: "write",
-      requestId: `${author.id}:${requestId}`,
-      entry: {
-        kind: "concord.user",
-        data: { author, submittedText: summary },
-        model: [{ role: "user", content: summary, timestamp: Date.now() }],
-      },
-    },
-    BACKGROUND_CONTEXT,
-  );
-  return true;
-}
-
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
   readonly tools?: readonly { name: string; source: "Concord" | "Workbench" }[];

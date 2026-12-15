@@ -3312,14 +3312,8 @@ export const interactiveTranscriptItemSchema = z.object({
 export type InteractiveTranscriptItem = z.infer<
   typeof interactiveTranscriptItemSchema
 >;
-export const changeThreadToolSchema = z.strictObject({
-  version: z.int().nonnegative(),
-  profileId: idSchema.optional(),
-  name: z.string().min(1).max(128),
-  disabled: z.boolean(),
-});
 export const threadToolsSchema = z.object({
-  version: changeThreadToolSchema.shape.version,
+  version: z.int().nonnegative(),
   changedBy: z.object({ id: idSchema, name: z.string() }).nullable(),
   canEdit: z.boolean(),
   profile: z.object({
@@ -3330,7 +3324,9 @@ export const threadToolsSchema = z.object({
     canEdit: z.boolean(),
   }),
   tools: z.array(
-    changeThreadToolSchema.omit({ version: true, profileId: true }).extend({
+    z.object({
+      name: z.string().min(1).max(128),
+      disabled: z.boolean(),
       profileDisabled: z.boolean(),
       origin: z.string().optional(),
       source: z.enum([
@@ -3365,25 +3361,6 @@ export const workbenchMessageLinkSchema = z
   .string()
   .regex(/^\d+\.[a-f0-9]{64}$/)
   .refine((value) => Number.isSafeInteger(Number(value.split(".")[0])));
-const threadImportDigest = z.string().regex(/^[a-f0-9]{64}$/);
-export const workbenchImportInputSchema = z.strictObject({
-  sourceThreadId: idSchema,
-  messages: z.array(workbenchMessageLinkSchema).max(10),
-  digest: threadImportDigest.optional(),
-});
-export const workbenchImportSchema = z.object({
-  items: z.array(
-    z.object({
-      linkId: workbenchMessageLinkSchema,
-      speaker: z.string(),
-      text: z.string(),
-      finding: z.boolean(),
-    }),
-  ),
-  summary: z.string(),
-  digest: threadImportDigest,
-  imported: z.boolean(),
-});
 export const findingWorkbenchSchema = z.object({
   review: codeReviewSchema,
   threads: z.array(
