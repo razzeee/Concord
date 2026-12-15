@@ -1923,10 +1923,11 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     const address = model.address();
     if (!address || typeof address === "string")
       throw new Error("Missing model address");
-    const connect = () =>
+    const connect = (...nodeArgs: string[]) =>
       spawn(
         process.execPath,
         [
+          ...nodeArgs,
           fileURLToPath(
             new URL("../../../scripts/personal-runner.mjs", import.meta.url),
           ),
@@ -1984,7 +1985,19 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
               ],
             },
       );
-    let cli = connect();
+    const interrupt = join(tempDir, "interrupt.mjs");
+    await writeFile(
+      interrupt,
+      `import { StatementSync } from "node:sqlite";
+const run = StatementSync.prototype.run;
+StatementSync.prototype.run = function (...args) {
+  const result = run.apply(this, args);
+  if (this.sourceSQL.startsWith("INSERT INTO questions")) process.exit(42);
+  return result;
+};`,
+    );
+    let cli = connect("--import", interrupt);
+    const interrupted = once(cli, "exit");
     const headers = { authorization: `Bearer ${writePatSecret}` };
     const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
     let id = "";
@@ -2025,6 +2038,8 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         payload: { content: "Ask me about tests" },
       });
       expect(posted.statusCode, posted.body).toBe(202);
+      expect((await interrupted)[0]).toBe(42);
+      cli = connect();
       await expect
         .poll(async () => (await view()).pendingQuestions.length, {
           timeout: 10000,

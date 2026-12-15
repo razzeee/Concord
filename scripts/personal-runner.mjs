@@ -286,8 +286,6 @@ function digest(device, row) {
 
 async function runTurn(device, turn) {
   if (!turn.actorId) return { text: await infer(device, turn) };
-  const { openInteractivePiSession } =
-    await import("../packages/agents/dist/interactive.js");
   const db = device.outbox;
   const resume = turn.resume;
   const previous =
@@ -310,7 +308,7 @@ async function runTurn(device, turn) {
     throw new Error("Already answered");
   const prefix = previous?.prefix ?? JSON.stringify(turn.messages.slice(0, -1));
   let called = false;
-  const handle = await openInteractivePiSession({
+  const handle = await device.openInteractivePiSession({
     provider: "openai",
     model: device.model,
     worktreeDir: storageDir,
@@ -409,7 +407,6 @@ async function runTurn(device, turn) {
     hash,
     JSON.stringify(parked),
   );
-  return { text: null };
 }
 
 function acceptTurn(device, lease, state) {
@@ -438,9 +435,10 @@ function acceptTurn(device, lease, state) {
     return;
   void runTurn(device, turn)
     .catch(() => ({ text: null }))
-    .then(({ text }) => {
+    .then((reply) => {
+      if (!reply) return;
       db.prepare("UPDATE results SET ready=1, text=? WHERE id=?").run(
-        text,
+        reply.text,
         turn.id,
       );
     });
@@ -669,13 +667,27 @@ async function run() {
     );
     return;
   }
-  const device =
-    action === "pair" ? await pair(value, name) : await load(value);
-  device.git = spawnSync("git", ["--version"], { timeout: 2000 }).status === 0;
+  let openInteractivePiSession;
   if (
     process.env.CONCORD_RUNNER_MODEL &&
     process.env.CONCORD_RUNNER_MODEL_URL
   ) {
+    const agents = await import("../packages/agents/dist/interactive.js").catch(
+      () => null,
+    );
+    if (typeof agents?.openInteractivePiSession !== "function") {
+      console.error(
+        "Could not load the agent package. Run pnpm --filter @concord/agents... build before connecting.",
+      );
+      return 1;
+    }
+    openInteractivePiSession = agents.openInteractivePiSession;
+  }
+  const device =
+    action === "pair" ? await pair(value, name) : await load(value);
+  device.git = spawnSync("git", ["--version"], { timeout: 2000 }).status === 0;
+  if (openInteractivePiSession) {
+    device.openInteractivePiSession = openInteractivePiSession;
     const url = new URL(process.env.CONCORD_RUNNER_MODEL_URL);
     if (
       url.origin === device.origin ||
@@ -704,6 +716,10 @@ async function run() {
       id TEXT PRIMARY KEY, model TEXT NOT NULL, text TEXT,
       ready INTEGER NOT NULL DEFAULT 0, acknowledged INTEGER NOT NULL DEFAULT 0
     )`);
+    device.outbox.exec(`CREATE TRIGGER IF NOT EXISTS ready_question
+      AFTER INSERT ON questions BEGIN
+        UPDATE results SET ready=1 WHERE id=NEW.id;
+      END`);
     if (
       device.outbox.prepare("SELECT 1 FROM results WHERE acknowledged=0").get()
     )
