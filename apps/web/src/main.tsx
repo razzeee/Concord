@@ -1215,6 +1215,7 @@ declare module "@tanstack/react-router" {
   }
   interface HistoryState {
     browserCheckDraft?: string;
+    openPublishedStory?: boolean;
   }
 }
 
@@ -6359,15 +6360,19 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const repos = concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const saveDocument = concord.usePostApiWorkspacesWorkspaceIdDrafts();
   const saveExisting = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
-  const [savedNumber, setSavedNumber] = useState<number>();
+  const [saved, setSaved] = useState<{
+    number: number;
+    openPublishedStory: boolean;
+  }>();
   useEffect(() => {
-    if (savedNumber === undefined) return;
+    if (!saved) return;
     void router.navigate({
       to: "/$workspaceSlug/drafts/$draftNumber",
-      params: { workspaceSlug, draftNumber: String(savedNumber) },
+      params: { workspaceSlug, draftNumber: String(saved.number) },
+      state: { openPublishedStory: saved.openPublishedStory },
       replace: true,
     });
-  }, [savedNumber, workspaceSlug]);
+  }, [saved, workspaceSlug]);
   const newPath = `context/product/stories/story-${editId}.md`;
   const initial =
     recovered || (path ? editableArtifactFields(source.data?.artifact) : null);
@@ -6450,9 +6455,17 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     saveDocument.error ??
     latest.error ??
     (!recovered ? source.error : null);
-  const done = (number: number) => {
+  const done = (number: number, submitted = true) => {
     if (user) forgetEdit(workspaceId, user, editId);
-    setSavedNumber(number);
+    setSaved({
+      number,
+      openPublishedStory: Boolean(
+        submitted &&
+        story &&
+        change?.existing &&
+        workspace?.contextPublicationMode === "direct",
+      ),
+    });
   };
   async function save(artifact: DraftArtifactInput) {
     if (!change || saveBlocked) return;
@@ -6481,7 +6494,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
               artifact: omitUndefined(artifact),
             },
           });
-    done(saved.number);
+    done(saved.number, false);
     void queryClient.invalidateQueries({
       queryKey:
         concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
@@ -6595,7 +6608,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       {allowed &&
         change &&
         user &&
-        !savedNumber &&
+        !saved &&
         (!search.restore || recovered) && (
           <section className={`${pagePad} mx-auto w-full max-w-4xl`}>
             <h1 className={pageTitle}>{title}</h1>
@@ -6878,6 +6891,9 @@ function DraftPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { draftNumber } = draftRoute.useParams();
   const returnFilters = draftRoute.useSearch();
+  const [openPublishedStory, setOpenPublishedStory] = useState(
+    () => router.state.location.state.openPublishedStory === true,
+  );
   const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
   const draft = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
@@ -7158,6 +7174,33 @@ function DraftPage() {
         concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
     });
   }, [denied, client, workspaceId, draftId]);
+  useEffect(() => {
+    if (
+      denied ||
+      accessRevoked ||
+      !openPublishedStory ||
+      current?.status !== "published" ||
+      current.artifact.type !== "story" ||
+      !current.publishedRevision
+    )
+      return;
+    void router.navigate({
+      replace: true,
+      to: "/$workspaceSlug/artifacts/$",
+      params: { workspaceSlug, _splat: current.path },
+      search: artifactNavigationSearch(current.publishedRevision, {
+        ...returnFilters,
+        product: true,
+      }),
+    });
+  }, [
+    denied,
+    accessRevoked,
+    openPublishedStory,
+    current,
+    workspaceSlug,
+    returnFilters,
+  ]);
   if (denied || accessRevoked)
     return (
       <WorkspaceShell workspace={workspace} active={fallbackActive}>
@@ -7225,6 +7268,10 @@ function DraftPage() {
         artifact={artifact}
         mode={workspace?.contextPublicationMode}
         onSubmitted={() => {
+          setOpenPublishedStory(
+            current.existing === true &&
+              workspace?.contextPublicationMode === "direct",
+          );
           if (localUser) forgetEdit(workspaceId, localUser, submissionId);
           setSubmissionId(createUuid());
           setEditedDraft(undefined);
