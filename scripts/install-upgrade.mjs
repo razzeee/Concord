@@ -283,9 +283,54 @@ if (phase === "compare") {
   assert.equal(`/workspaces/${memberships[0].id}`, base);
   assert.deepEqual(memberships[0].roles, roles);
   assert.equal((await outsider(draftPath)).id, draftId);
+  const story = await admin(
+    `${base}/stories/drafts`,
+    {
+      requestId: crypto.randomUUID(),
+      artifact: {
+        title: "Show refunds",
+        status: "proposed",
+        owners: [owner.email],
+        relationships: [],
+        markdown:
+          "## Description\nShow the refund.\n\n## Acceptance criteria\n- Show the amount.\n",
+      },
+    },
+    201,
+  );
+  const path = `${base}/drafts/${story.id}`;
+  const first = await outsider(path);
+  const edit = (client, draft, changes, status = 200) =>
+    client(
+      path,
+      {
+        ...draft.artifact,
+        ...changes,
+        expectedUpdatedAt: draft.updatedAt,
+      },
+      status,
+      "PATCH",
+    );
+  const title = "Show itemized refunds";
+  await edit(admin, story, { title });
+  const change = {
+    markdown: `${first.artifact.markdown.trimEnd()}\n- Show the refund date.\n`,
+  };
+  const stale = await edit(outsider, first, change, 409);
+  assert.equal(stale.error.code, "draft_changed");
+  const latest = await outsider(path);
+  assert.equal(latest.artifact.title, title);
+  assert.equal(latest.savedBy, owner.email);
+  await edit(outsider, latest, change);
+  const resolved = await admin(path);
+  assert.equal(resolved.savedBy, recipient.email);
+  assert.equal(resolved.artifact.title, title);
+  assert.equal(resolved.artifact.markdown, change.markdown);
+  saved.story = { id: story.id, artifact: resolved.artifact };
   await admin(`${base}/members/${recipient.id}`, undefined, 204, "DELETE");
   assert.deepEqual(await outsider("/workspaces"), []);
   await outsider(draftPath, undefined, 404);
+  await edit(outsider, resolved, { title: "Removed editor" }, 404);
   console.log(phase, "closed registration, private invitation, revoked access");
 }
 const readThread = () => member(threadPath);
@@ -421,6 +466,27 @@ if (phase === "reopen") {
   );
   assert.equal(requests.filter((c) => c === "run").length, 1);
   console.log(phase, "one answer, one Run, original grant and access");
+  const path = `${base}/drafts/${saved.story.id}`;
+  await outsider(path, undefined, 404);
+  const rebased = await admin(`${path}/rebase`, {});
+  assert.equal(rebased.baseRevision, saved.published);
+  assert.deepEqual(rebased.artifact, saved.story.artifact);
+  const { contentHash } = await admin(`${path}/preview`, {});
+  await admin(`${path}/publish`, { contentHash }, 202);
+  const published = await waitFor(
+    "collaborative Story publication",
+    () => admin(path),
+    (d) => d.status === "published",
+  );
+  assert.deepEqual(published.artifact, saved.story.artifact);
+  assert.match(published.publishedRevision, /^[a-f0-9]{40}$/);
+  assert.notEqual(published.publishedRevision, saved.published);
+  assert.equal((await history()).totalRuns, 1);
+  console.log(
+    phase,
+    "two editors, one resolved Story",
+    published.publishedRevision,
+  );
   await checkRegistration();
 }
 
