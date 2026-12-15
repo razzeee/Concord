@@ -349,6 +349,7 @@ export * from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemArtifactRelations
 export * from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemArtifactRelationshipsItemType';
 export * from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemArtifactStatus';
 export * from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemArtifactType';
+export * from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemAssistance';
 export * from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemConflictsItem';
 export * from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemConflictsItemField';
 export * from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemFindingSourcesItem';
@@ -374,6 +375,7 @@ export * from './getApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactRelationship
 export * from './getApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactRelationshipsItemType';
 export * from './getApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactStatus';
 export * from './getApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactType';
+export * from './getApiWorkspacesWorkspaceIdDraftsDraftId200Assistance';
 export * from './getApiWorkspacesWorkspaceIdDraftsDraftId200ConflictsItem';
 export * from './getApiWorkspacesWorkspaceIdDraftsDraftId200ConflictsItemField';
 export * from './getApiWorkspacesWorkspaceIdDraftsDraftId200FindingSourcesItem';
@@ -579,6 +581,7 @@ export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemArtifactRe
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemArtifactRelationshipsItemType';
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemArtifactStatus';
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemArtifactType';
+export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemAssistance';
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemConflictsItem';
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemConflictsItemField';
 export * from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemFindingSourcesItem';
@@ -856,6 +859,7 @@ export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactRelationsh
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactRelationshipsItemType';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactStatus';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactType';
+export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200Assistance';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ConflictsItem';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ConflictsItemField';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200FindingSourcesItem';
@@ -1102,6 +1106,9 @@ export * from './postApiWorkspacesWorkspaceIdChangesAiReviewInputBodyArtifactSta
 export * from './postApiWorkspacesWorkspaceIdChangesAiReviewInputBodyArtifactType';
 export * from './postApiWorkspacesWorkspaceIdChangesAiReviewInputBodyReviewUpdate';
 export * from './postApiWorkspacesWorkspaceIdChangesAiReviewInputBodySavedDraft';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200Assistance';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftStoryBody';
 export * from './postApiWorkspacesWorkspaceIdChangesPreview200';
 export * from './postApiWorkspacesWorkspaceIdChangesPreview200ErrorsItem';
 export * from './postApiWorkspacesWorkspaceIdChangesPreview200PreviousArtifact';
@@ -1145,6 +1152,7 @@ export * from './postApiWorkspacesWorkspaceIdChangesSubmit202ArtifactRelationshi
 export * from './postApiWorkspacesWorkspaceIdChangesSubmit202ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmit202ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmit202ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdChangesSubmit202Assistance';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmit202ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmit202ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdChangesSubmit202FindingSourcesItem';
@@ -1224,6 +1232,7 @@ export * from './postApiWorkspacesWorkspaceIdDrafts201ArtifactRelationshipsItem'
 export * from './postApiWorkspacesWorkspaceIdDrafts201ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdDrafts201ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdDrafts201ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdDrafts201Assistance';
 export * from './postApiWorkspacesWorkspaceIdDrafts201ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdDrafts201ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdDrafts201FindingSourcesItem';
@@ -1249,6 +1258,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsBodyArtifactRelationshipsItem
 export * from './postApiWorkspacesWorkspaceIdDraftsBodyArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdDraftsBodyArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdDraftsBodyArtifactType';
+export * from './postApiWorkspacesWorkspaceIdDraftsBodyAssistance';
 export * from './postApiWorkspacesWorkspaceIdDraftsBodyFindingSelection';
 export * from './postApiWorkspacesWorkspaceIdDraftsBodyReviewUpdate';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200';
@@ -1258,6 +1268,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200ArtifactRela
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200Assistance';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200FindingSourcesItem';
@@ -1292,6 +1303,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Artifact
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Assistance';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202FindingSourcesItem';
@@ -1325,6 +1337,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202ArtifactRela
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202Assistance';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdPublish202FindingSourcesItem';
@@ -1351,6 +1364,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200ArtifactRelat
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200Assistance';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdRebase200FindingSourcesItem';
@@ -1384,6 +1398,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ArtifactRela
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200Assistance';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200FindingSourcesItem';
@@ -1427,6 +1442,7 @@ export * from './postApiWorkspacesWorkspaceIdImpactReportsDrafts201ArtifactRelat
 export * from './postApiWorkspacesWorkspaceIdImpactReportsDrafts201ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdImpactReportsDrafts201ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdImpactReportsDrafts201ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdImpactReportsDrafts201Assistance';
 export * from './postApiWorkspacesWorkspaceIdImpactReportsDrafts201ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdImpactReportsDrafts201ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdImpactReportsDrafts201FindingSourcesItem';
@@ -1454,6 +1470,7 @@ export * from './postApiWorkspacesWorkspaceIdImplementationPlans201ArtifactRelat
 export * from './postApiWorkspacesWorkspaceIdImplementationPlans201ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdImplementationPlans201ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdImplementationPlans201ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdImplementationPlans201Assistance';
 export * from './postApiWorkspacesWorkspaceIdImplementationPlans201ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdImplementationPlans201ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdImplementationPlans201FindingSourcesItem';
@@ -1701,6 +1718,7 @@ export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactRelationshi
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactRelationshipsItemType';
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactType';
+export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201Assistance';
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201ConflictsItemField';
 export * from './postApiWorkspacesWorkspaceIdStoriesDrafts201FindingSourcesItem';

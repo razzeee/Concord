@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200Artifact } from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200Artifact';
+import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200Assistance } from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200Assistance';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ConflictsItem } from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ConflictsItem';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200FindingSourcesItem } from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200FindingSourcesItem';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200MergeReceipt } from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200MergeReceipt';
@@ -14,6 +15,7 @@ import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200ReviewUpdate } 
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200Status } from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolve200Status';
 
 export type PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200 = {
+  assistance?: PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200Assistance;
   findingSources?: PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200FindingSourcesItem[];
   mergeReceipt?: PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200MergeReceipt;
   /** @nullable */

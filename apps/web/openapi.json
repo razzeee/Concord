@@ -10373,6 +10373,7 @@
                           "kind": {
                             "type": "string",
                             "enum": [
+                              "authoring",
                               "analysis",
                               "workbench",
                               "code_review",
@@ -63149,6 +63150,38 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "assistance": {
+                            "type": "object",
+                            "properties": {
+                              "runId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "revision": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{40,64}$"
+                              },
+                              "sources": {
+                                "maxItems": 8,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 1024
+                                }
+                              },
+                              "requester": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "runId",
+                              "revision",
+                              "sources",
+                              "requester"
+                            ],
+                            "additionalProperties": false
+                          },
                           "findingSources": {
                             "type": "array",
                             "items": {
@@ -64072,6 +64105,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -64921,6 +64986,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -65802,6 +65899,38 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "assistance": {
+                            "type": "object",
+                            "properties": {
+                              "runId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "revision": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{40,64}$"
+                              },
+                              "sources": {
+                                "maxItems": 8,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "maxLength": 1024
+                                }
+                              },
+                              "requester": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "runId",
+                              "revision",
+                              "sources",
+                              "requester"
+                            ],
+                            "additionalProperties": false
+                          },
                           "findingSources": {
                             "type": "array",
                             "items": {
@@ -66611,6 +66740,38 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "assistance": {
+                    "type": "object",
+                    "properties": {
+                      "runId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40,64}$"
+                      },
+                      "sources": {
+                        "maxItems": 8,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 1024
+                        }
+                      },
+                      "signature": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "runId",
+                      "revision",
+                      "sources",
+                      "signature"
+                    ]
+                  },
                   "findingSelection": {
                     "type": "object",
                     "properties": {
@@ -66831,6 +66992,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -67700,6 +67893,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -69440,6 +69665,236 @@
         }
       }
     },
+    "/api/workspaces/{workspaceId}/changes/draft-story": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "baseRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40,64}$"
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 32000
+                  },
+                  "acceptanceCriteria": {
+                    "type": "string",
+                    "maxLength": 32000
+                  },
+                  "feature": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "requestId",
+                  "baseRevision",
+                  "title",
+                  "description",
+                  "acceptanceCriteria"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 250
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16000
+                    },
+                    "acceptanceCriteria": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16000
+                    },
+                    "questions": {
+                      "maxItems": 10,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "citations": {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "signature": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "signature"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "description",
+                    "acceptanceCriteria",
+                    "questions",
+                    "citations",
+                    "assistance"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspaceId}/changes/ai-review-input": {
       "post": {
         "requestBody": {
@@ -70114,6 +70569,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -70942,6 +71429,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -71919,6 +72438,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -73047,6 +73598,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -73875,6 +74458,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -74845,6 +75460,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -75810,6 +76457,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {
@@ -76638,6 +77317,38 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "assistance": {
+                      "type": "object",
+                      "properties": {
+                        "runId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        "sources": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 1024
+                          }
+                        },
+                        "requester": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "runId",
+                        "revision",
+                        "sources",
+                        "requester"
+                      ],
+                      "additionalProperties": false
+                    },
                     "findingSources": {
                       "type": "array",
                       "items": {

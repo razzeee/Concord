@@ -1,9 +1,14 @@
-import { capabilitySchema, contextChangeSchema } from "@concord/contracts";
+import {
+  capabilitySchema,
+  contextChangeSchema,
+  storyAssistanceSchema,
+} from "@concord/contracts";
 import { z } from "zod";
 import { toast } from "@/components/ui/toast";
 import { createUuid } from "@/lib/uuid";
 
 const localEditSchema = contextChangeSchema.extend({
+  assistance: storyAssistanceSchema.optional(),
   path: z.string(),
   baseRevision: z.string(),
   customCapabilities: z.string().optional(),

@@ -1671,8 +1671,40 @@ const findingSelectionSchema = z
     findingIds: z.array(idSchema).min(1).max(100),
   })
   .strict();
+export const storyNotesSchema = z
+  .object({
+    requestId: idSchema,
+    baseRevision: runnerCheckoutSchema.shape.revision,
+    title: z.string().max(1000),
+    description: z.string().max(32000),
+    acceptanceCriteria: z.string().max(32000),
+    feature: z.string().optional(),
+  })
+  .strict();
+export const storySuggestionSchema = z
+  .object({
+    title: z.string().trim().min(1).max(250),
+    description: z.string().trim().min(1).max(16000),
+    acceptanceCriteria: z.string().trim().min(1).max(16000),
+    questions: z.array(z.string().trim().min(1).max(500)).max(10),
+    citations: z.array(z.string()).max(8),
+  })
+  .strict();
+const storySourcesSchema = z.object({
+  runId: idSchema,
+  revision: runnerCheckoutSchema.shape.revision,
+  sources: z.array(z.string().max(1024)).max(8),
+});
+export const storyAssistanceSchema = storySourcesSchema.extend({
+  signature: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type StoryAssistance = z.infer<typeof storyAssistanceSchema>;
+export const draftStoryResponseSchema = storySuggestionSchema.extend({
+  assistance: storyAssistanceSchema,
+});
 export const createContextDraftSchema = z
   .object({
+    assistance: storyAssistanceSchema.optional(),
     findingSelection: findingSelectionSchema.optional(),
     requestId: idSchema.optional(),
     path: contextDraftPathSchema,
@@ -1825,6 +1857,7 @@ export const publicationFailureCodeSchema = z.enum([
 ]);
 export const contextDraftSchema = z
   .object({
+    assistance: storySourcesSchema.extend({ requester: z.string() }).optional(),
     findingSources: z
       .array(
         findingSelectionSchema.extend({
@@ -2536,6 +2569,7 @@ export type Event = z.infer<typeof eventSchema>;
 // Workspace Bot & User-Specific Agent Profiles (Issue 27)
 export const agentProfileScopeSchema = z.enum(["workspace_bot", "user_agent"]);
 export const aiUsageKindSchema = z.enum([
+  "authoring",
   "analysis",
   "workbench",
   "code_review",

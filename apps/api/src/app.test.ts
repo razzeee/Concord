@@ -1,4 +1,5 @@
 import { crc32 } from "node:zlib";
+import { createServer } from "node:http";
 import sharp from "sharp";
 import type { RepositorySnapshotReader } from "@concord/git";
 import {
@@ -11033,6 +11034,146 @@ integration("walking-skeleton API", () => {
         .where(eq(auditEvents.action, "context_draft.publication_requested")),
     ).toHaveLength(2);
   });
+
+  test("drafts a cited story privately and records assistance only on explicit save", async () => {
+    const headers = { cookie: await signIn(), origin };
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers,
+      payload: {
+        name: "Writing",
+        slug: "writing",
+        capabilities: ["core", "product"],
+      },
+    });
+    const workspaceId = created.json().id;
+    const base = `/api/workspaces/${workspaceId}`;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    const path = "context/product/features/refunds.md";
+    repositoryFiles = [
+      {
+        path,
+        content:
+          "---\nid: feature-refunds\ntype: feature\ntitle: Refunds\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nShow the refunded amount.\n",
+      },
+    ];
+    const requestId = crypto.randomUUID();
+    const generate = () =>
+      app.inject({
+        method: "POST",
+        url: `${base}/changes/draft-story`,
+        headers,
+        payload: {
+          requestId,
+          baseRevision: pinnedRevision,
+          title: "",
+          description: "Show a receipt for refunds",
+          acceptanceCriteria: "",
+        },
+      });
+    expect((await generate()).statusCode).toBe(403);
+    const suggestion = {
+      title: "Refund receipt",
+      description: "Show the customer a receipt.",
+      acceptanceCriteria: "The receipt shows the refunded amount.",
+      questions: ["Which currency should appear?"],
+      citations: [path],
+    };
+    const provider = createServer((_req, res) => {
+      const choice = {
+        index: 0,
+        delta: { role: "assistant", content: JSON.stringify(suggestion) },
+        finish_reason: "stop",
+      };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({ id: "story", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [choice], usage: { prompt_tokens: 12, completion_tokens: 10, total_tokens: 22 } })}\n\ndata: [DONE]\n\n`,
+      );
+    });
+    await new Promise<void>((resolve) =>
+      provider.listen(0, "127.0.0.1", resolve),
+    );
+    try {
+      const bot = await app.inject({
+        method: "POST",
+        url: `${base}/agents`,
+        headers,
+        payload: {
+          scope: "workspace_bot",
+          name: "Story writer",
+          provider: "openai",
+          model: "test-model",
+          allowedCapabilities: ["core"],
+          baseUrl: `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`,
+          credential: "fixture",
+        },
+      });
+      expect(bot.statusCode, bot.body).toBe(201);
+      expect((await generate()).statusCode).toBe(403);
+      const enabled = await app.inject({
+        method: "PATCH",
+        url: `${base}/agents/${bot.json().id}`,
+        headers,
+        payload: { allowedCapabilities: ["core", "product"] },
+      });
+      expect(enabled.statusCode, enabled.body).toBe(200);
+      const result = await generate();
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json()).toMatchObject(suggestion);
+      const get = async (suffix: string) =>
+        (await app.inject({ url: `${base}/${suffix}`, headers })).json();
+      expect(await get("drafts")).toMatchObject({ drafts: [] });
+      expect(await get("workbench/threads")).toEqual([]);
+      const { assistance } = result.json();
+      expect(
+        await get(`ai-usage?scope=workspace_bot&runId=${assistance.runId}`),
+      ).toMatchObject({ totals: { calls: 1 }, runs: [{ kind: "authoring" }] });
+      const save = (proof: typeof assistance) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/drafts`,
+          headers,
+          payload: {
+            requestId,
+            path: `context/product/stories/story-${requestId}.md`,
+            baseRevision: pinnedRevision,
+            assistance: proof,
+            artifact: {
+              id: `story-${requestId}`,
+              type: "story",
+              title: suggestion.title,
+              status: "proposed",
+              owners: ["product@example.com"],
+              capabilities: ["product"],
+              relationships: [],
+              markdown: `## Description\n\n${suggestion.description}\n\n## Acceptance criteria\n\n${suggestion.acceptanceCriteria}`,
+            },
+          },
+        });
+      expect((await save({ ...assistance, sources: [] })).statusCode).toBe(400);
+      const saved = await save(assistance);
+      expect(saved.statusCode, saved.body).toBe(201);
+      expect(await get(`drafts/${requestId}`)).toMatchObject({
+        assistance: {
+          requester: "admin@example.com",
+          sources: [path],
+          revision: pinnedRevision,
+        },
+      });
+      suggestion.citations = ["context/design/private.md"];
+      expect((await generate()).statusCode).toBe(502);
+    } finally {
+      provider.close();
+    }
+  }, 30000);
 
   test("contributors edit lossless drafts, preview full-snapshot validation, and queue valid publication", async () => {
     const cookie = await signIn();

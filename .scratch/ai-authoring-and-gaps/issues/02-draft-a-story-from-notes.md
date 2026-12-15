@@ -8,9 +8,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Generate title, description and observable acceptance criteria from notes and accessible context. Show citations and unanswered questions instead of guessing rules.
-- [ ] Undo restores the notes. Preserve typing during generation, cancellation and provider failure. Manual editing remains available.
-- [ ] Verify profile permissions, usage recording and explicit saving with requester and source history. Generation alone creates neither a shared draft nor a Workbench thread.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Generate title, description and observable acceptance criteria from notes and accessible context. Show citations and unanswered questions instead of guessing rules.
+- [x] Undo restores the notes. Preserve typing during generation, cancellation and provider failure. Manual editing remains available.
+- [x] Verify profile permissions, usage recording and explicit saving with requester and source history. Generation alone creates neither a shared draft nor a Workbench thread.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

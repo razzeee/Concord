@@ -12,6 +12,7 @@ import {
   ExternalLinkIcon,
   GitPullRequestIcon,
   PaletteIcon,
+  PenLineIcon,
   RefreshCwIcon,
   TerminalSquareIcon,
 } from "lucide-react";
@@ -43,6 +44,7 @@ const kindMeta: Record<
   { label: string; Icon: typeof ActivityIcon }
 > = {
   analysis: { label: "Analysis session", Icon: ActivityIcon },
+  authoring: { label: "AI drafting", Icon: PenLineIcon },
   workbench: { label: "Workbench thread", Icon: TerminalSquareIcon },
   code_review: { label: "Code review", Icon: GitPullRequestIcon },
   implementation: { label: "Implementation", Icon: Code2Icon },
