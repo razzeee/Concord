@@ -520,6 +520,26 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
       });
     }
 
+    function saveProvider(
+      settings = {
+        autoProvisionUsers: true,
+        allowedEmailDomains: ["acme.test"],
+      },
+    ) {
+      return app.inject({
+        method: "PUT",
+        url: "/api/admin/auth/oidc",
+        headers: { cookie: adminCookie, origin: options.webOrigin },
+        payload: {
+          enabled: true,
+          issuer: jitIssuer,
+          clientId: "concord-jit",
+          clientSecret: "super-secret-client-secret",
+          ...settings,
+        },
+      });
+    }
+
     test.each([
       { autoProvisionUsers: false, allowedEmailDomains: ["acme.test"] },
       { autoProvisionUsers: true, allowedEmailDomains: ["other.test"] },
@@ -527,23 +547,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
       const email = `changing-${randomUUID()}@acme.test`;
       const headers = { cookie: adminCookie, origin: options.webOrigin };
       const url = "/api/admin/auth/oidc";
-      const save = (settings: typeof policy) =>
-        app.inject({
-          method: "PUT",
-          url,
-          headers,
-          payload: {
-            enabled: true,
-            issuer: jitIssuer,
-            clientId: "concord-jit",
-            clientSecret: "super-secret-client-secret",
-            ...settings,
-          },
-        });
-      const initial = await save({
-        autoProvisionUsers: true,
-        allowedEmailDomains: ["acme.test"],
-      });
+      const initial = await saveProvider();
       expect(initial.statusCode).toBe(200);
       try {
         let updated: number | undefined;
@@ -553,7 +557,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
           {
             version,
             duringExchange: async () => {
-              updated = (await save(policy)).statusCode;
+              updated = (await saveProvider(policy)).statusCode;
             },
           },
         );
@@ -573,24 +577,42 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
       }
     });
 
+    test("rejects attempts that expire during token exchange before provisioning or sign-in", async () => {
+      expect((await saveProvider()).statusCode).toBe(200);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const { version } = (await app.inject("/api/auth/signup")).json();
+        const expired = await runOidcFlow(
+          {},
+          {
+            version,
+            duringExchange: async () => {
+              vi.setSystemTime(Date.now() + 600_000);
+            },
+          },
+        );
+        expect(expired.headers.location).toBe("/login?oidc=failed");
+        expect(expired.cookies.some((c) => c.name === sessionCookieName)).toBe(
+          false,
+        );
+        expect(
+          await database.db
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.email, jitUserEmail)),
+        ).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+        await database.db.delete(oidcProviders);
+      }
+    });
+
     test("saves provider config, auto-provisions verified allowed users, rejects unverified/disallowed, and removes config", async () => {
       expect((await app.inject("/api/auth/options")).json()).toEqual({
         oidcEnabled: false,
       });
 
-      const saved = await app.inject({
-        method: "PUT",
-        url: "/api/admin/auth/oidc",
-        headers: { cookie: adminCookie, origin: options.webOrigin },
-        payload: {
-          enabled: true,
-          issuer: jitIssuer,
-          clientId: "concord-jit",
-          clientSecret: "super-secret-client-secret",
-          autoProvisionUsers: true,
-          allowedEmailDomains: ["acme.test"],
-        },
-      });
+      const saved = await saveProvider();
       expect(saved.statusCode, saved.body).toBe(200);
       expect(saved.json()).toMatchObject({
         source: "database",
