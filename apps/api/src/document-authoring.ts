@@ -3,10 +3,33 @@ import {
   defaultMarkdownForType,
   documentNotesSchema,
   draftDocumentResponseSchema,
+  linkedProposalSchema,
 } from "@concord/contracts";
 
 type Notes = z.infer<typeof documentNotesSchema>;
 type Source = { path: string; excerpt: string };
+
+export const breakdownPrompt = `For a broad outcome or a better fitting product type, also include an optional "breakdown" array of up to eight alternatives to the original draft. Each item has type (feature, story or requirement), title, description, optional observable criteria, and optionally feature (zero-based index of its parent feature for a story or the feature a requirement applies to). Use only supplied facts. Never invent rules or evidence.`;
+
+export function parseAuthoringResponse(text: string, product: boolean) {
+  const { breakdown, ...original } = z
+    .object({
+      breakdown: z.array(linkedProposalSchema).max(8).optional(),
+    })
+    .passthrough()
+    .parse(JSON.parse(text));
+  if (
+    breakdown?.some(
+      (item) =>
+        !product ||
+        (item.feature !== undefined &&
+          (item.type === "feature" ||
+            breakdown[item.feature]?.type !== "feature")),
+    )
+  )
+    throw new Error("Invalid product breakdown");
+  return { breakdown, original };
+}
 
 function missingEvidence(type: Notes["type"], heading: string) {
   if (heading === "Details") {

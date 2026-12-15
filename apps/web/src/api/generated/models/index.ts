@@ -1137,6 +1137,8 @@ export * from './postApiWorkspacesWorkspaceIdChangesAuthoringContextBodyOutcome'
 export * from './postApiWorkspacesWorkspaceIdChangesAuthoringContextBodyType';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200Assistance';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200BreakdownItem';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200BreakdownItemType';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200Related';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200RelatedMatchesItem';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200RelatedMatchesItemKind';
@@ -1144,6 +1146,8 @@ export * from './postApiWorkspacesWorkspaceIdChangesDraftDocumentBody';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftDocumentBodyType';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200Assistance';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200BreakdownItem';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200BreakdownItemType';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200Related';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200RelatedMatchesItem';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200RelatedMatchesItemKind';

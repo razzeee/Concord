@@ -1783,7 +1783,23 @@ const relatedWorkSchema = z.object({
   ),
 });
 export type RelatedWork = z.infer<typeof relatedWorkSchema>;
+export const linkedProposalSchema = z.strictObject({
+  type: z.enum(["feature", "story", "requirement"]),
+  title: storySuggestionSchema.shape.title,
+  description: storySuggestionSchema.shape.description,
+  criteria: storySuggestionSchema.shape.acceptanceCriteria.optional(),
+  feature: z.number().int().min(0).max(7).optional(),
+});
 export const draftStoryResponseSchema = storySuggestionSchema.extend({
+  breakdown: z
+    .array(
+      linkedProposalSchema.extend({
+        requestId: idSchema,
+        signature: storyAssistanceSchema.shape.signature,
+      }),
+    )
+    .max(8)
+    .optional(),
   assistance: storyAssistanceSchema,
   related: relatedWorkSchema,
 });
