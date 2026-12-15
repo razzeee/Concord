@@ -42,7 +42,15 @@ export const gapScanSchema = z.object({
 export const gapSchema = z.object({
   id: z.uuid(),
   kind: z.literal("missing"),
-  status: z.literal("open"),
+  status: z.enum(["open", "in_progress"]),
+  proposal: z
+    .object({
+      kind: z.enum(["draft", "review"]),
+      draftNumber: z.number().int().positive(),
+      href: z.string(),
+      revision: z.string(),
+    })
+    .optional(),
   scope: z.literal("published"),
   storyCount: z.number().int(),
   reason: z.string(),

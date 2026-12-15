@@ -250,6 +250,7 @@ import {
   editableArtifactFields,
   parseContextSnapshot,
   renderContextArtifact,
+  storyCoverage,
   validateContextDraft,
 } from "@concord/context";
 import {
@@ -7715,8 +7716,9 @@ export async function createApp(options: AppOptions) {
       });
     }
 
-    async function visibleGapScans(userId: string, workspaceId: string) {
-      const context = await indexedContext(userId, workspaceId);
+    function visibleGapScans(
+      context: Awaited<ReturnType<typeof indexedContext>>,
+    ) {
       if (
         !context.access.capabilities.includes("product") ||
         !context.currentOrigin ||
@@ -7724,7 +7726,7 @@ export async function createApp(options: AppOptions) {
       )
         return sql`false`;
       return and(
-        eq(gapScans.workspaceId, workspaceId),
+        eq(gapScans.workspaceId, context.run.workspaceId),
         eq(contextIndexRuns.connectionId, context.connection.id),
         eq(gapScans.sourceGeneration, context.connection.sourceGeneration),
         arrayContained(gapScans.capabilities, context.access.capabilities),
@@ -7916,7 +7918,9 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           scanId: string;
         };
-        const visible = await visibleGapScans(user.id, workspaceId);
+        const visible = visibleGapScans(
+          await indexedContext(user.id, workspaceId),
+        );
         const [scan] = await db
           .select({
             id: gapScans.id,
@@ -7953,16 +7957,101 @@ export async function createApp(options: AppOptions) {
       },
     );
 
+    async function gapProposals(
+      userId: string,
+      connection: typeof repositoryConnections.$inferSelect,
+    ) {
+      const { workspaceId } = connection;
+      const access = await loadWorkspaceAccess(db, userId, workspaceId);
+      if (
+        !access ||
+        decideWorkspaceAction(
+          access.roles,
+          access.capabilities,
+          "product.use",
+          access.archived,
+        ).outcome !== "allow"
+      )
+        return [];
+      const rows = await db
+        .selectDistinctOn([contextDrafts.id], {
+          draft: contextDrafts,
+          slug: workspaces.slug,
+          review: {
+            state: contextReviews.state,
+            head: contextReviews.headRevision,
+            target: contextReviews.targetRevision,
+            pullRequest: contextReviews.externalPullRequestId,
+          },
+        })
+        .from(contextDrafts)
+        .innerJoin(workspaces, eq(workspaces.id, contextDrafts.workspaceId))
+        .leftJoin(
+          contextReviews,
+          and(
+            eq(contextReviews.draftId, contextDrafts.id),
+            eq(contextReviews.connectionId, connection.id),
+            eq(contextReviews.workspaceId, workspaceId),
+          ),
+        )
+        .where(
+          and(
+            eq(contextDrafts.workspaceId, workspaceId),
+            eq(contextDrafts.connectionId, connection.id),
+            eq(contextDrafts.reviewInputOnly, false),
+            inArray(contextDrafts.status, ["draft", "reviewing"]),
+            sql`${contextDrafts.path} like 'context/product/stories/%'`,
+            sql`${contextDrafts.artifact}->>'type' = 'story'`,
+          ),
+        )
+        .orderBy(contextDrafts.id, desc(contextReviews.generation));
+      return rows.flatMap(({ draft, slug, review }) => {
+        if (
+          !draftSourceMatches(draft, connection) ||
+          draft.baseRevision !== connection.currentRevision ||
+          !draft.artifact.capabilities.every((cap) =>
+            access.capabilities.includes(cap),
+          )
+        )
+          return [];
+        let revision = draft.updatedAt.toISOString();
+        if (draft.status === "reviewing") {
+          if (
+            !review?.head ||
+            !review.pullRequest ||
+            review.target !== draft.baseRevision ||
+            !["open", "approved"].includes(review.state)
+          )
+            return [];
+          revision = review.head;
+        }
+        return [
+          {
+            covers: storyCoverage([draft.artifact]),
+            relationships: draft.artifact.relationships,
+            proposal: {
+              kind: draft.status === "reviewing" ? "review" : "draft",
+              draftNumber: draft.number,
+              href: `/${slug}/drafts/${draft.number}`,
+              revision,
+            },
+          },
+        ];
+      });
+    }
+
     app.get("/api/workspaces/:workspaceId/gaps", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
-      const visible = await visibleGapScans(user.id, workspaceId);
-      const items = await db
+      const context = await indexedContext(user.id, workspaceId);
+      const visible = visibleGapScans(context);
+      const rows = await db
         .selectDistinctOn([gaps.id], {
           id: gaps.id,
           kind: sql<string>`'missing'`,
           status: gaps.status,
+          markdown: indexedContextArtifacts.markdown,
           scope: gapScans.scope,
           storyCount: gapScans.storyCount,
           reason: gapEvidence.reason,
@@ -7994,7 +8083,24 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .orderBy(gaps.id, desc(gapScans.createdAt));
-      return { items, openCount: items.length };
+      const proposals = rows.length
+        ? await gapProposals(user.id, context.connection)
+        : [];
+      const items = rows.map(({ markdown, ...item }) => {
+        const match = proposals.find(
+          ({ covers, relationships }) =>
+            relationships.some(
+              (edge) => edge.target === item.evidence.stableId,
+            ) || covers({ ...item.evidence, markdown }),
+        );
+        return match
+          ? { ...item, status: "in_progress", proposal: match.proposal }
+          : item;
+      });
+      return {
+        items,
+        openCount: items.filter((item) => item.status === "open").length,
+      };
     });
 
     app.get(

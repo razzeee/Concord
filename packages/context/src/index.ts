@@ -189,6 +189,29 @@ function strings(value: unknown) {
     : null;
 }
 
+function normalizedWords(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+export function storyCoverage(
+  stories: { title: string | null; markdown: string }[],
+) {
+  const corpus = stories
+    .map((story) => ` ${normalizedWords(`${story.title} ${story.markdown}`)} `)
+    .join("\n");
+  return (requirement: {
+    title: string | null;
+    stableId: string;
+    markdown: string;
+  }) =>
+    [requirement.title, requirement.stableId, requirement.markdown].some(
+      (text) => text && corpus.includes(` ${normalizedWords(text)} `),
+    );
+}
+
 export function publicationText(markdown: string) {
   const attachments: { label: string; text: string }[] = [];
   const inline = new Set<number>();

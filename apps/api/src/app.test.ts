@@ -9385,6 +9385,114 @@ integration("walking-skeleton API", () => {
     expect((await start(viewer)).statusCode).toBe(403);
     expect((await start(outsider)).statusCode).toBe(404);
     expect((await get("gaps", outsider)).statusCode).toBe(404);
+    const saved = await app.inject({
+      method: "POST",
+      url: `${url}/stories/drafts`,
+      headers: { cookie: owner, origin },
+      payload: {
+        requestId: crypto.randomUUID(),
+        artifact: {
+          title: "Keep a payment record",
+          status: "proposed",
+          owners: ["po@example.com"],
+          relationships: [],
+          markdown: "## Description\nI can download receipts for my orders.",
+        },
+      },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const draft = saved.json();
+    await scan();
+    const progress = (await get("gaps")).json();
+    expect(progress).toMatchObject({
+      openCount: 0,
+      items: [
+        {
+          id: gaps.items[0].id,
+          status: "in_progress",
+          storyCount: 1,
+          evidence: { revision: pinnedRevision },
+          proposal: {
+            kind: "draft",
+            draftNumber: draft.number,
+            href: `/coverage/drafts/${draft.number}`,
+            revision: draft.updatedAt,
+          },
+        },
+      ],
+    });
+    expect((await get("gaps", viewer)).json()).toEqual(gaps);
+    const [forge] = await database.db
+      .insert(gitForgeConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://forge.example.test",
+        apiTokenEncrypted: "token",
+        webhookSecretEncrypted: "secret",
+        accountId: 42,
+        accountUsername: "author",
+        status: "current",
+      })
+      .returning();
+    const head = "b".repeat(40);
+    await database.db
+      .update(contextDrafts)
+      .set({ status: "reviewing" })
+      .where(eq(contextDrafts.id, draft.id));
+    await database.db.insert(contextReviews).values({
+      workspaceId,
+      draftId: draft.id,
+      connectionId: connection!.id,
+      gitForgeConnectionId: forge!.id,
+      operationId: crypto.randomUUID(),
+      targetBranch: "main",
+      targetRevision: pinnedRevision,
+      headBranch: `concord/drafts/${draft.id}`,
+      headRevision: head,
+      state: "open",
+      externalPullRequestId: 15,
+      pullRequestNumber: 15,
+      pullRequestUrl: "https://forge.example.test/context/pulls/15",
+    });
+    const changeRole = (role: "product_owner" | "viewer") =>
+      database.db
+        .update(workspaceMemberships)
+        .set({ roles: [role] })
+        .where(
+          and(
+            eq(workspaceMemberships.workspaceId, workspaceId),
+            eq(workspaceMemberships.userId, member!.id),
+          ),
+        );
+    await changeRole("product_owner");
+    const path = `drafts/${draft.number}`;
+    expect((await get(path, viewer)).json()).toMatchObject({
+      status: "reviewing",
+      review: { head: { revision: head } },
+    });
+    expect((await get("gaps", viewer)).json()).toMatchObject({
+      openCount: 0,
+      items: [
+        {
+          id: gaps.items[0].id,
+          status: "in_progress",
+          evidence: { revision: pinnedRevision },
+          proposal: {
+            kind: "review",
+            revision: head,
+            href: `/coverage/${path}`,
+          },
+        },
+      ],
+    });
+    await changeRole("viewer");
+    expect((await get(path, viewer)).statusCode).toBe(403);
+    expect((await get("gaps", viewer)).json()).toEqual(gaps);
+    await database.db
+      .update(contextReviews)
+      .set({ state: "closed" })
+      .where(eq(contextReviews.draftId, draft.id));
+    expect((await get("gaps")).json()).toEqual(gaps);
     await database.db
       .update(repositoryConnections)
       .set({ sourceGeneration: 2 })

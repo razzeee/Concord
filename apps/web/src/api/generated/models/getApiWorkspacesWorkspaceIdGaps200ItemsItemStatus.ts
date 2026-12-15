@@ -10,4 +10,5 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus = typeof GetApiWor
 
 export const GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus = {
   open: 'open',
+  in_progress: 'in_progress',
 } as const;
