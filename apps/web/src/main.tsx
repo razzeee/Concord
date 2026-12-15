@@ -155,6 +155,7 @@ import { StoryForm } from "@/story-form";
 import { useBulkStoryEdit } from "@/bulk-story-edit";
 import { orderStories, storyOrder, StoryOrderSelect } from "@/story-order";
 import { StoryList, StoryRow } from "@/components/story-list";
+import { FindGaps } from "@/components/find-gaps";
 import { editableArtifactFields } from "@concord/context/editable";
 import { SubmitContextChange } from "@/components/submit-context-change";
 import { ChangeComparison } from "@/components/change-comparison";
@@ -2530,6 +2531,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   New document
                 </Link>
               )}
+            {contextReady && <FindGaps workspaceId={workspaceId} />}
             {canEngineer && workbenchReadiness.missing ? (
               <WorkspaceSetupHint
                 workspaceId={workspaceId}
@@ -4570,6 +4572,13 @@ function ArtifactPage() {
               <span className="capitalize text-foreground/80">
                 {artifact.type?.replaceAll("-", " ") ?? "Document"}
               </span>
+              {artifact.authoritative && !detail.data?.historical && (
+                <FindGaps
+                  workspaceId={workspaceId}
+                  documents={[artifact]}
+                  title={artifact.title ?? artifact.path}
+                />
+              )}
             </>
           ) : null}
         </nav>
@@ -9143,6 +9152,9 @@ function ProductStories({
               )}
               New story
             </Button>
+            {tab === "stories" && stories.data && (
+              <FindGaps workspaceId={workspaceId} documents={storyList} />
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={

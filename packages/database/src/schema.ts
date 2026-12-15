@@ -5,6 +5,7 @@ import {
   type DiffPreferences,
 } from "@concord/contracts";
 import type {
+  GapScanSelection,
   PublicationPreview,
   OrganizationRole,
   RunnerSettings,
@@ -1510,6 +1511,7 @@ export const gapScans = pgTable("gap_scans", {
   sourceGeneration: integer("source_generation").notNull(),
   capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
   scope: text("scope").notNull().default("published"),
+  selection: jsonb("selection").$type<GapScanSelection>(),
   status: text("status").notNull().default("queued"),
   storyCount: integer("story_count"),
   errorCode: text("error_code"),

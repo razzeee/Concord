@@ -56,6 +56,9 @@ import {
   indexedApplicationSymbols,
   interactiveThreads,
   migrateDatabase,
+  penpotConnections,
+  penpotSources,
+  penpotSnapshots,
   repositoryConnections,
   legacyRepositorySources,
   repositoryAccessSources,
@@ -9042,17 +9045,30 @@ integration("walking-skeleton API", () => {
         }),
       );
     const before = await sources();
-    const start = (cookie: string) =>
+    const start = (cookie: string, payload = {}, path = "gap-scans") =>
       app.inject({
         method: "POST",
-        url: `${url}/gap-scans`,
+        url: `${url}/${path}`,
         headers: { cookie, origin },
-        payload: {},
+        payload,
       });
-    const scan = async () => {
-      const response = await start(owner);
-      expect(response.statusCode, response.body).toBe(202);
-      const { id } = response.json<{ id: string }>();
+    const preview = (payload = {}) =>
+      start(owner, payload, "gap-scans/preview");
+    const scope = {
+      documentIds: [requirement!.id],
+      focus: "How do customers request refunds?",
+    };
+    const result = await preview(scope);
+    expect((await start(viewer, {}, "gap-scans/preview")).statusCode).toBe(403);
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json()).toMatchObject({
+      documentCount: 0,
+      repositories: [],
+      designs: [],
+      focus: scope.focus,
+    });
+    expect(result.json()).not.toHaveProperty("cost");
+    const processScan = async (id: string) => {
       execFileSync(
         process.execPath,
         [
@@ -9073,13 +9089,126 @@ integration("walking-skeleton API", () => {
         ],
         { cwd: new URL("../", import.meta.url), timeout: 15000 },
       );
-      expect((await get(`gap-scans/${id}`)).json()).toMatchObject({
+      return (await get(`gap-scans/${id}`)).json();
+    };
+    const scan = async (payload = {}) => {
+      const response = await start(owner, payload);
+      expect(response.statusCode, response.body).toBe(202);
+      const { id } = response.json<{ id: string }>();
+      const completed = await processScan(id);
+      expect(completed).toMatchObject({
         status: "completed",
         revision: pinnedRevision,
         scope: "published",
         storyCount: 1,
       });
+      return completed;
     };
+    const [penpot] = await database.db
+      .insert(penpotConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://penpot.test",
+        apiTokenEncrypted: "fixture",
+        accountId: crypto.randomUUID(),
+        accountName: "Atlas",
+      })
+      .returning();
+    const [design] = await database.db
+      .insert(penpotSources)
+      .values({
+        connectionId: penpot!.id,
+        fileId: crypto.randomUUID(),
+        name: "Checkout",
+      })
+      .returning();
+    const [snapshot] = await database.db
+      .insert(penpotSnapshots)
+      .values({
+        sourceId: design!.id,
+        sourceGeneration: 1,
+        sourceRevision: "4:1",
+        checksum: "a".repeat(64),
+        sourceUrl: "https://penpot.test/#/workspace",
+        sourceModifiedAt: new Date(),
+        objects: [],
+        documentKey: "checkout",
+        documentChecksum: "b".repeat(64),
+        documentBytes: 1024,
+      })
+      .returning();
+    await database.db
+      .update(penpotSources)
+      .set({ currentSnapshotId: snapshot!.id, status: "current" })
+      .where(eq(penpotSources.id, design!.id));
+    expect((await preview()).json().designs).toEqual([]);
+    expect((await start(owner, { designIds: [design!.id] })).statusCode).toBe(
+      403,
+    );
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core", "product", "design"] })
+      .where(eq(workspaces.id, workspaceId));
+    const repositories = await database.db
+      .insert(repositoryConnections)
+      .values(
+        ["web", "mobile"].map((name) => ({
+          workspaceId,
+          kind: "application" as const,
+          fullName: `store/${name}`,
+          url: `https://git.example/${name}.git`,
+          ref: "main",
+          status: "current" as const,
+          currentRevision: pinnedRevision,
+        })),
+      )
+      .returning();
+    const all = (await preview()).json();
+    expect(all.documentCount).toBe(3);
+    expect(all.repositories).toHaveLength(2);
+    expect(all.designs).toEqual([
+      { id: design!.id, name: "Checkout", snapshotId: snapshot!.id },
+    ]);
+    const queued = await start(owner, { previewId: all.previewId });
+    expect(queued.statusCode, queued.body).toBe(202);
+    await database.db
+      .update(penpotSources)
+      .set({ status: "unavailable" })
+      .where(eq(penpotSources.id, design!.id));
+    expect(await processScan(queued.json().id)).toMatchObject({
+      status: "failed",
+      errorCode: "source_changed",
+      selection: null,
+    });
+    expect((await start(owner, { previewId: all.previewId })).statusCode).toBe(
+      409,
+    );
+    const narrow = {
+      repositoryIds: [repositories[0]!.id],
+      designIds: [],
+      focus: "How do customers request refunds?",
+    };
+    const selected = (await preview(narrow)).json();
+    expect((await start(owner, narrow)).statusCode).toBe(409);
+    expect(selected).toMatchObject({
+      documentCount: 2,
+      designs: [],
+      repositories: [{ name: "store/web", revision: pinnedRevision }],
+    });
+    expect(
+      (await start(owner, { ...narrow, previewId: all.previewId })).statusCode,
+    ).toBe(409);
+    for (const key of ["documentIds", "repositoryIds", "designIds"]) {
+      const forbidden = { [key]: [crypto.randomUUID()] };
+      expect((await preview(forbidden)).statusCode).toBe(403);
+      expect((await start(owner, forbidden)).statusCode).toBe(403);
+    }
+    const completed = await scan({ ...narrow, previewId: selected.previewId });
+    expect(completed.selection).toEqual(selected);
+    expect(
+      (await get(`gap-scans/${completed.id}`, viewer)).json().selection,
+    ).toBeNull();
+    expect((await get("gaps")).json().openCount).toBe(0);
     await scan();
     const gaps = (await get("gaps")).json();
     expect(gaps).toMatchObject({

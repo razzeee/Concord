@@ -270,6 +270,8 @@ import {
   indexedApplicationSymbols,
   indexedContextArtifacts,
   gapScans,
+  gapSources,
+  hasGapSources,
   gaps,
   gapEvidence,
   indexedContextLinks,
@@ -7717,52 +7719,151 @@ export async function createApp(options: AppOptions) {
       );
     }
 
+    async function prepareGapScan(
+      userId: string,
+      workspaceId: string,
+      body: unknown,
+      action: "preview" | "start",
+    ) {
+      const input = startGapScanSchema.parse(body);
+      const access = await authorizeWorkspace(
+        db,
+        userId,
+        workspaceId,
+        "product.use",
+      );
+      if (!access.aiValidationEnabled)
+        throw new HttpError(
+          403,
+          "validation_disabled",
+          "You cannot start a scan.",
+        );
+      const context = await indexedContext(userId, workspaceId);
+      const { run, connection } = context;
+      const [source] = await db
+        .select({ id: repositoryRevisions.id })
+        .from(repositoryRevisions)
+        .where(
+          and(
+            eq(repositoryRevisions.connectionId, connection.id),
+            eq(repositoryRevisions.revision, run.revision),
+            eq(
+              repositoryRevisions.sourceGeneration,
+              connection.sourceGeneration,
+            ),
+          ),
+        )
+        .limit(1);
+      if (
+        !source ||
+        !context.currentOrigin ||
+        connection.pendingUrl ||
+        context.metadata.indexStatus !== "current"
+      )
+        throw new HttpError(
+          409,
+          "context_not_current",
+          "Wait for the published context index to finish before scanning.",
+        );
+      const documents = await db
+        .select({
+          id: indexedContextArtifacts.id,
+          matches: input.focus
+            ? sql<boolean>`to_tsvector('english', coalesce(${indexedContextArtifacts.title}, '') || ' ' || ${indexedContextArtifacts.markdown}) @@ plainto_tsquery('english', ${input.focus})`
+            : sql<boolean>`true`,
+        })
+        .from(indexedContextArtifacts)
+        .where(
+          and(
+            context.visibleArtifacts,
+            eq(indexedContextArtifacts.authoritative, true),
+            input.documentIds &&
+              inArray(indexedContextArtifacts.id, input.documentIds),
+          ),
+        )
+        .orderBy(indexedContextArtifacts.id);
+      if (input.documentIds && input.documentIds.length !== documents.length)
+        throw new HttpError(
+          403,
+          "invalid_scope",
+          "A selected document is unavailable.",
+        );
+      const documentIds = documents.filter((d) => d.matches).map((d) => d.id);
+      const available = await gapSources(
+        db,
+        workspaceId,
+        access.capabilities.includes("design"),
+      );
+      const repositories = available.repositories.filter(
+        (r) => !input.repositoryIds || input.repositoryIds.includes(r.id),
+      );
+      const designs = available.designs.filter(
+        (d) => !input.designIds || input.designIds.includes(d.id),
+      );
+      if (
+        (input.repositoryIds &&
+          repositories.length !== input.repositoryIds.length) ||
+        (input.designIds && designs.length !== input.designIds.length)
+      )
+        throw new HttpError(
+          403,
+          "invalid_scope",
+          "A selected source is unavailable.",
+        );
+      const sources = {
+        documentIds,
+        documentCount: documentIds.length,
+        focus: input.focus ?? "",
+        repositories,
+        designs,
+      };
+      const previewId = createHash("sha256")
+        .update(
+          JSON.stringify([
+            userId,
+            run.id,
+            connection.sourceGeneration,
+            sources,
+          ]),
+        )
+        .digest("hex");
+      if (
+        action === "start" &&
+        Object.keys(input).length &&
+        input.previewId !== previewId
+      )
+        throw new HttpError(
+          409,
+          "scope_changed",
+          "Sources changed. Preview the scan again.",
+        );
+      return { access, run, connection, selection: { ...sources, previewId } };
+    }
+
+    app.post(
+      "/api/workspaces/:workspaceId/gap-scans/preview",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        return (
+          await prepareGapScan(user.id, workspaceId, request.body, "preview")
+        ).selection;
+      },
+    );
+
     app.post(
       "/api/workspaces/:workspaceId/gap-scans",
       async (request, reply) => {
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
-        startGapScanSchema.parse(request.body);
-        const access = await authorizeWorkspace(
-          db,
+        const { access, run, connection, selection } = await prepareGapScan(
           user.id,
           workspaceId,
-          "product.use",
+          request.body,
+          "start",
         );
-        if (!access.aiValidationEnabled)
-          throw new HttpError(
-            403,
-            "validation_disabled",
-            "You cannot start a scan.",
-          );
-        const context = await indexedContext(user.id, workspaceId);
-        const { run, connection } = context;
-        const [source] = await db
-          .select({ id: repositoryRevisions.id })
-          .from(repositoryRevisions)
-          .where(
-            and(
-              eq(repositoryRevisions.connectionId, connection.id),
-              eq(repositoryRevisions.revision, run.revision),
-              eq(
-                repositoryRevisions.sourceGeneration,
-                connection.sourceGeneration,
-              ),
-            ),
-          )
-          .limit(1);
-        if (
-          !source ||
-          !context.currentOrigin ||
-          connection.pendingUrl ||
-          context.metadata.indexStatus !== "current"
-        )
-          throw new HttpError(
-            409,
-            "context_not_current",
-            "Wait for the published context index to finish before scanning.",
-          );
         const scan = await db.transaction(async (tx) => {
           const [created] = await tx
             .insert(gapScans)
@@ -7772,6 +7873,7 @@ export async function createApp(options: AppOptions) {
               runId: run.id,
               sourceGeneration: connection.sourceGeneration,
               capabilities: access.capabilities,
+              selection,
             })
             .returning();
           await tx.insert(jobOutbox).values({
@@ -7784,6 +7886,7 @@ export async function createApp(options: AppOptions) {
         return reply.code(202).send({
           id: scan.id,
           scope: scan.scope,
+          selection,
           revision: run.revision,
           status: scan.status,
           storyCount: null,
@@ -7806,6 +7909,8 @@ export async function createApp(options: AppOptions) {
           .select({
             id: gapScans.id,
             scope: gapScans.scope,
+            selection: gapScans.selection,
+            requestedBy: gapScans.requestedByUserId,
             revision: contextIndexRuns.revision,
             status: gapScans.status,
             storyCount: gapScans.storyCount,
@@ -7815,6 +7920,23 @@ export async function createApp(options: AppOptions) {
           .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
           .where(and(visible, eq(gapScans.id, idSchema.parse(scanId))));
         if (!scan) throw new HttpError(404, "not_found", "Scan was not found");
+        if (scan.selection) {
+          const access =
+            scan.requestedBy === user.id &&
+            (await loadWorkspaceAccess(db, user.id, workspaceId));
+          if (
+            !access ||
+            !hasGapSources(
+              await gapSources(
+                db,
+                workspaceId,
+                access.capabilities.includes("design"),
+              ),
+              scan.selection,
+            )
+          )
+            scan.selection = null;
+        }
         return scan;
       },
     );

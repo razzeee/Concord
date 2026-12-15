@@ -5,6 +5,8 @@ import {
   type createDatabase,
   gapEvidence,
   gapScans,
+  gapSources,
+  hasGapSources,
   gaps,
   indexedContextArtifacts,
   indexedContextLinks,
@@ -82,6 +84,18 @@ export async function processGapScan(db: Database, input: unknown) {
         )
         .for("share");
       if (!source) return fail("source_changed");
+      if (
+        scan.selection &&
+        !hasGapSources(
+          await gapSources(
+            tx,
+            workspaceId,
+            access.capabilities.includes("design"),
+          ),
+          scan.selection,
+        )
+      )
+        return fail("source_changed");
 
       const artifacts = await tx
         .select()
@@ -120,9 +134,11 @@ export async function processGapScan(db: Database, input: unknown) {
       const corpus = stories
         .map((s) => ` ${normalized(`${s.title} ${s.markdown}`)} `)
         .join("\n");
+      const selected = scan.selection && new Set(scan.selection.documentIds);
       for (const requirement of readable) {
         if (
           requirement.type !== "requirement" ||
+          (selected && !selected.has(requirement.id)) ||
           !requirement.stableId ||
           !requirement.title ||
           linked.has(requirement.id)
