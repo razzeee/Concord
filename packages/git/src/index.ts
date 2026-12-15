@@ -200,6 +200,7 @@ export type RepositoryResolver = (input: {
   credential?: RepositoryCredential;
 }) => Promise<{ revision: string; sourceTimestamp: string }>;
 export type RepositorySnapshotReader = (input: {
+  includeStoryDates?: boolean;
   attachmentPaths?: string[];
   guidanceRepositoryId?: string;
   url: string;

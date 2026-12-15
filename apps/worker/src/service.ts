@@ -6032,6 +6032,7 @@ export async function processContextIndex(
       : undefined;
     const snapshot = await reader(
       omitUndefined({
+        includeStoryDates: true,
         url: prepared.revision.url,
         revision: data.revision,
         credential,
@@ -6044,6 +6045,15 @@ export async function processContextIndex(
       prepared.workspace.capabilities as Capability[],
     );
     const index = deriveContextIndex(parsed.artifacts);
+    const storyDates = new Map(
+      snapshot.files.map(({ path, storyDates }) => [
+        path,
+        storyDates && {
+          storyCreatedAt: new Date(storyDates.createdAt),
+          storyUpdatedAt: new Date(storyDates.updatedAt),
+        },
+      ]),
+    );
 
     await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
@@ -6115,6 +6125,7 @@ export async function processContextIndex(
               .insert(indexedContextArtifacts)
               .values(
                 index.artifacts.map((artifact) => ({
+                  ...storyDates.get(artifact.path),
                   runId: run.id,
                   path: artifact.path,
                   stableId: artifact.id,

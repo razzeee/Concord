@@ -10,6 +10,7 @@ import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemLinksItem } fr
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemProperties } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemProperties';
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemRelationshipsItem } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemRelationshipsItem';
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStatus } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStatus';
+import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStoryDates } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStoryDates';
 import type { GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemType } from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemType';
 
 export type GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItem = {
@@ -30,4 +31,5 @@ export type GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItem = {
   authoritative: boolean;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   artifactId: string;
+  storyDates?: GetApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStoryDates;
 };

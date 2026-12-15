@@ -613,6 +613,47 @@ async function ensureRevision(
   }
 }
 
+async function readStoryDates(mirror: string, revision: string) {
+  const { stdout } = await git(
+    [
+      "--git-dir",
+      mirror,
+      "log",
+      "--first-parent",
+      "--no-renames",
+      "--format=%ct",
+      "--name-status",
+      "-z",
+      "--diff-filter=AMT",
+      revision,
+      "--",
+      "context/product/stories/",
+    ],
+    { maxBuffer: repositorySnapshotLimits.maxTotalBytes },
+  );
+  const fields = stdout.split("\0");
+  const dates = new Map<string, { createdAt: string; updatedAt: string }>();
+  const updated = new Map<string, string>();
+  let timestamp = "";
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i]!.trim();
+    if (/^\d+$/.test(field)) {
+      timestamp = new Date(Number(field) * 1000).toISOString();
+    } else if (field) {
+      const path = fields[++i]!;
+      if (dates.has(path)) continue;
+      if (!updated.has(path)) updated.set(path, timestamp);
+      if (field === "A") {
+        dates.set(path, {
+          createdAt: timestamp,
+          updatedAt: updated.get(path)!,
+        });
+      }
+    }
+  }
+  return dates;
+}
+
 async function readContextSnapshot(
   root: string,
   url: string,
@@ -620,6 +661,7 @@ async function readContextSnapshot(
   credential?: RepositoryCredential,
   guidanceRepositoryId?: string,
   attachmentPaths?: string[],
+  includeStoryDates?: boolean,
 ) {
   const mirror = guidanceRepositoryId
     ? await ensureApplicationMirror(root, guidanceRepositoryId, url)
@@ -695,6 +737,10 @@ async function readContextSnapshot(
     });
   if (entries.length > repositorySnapshotLimits.maxFiles)
     throw new RepositoryError("snapshot_too_large");
+  const dates =
+    includeStoryDates && !guidanceRepositoryId
+      ? await readStoryDates(mirror, revision).catch(() => undefined)
+      : undefined;
   let totalBytes = 0;
   const files = [];
   for (const entry of entries) {
@@ -713,7 +759,12 @@ async function readContextSnapshot(
     )
       throw new RepositoryError("snapshot_too_large");
     if (content.includes("\0")) throw new RepositoryError("invalid_snapshot");
-    files.push({ path: entry.path, content });
+    const storyDates = dates?.get(entry.path);
+    files.push({
+      path: entry.path,
+      content,
+      ...(storyDates && { storyDates }),
+    });
   }
   return { revision, files };
 }
@@ -1025,6 +1076,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
         input.credential,
         input.guidanceRepositoryId,
         input.attachmentPaths,
+        input.includeStoryDates,
       ),
     );
   });

@@ -218,6 +218,57 @@ describe("repository runner", () => {
     expect(missing.body).not.toContain("do-not-leak");
   });
 
+  test("story dates follow the pinned Git history, not the latest repository commit", async () => {
+    const { directory } = await fixtureRepository();
+    const path = "context/product/stories";
+    await mkdir(join(directory, path), { recursive: true });
+    const commit = async (date: string) => {
+      await exec("git", ["add", "."], { cwd: directory });
+      await exec("git", ["commit", "-m", date], {
+        cwd: directory,
+        env: { ...process.env, GIT_COMMITTER_DATE: date },
+      });
+    };
+    const createdAt = "2026-04-01T10:00:00.000Z";
+    const updatedAt = "2026-04-02T10:00:00.000Z";
+    await writeFile(join(directory, path, "receipt.md"), "first");
+    await writeFile(join(directory, path, "payments.md"), "payments");
+    await commit(createdAt);
+    await writeFile(join(directory, path, "receipt.md"), "second");
+    await commit(updatedAt);
+    const revision = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: directory })
+    ).stdout.trim();
+    await writeFile(join(directory, path, "receipt.md"), "third");
+    await commit("2026-04-03T10:00:00.000Z");
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { url: directory, revision, includeStoryDates: true },
+    });
+    expect(response.json().files).toEqual(
+      expect.arrayContaining([
+        {
+          path: `${path}/receipt.md`,
+          content: "second",
+          storyDates: { createdAt, updatedAt },
+        },
+        {
+          path: `${path}/payments.md`,
+          content: "payments",
+          storyDates: { createdAt, updatedAt: createdAt },
+        },
+      ]),
+    );
+  });
+
   test("reads only repository guidance at the pinned revision", async () => {
     const fixture = await fixtureRepository();
     const dir = join(fixture.directory, ".agents/skills/ship");

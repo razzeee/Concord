@@ -5607,6 +5607,15 @@ integration("workspace worker durability", () => {
       files: [
         { path: featurePath, content: feature },
         { path: requirementPath, content: requirement },
+        {
+          path: "context/product/stories/receipt.md",
+          content:
+            "---\nid: story-receipt\ntype: story\ntitle: Receipt\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nEmail the receipt.\n",
+          storyDates: {
+            createdAt: "2026-09-01T10:00:00.000Z",
+            updatedAt: "2026-09-03T10:00:00.000Z",
+          },
+        },
       ],
     }));
     const input = {
@@ -5634,6 +5643,7 @@ integration("workspace worker durability", () => {
 
     expect(reader).toHaveBeenCalledOnce();
     expect(reader).toHaveBeenCalledWith({
+      includeStoryDates: true,
       url: "https://git.example/recorded-context.git",
       revision,
       credential: { username: "worker", token },
@@ -5644,14 +5654,19 @@ integration("workspace worker durability", () => {
         status: "completed",
         current: true,
         attempts: 1,
-        artifactCount: 2,
+        artifactCount: 3,
         errorCode: null,
       },
     ]);
     const artifacts = await database.db.select().from(indexedContextArtifacts);
-    expect(artifacts).toHaveLength(2);
+    expect(artifacts).toHaveLength(3);
     expect(artifacts).toEqual(
       expect.arrayContaining([
+        expect.objectContaining({
+          path: "context/product/stories/receipt.md",
+          storyCreatedAt: new Date("2026-09-01T10:00:00.000Z"),
+          storyUpdatedAt: new Date("2026-09-03T10:00:00.000Z"),
+        }),
         expect.objectContaining({
           path: featurePath,
           stableId: "feature-payments",
@@ -5687,7 +5702,7 @@ integration("workspace worker durability", () => {
         .from(sessionEvents)
         .where(eq(sessionEvents.type, "context.indexed")),
     ).toMatchObject([
-      { payload: { connectionId: connection!.id, revision, artifactCount: 2 } },
+      { payload: { connectionId: connection!.id, revision, artifactCount: 3 } },
     ]);
     expect(
       await database.db
@@ -5698,7 +5713,7 @@ integration("workspace worker durability", () => {
       {
         requestId: "index-job",
         outcome: "succeeded",
-        metadata: { revision, artifactCount: 2 },
+        metadata: { revision, artifactCount: 3 },
       },
     ]);
   });
