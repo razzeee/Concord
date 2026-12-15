@@ -24,6 +24,7 @@ export async function visibleComments(db: Reader, storyId: string) {
   const rows = await db
     .select({
       id: comments.id,
+      replyTo: comments.replyTo,
       author: users.name,
       text: comments.text,
       createdAt: comments.createdAt,
@@ -38,9 +39,11 @@ export async function visibleComments(db: Reader, storyId: string) {
         publicStoryVisible(),
       ),
     )
-    .orderBy(comments.createdAt);
+    .orderBy(comments.createdAt, comments.id);
+  const visible = new Set(rows.map((row) => row.id));
   return rows.map((row) => ({
     ...row,
+    replyTo: row.replyTo && visible.has(row.replyTo) ? row.replyTo : undefined,
     author: row.author.includes("@") ? "Participant" : row.author,
     createdAt: row.createdAt.toISOString(),
   }));
@@ -208,7 +211,20 @@ export function registerDiscussions(
         if (operation === "post") {
           if (policy === "disabled" || locked || blocked)
             return { status: 403 };
-          const { text } = postCommentSchema.parse(request.body);
+          const { text, replyTo } = postCommentSchema.parse(request.body);
+          if (replyTo) {
+            const [parent] = await tx
+              .select({ id: comments.id })
+              .from(comments)
+              .where(
+                and(
+                  thread,
+                  eq(comments.id, replyTo),
+                  eq(comments.status, "approved"),
+                ),
+              );
+            if (!parent) return { status: 404 };
+          }
           const [trusted] =
             policy === "first-post"
               ? await tx
@@ -228,6 +244,7 @@ export function registerDiscussions(
               : [];
           const approved = policy === "immediate" || !!trusted;
           await tx.insert(comments).values({
+            replyTo,
             workspaceId,
             storyId,
             revision: story.revision,
@@ -250,7 +267,7 @@ export function registerDiscussions(
               .from(comments)
               .innerJoin(users, eq(users.id, comments.authorId))
               .where(thread)
-              .orderBy(comments.createdAt)
+              .orderBy(comments.createdAt, comments.id)
           : [];
         const blockedAuthors = moderator
           ? await tx

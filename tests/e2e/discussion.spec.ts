@@ -1,5 +1,83 @@
 import { expect, test } from "@playwright/test";
 
+test("reply to a public comment or cancel without losing the draft", async ({
+  page,
+}, info) => {
+  const id = "20000000-0000-4000-8000-000000000001";
+  const parent = {
+    id: "20000000-0000-4000-8000-000000000002",
+    author: "Sam",
+    text: "Can I pay by card?",
+    createdAt: "2026-12-14T12:00:00Z",
+  };
+  const text = "Do you accept debit cards?";
+  const reply = {
+    ...parent,
+    id: "20000000-0000-4000-8000-000000000003",
+    replyTo: parent.id,
+    text,
+  };
+  let posted = false;
+  await page.emulateMedia({
+    colorScheme: info.project.name === "narrow" ? "dark" : "light",
+    reducedMotion: "reduce",
+  });
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => {
+      const request = route.request();
+      if (request.url().endsWith("/api/session"))
+        return route.fulfill({
+          json: {
+            user: {
+              id,
+              name: "Sam",
+              email: "sam@example.test",
+              themePreference: "system",
+              isAdministrator: false,
+            },
+            impersonation: null,
+          },
+        });
+      if (!request.url().endsWith(`/api/discussions/${id}`))
+        return route.fulfill({ json: [] });
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual({ text, replyTo: parent.id });
+        posted = true;
+        return route.fulfill({ status: 201, json: { approved: true } });
+      }
+      return route.fulfill({
+        json: {
+          title: "Checkout",
+          policy: "immediate",
+          locked: false,
+          blocked: false,
+          comments: posted ? [parent, reply] : [parent],
+          moderation: null,
+        },
+      });
+    },
+  );
+  await page.goto(`/discussion/${id}`);
+  const input = page.getByLabel("Your comment");
+  await input.fill(text);
+  const respond = page.getByRole("button", { name: "Reply", exact: true });
+  await respond.click();
+  await expect(input).toBeFocused();
+  await page.getByRole("button", { name: "Cancel reply" }).click();
+  await expect(input).toHaveValue(text);
+  await respond.click();
+  await page.getByRole("button", { name: "Post reply" }).click();
+  await expect(page.getByText(text)).toBeVisible();
+  await expect(page.getByRole("link", { name: "In reply to" })).toHaveAttribute(
+    "href",
+    `#comment-${parent.id}`,
+  );
+  await expect(
+    page.getByRole("button", { name: "Post comment" }),
+  ).toBeDisabled();
+});
+
 test("public discussion updates posting controls when moderation changes", async ({
   page,
 }, info) => {

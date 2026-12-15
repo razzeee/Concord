@@ -592,6 +592,9 @@ export const storyComments = pgTable(
   "story_comments",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    replyTo: uuid("reply_to").references((): AnyPgColumn => storyComments.id, {
+      onDelete: "set null",
+    }),
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),

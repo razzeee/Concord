@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { commentPolicySchema, type CommentDecision } from "@concord/contracts";
 import type { GetApiDiscussionsStoryId200 } from "@/api/generated/models";
@@ -38,7 +38,51 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
   });
   const post = concord.usePostApiDiscussionsStoryId();
   const [text, setText] = useState("");
+  const [replyTo, setReplyTo] = useState<string>();
+  const input = useRef<HTMLTextAreaElement>(null);
   const discussion = query.data;
+  const visible = new Map(
+    discussion?.comments.map((comment) => [comment.id, comment]),
+  );
+  const parent = replyTo && visible.get(replyTo);
+  const canReply =
+    discussion &&
+    !discussion.locked &&
+    !discussion.blocked &&
+    discussion.policy !== "disabled";
+  function commentLinks(id: string) {
+    const comment = visible.get(id);
+    if (!comment) return null;
+    return (
+      <>
+        <a
+          className="text-sm underline"
+          href={`/api/public/stories/${storyId}#comment-${id}`}
+        >
+          Public link
+        </a>
+        {comment.replyTo && (
+          <a className="text-sm underline" href={`#comment-${comment.replyTo}`}>
+            In reply to
+          </a>
+        )}
+        {canReply && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={post.isPending}
+            onClick={() => {
+              setReplyTo(id);
+              post.reset();
+              input.current?.focus();
+            }}
+          >
+            Reply
+          </Button>
+        )}
+      </>
+    );
+  }
   useDocumentTitle("Discussion");
   return (
     <main
@@ -81,17 +125,45 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                   onSubmit={(event) => {
                     event.preventDefault();
                     post.mutate(
-                      { storyId, data: { text } },
+                      { storyId, data: replyTo ? { text, replyTo } : { text } },
                       {
-                        onSuccess: () => setText(""),
+                        onSuccess: () => {
+                          setText("");
+                          setReplyTo(undefined);
+                        },
                         onSettled: () => void query.refetch(),
                       },
                     );
                   }}
                 >
+                  {replyTo && (
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      {parent ? (
+                        <a className="underline" href={`#comment-${replyTo}`}>
+                          Replying to {parent.author}
+                        </a>
+                      ) : (
+                        "This comment is no longer available."
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={post.isPending}
+                        onClick={() => {
+                          setReplyTo(undefined);
+                          post.reset();
+                          input.current?.focus();
+                        }}
+                      >
+                        Cancel reply
+                      </Button>
+                    </div>
+                  )}
                   <Field>
                     <FieldLabel htmlFor="comment">Your comment</FieldLabel>
                     <Textarea
+                      ref={input}
                       id="comment"
                       rows={3}
                       maxLength={4000}
@@ -106,9 +178,11 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                   <div className="flex flex-wrap items-center gap-3">
                     <Button
                       type="submit"
-                      disabled={!text.trim() || post.isPending}
+                      disabled={
+                        !text.trim() || post.isPending || (!!replyTo && !parent)
+                      }
                     >
-                      Post comment
+                      {replyTo ? "Post reply" : "Post comment"}
                     </Button>
                     {post.isSuccess && (
                       <span role="status">
@@ -129,6 +203,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
           )}
           {discussion.moderation ? (
             <Moderation
+              commentLinks={commentLinks}
               storyId={storyId}
               discussion={discussion}
               refresh={() => void query.refetch()}
@@ -137,6 +212,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
             discussion.comments.map((comment) => (
               <article
                 key={comment.id}
+                id={`comment-${comment.id}`}
                 className="flex flex-col gap-2 border-t pt-4"
               >
                 <header className="flex flex-wrap items-baseline gap-2">
@@ -147,6 +223,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                   >
                     {new Date(comment.createdAt).toLocaleString()}
                   </time>
+                  {commentLinks(comment.id)}
                 </header>
                 <p className="whitespace-pre-wrap">{comment.text}</p>
               </article>
@@ -168,10 +245,12 @@ const policyLabels = {
 };
 
 function Moderation({
+  commentLinks,
   storyId,
   discussion,
   refresh,
 }: {
+  commentLinks: (id: string) => ReactNode;
   storyId: string;
   discussion: GetApiDiscussionsStoryId200;
   refresh: () => void;
@@ -241,7 +320,11 @@ function Moderation({
         </Button>
       ))}
       {queue.map((comment) => (
-        <article className="flex flex-col gap-2 border-t pt-4" key={comment.id}>
+        <article
+          className="flex flex-col gap-2 border-t pt-4"
+          key={comment.id}
+          id={`comment-${comment.id}`}
+        >
           <header className="flex flex-wrap items-baseline gap-2">
             <strong>{comment.author}</strong>
             <time
@@ -257,6 +340,7 @@ function Moderation({
                   ? "Awaiting review"
                   : "Hidden"}
             </span>
+            {commentLinks(comment.id)}
           </header>
           <p className="whitespace-pre-wrap">{comment.text}</p>
           <div className="flex flex-wrap gap-2">
