@@ -205,6 +205,65 @@ integration("walking-skeleton API", () => {
     )[0]!;
   }
 
+  test("keeps diff preferences and seen files private to the account and comparison", async () => {
+    const headers = { origin, cookie: await signIn() };
+    const other = { origin, cookie: await signIn("other@example.com") };
+    const preferences = "/api/account/diff-preferences";
+    const comparison = `/api/account/diff-seen/${"a".repeat(64)}`;
+    const nextComparison = `/api/account/diff-seen/${"b".repeat(64)}`;
+    const path = "src/index.ts";
+
+    expect((await app.inject({ url: comparison })).statusCode).toBe(401);
+    const patches = await Promise.all([
+      app.inject({
+        method: "PATCH",
+        url: preferences,
+        headers,
+        payload: { layout: "split" },
+      }),
+      app.inject({
+        method: "PATCH",
+        url: preferences,
+        headers,
+        payload: { compact: true },
+      }),
+    ]);
+    expect(patches.map((result) => result.statusCode)).toEqual([200, 200]);
+    expect(
+      (await app.inject({ url: preferences, headers })).json(),
+    ).toMatchObject({
+      layout: "split",
+      compact: true,
+    });
+    expect(
+      (await app.inject({ url: preferences, headers: other })).json(),
+    ).toMatchObject({
+      layout: "unified",
+      compact: false,
+    });
+
+    const setSeen = (seen: boolean) =>
+      app.inject({
+        method: "PUT",
+        url: comparison,
+        headers,
+        payload: { path, seen },
+      });
+    expect((await setSeen(true)).statusCode).toBe(200);
+    expect((await setSeen(true)).statusCode).toBe(200);
+    expect((await app.inject({ url: comparison, headers })).json()).toEqual([
+      path,
+    ]);
+    expect((await app.inject({ url: nextComparison, headers })).json()).toEqual(
+      [],
+    );
+    expect(
+      (await app.inject({ url: comparison, headers: other })).json(),
+    ).toEqual([]);
+    expect((await setSeen(false)).statusCode).toBe(200);
+    expect((await app.inject({ url: comparison, headers })).json()).toEqual([]);
+  });
+
   test.each(["closed", "invitation-only", "public", "invalid"])(
     "deployment registration mode %s overrides stale administrator writes",
     async (registrationMode) => {

@@ -38,6 +38,7 @@ import type {
   DeleteApiWorkspacesWorkspaceIdSkillsSkillId202,
   DeleteApiWorkspacesWorkspaceIdSkillsSkillIdParams,
   DeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId200,
+  GetApiAccountDiffPreferences200,
   GetApiAccountIdentities200,
   GetApiAccountPenpot200,
   GetApiAccountPenpotParams,
@@ -159,6 +160,8 @@ import type {
   GetHealthReady503,
   PatchApiAccountAvatar200,
   PatchApiAccountAvatarBody,
+  PatchApiAccountDiffPreferences200,
+  PatchApiAccountDiffPreferencesBody,
   PatchApiAccountProfile200,
   PatchApiAccountProfileBody,
   PatchApiAccountTheme200,
@@ -411,6 +414,8 @@ import type {
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry202,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetryBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel200,
+  PutApiAccountDiffSeenComparisonKey200,
+  PutApiAccountDiffSeenComparisonKeyBody,
   PutApiAccountPenpot200,
   PutApiAccountPenpotBody,
   PutApiAdminAuthOidc200,
@@ -15076,6 +15081,331 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPatchApiAccountThemeMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAccountDiffPreferencesUrl = () => {
+
+
+
+
+  return `/api/account/diff-preferences`
+}
+
+export const getApiAccountDiffPreferences = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAccountDiffPreferences200> => {
+
+  return concordFetch<GetApiAccountDiffPreferences200>(getGetApiAccountDiffPreferencesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAccountDiffPreferencesQueryKey = () => {
+    return [
+    'api','account','diff-preferences'
+    ] as const;
+    }
+
+
+export const getGetApiAccountDiffPreferencesQueryOptions = <TData = Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAccountDiffPreferencesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAccountDiffPreferences>>> = ({ signal }) => getApiAccountDiffPreferences({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAccountDiffPreferencesQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAccountDiffPreferences>>>
+export type GetApiAccountDiffPreferencesQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAccountDiffPreferences<TData = Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountDiffPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountDiffPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountDiffPreferences<TData = Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountDiffPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountDiffPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountDiffPreferences<TData = Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountDiffPreferences<TData = Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffPreferences>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAccountDiffPreferencesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPatchApiAccountDiffPreferencesUrl = () => {
+
+
+
+
+  return `/api/account/diff-preferences`
+}
+
+export const patchApiAccountDiffPreferences = async (patchApiAccountDiffPreferencesBody: PatchApiAccountDiffPreferencesBody, options?: Parameters<typeof concordFetch>[1]): Promise<PatchApiAccountDiffPreferences200> => {
+
+  return concordFetch<PatchApiAccountDiffPreferences200>(getPatchApiAccountDiffPreferencesUrl(),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(patchApiAccountDiffPreferencesBody)
+  }
+);}
+
+
+
+
+
+export const getPatchApiAccountDiffPreferencesMutationKey = () => ['patchApiAccountDiffPreferences'] as const;
+
+export const getPatchApiAccountDiffPreferencesMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchApiAccountDiffPreferences>>, TError,PatchApiAccountDiffPreferencesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchApiAccountDiffPreferences>>, TError,PatchApiAccountDiffPreferencesMutationVariables, TContext> => {
+
+const mutationKey = getPatchApiAccountDiffPreferencesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchApiAccountDiffPreferences>>, PatchApiAccountDiffPreferencesMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  patchApiAccountDiffPreferences(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchApiAccountDiffPreferencesMutationResult = NonNullable<Awaited<ReturnType<typeof patchApiAccountDiffPreferences>>>
+    export type PatchApiAccountDiffPreferencesMutationBody = PatchApiAccountDiffPreferencesBody
+    export type PatchApiAccountDiffPreferencesMutationError = ErrorType<ApiError>
+    export type PatchApiAccountDiffPreferencesMutationVariables = {data: PatchApiAccountDiffPreferencesBody}
+
+    export const usePatchApiAccountDiffPreferences = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchApiAccountDiffPreferences>>, TError,PatchApiAccountDiffPreferencesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchApiAccountDiffPreferences>>,
+        TError,
+        PatchApiAccountDiffPreferencesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPatchApiAccountDiffPreferencesMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAccountDiffSeenComparisonKeyUrl = (comparisonKey: string,) => {
+
+
+
+
+  return `/api/account/diff-seen/${comparisonKey}`
+}
+
+export const getApiAccountDiffSeenComparisonKey = async (comparisonKey: string, options?: Parameters<typeof concordFetch>[1]): Promise<string[]> => {
+
+  return concordFetch<string[]>(getGetApiAccountDiffSeenComparisonKeyUrl(comparisonKey),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAccountDiffSeenComparisonKeyQueryKey = (comparisonKey: string,) => {
+    return [
+    'api','account','diff-seen',comparisonKey
+    ] as const;
+    }
+
+
+export const getGetApiAccountDiffSeenComparisonKeyQueryOptions = <TData = Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError = ErrorType<ApiError>>(comparisonKey: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAccountDiffSeenComparisonKeyQueryKey(comparisonKey);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>> = ({ signal }) => getApiAccountDiffSeenComparisonKey(comparisonKey, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: comparisonKey !== null && comparisonKey !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAccountDiffSeenComparisonKeyQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>>
+export type GetApiAccountDiffSeenComparisonKeyQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAccountDiffSeenComparisonKey<TData = Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError = ErrorType<ApiError>>(
+ comparisonKey: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountDiffSeenComparisonKey<TData = Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError = ErrorType<ApiError>>(
+ comparisonKey: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountDiffSeenComparisonKey<TData = Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError = ErrorType<ApiError>>(
+ comparisonKey: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountDiffSeenComparisonKey<TData = Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError = ErrorType<ApiError>>(
+ comparisonKey: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountDiffSeenComparisonKey>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAccountDiffSeenComparisonKeyQueryOptions(comparisonKey,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiAccountDiffSeenComparisonKeyUrl = (comparisonKey: string,) => {
+
+
+
+
+  return `/api/account/diff-seen/${comparisonKey}`
+}
+
+export const putApiAccountDiffSeenComparisonKey = async (comparisonKey: string,
+    putApiAccountDiffSeenComparisonKeyBody: PutApiAccountDiffSeenComparisonKeyBody, options?: Parameters<typeof concordFetch>[1]): Promise<PutApiAccountDiffSeenComparisonKey200> => {
+
+  return concordFetch<PutApiAccountDiffSeenComparisonKey200>(getPutApiAccountDiffSeenComparisonKeyUrl(comparisonKey),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiAccountDiffSeenComparisonKeyBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiAccountDiffSeenComparisonKeyMutationKey = () => ['putApiAccountDiffSeenComparisonKey'] as const;
+
+export const getPutApiAccountDiffSeenComparisonKeyMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAccountDiffSeenComparisonKey>>, TError,PutApiAccountDiffSeenComparisonKeyMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAccountDiffSeenComparisonKey>>, TError,PutApiAccountDiffSeenComparisonKeyMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAccountDiffSeenComparisonKeyMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAccountDiffSeenComparisonKey>>, PutApiAccountDiffSeenComparisonKeyMutationVariables> = (props) => {
+          const {comparisonKey,data} = props ?? {};
+
+          return  putApiAccountDiffSeenComparisonKey(comparisonKey,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAccountDiffSeenComparisonKeyMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAccountDiffSeenComparisonKey>>>
+    export type PutApiAccountDiffSeenComparisonKeyMutationBody = PutApiAccountDiffSeenComparisonKeyBody
+    export type PutApiAccountDiffSeenComparisonKeyMutationError = ErrorType<ApiError>
+    export type PutApiAccountDiffSeenComparisonKeyMutationVariables = {comparisonKey: string;data: PutApiAccountDiffSeenComparisonKeyBody}
+
+    export const usePutApiAccountDiffSeenComparisonKey = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAccountDiffSeenComparisonKey>>, TError,PutApiAccountDiffSeenComparisonKeyMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAccountDiffSeenComparisonKey>>,
+        TError,
+        PutApiAccountDiffSeenComparisonKeyMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAccountDiffSeenComparisonKeyMutationOptions(options), queryClient);
     }
 
 export const getPatchApiAccountAvatarUrl = () => {

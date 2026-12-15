@@ -1445,7 +1445,6 @@ export function InteractiveWorkbenchPanel({
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
   );
-  const [split, setSplit] = useState(false);
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
   const [findingFilter, setFindingFilter] =
     useState<ReviewFindingFilter>("all");
@@ -4797,17 +4796,6 @@ export function InteractiveWorkbenchPanel({
                 </SheetDescription>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  size="compact"
-                  variant="outline"
-
-                  aria-label="Side-by-side diff"
-                  disabled={profileUnavailable}
-                  aria-pressed={split}
-                  onClick={() => setSplit(!split)}
-                >
-                  {split ? "Split" : "Unified"}
-                </Button>
                 {selectedDiffFile ? (
                   <Button
                     size="compact"
@@ -4991,7 +4979,6 @@ export function InteractiveWorkbenchPanel({
                 <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-4">
                   {diff?.diff || filteredReviewFindings.length ? (
                     <UnifiedDiffViewer
-                      split={split}
                       diff={diff?.diff ?? ""}
                       selectedFile={selectedDiffFile}
                       findings={filteredReviewFindings}

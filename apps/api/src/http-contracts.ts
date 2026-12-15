@@ -316,6 +316,18 @@ export const publicContracts: Record<string, HttpContract> = {
   "GET /api/agentsview/access": read(object({ workspaceId: c.idSchema })),
   "POST /api/session/impersonation/stop": response(200, c.sessionSchema),
   "GET /api/account/theme": read(c.accountThemeSchema),
+  "GET /api/account/diff-preferences": read(c.diffPreferencesSchema),
+  "PATCH /api/account/diff-preferences": response(
+    200,
+    c.diffPreferencesSchema,
+    c.updateDiffPreferencesSchema,
+  ),
+  "GET /api/account/diff-seen/:comparisonKey": read(c.diffSeenSchema),
+  "PUT /api/account/diff-seen/:comparisonKey": response(
+    200,
+    c.updateDiffSeenSchema,
+    c.updateDiffSeenSchema,
+  ),
   "PATCH /api/account/theme": response(
     200,
     c.accountThemeSchema,
@@ -1144,6 +1156,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       partial: boolean.optional(),
       baseSha: nullableString,
       headSha: nullableString,
+      comparisonKey: c.diffComparisonKeySchema.nullable(),
       diff: string,
       changedFiles: z.array(
         object({

@@ -626,7 +626,7 @@ export function CodeFilePage({
       active="code"
       title={file?.path ?? path}
     >
-      <section className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
+      <section className={`${pagePad} flex min-w-0 flex-col gap-5`}>
         <CodeBreadcrumb
           workspaceSlug={workspaceSlug}
           path={path}
@@ -653,7 +653,7 @@ export function CodeFilePage({
               <h1 className="min-w-0 break-all font-mono text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
                 {file.path}
               </h1>
-              <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 {file.language ? (
                   <Badge variant="secondary" className="font-mono">
                     {file.language}

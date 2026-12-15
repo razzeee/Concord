@@ -13,6 +13,7 @@ export type GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200 = {
   baseSha: string | null;
   /** @nullable */
   headSha: string | null;
+  comparisonKey: string | null;
   diff: string;
   changedFiles: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200ChangedFilesItem[];
 };

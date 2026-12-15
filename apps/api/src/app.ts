@@ -168,6 +168,10 @@ import {
   capabilitySchema,
   changeAccountPasswordSchema,
   deleteAccountSchema,
+  diffComparisonKeySchema,
+  diffPreferencesSchema,
+  updateDiffPreferencesSchema,
+  updateDiffSeenSchema,
   codeMentionCollectionSchema,
   updateAccountProfileSchema,
   updateWorkspaceMemberSchema,
@@ -246,6 +250,7 @@ import {
   contextIndexRuns,
   contextReviews,
   createDatabase,
+  diffFilesSeen,
   hasActiveLegacySkills,
   retireAdoptedSkills,
   gitForgeConnections,
@@ -3580,6 +3585,80 @@ export async function createApp(options: AppOptions) {
       };
     });
 
+    app.get("/api/account/diff-preferences", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const [account] = await db
+        .select({ preferences: users.diffPreferences })
+        .from(users)
+        .where(eq(users.id, user.id));
+      return diffPreferencesSchema.parse(account?.preferences);
+    });
+
+    app.patch("/api/account/diff-preferences", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = updateDiffPreferencesSchema.parse(request.body);
+      const [account] = await db
+        .update(users)
+        .set({
+          diffPreferences: sql`${users.diffPreferences} || ${JSON.stringify(input)}::jsonb`,
+        })
+        .where(and(eq(users.id, user.id), isNull(users.deletedAt)))
+        .returning({ preferences: users.diffPreferences });
+      if (!account)
+        throw new HttpError(404, "user_not_found", "Account was not found");
+      return account.preferences;
+    });
+
+    app.get("/api/account/diff-seen/:comparisonKey", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const comparisonKey = diffComparisonKeySchema.parse(
+        (request.params as { comparisonKey: string }).comparisonKey,
+      );
+      const files = await db
+        .select({ path: diffFilesSeen.path })
+        .from(diffFilesSeen)
+        .where(
+          and(
+            eq(diffFilesSeen.userId, user.id),
+            eq(diffFilesSeen.comparisonKey, comparisonKey),
+          ),
+        );
+      return files.map(({ path }) => path);
+    });
+
+    app.put("/api/account/diff-seen/:comparisonKey", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const comparisonKey = diffComparisonKeySchema.parse(
+        (request.params as { comparisonKey: string }).comparisonKey,
+      );
+      const { path, seen } = updateDiffSeenSchema.parse(request.body);
+      const pathHash = createHash("sha256").update(path).digest("hex");
+      await db.transaction(async (tx) => {
+        await lockAccount(tx, request, user.id);
+        if (seen) {
+          await tx
+            .insert(diffFilesSeen)
+            .values({ userId: user.id, comparisonKey, pathHash, path })
+            .onConflictDoNothing();
+        } else {
+          await tx
+            .delete(diffFilesSeen)
+            .where(
+              and(
+                eq(diffFilesSeen.userId, user.id),
+                eq(diffFilesSeen.comparisonKey, comparisonKey),
+                eq(diffFilesSeen.pathHash, pathHash),
+              ),
+            );
+        }
+      });
+      return { path, seen };
+    });
+
     app.patch("/api/account/avatar", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -3701,6 +3780,7 @@ export async function createApp(options: AppOptions) {
         await tx
           .delete(githubSignInIdentities)
           .where(eq(githubSignInIdentities.userId, user.id));
+        await tx.delete(diffFilesSeen).where(eq(diffFilesSeen.userId, user.id));
         await tx.execute(
           sql`delete from user_penpot_accounts where user_id=${user.id}`,
         );
@@ -3732,6 +3812,7 @@ export async function createApp(options: AppOptions) {
             avatarDataUrl: null,
             themeConfig: sql`default`,
             themePreference: "system",
+            diffPreferences: sql`default`,
           })
           .where(eq(users.id, user.id));
         await recordAudit(tx, {
