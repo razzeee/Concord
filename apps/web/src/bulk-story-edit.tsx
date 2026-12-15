@@ -1,0 +1,443 @@
+import { useMemo, useState } from "react";
+import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
+import { ListChecksIcon, XIcon } from "lucide-react";
+import {
+  artifactStatusSchema,
+  contextDraftPathSchema,
+  omitUndefined,
+  type ArtifactCollection,
+  type ContextDraft,
+  type DraftArtifactInput,
+} from "@concord/contracts";
+import { editableArtifactFields } from "@concord/context/editable";
+import * as concord from "@/api/generated/concord";
+import {
+  featureToRichOption,
+  OwnerPicker,
+} from "@/components/document-pickers";
+import { RichCombobox } from "@/components/rich-combobox";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import { toast } from "@/components/ui/toast";
+import { ApiError } from "@/lib/api-client";
+import { createUuid } from "@/lib/uuid";
+
+type StoryEdit = {
+  path: string;
+  baseRevision: string;
+  artifact: DraftArtifactInput;
+  draft?: ContextDraft;
+};
+
+export function useBulkStoryEdit({
+  workspaceId,
+  enabled,
+  scope,
+  stories,
+  drafts,
+  features,
+}: {
+  workspaceId: string;
+  enabled: boolean;
+  scope: string;
+  stories: ArtifactCollection | undefined;
+  drafts: ContextDraft[] | undefined;
+  features: ArtifactCollection | undefined;
+}) {
+  const [selection, setSelection] = useState<{
+    scope: string;
+    keys: Set<string>;
+  }>();
+  const [editing, setEditing] = useState<StoryEdit[]>();
+  if (selection && (selection.scope !== scope || !enabled)) {
+    setSelection(undefined);
+    setEditing(undefined);
+  }
+  const candidates = useMemo(() => {
+    const items = new Map<string, StoryEdit>();
+    if (enabled && stories?.indexStatus === "current") {
+      for (const story of stories.artifacts) {
+        if (
+          !story.authoritative ||
+          story.type !== "story" ||
+          !contextDraftPathSchema.safeParse(story.path).success
+        )
+          continue;
+        const artifact = editableArtifactFields(story);
+        if (artifact)
+          items.set(story.path, {
+            path: story.path,
+            baseRevision: stories.indexedRevision,
+            artifact,
+          });
+      }
+    }
+    if (enabled && drafts) {
+      for (const draft of drafts) {
+        if (draft.status === "draft")
+          items.set(draft.id, {
+            path: draft.path,
+            baseRevision: draft.baseRevision,
+            artifact: draft.artifact,
+            draft,
+          });
+      }
+    }
+    return items;
+  }, [enabled, stories, drafts]);
+  const selected = new Set(
+    [...candidates.keys()].filter((key) => selection?.keys.has(key)),
+  );
+  const all = selected.size === candidates.size;
+  function select(keys: Set<string>) {
+    setSelection({ scope, keys });
+  }
+  function checkbox(key: string) {
+    const item = candidates.get(key);
+    return selection && item ? (
+      <Checkbox
+        className="mt-1"
+        aria-label={`Select ${item.artifact.title || item.path}`}
+        checked={selected.has(key)}
+        onCheckedChange={(checked) => {
+          const next = new Set(selected);
+          if (checked) next.add(key);
+          else next.delete(key);
+          select(next);
+        }}
+      />
+    ) : null;
+  }
+  const toolbar =
+    candidates.size === 0 ? null : selection ? (
+      <div className="sticky top-16 z-10 flex flex-wrap items-center gap-1 rounded-lg bg-accent p-2 motion-safe:animate-in motion-safe:fade-in sm:gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => select(all ? new Set() : new Set(candidates.keys()))}
+        >
+          {all ? "Deselect all" : "Select all"}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          className="ms-auto"
+          disabled={!selected.size}
+          onClick={() =>
+            setEditing([...selected].map((key) => candidates.get(key)!))
+          }
+        >
+          Edit selected ({selected.size})
+        </Button>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Cancel selection"
+          title="Cancel selection"
+          onClick={() => setSelection(undefined)}
+        >
+          <XIcon />
+        </Button>
+      </div>
+    ) : (
+      <Button
+        type="button"
+        className="w-fit"
+        size="sm"
+        variant="outline"
+        onClick={() => select(new Set())}
+      >
+        <ListChecksIcon data-icon="inline-start" /> Select stories
+      </Button>
+    );
+  const dialog = editing && (
+    <BulkStoryDialog
+      workspaceId={workspaceId}
+      edits={editing}
+      features={features}
+      onClose={(finished) => {
+        setEditing(undefined);
+        if (finished) setSelection(undefined);
+      }}
+    />
+  );
+  return { selected, selecting: Boolean(selection), checkbox, toolbar, dialog };
+}
+
+type SaveFailure = {
+  edit: StoryEdit;
+  requestId: string;
+  message: string;
+  retryable: boolean;
+};
+
+function BulkStoryDialog({
+  workspaceId,
+  edits,
+  features,
+  onClose,
+}: {
+  workspaceId: string;
+  edits: StoryEdit[];
+  features: ArtifactCollection | undefined;
+  onClose: (finished: boolean) => void;
+}) {
+  const client = useQueryClient();
+  const create = concord.usePostApiWorkspacesWorkspaceIdDrafts();
+  const update = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+  const [status, setStatus] = useState("");
+  const [feature, setFeature] = useState("");
+  const [owners, setOwners] = useState<string[]>([]);
+  const [progress, setProgress] = useState<number>();
+  const [failures, setFailures] = useState<SaveFailure[]>();
+  const current =
+    features?.indexStatus === "current" &&
+    edits.every((edit) => edit.baseRevision === features.indexedRevision);
+  const changes = edits.flatMap((edit) => {
+    const original = edit.artifact;
+    const artifact = { ...original };
+    if (status) artifact.status = artifactStatusSchema.parse(status);
+    if (owners.length) artifact.owners = owners;
+    if (feature) {
+      const parent = original.relationships.find((r) => r.type === "part-of");
+      if (parent?.target !== feature) {
+        artifact.relationships = original.relationships.filter(
+          (r) => r.type !== "part-of",
+        );
+        if (feature !== "@unlinked")
+          artifact.relationships.push({ type: "part-of", target: feature });
+      }
+    }
+    return replaceEqualDeep(original, artifact) === original
+      ? []
+      : [{ ...edit, artifact }];
+  });
+  const saving = progress !== undefined;
+  const retries = failures?.filter((failure) => failure.retryable);
+  async function save() {
+    const errors = failures?.filter((failure) => !failure.retryable) ?? [];
+    const pending =
+      retries ?? changes.map((edit) => ({ edit, requestId: createUuid() }));
+    setProgress(0);
+    for (const { edit, requestId } of pending) {
+      const { draft, artifact, path, baseRevision } = edit;
+      try {
+        if (draft) {
+          await update.mutateAsync({
+            workspaceId,
+            draftId: draft.id,
+            data: omitUndefined({
+              ...artifact,
+              expectedUpdatedAt: draft.updatedAt,
+            }),
+          });
+        } else {
+          await create.mutateAsync({
+            workspaceId,
+            data: {
+              requestId,
+              existing: true,
+              baseRevision,
+              path,
+              artifact: omitUndefined(artifact),
+            },
+          });
+        }
+      } catch (error) {
+        const retryable =
+          !(error instanceof ApiError) ||
+          error.status >= 500 ||
+          [408, 429].includes(error.status);
+        errors.push({
+          edit,
+          requestId,
+          retryable,
+          message: `${artifact.title || path}: ${retryable ? "Could not confirm the save." : error.message}`,
+        });
+      }
+      setProgress((count) => (count ?? 0) + 1);
+    }
+    void client.invalidateQueries({
+      queryKey:
+        concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+          workspaceId,
+        ),
+    });
+    void client.invalidateQueries({
+      queryKey:
+        concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+    });
+    setProgress(undefined);
+    if (errors.length) setFailures(errors);
+    else {
+      toast({
+        title:
+          changes.length === 1
+            ? "Draft saved"
+            : `${changes.length} drafts saved`,
+      });
+      onClose(true);
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose(Boolean(failures));
+      }}
+    >
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+        showCloseButton={!saving}
+      >
+        <DialogHeader>
+          <DialogTitle>
+            {failures
+              ? `Saved ${changes.length - failures.length} of ${changes.length} drafts`
+              : `Edit ${edits.length === 1 ? "1 story" : `${edits.length} stories`}`}
+          </DialogTitle>
+          <DialogDescription>
+            {failures
+              ? retries?.length
+                ? "You can retry unconfirmed saves without creating duplicate drafts."
+                : "Check these stories before trying again."
+              : edits[0]?.draft
+                ? "Changes apply to the selected drafts."
+                : "Save a new draft for each changed story. Nothing gets published."}
+          </DialogDescription>
+        </DialogHeader>
+        {failures ? (
+          <ul role="alert" className="flex flex-col gap-2 break-words">
+            {failures.map(({ requestId, message }) => (
+              <li key={requestId}>{message}</li>
+            ))}
+          </ul>
+        ) : (
+          <>
+            <ul className="max-h-28 overflow-y-auto rounded-md bg-muted px-3 py-2 text-sm">
+              {edits.map((edit) => (
+                <li key={edit.draft?.id ?? edit.path} className="truncate">
+                  {edit.artifact.title || edit.path}
+                </li>
+              ))}
+            </ul>
+            <fieldset disabled={saving} className="min-w-0">
+              <FieldGroup className="gap-4">
+                <Field>
+                  <FieldLabel htmlFor="bulk-status">Artifact status</FieldLabel>
+                  <NativeSelect
+                    className="w-full"
+                    id="bulk-status"
+                    value={status}
+                    onChange={(event) => setStatus(event.target.value)}
+                  >
+                    <NativeSelectOption value="">
+                      Keep current status
+                    </NativeSelectOption>
+                    {artifactStatusSchema.options.map((value) => (
+                      <NativeSelectOption key={value} value={value}>
+                        {value}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="bulk-feature">Parent feature</FieldLabel>
+                  <RichCombobox
+                    id="bulk-feature"
+                    value={feature}
+                    onValueChange={setFeature}
+                    disabled={!current || saving}
+                    options={[
+                      { value: "", label: "Keep current feature" },
+                      { value: "@unlinked", label: "Unlinked" },
+                      ...(current
+                        ? features.artifacts
+                            .filter((item) => item.authoritative && item.id)
+                            .map(featureToRichOption)
+                        : []),
+                    ]}
+                    popupLabel="Choose a parent feature"
+                    searchLabel="Search features"
+                    listLabel="Features"
+                    placeholder="Keep current feature"
+                    searchPlaceholder="Search features…"
+                    emptyText="No matching features."
+                  />
+                  {!current && (
+                    <FieldDescription>
+                      To change the parent feature, select stories from the
+                      current revision.
+                    </FieldDescription>
+                  )}
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="bulk-owners">Replace owners</FieldLabel>
+                  <OwnerPicker
+                    workspaceId={workspaceId}
+                    id="bulk-owners"
+                    value={owners}
+                    onChange={setOwners}
+                  />
+                </Field>
+              </FieldGroup>
+            </fieldset>
+          </>
+        )}
+        <DialogFooter>
+          <Button
+            variant="outline"
+            disabled={saving}
+            onClick={() => onClose(Boolean(failures))}
+          >
+            {failures ? "Done" : "Cancel"}
+          </Button>
+          {retries?.length ? (
+            <Button disabled={saving} onClick={() => void save()}>
+              {saving
+                ? `Retrying ${progress} of ${retries.length}`
+                : "Retry failed saves"}
+            </Button>
+          ) : (
+            !failures && (
+              <Button
+                disabled={
+                  saving || !changes.length || Boolean(feature && !current)
+                }
+                onClick={() => void save()}
+              >
+                {saving
+                  ? `Saving ${progress} of ${changes.length}`
+                  : changes.length === 1
+                    ? "Save 1 draft"
+                    : changes.length
+                      ? `Save ${changes.length} drafts`
+                      : "Save drafts"}
+              </Button>
+            )
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

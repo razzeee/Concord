@@ -242,6 +242,7 @@ export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemProperties'
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemRelationshipsItem';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemRelationshipsItemType';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStatus';
+export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemStoryDates';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200ArtifactsItemType';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200Filters';
 export * from './getApiWorkspacesWorkspaceIdArtifacts200FiltersCapabilitiesItem';

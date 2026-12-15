@@ -218,6 +218,106 @@ describe("repository runner", () => {
     expect(missing.body).not.toContain("do-not-leak");
   });
 
+  test("story dates follow the pinned Git history, not the latest repository commit", async () => {
+    const { directory } = await fixtureRepository();
+    const path = "context/product/stories";
+    await mkdir(join(directory, path), { recursive: true });
+    const commit = async (date: string) => {
+      await exec("git", ["add", "."], { cwd: directory });
+      await exec("git", ["commit", "-m", date], {
+        cwd: directory,
+        env: { ...process.env, GIT_COMMITTER_DATE: date },
+      });
+    };
+    const createdAt = "2026-04-01T10:00:00.000Z";
+    const updatedAt = "2026-04-02T10:00:00.000Z";
+    await writeFile(join(directory, path, "receipt.md"), "first");
+    await writeFile(join(directory, path, "payments.md"), "payments");
+    await commit(createdAt);
+    await writeFile(join(directory, path, "receipt.md"), "second");
+    await commit(updatedAt);
+    const revision = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: directory })
+    ).stdout.trim();
+    await writeFile(join(directory, path, "receipt.md"), "third");
+    await commit("2026-04-03T10:00:00.000Z");
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { url: directory, revision, includeStoryDates: true },
+    });
+    expect(response.json().files).toEqual(
+      expect.arrayContaining([
+        {
+          path: `${path}/receipt.md`,
+          content: "second",
+          storyDates: { createdAt, updatedAt },
+        },
+        {
+          path: `${path}/payments.md`,
+          content: "payments",
+          storyDates: { createdAt, updatedAt: createdAt },
+        },
+      ]),
+    );
+  });
+
+  test("a small snapshot retains story dates beyond 8 MiB of Git history", async () => {
+    const { directory } = await fixtureRepository();
+    const path = "context/product/stories/receipt.md";
+    const changes = (mark: number) =>
+      Array.from(
+        { length: 450 },
+        (_, i) =>
+          `M 100644 :${mark} context/product/stories/${"x".repeat(180)}${i}.md\n`,
+      ).join("");
+    const versions = [changes(1), changes(2)];
+    const history = exec("git", ["fast-import", "--quiet"], { cwd: directory });
+    const commit = (time: number, files: string) =>
+      `commit refs/heads/history\ncommitter Editor <editor@example.com> ${time} +0000\ndata 4\nedit\n${files}\n`;
+    history.child.stdin!.end(
+      "blob\nmark :1\ndata 1\nx\nblob\nmark :2\ndata 1\ny\n" +
+        commit(1700000000, `M 100644 :1 ${path}\n`) +
+        Array.from({ length: 100 }, (_, i) =>
+          commit(1700000001 + i, versions[i % 2]!),
+        ).join("") +
+        commit(1700000101, `deleteall\nM 100644 :1 ${path}\n`),
+    );
+    await history;
+    const revision = (
+      await exec("git", ["rev-parse", "history"], { cwd: directory })
+    ).stdout.trim();
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { url: directory, revision, includeStoryDates: true },
+    });
+    expect(response.json().files).toEqual([
+      {
+        path,
+        content: "x",
+        storyDates: {
+          createdAt: "2023-11-14T22:13:20.000Z",
+          updatedAt: "2023-11-14T22:13:20.000Z",
+        },
+      },
+    ]);
+  });
+
   test("reads only repository guidance at the pinned revision", async () => {
     const fixture = await fixtureRepository();
     const dir = join(fixture.directory, ".agents/skills/ship");

@@ -151,6 +151,9 @@ const ArtifactMarkdown = lazy(() =>
   import("@/artifact-markdown").then((m) => ({ default: m.ArtifactMarkdown })),
 );
 import { StoryForm } from "@/story-form";
+import { useBulkStoryEdit } from "@/bulk-story-edit";
+import { orderStories, storyOrder, StoryOrderSelect } from "@/story-order";
+import { StoryList, StoryRow } from "@/components/story-list";
 import { editableArtifactFields } from "@concord/context/editable";
 import { SubmitContextChange } from "@/components/submit-context-change";
 import { ChangeComparison } from "@/components/change-comparison";
@@ -245,7 +248,6 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
   inspectorCard,
@@ -872,7 +874,7 @@ function parsePrSearchParam(raw: unknown): number | undefined {
   }
   return undefined;
 }
-function productSearch(search: Record<string, unknown>) {
+function storyFilters(search: Record<string, unknown>) {
   const q = typeof search.q === "string" ? search.q.trim().slice(0, 200) : "";
   const owner =
     typeof search.owner === "string" ? search.owner.trim().slice(0, 200) : "";
@@ -889,6 +891,13 @@ function productSearch(search: Record<string, unknown>) {
     ...(owner ? { owner } : {}),
     ...(status ? { status } : {}),
     ...(feature ? { feature } : {}),
+  };
+}
+function productSearch(search: Record<string, unknown>) {
+  const sort = storyOrder(search.sort);
+  return {
+    ...storyFilters(search),
+    ...(sort && { sort }),
     ...(search.tab === "drafts" || search.tab === "reviews"
       ? { tab: search.tab as "drafts" | "reviews" }
       : {}),
@@ -949,7 +958,7 @@ function prefetchModuleData(
       concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
         type: "story",
         capability: "product",
-        ...productSearch(deps),
+        ...storyFilters(deps),
       }),
     );
     void queryClient.prefetchQuery(
@@ -8869,7 +8878,7 @@ function ProductStories({
   );
   const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
-    { type: "story", capability: "product", ...filters },
+    { type: "story", capability: "product", ...storyFilters(filters) },
     {
       query: {
         refetchInterval: 5_000,
@@ -8892,7 +8901,21 @@ function ProductStories({
       },
     },
   );
-  const storyList = stories.data?.artifacts ?? [];
+  const searching = tab === "stories" && Boolean(filters.q);
+  const hasDates =
+    tab === "drafts" ||
+    !stories.data?.artifacts.length ||
+    stories.data.artifacts.some((story) => story.storyDates);
+  const order =
+    searching && !filters.sort
+      ? "relevance"
+      : !hasDates && filters.sort !== "za"
+        ? "az"
+        : (filters.sort ?? "updated");
+  const storyList = useMemo(
+    () => orderStories(stories.data?.artifacts ?? [], order),
+    [stories.data, order],
+  );
   const storyThreadQueries = useQueries({
     queries: storyList.map((story) =>
       concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
@@ -8950,7 +8973,18 @@ function ProductStories({
   }
 
   const allDrafts = drafts.data?.drafts ?? [];
-  const activeDrafts = allDrafts.filter(isUnfinishedDraft);
+  const activeDrafts = orderStories(
+    allDrafts.filter(isUnfinishedDraft),
+    filters.sort ?? "updated",
+  );
+  const bulk = useBulkStoryEdit({
+    workspaceId,
+    enabled: canEdit && !workspace?.archivedAt,
+    scope: JSON.stringify([tab, storyFilters(filters)]),
+    stories: tab === "stories" ? stories.data : undefined,
+    drafts: tab === "drafts" ? activeDrafts : undefined,
+    features: features.data,
+  });
   const abandonedDrafts = allDrafts.filter((d) => d.status === "abandoned");
   const hasFilters = Boolean(
     filters.q || filters.status || filters.feature || filters.owner,
@@ -8971,51 +9005,31 @@ function ProductStories({
     });
   };
 
+  const sortControl = (
+    <StoryOrderSelect
+      order={order}
+      search={searching}
+      drafts={tab === "drafts"}
+      hasDates={hasDates}
+      onChange={(sort) => updateFilter({ sort })}
+    />
+  );
+  const showCreated = order === "newest" || order === "oldest";
+  const dateLabel = showCreated
+    ? "Created"
+    : tab === "drafts"
+      ? "Last saved"
+      : "Updated";
   return (
-    <div className="flex max-w-6xl flex-col gap-6">
-      {/* Top action + tabs bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <Tabs
-          value={canEdit ? tab : "stories"}
-          onValueChange={(v) =>
-            updateFilter({
-              tab: v === "drafts" || v === "reviews" ? v : undefined,
-            })
-          }
-        >
-          <TabsList>
-            <TabsTrigger value="stories">
-              Published{" "}
-              <Badge
-                variant="secondary"
-                className="ml-1.5 h-4 px-1.5 text-3xs tabular-nums"
-              >
-                {storyList.length}
-              </Badge>
-            </TabsTrigger>
-            {canEdit ? (
-              <TabsTrigger value="drafts">
-                Drafts{" "}
-                {activeDrafts.length > 0 ? (
-                  <Badge
-                    variant="default"
-                    className="ml-1.5 h-4 px-1.5 text-3xs tabular-nums"
-                  >
-                    {activeDrafts.length}
-                  </Badge>
-                ) : null}
-              </TabsTrigger>
-            ) : null}
-            {canEdit && <TabsTrigger value="reviews">In review</TabsTrigger>}
-          </TabsList>
-        </Tabs>
-
-        {canEdit ? (
+    <div className="flex max-w-6xl flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className={pageTitle}>Stories</h1>
+        {canEdit && (
           <div className="flex items-center gap-2">
             <Link
               to="/$workspaceSlug/repositories/import"
               params={{ workspaceSlug }}
-              className={buttonVariants({ size: "sm", variant: "outline" })}
+              className={buttonVariants({ size: "sm", variant: "ghost" })}
             >
               Import stories
             </Link>
@@ -9038,7 +9052,33 @@ function ProductStories({
               New story
             </Button>
           </div>
-        ) : null}
+        )}
+      </div>
+      <div className="border-b">
+        <Tabs
+          value={canEdit ? tab : "stories"}
+          onValueChange={(v) =>
+            updateFilter({
+              tab: v === "drafts" || v === "reviews" ? v : undefined,
+            })
+          }
+        >
+          <TabsList variant="line" aria-label="Story views">
+            <TabsTrigger value="stories">
+              Published
+              <Badge variant="secondary">{storyList.length}</Badge>
+            </TabsTrigger>
+            {canEdit ? (
+              <TabsTrigger value="drafts">
+                Drafts{" "}
+                {activeDrafts.length > 0 ? (
+                  <Badge variant="secondary">{activeDrafts.length}</Badge>
+                ) : null}
+              </TabsTrigger>
+            ) : null}
+            {canEdit && <TabsTrigger value="reviews">In review</TabsTrigger>}
+          </TabsList>
+        </Tabs>
       </div>
 
       {canEdit && repositories.isSuccess && !contextReady ? (
@@ -9077,23 +9117,27 @@ function ProductStories({
           stories
         />
       )}
+      {bulk.dialog}
       {canEdit && tab === "reviews" ? (
         <ContextReviewList workspaceSlug={workspaceSlug} drafts={allDrafts} />
       ) : tab === "stories" ? (
-        <div className="flex flex-col gap-5">
-          {/* Compact inline filter toolbar */}
+        <div className="flex flex-col gap-3">
           <form
-            className="flex flex-wrap items-center gap-3"
+            className="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              updateFilter({ q: searchInput.trim() || undefined });
+              updateFilter({
+                q: searchInput.trim() || undefined,
+                sort: undefined,
+              });
             }}
           >
-            <InputGroup className="min-w-60 flex-1 sm:max-w-sm">
+            <InputGroup className="basis-full sm:min-w-48 sm:flex-1 sm:max-w-sm">
               <InputGroupAddon align="inline-start">
                 <SearchIcon />
               </InputGroupAddon>
               <InputGroupInput
+                aria-label="Search stories"
                 placeholder="Search stories..."
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
@@ -9109,7 +9153,7 @@ function ProductStories({
                     ArtifactStatus | undefined,
                 })
               }
-              className="w-36"
+              className="w-36 max-sm:flex-1"
             >
               <NativeSelectOption value="">All statuses</NativeSelectOption>
               {artifactStatuses.map((status) => (
@@ -9138,7 +9182,7 @@ function ProductStories({
                 searchPlaceholder="Search features…"
                 emptyText="No matching features."
                 compact
-                className="w-48"
+                className="w-40 max-sm:flex-1 sm:w-44"
               />
             ) : null}
 
@@ -9160,7 +9204,12 @@ function ProductStories({
                 Clear
               </Button>
             ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-2 max-sm:basis-full sm:ms-auto">
+              {sortControl}
+              {!bulk.selecting && bulk.toolbar}
+            </div>
           </form>
+          {bulk.selecting && bulk.toolbar}
 
           {stories.data && stories.data.indexStatus !== "current" ? (
             <Alert>
@@ -9185,7 +9234,7 @@ function ProductStories({
               onRetry={() => void stories.refetch()}
             />
           ) : storyList.length > 0 ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <StoryList dateLabel={dateLabel}>
               {storyList.map((story, index) => {
                 const storyThreads = storyThreadQueries[index]?.data ?? [];
                 const activeThread = storyThreads.find(
@@ -9217,132 +9266,18 @@ function ProductStories({
                 );
 
                 return (
-                  <Card
+                  <StoryRow
                     key={story.path}
-                    className="flex flex-col justify-between transition-colors hover:border-primary/40"
-                  >
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <CardTitle className="text-base font-semibold leading-snug">
-                          <Link
-                            to="/$workspaceSlug/artifacts/$"
-                            params={{ workspaceSlug, _splat: story.path }}
-                            search={artifactNavigationSearch(undefined, {
-                              ...filters,
-                              product: true,
-                            })}
-                            className="no-underline hover:text-primary"
-                          >
-                            {story.title || story.id || story.path}
-                          </Link>
-                        </CardTitle>
-                        <Badge
-                          variant={
-                            story.status === "active" ||
-                            story.status === "approved"
-                              ? "default"
-                              : "secondary"
-                          }
-                          className="shrink-0 capitalize"
-                        >
-                          {story.status ?? "proposed"}
-                        </Badge>
-                      </div>
-                      <CardDescription className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Avatar className="size-4">
-                            <WorkspaceAvatarImage
-                              workspaceId={workspaceId}
-                              identity={story.owners[0]}
-                              avatarUrl={
-                                session.data?.user.email.toLowerCase() ===
-                                primaryOwner.trim().toLowerCase()
-                                  ? (session.data.user.avatarUrl ?? null)
-                                  : undefined
-                              }
-                            />
-                            <AvatarFallback className="bg-primary/10 text-4xs font-semibold text-primary">
-                              {ownerInitials}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span>{primaryOwner}</span>
-                        </span>
-                        {parents.map((p, idx) => (
-                          <Badge
-                            key={idx}
-                            variant="outline"
-                            className="text-3xs"
-                          >
-                            {p.target}
-                          </Badge>
-                        ))}
-                      </CardDescription>
-                    </CardHeader>
-
-                    <CardContent className="flex flex-col gap-3 pt-0">
-                      {story.errors.length > 0 ? (
-                        <Alert variant="destructive">
-                          <AlertDescription className="text-xs">
-                            {story.errors.map((e) => e.message).join(" ")}
-                          </AlertDescription>
-                        </Alert>
-                      ) : null}
-
-                      {activeThread || openPr ? (
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          {activeThread ? (
-                            <Link
-                              to="/$workspaceSlug/workbench/$threadNumber"
-                              params={{
-                                workspaceSlug,
-                                threadNumber: String(activeThread.number),
-                              }}
-                              className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
-                            >
-                              <TerminalSquareIcon className="size-3" />
-                              Active thread
-                            </Link>
-                          ) : null}
-                          {openPr ? (
-                            <>
-                              {hasDeliveryCapability ? (
-                                <Link
-                                  to="/$workspaceSlug/delivery"
-                                  params={{ workspaceSlug }}
-                                  search={deliveryPullRequestSearch(openPr)}
-                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
-                                >
-                                  <GitPullRequestIcon className="size-3" />
-                                  PR #{openPr.number}
-                                </Link>
-                              ) : (
-                                <a
-                                  href={browserForgeUrl(openPr.url)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
-                                >
-                                  <GitPullRequestIcon className="size-3" />
-                                  PR #{openPr.number}
-                                </a>
-                              )}
-                              {hasDeliveryCapability ? (
-                                <a
-                                  href={browserForgeUrl(openPr.url)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
-                                >
-                                  {openInForgeLabel(openPr.provider)}
-                                </a>
-                              ) : null}
-                            </>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </CardContent>
-
-                    <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
+                    selected={bulk.selected.has(story.path)}
+                    checkbox={bulk.checkbox(story.path)}
+                    status={story.status ?? "proposed"}
+                    dateLabel={dateLabel}
+                    date={
+                      showCreated
+                        ? story.storyDates?.createdAt
+                        : story.storyDates?.updatedAt
+                    }
+                    title={
                       <Link
                         to="/$workspaceSlug/artifacts/$"
                         params={{ workspaceSlug, _splat: story.path }}
@@ -9350,14 +9285,54 @@ function ProductStories({
                           ...filters,
                           product: true,
                         })}
+                        className="no-underline hover:text-primary"
+                      >
+                        {story.title || story.id || story.path}
+                      </Link>
+                    }
+                    owner={
+                      <>
+                        <span className="sr-only">Owner: </span>
+                        <Avatar className="size-4">
+                          <WorkspaceAvatarImage
+                            workspaceId={workspaceId}
+                            identity={story.owners[0]}
+                            avatarUrl={
+                              session.data?.user.email.toLowerCase() ===
+                              primaryOwner.trim().toLowerCase()
+                                ? (session.data.user.avatarUrl ?? null)
+                                : undefined
+                            }
+                          />
+                          <AvatarFallback className="bg-primary/10 text-4xs font-semibold text-primary">
+                            {ownerInitials}
+                          </AvatarFallback>
+                        </Avatar>
+                        <span className="truncate" title={primaryOwner}>
+                          {primaryOwner}
+                        </span>
+                      </>
+                    }
+                    open={
+                      <Link
+                        to="/$workspaceSlug/artifacts/$"
+                        params={{ workspaceSlug, _splat: story.path }}
+                        search={artifactNavigationSearch(undefined, {
+                          ...filters,
+                          product: true,
+                        })}
+                        aria-label="Open story"
+                        title="Open story"
                         className={buttonVariants({
-                          size: "sm",
+                          size: "icon-sm",
                           variant: "ghost",
                         })}
                       >
-                        Open story
+                        <ChevronRightIcon className="rtl:rotate-180" />
                       </Link>
-                      {activeThread ? (
+                    }
+                    actions={
+                      activeThread ? (
                         <Link
                           to="/$workspaceSlug/workbench/$threadNumber"
                           params={{
@@ -9381,12 +9356,85 @@ function ProductStories({
                           <PlayIcon data-icon="inline-start" />
                           Start coding
                         </Button>
-                      ) : null}
-                    </CardFooter>
-                  </Card>
+                      ) : null
+                    }
+                  >
+                    {parents.map((parent, index) => (
+                      <span
+                        key={index}
+                        className="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                      >
+                        {options.find(
+                          (item) =>
+                            item.id === parent.target ||
+                            item.path === parent.targetPath,
+                        )?.title ?? parent.target}
+                      </span>
+                    ))}
+                    {story.errors.length > 0 ? (
+                      <Alert variant="destructive">
+                        <AlertDescription className="text-xs">
+                          {story.errors.map((e) => e.message).join(" ")}
+                        </AlertDescription>
+                      </Alert>
+                    ) : null}
+
+                    {activeThread || openPr ? (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {activeThread ? (
+                          <Link
+                            to="/$workspaceSlug/workbench/$threadNumber"
+                            params={{
+                              workspaceSlug,
+                              threadNumber: String(activeThread.number),
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
+                          >
+                            <TerminalSquareIcon className="size-3" />
+                            Active thread
+                          </Link>
+                        ) : null}
+                        {openPr ? (
+                          <>
+                            {hasDeliveryCapability ? (
+                              <Link
+                                to="/$workspaceSlug/delivery"
+                                params={{ workspaceSlug }}
+                                search={deliveryPullRequestSearch(openPr)}
+                                className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
+                              >
+                                <GitPullRequestIcon className="size-3" />
+                                PR #{openPr.number}
+                              </Link>
+                            ) : (
+                              <a
+                                href={browserForgeUrl(openPr.url)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
+                              >
+                                <GitPullRequestIcon className="size-3" />
+                                PR #{openPr.number}
+                              </a>
+                            )}
+                            {hasDeliveryCapability ? (
+                              <a
+                                href={browserForgeUrl(openPr.url)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
+                              >
+                                {openInForgeLabel(openPr.provider)}
+                              </a>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </StoryRow>
                 );
               })}
-            </div>
+            </StoryList>
           ) : (
             <Empty variant="outline">
               <EmptyHeader>
@@ -9413,7 +9461,7 @@ function ProductStories({
           )}
         </div>
       ) : (
-        <div id="drafts" className="flex flex-col gap-5">
+        <div id="drafts" className="flex flex-col gap-3">
           {drafts.isPending ? (
             <p role="status" className="text-sm text-muted-foreground">
               Loading drafts...
@@ -9433,76 +9481,90 @@ function ProductStories({
           ) : (
             <>
               {activeDrafts.length > 0 ? (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  {activeDrafts.map((draft) => (
-                    <Card key={draft.id}>
-                      <CardHeader className="pb-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <CardTitle className="text-base font-semibold">
-                            <Link
-                              to="/$workspaceSlug/drafts/$draftNumber"
-                              params={{
-                                workspaceSlug,
-                                draftNumber: String(draft.number),
-                              }}
-                              search={filters}
-                              className="no-underline hover:text-primary"
-                            >
-                              {draft.artifact.title || "Untitled story"}
-                            </Link>
-                          </CardTitle>
-                          <Badge
-                            variant={
-                              draft.status === "conflicted" ||
-                              draft.status === "stale"
-                                ? "destructive"
-                                : "secondary"
-                            }
-                            className="capitalize"
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+                    {sortControl}
+                    {!bulk.selecting && bulk.toolbar}
+                  </div>
+                  {bulk.selecting && bulk.toolbar}
+                  <StoryList dateLabel={dateLabel} drafts>
+                    {activeDrafts.map((draft) => (
+                      <StoryRow
+                        key={draft.id}
+                        selected={bulk.selected.has(draft.id)}
+                        checkbox={bulk.checkbox(draft.id)}
+                        dateLabel={dateLabel}
+                        date={showCreated ? draft.createdAt : draft.updatedAt}
+                        owner={
+                          <span
+                            className="truncate"
+                            title={draft.savedBy ?? undefined}
                           >
-                            {draft.status}
-                          </Badge>
-                        </div>
-                        <CardDescription>
-                          {draftGuidance(draft)}{" "}
-                          {draft.savedBy && `Last saved by ${draft.savedBy}.`}
-                          {draft.mergeReceipt && (
-                            <Link
-                              to="/$workspaceSlug/drafts/$draftNumber"
-                              params={{
-                                workspaceSlug,
-                                draftNumber: String(draft.number),
-                              }}
-                              search={filters}
-                              hash={`merge-receipt-${draft.mergeReceipt.receiptId}`}
-                              className="block text-primary hover:underline"
-                            >
-                              Merge receipt:{" "}
-                              {draft.mergeReceipt.repositoryFullName} #
-                              {draft.mergeReceipt.pullRequestNumber}
-                            </Link>
-                          )}
-                        </CardDescription>
-                      </CardHeader>
-                      <CardFooter className="border-t pt-3">
-                        <Link
-                          to="/$workspaceSlug/drafts/$draftNumber"
-                          params={{
-                            workspaceSlug,
-                            draftNumber: String(draft.number),
-                          }}
-                          search={filters}
-                          className={buttonVariants({
-                            size: "sm",
-                            variant: "outline",
-                          })}
-                        >
-                          Resume draft
-                        </Link>
-                      </CardFooter>
-                    </Card>
-                  ))}
-                </div>
+                            <span className="sr-only">Saved by: </span>
+                            {draft.savedBy ?? "Unknown"}
+                          </span>
+                        }
+                        status={
+                          draft.status === "conflicted" ||
+                          draft.status === "stale"
+                            ? draft.status
+                            : "draft"
+                        }
+                        title={
+                          <Link
+                            to="/$workspaceSlug/drafts/$draftNumber"
+                            params={{
+                              workspaceSlug,
+                              draftNumber: String(draft.number),
+                            }}
+                            search={filters}
+                            className="no-underline hover:text-primary"
+                          >
+                            {draft.artifact.title || "Untitled story"}
+                          </Link>
+                        }
+                        actions={
+                          <Link
+                            to="/$workspaceSlug/drafts/$draftNumber"
+                            params={{
+                              workspaceSlug,
+                              draftNumber: String(draft.number),
+                            }}
+                            search={filters}
+                            className={buttonVariants({
+                              size: "sm",
+                              variant: "outline",
+                            })}
+                          >
+                            Resume draft
+                          </Link>
+                        }
+                      >
+                        {draft.status !== "draft" && (
+                          <span className="text-xs text-muted-foreground">
+                            {draftGuidance(draft)}
+                          </span>
+                        )}
+                        {draft.mergeReceipt && (
+                          <Link
+                            to="/$workspaceSlug/drafts/$draftNumber"
+                            params={{
+                              workspaceSlug,
+                              draftNumber: String(draft.number),
+                            }}
+                            search={filters}
+                            hash={`merge-receipt-${draft.mergeReceipt.receiptId}`}
+                            className="block text-primary hover:underline"
+                          >
+                            Merge receipt:{" "}
+                            {draft.mergeReceipt.repositoryFullName} #
+                            {draft.mergeReceipt.pullRequestNumber}
+                          </Link>
+                        )}
+                      </StoryRow>
+                    ))}
+                  </StoryList>
+                </>
               ) : (
                 <Empty variant="outline">
                   <EmptyHeader>
@@ -9644,7 +9706,7 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
       title={moduleMeta.title}
     >
       <section className={pagePad}>
-        {module !== "delivery" || !capabilityEnabled ? (
+        {module === "design" || !capabilityEnabled ? (
           <PageHeading description={moduleMeta.description}>
             {moduleMeta.title}
           </PageHeading>
