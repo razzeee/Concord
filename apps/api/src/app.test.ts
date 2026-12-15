@@ -6529,8 +6529,214 @@ integration("walking-skeleton API", () => {
         headers: { origin, cookie: session },
         payload,
       });
-    return { preview, story: story!, feature: feature!, workspaceId };
+    const publish = (payload: object, session = cookie) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/public-stories`,
+        headers: { origin, cookie: session },
+        payload,
+      });
+    return {
+      preview,
+      publish,
+      headers,
+      base,
+      story: story!,
+      feature: feature!,
+      workspaceId,
+    };
   }
+
+  test("anonymous publication serves only the reviewed Story and its attachment without a session", async () => {
+    const { preview, publish, story, base, headers } =
+      await publicationFixture();
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    const input = { selection, approval, confirm: true };
+    const result = await publish(input);
+    expect(result.statusCode, result.body).toBe(200);
+    const { url, revision } = result.json();
+    expect(
+      (await app.inject({ url: `${base}/public-stories`, headers })).json(),
+    ).toEqual([result.json()]);
+    const page = await app.inject(url);
+    expect(page.statusCode).toBe(200);
+    expect(page.headers["content-type"]).toContain("text/html");
+    expect(page.headers["set-cookie"]).toBeUndefined();
+    expect(page.headers["cache-control"]).toContain("no-store");
+    expect(page.body).toContain("Pay now.");
+    expect(page.body).toContain("Ada");
+    expect(page.body).not.toMatch(
+      /script|internal-|Billing|Private draft|example\.test/i,
+    );
+    const attachment = `${url}/${revision}/attachments/0`;
+    expect(page.body).toContain(attachment);
+    expect((await app.inject(attachment)).body).toBe("Paid");
+  });
+
+  test("anonymous publication rejects stale confirmations, concurrent duplicates and unauthorized publication", async () => {
+    const { preview, publish, story, feature, workspaceId } =
+      await publicationFixture();
+    const visitor = await signIn("visitor@example.test");
+    const [member] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "visitor@example.test"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: member!.id, roles: ["viewer"] });
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    const input = { selection, approval, confirm: true };
+    expect((await publish(input, visitor)).statusCode).toBe(403);
+    expect((await publish(input, "")).statusCode).toBe(401);
+    expect((await publish({ ...input, confirm: false })).statusCode).toBe(400);
+    expect(
+      (await publish({ ...input, selection: [feature.id] })).statusCode,
+    ).toBe(409);
+    const results = await Promise.all([publish(input), publish(input)]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+  });
+
+  test("anonymous publication compares only public revisions and preserves private edits through withdrawal", async () => {
+    const { preview, publish, story, base, headers, workspaceId } =
+      await publicationFixture();
+    const selection = [story.id];
+    const review = async () => ({
+      selection,
+      approval: (await preview({ selection })).json().fingerprint,
+      confirm: true,
+    });
+    const first = (await publish(await review())).json();
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({ markdown: "Pay later.", title: "Installments" })
+      .where(eq(indexedContextArtifacts.id, story.id));
+    expect((await app.inject(first.url)).body).not.toContain("Pay later.");
+    const second = (await publish(await review())).json();
+    expect(second.url).toEqual(first.url);
+    const comparison = `${first.url}?revision=${second.revision}&compare=${first.revision}`;
+    const page = await app.inject(comparison);
+    expect(page.body).toContain("Pay now.");
+    expect(page.body).toContain("Pay later.");
+    expect(
+      (await app.inject(`${first.url}?compare=${story.id}`)).statusCode,
+    ).toBe(404);
+    const withdraw = (revision: string, cookie = headers.cookie) =>
+      app.inject({
+        method: "DELETE",
+        url: `${base}/public-stories/${first.id}/${revision}`,
+        headers: { ...headers, cookie },
+      });
+    expect(
+      (await withdraw(second.revision, await signIn("visitor@example.test")))
+        .statusCode,
+    ).toBe(404);
+    expect((await withdraw(first.revision)).statusCode).toBe(409);
+    const stale = await review();
+    await database.db.insert(jobOutbox).values({
+      queue: "public-story-notification",
+      payload: { workspaceId, storyId: first.id, revision: first.revision },
+    });
+    expect((await withdraw(second.revision)).statusCode).toBe(204);
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "public-story-notification")),
+    ).toEqual([]);
+    const attachment = `${first.url}/${first.revision}/attachments/0`;
+    for (const url of [first.url, comparison, attachment]) {
+      const denied = await app.inject({
+        url,
+        headers: { "if-none-match": "*" },
+      });
+      expect(denied.statusCode).toBe(404);
+      expect(denied.headers["cache-control"]).toContain("no-store");
+      expect(denied.body).toBe("");
+    }
+    expect((await publish(stale)).statusCode).toBe(409);
+    expect((await publish(await review())).json().url).toBe(first.url);
+    expect((await app.inject(first.url)).body).toContain("Pay later.");
+    expect((await app.inject(attachment)).statusCode).toBe(404);
+    expect((await app.inject(comparison)).statusCode).toBe(404);
+  });
+
+  test.each(["archive", "delete", "disable Product"])(
+    "anonymous publication does not resume after workspace %s and recovery",
+    async (action) => {
+      const { preview, publish, story, base, headers } =
+        await publicationFixture();
+      const selection = [story.id];
+      const approval = (await preview({ selection })).json().fingerprint;
+      const input = { selection, approval, confirm: true };
+      const { url, revision } = (await publish(input)).json();
+      const attachment = `${url}/${revision}/attachments/0`;
+      for (const disabled of [true, false]) {
+        const response =
+          action === "delete"
+            ? await app.inject({
+                method: disabled ? "DELETE" : "POST",
+                url: disabled ? base : `${base}/recover`,
+                headers,
+              })
+            : await app.inject({
+                method: "PATCH",
+                url: base,
+                headers,
+                payload:
+                  action === "archive"
+                    ? { archived: disabled }
+                    : {
+                        capabilities: disabled ? ["core"] : ["core", "product"],
+                      },
+              });
+        expect(response.statusCode, response.body).toBe(200);
+        expect((await app.inject(url)).statusCode).toBe(404);
+        expect((await app.inject(attachment)).statusCode).toBe(404);
+      }
+      expect((await publish(input)).statusCode).toBe(409);
+      const fresh = await preview({ selection });
+      const republished = await publish({
+        ...input,
+        approval: fresh.json().fingerprint,
+      });
+      expect(republished.statusCode, republished.body).toBe(200);
+      expect(republished.json().url).toBe(url);
+      expect((await app.inject(url)).statusCode).toBe(200);
+      expect((await app.inject(attachment)).statusCode).toBe(404);
+    },
+  );
+
+  test("anonymous publication shows Ghost instead of a deleted contributor on old links", async () => {
+    const { preview, publish, story, workspaceId } = await publicationFixture();
+    const email = "contributor@example.test";
+    const cookie = await signIn(email);
+    const [author] = await database.db
+      .update(users)
+      .set({ name: "Original author" })
+      .where(eq(users.email, email))
+      .returning();
+    await database.db
+      .update(contextDrafts)
+      .set({ createdByUserId: author!.id })
+      .where(eq(contextDrafts.workspaceId, workspaceId));
+    const selection = [story.id];
+    const reviewed = await preview({ selection });
+    expect(reviewed.body).not.toContain(author!.id);
+    const { url } = (
+      await publish({
+        selection,
+        approval: reviewed.json().fingerprint,
+        confirm: true,
+      })
+    ).json();
+    expect((await app.inject(url)).body).toContain("Original author");
+    expect((await deleteAccount(cookie, email)).statusCode).toBe(204);
+    const page = await app.inject(url);
+    expect(page.body).toContain("Ghost");
+    expect(page.body).not.toContain("Original author");
+  });
 
   test("anonymous publication previews only selected parents' pinned images and rejects changed bytes", async () => {
     const { preview, story, feature } = await publicationFixture();

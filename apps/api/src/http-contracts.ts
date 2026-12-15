@@ -245,6 +245,26 @@ const scheduleWebhookHeaders = z.looseObject({
   "x-concord-signature": string,
 });
 export const publicContracts: Record<string, HttpContract> = {
+  "GET /api/public/stories/:storyId": {
+    querystring: c.publicStoryQuerySchema,
+    response: {
+      200: {
+        content: { "text/html": { schema: string } },
+        description: "Published Story",
+      },
+    },
+  },
+  "GET /api/public/stories/:storyId/:revision/attachments/:index": {
+    response: {
+      200: {
+        content: {
+          "text/plain": { schema: string },
+          "image/png": { schema: string },
+        },
+        description: "Reviewed Story attachment",
+      },
+    },
+  },
   "GET /health/live": read(c.healthSchema),
   "POST /api/webhooks/schedules/:workspaceId/:scheduleId/deliver": {
     ...response(200, c.webhookDeliverySchema, z.unknown()),
@@ -700,6 +720,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
       revision: string,
       path: string,
     }),
+  ),
+  "GET /public-stories": read(z.array(c.publicStorySchema)),
+  "DELETE /public-stories/:storyId/:revision": noContent,
+  "POST /public-stories": response(
+    200,
+    c.publicStorySchema,
+    c.publishStorySchema,
   ),
   "POST /publication-preview": response(
     200,

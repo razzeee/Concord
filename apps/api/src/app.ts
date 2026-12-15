@@ -14,6 +14,11 @@ import { reportException } from "@concord/reporting/node";
 import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
 import { publicationPreview } from "./publication-preview.js";
+import {
+  registerPublicStories,
+  summary as publicStorySummary,
+} from "./public-stories.js";
+import { publicStoryRevisions as publications } from "@concord/database";
 import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
 import {
@@ -163,6 +168,7 @@ import {
   artifactRelationshipTypeSchema,
   artifactSearchFiltersSchema,
   publicationPreviewInputSchema,
+  publishStorySchema,
   artifactStatusSchema,
   artifactTypeSchema,
   cancelAnalysisSessionRequestSchema,
@@ -4359,6 +4365,7 @@ export async function createApp(options: AppOptions) {
                 update context_drafts set status='draft', publication_operation_id=null,
                   publish_requested_at=null, updated_at=now()
                 where workspace_id=${workspaceId} and status='publishing'`);
+              await withdrawStories(tx, workspaceId, user.id, request.id);
               await tx.execute(sql`insert into workspace_deletions (workspace_id,deleted_at,archived_at)
                 select id,${now},archived_at from workspaces where id=${workspaceId}`);
               await tx
@@ -5268,6 +5275,12 @@ export async function createApp(options: AppOptions) {
           .set(patch)
           .where(eq(workspaces.id, workspaceId))
           .returning();
+        if (
+          input.archived === true ||
+          (input.capabilities && !input.capabilities.includes("product"))
+        ) {
+          await withdrawStories(tx, workspaceId, user.id, request.id);
+        }
         if (input.contextPublicationMode !== undefined) {
           await recordAudit(tx, {
             workspaceId,
@@ -7355,89 +7368,316 @@ export async function createApp(options: AppOptions) {
       },
     );
 
-    app.post(
-      "/api/workspaces/:workspaceId/publication-preview",
+    registerPublicStories(app, db);
+    async function withdrawStories(
+      tx: Transaction,
+      workspaceId: string,
+      actorId: string,
+      requestId: string,
+      storyId?: string,
+    ) {
+      const rows = await tx
+        .update(publications)
+        .set({ withdrawnAt: new Date() })
+        .where(
+          and(
+            eq(publications.workspaceId, workspaceId),
+            storyId ? eq(publications.storyId, storyId) : undefined,
+            isNull(publications.withdrawnAt),
+          ),
+        )
+        .returning({ id: publications.id, storyId: publications.storyId });
+      if (!rows.length) return;
+      await tx
+        .delete(jobOutbox)
+        .where(
+          and(
+            eq(jobOutbox.queue, "public-story-notification"),
+            isNull(jobOutbox.dispatchedAt),
+            sql`${jobOutbox.payload} @> ${JSON.stringify({ workspaceId, storyId })}::jsonb`,
+          ),
+        );
+      for (const row of rows)
+        await recordAudit(tx, {
+          workspaceId,
+          actorId,
+          action: "story.withdrawn",
+          targetType: "public_story",
+          targetId: row.storyId,
+          requestId,
+          outcome: "succeeded",
+          metadata: { revision: row.id },
+        });
+    }
+    app.delete(
+      "/api/workspaces/:workspaceId/public-stories/:storyId/:revision",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, storyId, revision } = request.params as {
+          workspaceId: string;
+          storyId: string;
+          revision: string;
+        };
+        idSchema.parse(workspaceId);
+        idSchema.parse(storyId);
+        await db.transaction(async (tx) => {
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "workspace.setup",
+            { indexedRead: true, allowArchived: true },
+          );
+          const active = and(
+            eq(publications.workspaceId, workspaceId),
+            eq(publications.storyId, storyId),
+            isNull(publications.withdrawnAt),
+          );
+          const [latest] = await tx
+            .select({ id: publications.id })
+            .from(publications)
+            .where(active)
+            .orderBy(desc(publications.sequence))
+            .limit(1);
+          if (!latest || latest.id !== revision)
+            throw new HttpError(
+              409,
+              "publication_changed",
+              "The public Story changed. Refresh and try again.",
+            );
+          await withdrawStories(tx, workspaceId, user.id, request.id, storyId);
+        });
+        return reply.code(204).send();
+      },
+    );
+    app.get(
+      "/api/workspaces/:workspaceId/public-stories",
       async (request, reply) => {
         reply.header("Cache-Control", "private, no-store");
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
-        const input = publicationPreviewInputSchema.parse(request.body);
-        async function previewSource(userId: string) {
-          const access = await authorizeWorkspace(
-            db,
-            userId,
-            workspaceId,
-            "workspace.setup",
-            { indexedRead: true },
-          );
-          if (!access.capabilities.includes("product"))
-            throw new HttpError(
-              403,
-              "capability_disabled",
-              "Enable Product to preview publication.",
-            );
-          const source = await indexedContext(userId, workspaceId);
-          const { connection, currentOrigin, metadata } = source;
-          if (
-            !currentOrigin ||
-            connection.kind !== "context" ||
-            !connection.url ||
-            connection.deletedAt ||
-            connection.pendingUrl ||
-            metadata.indexStatus !== "current"
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.setup", {
+          indexedRead: true,
+        });
+        const rows = await db
+          .selectDistinctOn([publications.storyId], {
+            storyId: publications.storyId,
+            id: publications.id,
+            title: sql<string>`${publications.document}->>'title'`,
+          })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.workspaceId, workspaceId),
+              isNull(publications.withdrawnAt),
+            ),
           )
-            throw new HttpError(
-              409,
-              "source_changed",
-              "Wait for the current context to finish indexing.",
-            );
-          return source;
-        }
-        const { run, connection, visibleArtifacts } = await previewSource(
-          user.id,
-        );
-        const result = await publicationPreview(
+          .orderBy(publications.storyId, desc(publications.sequence));
+        return rows.map(publicStorySummary);
+      },
+    );
+    app.post(
+      "/api/workspaces/:workspaceId/publication-preview",
+      (request, reply) => reviewStory(request, reply, false),
+    );
+    app.post("/api/workspaces/:workspaceId/public-stories", (request, reply) =>
+      reviewStory(request, reply, true),
+    );
+    async function reviewStory(
+      request: FastifyRequest,
+      reply: FastifyReply,
+      publish: boolean,
+    ) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const input = (
+        publish ? publishStorySchema : publicationPreviewInputSchema
+      ).parse(request.body);
+      async function previewSource(userId: string) {
+        const access = await authorizeWorkspace(
           db,
-          user.id,
-          run,
-          connection,
-          visibleArtifacts,
-          async (paths) => {
-            const snapshot = await readContextRevision(
-              connection,
-              run.revision,
-              paths,
-            );
-            const current = await previewSource(user.id);
-            if (
-              current.run.id !== run.id ||
-              current.run.revision !== run.revision ||
-              current.connection.id !== connection.id ||
-              current.connection.url !== connection.url ||
-              current.connection.sourceGeneration !==
-                connection.sourceGeneration
-            )
-              return null;
-            return {
-              files: snapshot.attachments ?? [],
-              visible: current.visibleArtifacts,
-            };
-          },
-          input.selection,
+          userId,
+          workspaceId,
+          "workspace.setup",
+          { indexedRead: true },
         );
+        if (!access.capabilities.includes("product"))
+          throw new HttpError(
+            403,
+            "capability_disabled",
+            "Enable Product to preview publication.",
+          );
+        const source = await indexedContext(userId, workspaceId);
+        const { connection, currentOrigin, metadata } = source;
         if (
-          !result ||
-          (input.approval && input.approval !== result.fingerprint)
+          !currentOrigin ||
+          connection.kind !== "context" ||
+          !connection.url ||
+          connection.deletedAt ||
+          connection.pendingUrl ||
+          metadata.indexStatus !== "current"
         )
           throw new HttpError(
             409,
-            "preview_changed",
-            "The preview changed. Open it again.",
+            "source_changed",
+            "Wait for the current context to finish indexing.",
           );
+        return source;
+      }
+      const { run, connection, visibleArtifacts } = await previewSource(
+        user.id,
+      );
+      const reviewed = await publicationPreview(
+        db,
+        user.id,
+        run,
+        connection,
+        visibleArtifacts,
+        async (paths) => {
+          const snapshot = await readContextRevision(
+            connection,
+            run.revision,
+            paths,
+          );
+          const current = await previewSource(user.id);
+          if (
+            current.run.id !== run.id ||
+            current.run.revision !== run.revision ||
+            current.connection.id !== connection.id ||
+            current.connection.url !== connection.url ||
+            current.connection.sourceGeneration !== connection.sourceGeneration
+          )
+            return null;
+          return {
+            files: snapshot.attachments ?? [],
+            visible: current.visibleArtifacts,
+          };
+        },
+        input.selection,
+      );
+      const changed = new HttpError(
+        409,
+        "preview_changed",
+        "The preview changed. Open it again.",
+      );
+      if (!reviewed) throw changed;
+      const { contributorIds, ...result } = reviewed;
+      const document = result.documents[0];
+      const selected = result.choices.find((choice) => choice.selected)?.id;
+      if (
+        !selected ||
+        !document ||
+        document.type !== "story" ||
+        result.documents.length !== 1
+      ) {
+        if (
+          publish ||
+          (input.approval && input.approval !== result.fingerprint)
+        )
+          throw changed;
         return result;
-      },
-    );
+      }
+      async function currentReview(tx: SqlExecutor) {
+        const [story] = await tx
+          .select({ stableId: indexedContextArtifacts.stableId })
+          .from(indexedContextArtifacts)
+          .innerJoin(
+            contextIndexRuns,
+            eq(contextIndexRuns.id, indexedContextArtifacts.runId),
+          )
+          .where(
+            and(
+              eq(indexedContextArtifacts.id, selected!),
+              eq(contextIndexRuns.id, run.id),
+              eq(contextIndexRuns.current, true),
+              eq(indexedContextArtifacts.authoritative, true),
+            ),
+          )
+          .for("share");
+        if (!story?.stableId) throw changed;
+        const [previous] = await tx
+          .select({
+            storyId: publications.storyId,
+            id: publications.id,
+            withdrawnAt: publications.withdrawnAt,
+          })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.workspaceId, workspaceId),
+              eq(publications.stableId, story.stableId),
+            ),
+          )
+          .orderBy(desc(publications.sequence))
+          .limit(1);
+        const fingerprint = createHash("sha256")
+          .update(
+            JSON.stringify([result.fingerprint, story.stableId, previous]),
+          )
+          .digest("hex");
+        if (input.approval && input.approval !== fingerprint) throw changed;
+        return {
+          fingerprint,
+          stableId: story.stableId,
+          storyId: previous?.storyId,
+        };
+      }
+      if (!publish)
+        return {
+          ...result,
+          fingerprint: (await currentReview(db)).fingerprint,
+        };
+      return db.transaction(async (tx) => {
+        await tx
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId))
+          .for("update");
+        const access = await authorizeWorkspace(
+          tx,
+          user.id,
+          workspaceId,
+          "workspace.setup",
+          { indexedRead: true },
+        );
+        if (!access.capabilities.includes("product"))
+          throw new HttpError(
+            403,
+            "capability_disabled",
+            "Enable Product to publish a Story.",
+          );
+        const { stableId, storyId } = await currentReview(tx);
+        const [row] = await tx
+          .insert(publications)
+          .values({
+            workspaceId,
+            stableId,
+            storyId: storyId ?? randomUUID(),
+            document: { ...document, contributorIds: contributorIds[0]! },
+          })
+          .returning();
+        await recordAudit(tx, {
+          workspaceId,
+          actorId: user.id,
+          action: "story.published_publicly",
+          targetType: "public_story",
+          targetId: row!.storyId,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { revision: row!.id, runId: run.id },
+        });
+        return publicStorySummary(row!);
+      });
+    }
 
     app.get(
       "/api/workspaces/:workspaceId/artifacts",

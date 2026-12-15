@@ -1469,6 +1469,24 @@ export const publicationPreviewSchema = z.object({
   ),
 });
 export type PublicationPreview = z.infer<typeof publicationPreviewSchema>;
+export const publishStorySchema = publicationPreviewInputSchema
+  .required()
+  .extend({
+    selection: z.array(idSchema).length(1),
+    confirm: z.literal(true),
+  });
+export const publicStorySchema = z.object({
+  id: idSchema,
+  revision: idSchema,
+  title: z.string(),
+  url: z.string(),
+});
+export const publicStoryQuerySchema = z
+  .object({
+    revision: z.string().optional(),
+    compare: z.string().optional(),
+  })
+  .strict();
 
 export const artifactValidationErrorSchema = z
   .object({

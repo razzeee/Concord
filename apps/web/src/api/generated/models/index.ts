@@ -70,6 +70,7 @@ export * from './getApiOrganizations200OrganizationsItemMembersItemDirectAssignm
 export * from './getApiOrganizations200OrganizationsItemMembersItemRole';
 export * from './getApiOrganizations200OrganizationsItemRole';
 export * from './getApiOwnedWorkspaces200Item';
+export * from './getApiPublicStoriesStoryIdParams';
 export * from './getApiSession200';
 export * from './getApiSession200Impersonation';
 export * from './getApiSession200ImpersonationImpersonator';
@@ -484,6 +485,7 @@ export * from './getApiWorkspacesWorkspaceIdPersonalRunners200Blocked';
 export * from './getApiWorkspacesWorkspaceIdPersonalRunners200GrantsItem';
 export * from './getApiWorkspacesWorkspaceIdPrompts200Item';
 export * from './getApiWorkspacesWorkspaceIdPrompts200ItemKey';
+export * from './getApiWorkspacesWorkspaceIdPublicStories200Item';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200Delivery';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200Provider';
@@ -1586,6 +1588,8 @@ export * from './postApiWorkspacesWorkspaceIdPublicationPreview200DocumentsItemT
 export * from './postApiWorkspacesWorkspaceIdPublicationPreview200Visibility';
 export * from './postApiWorkspacesWorkspaceIdPublicationPreview200WarningsItem';
 export * from './postApiWorkspacesWorkspaceIdPublicationPreviewBody';
+export * from './postApiWorkspacesWorkspaceIdPublicStories200';
+export * from './postApiWorkspacesWorkspaceIdPublicStoriesBody';
 export * from './postApiWorkspacesWorkspaceIdPullRequestsNumberMerge200';
 export * from './postApiWorkspacesWorkspaceIdPullRequestsNumberMerge200StoryOutcome';
 export * from './postApiWorkspacesWorkspaceIdPullRequestsNumberMergeBody';

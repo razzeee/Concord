@@ -909,6 +909,29 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
     },
   });
   const result = preview.data;
+  const stories = concord.useGetApiWorkspacesWorkspaceIdPublicStories(
+    workspaceId,
+    { query: { gcTime: 0, refetchInterval: 10000 } },
+  );
+  function closePreview() {
+    setChoices([]);
+    preview.reset();
+  }
+  const changes = {
+    gcTime: 0,
+    onSuccess: closePreview,
+    onSettled: () => stories.refetch(),
+  };
+  const publish = concord.usePostApiWorkspacesWorkspaceIdPublicStories({
+    mutation: changes,
+  });
+  const withdraw =
+    concord.useDeleteApiWorkspacesWorkspaceIdPublicStoriesStoryIdRevision({
+      mutation: changes,
+    });
+  const busy = publish.isPending || withdraw.isPending || preview.isPending;
+  const error =
+    preview.error ?? stories.error ?? publish.error ?? withdraw.error;
   const selected = choices
     .filter((choice) => choice.selected)
     .map((choice) => choice.id);
@@ -916,16 +939,56 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
   return (
     <SettingsSection
       title="Public preview"
-      badge={<Badge variant="secondary">Private</Badge>}
-      description="Check what visitors would see. This preview does not publish anything or change access to Git."
+      badge={
+        stories.data ? (
+          <Badge variant="secondary">
+            {stories.data.length ? "Public" : "Private"}
+          </Badge>
+        ) : null
+      }
+      description="Select one story to make it public. Previewing it does not change access to the story or to Git."
     >
       <div className="flex flex-col items-start gap-4 text-sm wrap-anywhere">
-        {preview.error ? <RequestErrorAlert error={preview.error} /> : null}
+        {error ? <RequestErrorAlert error={error} /> : null}
+        {stories.data?.map((story) => (
+          <div
+            key={story.id}
+            className="flex w-full flex-wrap items-center justify-between gap-2 motion-safe:animate-in motion-safe:fade-in"
+          >
+            <a className="underline underline-offset-4" href={story.url}>
+              {story.title}
+            </a>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                withdraw.mutate({
+                  workspaceId,
+                  storyId: story.id,
+                  revision: story.revision,
+                })
+              }
+            >
+              Withdraw story
+            </Button>
+          </div>
+        ))}
+        {stories.data?.length || confirmed ? (
+          <p>
+            Anyone with the link can read public revisions and their
+            attachments. Withdrawal removes them from Concord. Copies in public
+            Git or elsewhere remain available.
+          </p>
+        ) : null}
         {!result && !choices.length ? (
           <Button
             variant="outline"
-            disabled={preview.isPending}
-            onClick={() => preview.mutate({ workspaceId, data: {} })}
+            disabled={busy}
+            onClick={() => {
+              publish.reset();
+              withdraw.reset();
+              preview.mutate({ workspaceId, data: {} });
+            }}
           >
             Preview as a visitor
           </Button>
@@ -942,7 +1005,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
                 <Checkbox
                   id={`preview-${choice.id}`}
                   checked={choice.selected}
-                  disabled={preview.isPending}
+                  disabled={busy}
                   onCheckedChange={(checked) => {
                     const selection = checked
                       ? [...selected, choice.id]
@@ -1060,11 +1123,34 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
         ) : null}
         {confirmed ? (
           <p role="status">
-            Review confirmed. This workspace is still private.
+            Review confirmed.{" "}
+            {stories.data?.length === 0
+              ? "This workspace is still private."
+              : "This review did not change public access."}
           </p>
         ) : null}
         {result ? (
           <div className="flex flex-wrap gap-2">
+            {confirmed &&
+            result.fingerprint &&
+            result.documents.length === 1 &&
+            result.documents[0]?.type === "story" ? (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  publish.mutate({
+                    workspaceId,
+                    data: {
+                      selection: selected,
+                      approval: result.fingerprint!,
+                      confirm: true,
+                    },
+                  })
+                }
+              >
+                Make story public
+              </Button>
+            ) : null}
             {result.fingerprint && !confirmed ? (
               <Button
                 onClick={() =>
@@ -1080,13 +1166,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
                 Confirm review
               </Button>
             ) : null}
-            <Button
-              variant="outline"
-              onClick={() => {
-                setChoices([]);
-                preview.reset();
-              }}
-            >
+            <Button variant="outline" disabled={busy} onClick={closePreview}>
               Close preview
             </Button>
           </div>
