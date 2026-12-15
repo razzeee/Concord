@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   createDatabase,
@@ -292,15 +293,17 @@ const history = () => member(`${base}/schedules/${scheduleId}`);
 const calls = async () => (await fetch("http://model:8081/calls")).json();
 await anonymous(threadPath, undefined, 401);
 await outsider(threadPath, undefined, [403, 404]);
-const access = [];
-for (const request of [admin, member]) {
-  const [workspace] = await request("/workspaces");
-  access.push({
+async function workspaceAccess(request) {
+  const workspaces = await request("/workspaces");
+  assert.equal(workspaces.length, 1);
+  const [workspace] = workspaces;
+  return {
     id: workspace.id,
     roles: workspace.roles ?? [workspace.role],
     actions: workspace.actions.sort(),
-  });
+  };
 }
+const access = [await workspaceAccess(admin), await workspaceAccess(member)];
 assert.deepEqual(
   access.map((a) => a.roles),
   [["admin"], ["engineer"]],
@@ -418,4 +421,116 @@ if (phase === "reopen") {
   );
   assert.equal(requests.filter((c) => c === "run").length, 1);
   console.log(phase, "one answer, one Run, original grant and access");
+  await checkRegistration();
+}
+
+async function checkRegistration() {
+  const { SMTPServer } = createRequire(
+    new URL("./apps/api/package.json", import.meta.url),
+  )("smtp-server");
+  const email = "visitor@example.test";
+  const mail = [];
+  const smtp = new SMTPServer({
+    disabledCommands: ["AUTH", "STARTTLS"],
+    onData(stream, session, done) {
+      let body = "";
+      stream.on("data", (chunk) => (body += chunk));
+      stream.on("end", () => {
+        mail.push({ recipients: session.envelope.rcptTo, body });
+        done();
+      });
+    },
+  });
+  const registration = "/admin/auth/registration";
+  const invitations = `${base}/invitations`;
+  const policy = await admin(registration);
+  assert.equal(policy.mode, "closed");
+  const setMode = (mode, revision) =>
+    admin(registration, { mode, revision }, 200, "PUT");
+  const pause = async (path, paused, target = path) => {
+    const { revision } = await admin(path);
+    await admin(target, { paused, revision }, 204, "PUT");
+  };
+  const request = async () => {
+    const { version } = await anonymous("/auth/signup");
+    assert.ok(version);
+    const count = mail.length;
+    await anonymous("/auth/signup/request", { email, version }, 204);
+    assert.equal(mail.length, count + 1);
+    const { recipients, body } = mail.at(-1);
+    assert.deepEqual(
+      recipients.map((r) => r.address),
+      [email],
+    );
+    const token = body
+      .replace(/=\r\n/g, "")
+      .replaceAll("=3D", "=")
+      .split(`${process.env.WEB_ORIGIN}/login#verify=`)[1]
+      ?.match(/^[\w-]{43}/)?.[0];
+    assert.ok(token, "Missing verification link");
+    return (status) =>
+      anonymous(
+        "/auth/signup/verify",
+        { email, name: "Visitor", password, token },
+        status,
+      );
+  };
+  await new Promise((resolve, reject) => {
+    smtp.once("error", reject);
+    smtp.listen(2525, "127.0.0.1", resolve);
+  });
+  try {
+    const opened = await setMode("public", policy.revision);
+    const stale = await request();
+    await pause("/admin/auth/signup", true);
+    assert.equal((await anonymous("/auth/signup")).version, null);
+    await stale(403);
+    await admin(
+      invitations,
+      { email: recipient.email, userId: recipient.id, roles: ["viewer"] },
+      204,
+    );
+    const [pending] = await outsider("/workspace-invitations");
+    assert.ok(pending);
+    assert.equal(mail.length, 1);
+    await pause("/admin/invitations", true, "/admin/invitations/policy");
+    await outsider(`${invitations}/${pending.id}/accept`, {}, 403);
+    assert.deepEqual(await outsider("/workspaces"), []);
+    await pause("/admin/auth/signup", false);
+    await stale(403);
+    const expired = await request();
+    const { pool } = createDatabase();
+    try {
+      const result = await pool.query(
+        "update signup_verifications set expires_at = now() where email = $1",
+        [email],
+      );
+      assert.ok(result.rowCount > 0);
+    } finally {
+      await pool.end();
+    }
+    await expired(400);
+    await anonymous("/session", undefined, 401);
+    assert.equal((await admin("/admin/users")).users.length, 3);
+    const verify = await request();
+    await verify(204);
+    await verify(400);
+    await anonymous("/session", undefined, 401);
+    await setMode("closed", opened.revision);
+    assert.equal((await anonymous("/auth/signup")).version, null);
+    const visitor = client();
+    assert.equal((await login(visitor, "visitor")).isAdministrator, false);
+    assert.deepEqual(await visitor("/workspaces"), []);
+    await pause("/admin/invitations", false, "/admin/invitations/policy");
+    await admin(`${invitations}/revoke`, { email: recipient.email }, 204);
+    assert.deepEqual(await outsider("/workspace-invitations"), []);
+    assert.deepEqual(await workspaceAccess(member), access[1]);
+    assert.equal(mail.length, 3);
+    console.log(
+      phase,
+      "verified signup, independent shutdown, preserved access",
+    );
+  } finally {
+    smtp.close();
+  }
 }
