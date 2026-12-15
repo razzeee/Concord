@@ -6,7 +6,11 @@ import {
   type GapAssessment,
 } from "@concord/contracts";
 import type { indexedContextArtifacts } from "@concord/database";
-import { projectStoryMarkdown, publicationText } from "@concord/context";
+import {
+  projectStoryMarkdown,
+  publishedStatements as statements,
+  ruleKey,
+} from "@concord/context";
 
 type Artifact = typeof indexedContextArtifacts.$inferSelect;
 export type Finding = {
@@ -28,26 +32,10 @@ export function currentDocument(
   );
 }
 
-function statements(markdown: string) {
-  return publicationText(markdown)
-    .text.split(/\r?\n/)
-    .map((line) => line.trim().replace(/^\[[ x]\] /i, ""))
-    .filter((line) => line && markdown.includes(line));
-}
-
 export function requirementRules(markdown: string) {
   return statements(
     markdown.split(/^## (?:Rationale|Verification)\s*$/im)[0]!,
   ).filter((line) => /^[\p{L} ]+ must [^?]+$/iu.test(line));
-}
-
-function ruleKey(statement: string) {
-  return statement
-    .toLowerCase()
-    .replace(/[.!]$/, "")
-    .replace(/\s+/g, " ")
-    .replace(/\bmust not\b/g, "must")
-    .replace(/\b\d+ (?=(?:days|hours|minutes|weeks|months)\b)/g, "# ");
 }
 
 export function documentGaps(

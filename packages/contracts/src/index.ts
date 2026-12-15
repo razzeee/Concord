@@ -2010,6 +2010,9 @@ export const authoringContextSchema = z.object({
 });
 export const createContextDraftSchema = z
   .object({
+    gap: z
+      .strictObject({ id: idSchema, version: z.string().length(64) })
+      .optional(),
     assistance: storyAssistanceSchema.optional(),
     confirmedRelated: z
       .string()

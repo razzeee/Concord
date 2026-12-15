@@ -12103,6 +12103,108 @@ export const requestRefundsAfterDays = 7;`,
         activity: [expect.objectContaining({ action: { type: "found" } })],
       }),
     );
+    const conflict = gaps.items.find(
+      (item: { kind: string }) => item.kind === "inconsistent",
+    );
+    const current = async () =>
+      (await get("gaps"))
+        .json()
+        .items.find((item: { id: string }) => item.id === conflict.id);
+    repositoryFiles = [
+      {
+        path: refund!.path,
+        content: `---\nid: requirement-refund\ntype: requirement\ntitle: Request refunds\nstatus: approved\nowners: [po@example.com]\ncapabilities: [product]\nrelationships: []\n---\n${refund!.markdown}`,
+      },
+    ];
+    const correction = {
+      existing: true,
+      path: refund!.path,
+      baseRevision: pinnedRevision,
+      gap: { id: conflict.id, version: conflict.version },
+      artifact: {
+        id: "requirement-refund",
+        type: "requirement",
+        title: "Request refunds",
+        status: "approved",
+        owners: ["po@example.com"],
+        capabilities: ["product"],
+        relationships: [],
+        markdown: refund!.markdown.replace(deadline, criterion),
+      },
+    };
+    expect((await start(viewer, correction, "drafts")).statusCode).toBe(403);
+    const attempts = await Promise.all([
+      start(owner, correction, "drafts"),
+      start(outsider, correction, "drafts"),
+    ]);
+    expect(attempts.map((result) => result.statusCode).sort()).toEqual([
+      201, 409,
+    ]);
+    const fix = attempts.find((result) => result.statusCode === 201)!;
+    expect(await current()).toMatchObject({
+      status: "in_progress",
+      proposal: { draftNumber: fix.json().number },
+    });
+    expect((await start(owner, correction, "drafts")).statusCode).toBe(409);
+    const story = await start(
+      owner,
+      {
+        path: "context/product/stories/correct-refunds.md",
+        baseRevision: pinnedRevision,
+        gap: { id: conflict.id, version: (await current()).version },
+        artifact: {
+          ...correction.artifact,
+          id: "story-correct-refunds",
+          type: "story",
+          status: "proposed",
+          relationships: [{ type: "implements", target: "requirement-refund" }],
+          markdown: `## Description\nCorrect refunds.\n\n## Acceptance criteria\n- ${deadline}`,
+        },
+      },
+      "drafts",
+    );
+    expect(story.statusCode, story.body).toBe(201);
+    await database.db
+      .update(contextDrafts)
+      .set({ status: "reviewing" })
+      .where(eq(contextDrafts.id, fix.json().id));
+    await database.db.insert(contextReviews).values({
+      workspaceId,
+      draftId: fix.json().id,
+      connectionId: connection!.id,
+      gitForgeConnectionId: forge!.id,
+      operationId: crypto.randomUUID(),
+      targetBranch: "main",
+      targetRevision: pinnedRevision,
+      headBranch: `concord/drafts/${fix.json().id}`,
+      headRevision: head,
+      state: "approved",
+      externalPullRequestId: 16,
+      pullRequestNumber: 16,
+      pullRequestUrl: "https://forge.example.test/context/pulls/16",
+    });
+    for (const [work, status] of [
+      [story, "in_progress"],
+      [fix, "open"],
+    ] as const) {
+      expect(
+        (await start(owner, {}, `drafts/${work.json().id}/abandon`)).statusCode,
+      ).toBe(200);
+      expect((await current()).status).toBe(status);
+      if (status === "in_progress") {
+        expect(await current()).toMatchObject({
+          proposal: { kind: "review", revision: head },
+          evidence: { revision: pinnedRevision },
+        });
+        expect(await gap(conflict.id)).toEqual(conflict);
+      }
+      expect((await current()).activity).toContainEqual(
+        expect.objectContaining({
+          action: { type: "draft_discarded", draftNumber: work.json().number },
+          actor: expect.objectContaining({ name: "Administrator" }),
+        }),
+      );
+    }
     await database.db
       .update(repositoryConnections)
       .set({ sourceGeneration: 2 })
@@ -12125,7 +12227,72 @@ export const requestRefundsAfterDays = 7;`,
       status: "open",
       activity: [{ action: { type: "found" } }],
     });
-  }, 210000);
+    const revision = "c".repeat(40);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: revision })
+      .where(eq(repositoryConnections.id, connection!.id));
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: connection!.id,
+      operationId: crypto.randomUUID(),
+      revision,
+      url: connection!.url!,
+      ref: "main",
+      sourceTimestamp: new Date(),
+      sourceGeneration: 2,
+    });
+    await database.db
+      .update(contextIndexRuns)
+      .set({ current: false })
+      .where(eq(contextIndexRuns.id, run!.id));
+    const [published] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision,
+        jobId: "published-correction",
+        status: "completed",
+        current: true,
+        artifactCount: 2,
+      })
+      .returning();
+    const [policy, outcome] = await database.db
+      .insert(indexedContextArtifacts)
+      .values(
+        [refund!, request!].map((a) => ({
+          ...a,
+          id: crypto.randomUUID(),
+          runId: published!.id,
+          markdown: a.markdown.replace(deadline, criterion),
+        })),
+      )
+      .returning();
+    await database.db.insert(indexedContextRelationships).values({
+      runId: published!.id,
+      sourceArtifactId: outcome!.id,
+      resolvedTargetArtifactId: policy!.id,
+      key: "refund-coverage",
+      type: "implements",
+      target: "requirement-refund",
+      targetPath: policy!.path,
+    });
+    expect(await current()).toMatchObject({
+      status: "resolved",
+      verification: { revision, confirmed: true },
+    });
+    const incomplete = gaps.items.find(
+      (item: { kind: string }) => item.kind === "incomplete",
+    );
+    expect(await gap(incomplete.id)).toMatchObject({
+      status: "open",
+      verification: { revision, confirmed: false },
+    });
+    expect((await decide(await current(), { type: "reopen" })).statusCode).toBe(
+      200,
+    );
+    expect((await current()).status).toBe("open");
+  }, 240000);
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
     const ownerCookie = await signIn();

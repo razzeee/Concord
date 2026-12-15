@@ -212,6 +212,22 @@ export function storyCoverage(
     );
 }
 
+export function publishedStatements(markdown: string) {
+  return publicationText(markdown)
+    .text.split(/\r?\n/)
+    .map((line) => line.trim().replace(/^\[[ x]\] /i, ""))
+    .filter((line) => line && markdown.includes(line));
+}
+
+export function ruleKey(statement: string) {
+  return statement
+    .toLowerCase()
+    .replace(/[.!]$/, "")
+    .replace(/\s+/g, " ")
+    .replace(/\bmust not\b/g, "must")
+    .replace(/\b\d+ (?=(?:days|hours|minutes|weeks|months)\b)/g, "# ");
+}
+
 export function publicationText(markdown: string) {
   const attachments: { label: string; text: string }[] = [];
   const inline = new Set<number>();

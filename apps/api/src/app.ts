@@ -1,4 +1,5 @@
 import { registerDiscussions } from "./discussions.js";
+import { verifyPublishedGaps } from "./gap-verification.js";
 import {
   workbenchActor,
   requestUser,
@@ -8755,6 +8756,7 @@ export async function createApp(options: AppOptions) {
       executor: SqlExecutor,
       userId: string,
       connection: typeof repositoryConnections.$inferSelect,
+      numbers: number[],
     ) {
       const { workspaceId } = connection;
       const access = await loadWorkspaceAccess(executor, userId, workspaceId);
@@ -8796,16 +8798,26 @@ export async function createApp(options: AppOptions) {
             eq(contextDrafts.workspaceId, workspaceId),
             eq(contextDrafts.connectionId, connection.id),
             eq(contextDrafts.reviewInputOnly, false),
-            inArray(contextDrafts.status, ["draft", "reviewing"]),
-            sql`${contextDrafts.path} like 'context/product/stories/%'`,
-            sql`${contextDrafts.artifact}->>'type' = 'story'`,
+            or(
+              inArray(contextDrafts.number, numbers),
+              and(
+                inArray(contextDrafts.status, ["draft", "reviewing"]),
+                sql`${contextDrafts.path} like 'context/product/stories/%'`,
+                sql`${contextDrafts.artifact}->>'type' = 'story'`,
+              ),
+            ),
           ),
         )
         .orderBy(contextDrafts.id, desc(contextReviews.generation));
       return rows.flatMap(({ draft, slug, review, author }) => {
         if (
           !draftSourceMatches(draft, connection) ||
-          draft.baseRevision !== connection.currentRevision ||
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            draftAction(draft.path),
+            access.archived,
+          ).outcome !== "allow" ||
           !draft.artifact.capabilities.every((cap) =>
             access.capabilities.includes(cap),
           )
@@ -8824,6 +8836,11 @@ export async function createApp(options: AppOptions) {
         }
         return [
           {
+            active: ["draft", "publishing", "reviewing"].includes(draft.status),
+            implicit:
+              draft.artifact.type === "story" &&
+              draft.path.startsWith("context/product/stories/") &&
+              draft.baseRevision === connection.currentRevision,
             covers: storyCoverage([draft.artifact]),
             created: {
               action: { type: "draft_created" },
@@ -9164,9 +9181,6 @@ export async function createApp(options: AppOptions) {
             storyCount: 0,
           });
       }
-      const proposals = rows.some((row) => row.discrepancy === "missing-story")
-        ? await gapProposals(executor, userId, context.connection)
-        : [];
       const designSubjects = rows.flatMap((row) =>
         row.assessment?.designEvidence ? [row.evidence.stableId] : [],
       );
@@ -9201,6 +9215,29 @@ export async function createApp(options: AppOptions) {
           )
         );
       });
+      const checks =
+        context.metadata.indexStatus === "current" &&
+        context.currentOrigin &&
+        !context.connection.pendingUrl
+          ? await verifyPublishedGaps(
+              executor,
+              context.run,
+              context.visibleArtifacts,
+              accessible,
+            )
+          : undefined;
+      const numbers = accessible.flatMap((row) =>
+        row.activity.flatMap(({ entry: { action } }) =>
+          action.type === "draft_created" && action.draftNumber
+            ? [action.draftNumber]
+            : [],
+        ),
+      );
+      const proposals =
+        numbers.length ||
+        accessible.some((row) => row.discrepancy === "missing-story")
+          ? await gapProposals(executor, userId, context.connection, numbers)
+          : [];
       return accessible.map(
         ({
           markdown,
@@ -9221,7 +9258,15 @@ export async function createApp(options: AppOptions) {
                   context.access.capabilities.includes(cap),
                 ),
             )
-            .map((event) => event.entry);
+            .map((event) => event.entry)
+            .filter(
+              ({ action }) =>
+                (action.type !== "draft_created" &&
+                  action.type !== "draft_discarded") ||
+                proposals.some(
+                  (p) => p.proposal.draftNumber === action.draftNumber,
+                ),
+            );
           const assignment = activity.findLast(
             (entry) => entry.action.type === "assign",
           )?.action;
@@ -9237,18 +9282,31 @@ export async function createApp(options: AppOptions) {
               : lastDecision === "resolve"
                 ? "resolved"
                 : "open";
-          const match =
-            discrepancy === "missing-story"
-              ? proposals.find(
-                  ({ covers, relationships }) =>
-                    relationships.some(
-                      (edge) => edge.target === row.evidence.stableId,
-                    ) || covers({ ...row.evidence, markdown }),
+          const linked = activity.flatMap(({ action }) =>
+            action.type === "draft_created"
+              ? proposals.filter(
+                  (p) =>
+                    p.active && p.proposal.draftNumber === action.draftNumber,
                 )
-              : undefined;
+              : [],
+          );
+          const match =
+            linked.at(-1) ??
+            (discrepancy === "missing-story"
+              ? proposals.find(
+                  ({ covers, relationships, active, implicit }) =>
+                    active &&
+                    implicit &&
+                    (relationships.some(
+                      (edge) => edge.target === row.evidence.stableId,
+                    ) ||
+                      covers({ ...row.evidence, markdown })),
+                )
+              : undefined);
           const proposal = match?.proposal;
+          const verification = checks?.get(row.id);
           if (found) activity.push(found);
-          if (match) activity.push(match.created);
+          if (match && !linked.length) activity.push(match.created);
           activity.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
           const version = createHash("sha256")
             .update(
@@ -9261,19 +9319,28 @@ export async function createApp(options: AppOptions) {
                 assessment,
                 activity,
                 proposal,
+                linked.map((p) => p.proposal),
+                verification,
               ]),
             )
             .digest("hex");
           return {
             capabilities,
             history,
+            discrepancy,
             item: {
               ...row,
               activity,
+              ...(verification && { verification }),
+              ...(discrepancy.startsWith("missing:") && {
+                missingId: discrepancy.slice(8),
+              }),
               status:
-                proposal && decisionStatus === "open"
-                  ? "in_progress"
-                  : decisionStatus,
+                verification?.confirmed && !lastDecision
+                  ? "resolved"
+                  : proposal && decisionStatus === "open"
+                    ? "in_progress"
+                    : decisionStatus,
               ...(proposal && { proposal }),
               ...(assessment ?? missingStoryAssessment),
               version,
@@ -11530,6 +11597,25 @@ export async function createApp(options: AppOptions) {
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
       const input = createContextDraftSchema.parse(request.body);
+      const gap = input.gap;
+      if (
+        gap &&
+        (!input.artifact ||
+          !input.baseRevision ||
+          input.sourceDraftId ||
+          input.reviewUpdate ||
+          input.findingSelection ||
+          input.mergeReceiptId ||
+          input.assistance)
+      )
+        throw new HttpError(
+          400,
+          "invalid_gap_draft",
+          "Choose a new draft or a published document.",
+        );
+      const gapContext = gap
+        ? await indexedContext(user.id, workspaceId)
+        : undefined;
       const assistance = input.assistance;
       const linked =
         assistance &&
@@ -11887,7 +11973,54 @@ export async function createApp(options: AppOptions) {
               "Reload the current story before starting a draft.",
             );
         }
-        return insertContextDraft(
+        let binding;
+        if (gap && gapContext) {
+          await lockGapSource(tx, user.id, gapContext);
+          await tx
+            .select({ id: gaps.id })
+            .from(gaps)
+            .where(and(eq(gaps.id, gap.id), eq(gaps.workspaceId, workspaceId)))
+            .for("update");
+          [binding] = await visibleGaps(tx, gapContext, user.id, gap.id);
+          if (!binding) throw new HttpError(404, "not_found", "Gap not found.");
+          const { item } = binding;
+          if (
+            item.version !== gap.version ||
+            item.status === "resolved" ||
+            item.status === "dismissed" ||
+            gapContext.run.revision !== source.revision ||
+            gapContext.connection.id !== source.connection.id ||
+            gapContext.connection.sourceGeneration !==
+              source.connection.sourceGeneration
+          )
+            throw new HttpError(
+              409,
+              "gap_changed",
+              "Review the latest gap before saving.",
+            );
+          const targets = [
+            item.evidence.stableId,
+            item.relatedEvidence?.stableId,
+          ];
+          if (
+            !artifact.capabilities.every((c) =>
+              gapContext.access.capabilities.includes(c),
+            ) ||
+            !(
+              targets.includes(artifact.id) ||
+              artifact.relationships.some((edge) =>
+                targets.includes(edge.target),
+              ) ||
+              binding.discrepancy === `missing:${artifact.id}`
+            )
+          )
+            throw new HttpError(
+              400,
+              "invalid_gap_target",
+              "Choose a document related to this gap.",
+            );
+        }
+        const created = await insertContextDraft(
           tx,
           {
             workspaceId,
@@ -11933,6 +12066,20 @@ export async function createApp(options: AppOptions) {
                 ? { findingSource }
                 : {},
         );
+        if (binding && gapContext)
+          await tx
+            .update(gaps)
+            .set({
+              activity: [
+                ...binding.history,
+                gapEvent(gapContext, binding.capabilities, user, {
+                  type: "draft_created",
+                  draftNumber: created.number,
+                }),
+              ],
+            })
+            .where(eq(gaps.id, binding.item.id));
+        return created;
       });
       return reply.code(201).send(await publicDraft(draft));
     });
@@ -12838,6 +12985,44 @@ export async function createApp(options: AppOptions) {
             .set({ status: "abandoned", updatedAt: new Date() })
             .where(eq(contextDrafts.id, draft.id))
             .returning();
+          const action = { type: "draft_created", draftNumber: draft.number };
+          const linked = await tx
+            .select()
+            .from(gaps)
+            .where(
+              and(
+                eq(gaps.workspaceId, workspaceId),
+                sql`${gaps.activity} @> ${JSON.stringify([{ entry: { action } }])}::jsonb`,
+              ),
+            )
+            .for("update");
+          for (const gap of linked) {
+            const event = gap.activity.find(
+              ({ entry }) =>
+                entry.action.type === "draft_created" &&
+                entry.action.draftNumber === draft.number,
+            );
+            if (!event) continue;
+            await tx
+              .update(gaps)
+              .set({
+                activity: [
+                  ...gap.activity,
+                  {
+                    ...event,
+                    entry: {
+                      actor: { id: user.id, name: user.name },
+                      at: result!.updatedAt.toISOString(),
+                      action: {
+                        type: "draft_discarded",
+                        draftNumber: draft.number,
+                      },
+                    },
+                  },
+                ],
+              })
+              .where(eq(gaps.id, gap.id));
+          }
           await tx.insert(sessionEvents).values({
             workspaceId,
             type: "context_draft.abandoned",
