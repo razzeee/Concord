@@ -3748,8 +3748,11 @@ export async function openInteractivePiSession(
       contextWindow: activeContextWindow(),
     });
 
+  const watchTranscript = () =>
+    conversation.watch(BACKGROUND_CONTEXT, { min: 50, max: 50 });
+
   async function snapshot() {
-    const watch = await conversation.watch(BACKGROUND_CONTEXT);
+    const watch = await watchTranscript();
     try {
       return normalize(watch.value);
     } finally {
@@ -4216,7 +4219,7 @@ export async function openInteractivePiSession(
       onUpdate: (view: InteractiveThreadView, journalRevision?: string) => void,
       options?: InteractiveSubscribeOptions,
     ) {
-      const watch = await conversation.watch(BACKGROUND_CONTEXT);
+      const watch = await watchTranscript();
       let stopped = false;
       let previous: string | undefined;
       const publish = (view: ConversationView) => {

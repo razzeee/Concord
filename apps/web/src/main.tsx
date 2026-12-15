@@ -7332,6 +7332,24 @@ function DraftPage() {
         Last saved by {current.savedBy} at {formatExactTime(current.updatedAt)}.
       </p>
     ) : null;
+  const assistance = draft.data?.assistance;
+  const assistanceHistory = assistance && (
+    <details className="my-3 break-words text-sm text-muted-foreground">
+      <summary className="cursor-pointer">
+        AI draft requested by {assistance.requester}
+      </summary>
+      <p>Context revision: {assistance.revision}</p>
+      {assistance.sources.length ? (
+        <ul>
+          {assistance.sources.map((path) => (
+            <li key={path}>{path}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>Based on the author's notes.</p>
+      )}
+    </details>
+  );
   const competingStory =
     savedDraftChanged &&
     current.artifact.type === "story" &&
@@ -7539,23 +7557,7 @@ function DraftPage() {
           </PageHeading>
           {publicationNotice}
           {!competingStory && savedAttribution}
-          {draft.data?.assistance && (
-            <details className="my-3 break-words text-sm text-muted-foreground">
-              <summary className="cursor-pointer">
-                AI draft requested by {draft.data.assistance.requester}
-              </summary>
-              <p>Context revision: {draft.data.assistance.revision}</p>
-              {draft.data.assistance.sources.length ? (
-                <ul>
-                  {draft.data.assistance.sources.map((path) => (
-                    <li key={path}>{path}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p>Based on the author's notes.</p>
-              )}
-            </details>
-          )}
+          {assistanceHistory}
           {draft.data?.findingSources?.length ? (
             <DraftFindings draft={draft.data} />
           ) : null}
@@ -7807,6 +7809,7 @@ function DraftPage() {
         {error ? <ErrorAlert message={error.message} /> : null}
         {publicationNotice}
         {savedAttribution}
+        {assistanceHistory}
         {current ? (
           <>
             <div className="flex flex-wrap items-end justify-between gap-5">

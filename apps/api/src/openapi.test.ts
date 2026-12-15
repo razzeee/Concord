@@ -55,11 +55,14 @@ test("publishes a valid public OpenAPI contract for every registered operation",
     document.paths["/api/workspaces/{workspaceId}/events"].get.responses["200"]
       .content,
   ).toHaveProperty("text/event-stream");
-  for (const path of [
-    "/api/public/stories/{storyId}",
-    "/api/public/stories/{storyId}/{revision}/attachments/{index}",
+  for (const operation of [
+    document.paths["/api/public/stories/{storyId}"].get,
+    document.paths[
+      "/api/public/stories/{storyId}/{revision}/attachments/{index}"
+    ].get,
+    document.paths["/api/account/story-notifications/{storyId}"].put,
   ]) {
-    const missing = document.paths[path].get.responses["404"];
+    const missing = operation.responses["404"];
     expect(missing).toBeDefined();
     expect(Object.keys(missing.content ?? {})).toEqual([]);
   }

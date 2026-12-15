@@ -1,11 +1,13 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { idSchema, publicStoryQuerySchema } from "@concord/contracts";
 import {
   type createDatabase,
   publicStoryRevisions as revisions,
   users,
-  workspaces,
+  publicStoryVisible,
+  publicStoryFollows as follows,
+  publicStoryNotifications as notifications,
 } from "@concord/database";
 
 type Revision = typeof revisions.$inferSelect;
@@ -74,14 +76,72 @@ function protect(reply: FastifyReply) {
     .header("Referrer-Policy", "no-referrer");
 }
 
-export function registerPublicStories(app: FastifyInstance, db: Database) {
+export function registerPublicStories(
+  app: FastifyInstance,
+  db: Database,
+  requireUser: (
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) => Promise<{ id: string } | null>,
+) {
   function visible(storyId: string) {
-    return and(
-      eq(revisions.storyId, storyId),
-      isNull(revisions.withdrawnAt),
-      sql`exists (select 1 from ${workspaces} where ${workspaces.id} = ${revisions.workspaceId} and ${workspaces.archivedAt} is null and 'product' = any(${workspaces.capabilities}))`,
-    );
+    return and(eq(revisions.storyId, storyId), publicStoryVisible());
   }
+  app.get("/api/account/story-notifications", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    protect(reply);
+    const rows = await db
+      .select({
+        storyId: revisions.storyId,
+        id: revisions.id,
+        title: sql<string>`${revisions.document}->>'title'`,
+      })
+      .from(notifications)
+      .innerJoin(follows, eq(follows.id, notifications.followId))
+      .innerJoin(revisions, eq(revisions.id, notifications.revision))
+      .where(and(eq(follows.userId, user.id), publicStoryVisible()))
+      .orderBy(desc(revisions.sequence));
+    return rows.map((row) => ({
+      ...summary(row),
+      url: `${path(row.storyId)}?revision=${row.id}`,
+    }));
+  });
+  app.put(
+    "/api/account/story-notifications/:storyId",
+    async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const storyId = idSchema.parse(
+        (request.params as { storyId: string }).storyId,
+      );
+      const [row] = await db
+        .select({ workspaceId: revisions.workspaceId })
+        .from(revisions)
+        .where(visible(storyId))
+        .limit(1);
+      if (!row) return reply.code(404).send();
+      await db
+        .insert(follows)
+        .values({ storyId, userId: user.id, workspaceId: row.workspaceId })
+        .onConflictDoNothing();
+      return reply.code(204).send();
+    },
+  );
+  app.delete(
+    "/api/account/story-notifications/:storyId",
+    async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const storyId = idSchema.parse(
+        (request.params as { storyId: string }).storyId,
+      );
+      await db
+        .delete(follows)
+        .where(and(eq(follows.userId, user.id), eq(follows.storyId, storyId)));
+      return reply.code(204).send();
+    },
+  );
   app.get("/api/public/stories/:storyId", async (request, reply) => {
     protect(reply);
     const { storyId } = request.params as { storyId: string };

@@ -350,6 +350,14 @@ export const publicContracts: Record<string, HttpContract> = {
     c.updateDiffSeenSchema,
     c.updateDiffSeenSchema,
   ),
+  "GET /api/account/story-notifications": read(z.array(c.publicStorySchema)),
+  "PUT /api/account/story-notifications/:storyId": {
+    response: {
+      ...noContent.response,
+      404: z.null().describe("Story not found"),
+    },
+  },
+  "DELETE /api/account/story-notifications/:storyId": noContent,
   "PATCH /api/account/theme": response(
     200,
     c.accountThemeSchema,
@@ -814,6 +822,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     200,
     c.draftStoryResponseSchema,
     c.storyNotesSchema,
+  ),
+  "POST /changes/draft-document": response(
+    200,
+    c.draftDocumentResponseSchema,
+    c.documentNotesSchema,
   ),
   "POST /changes/ai-review-input": response(
     201,

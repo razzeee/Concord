@@ -1482,6 +1482,14 @@ export const publicStorySchema = z.object({
   title: z.string(),
   url: z.string(),
 });
+export const publicStoryNotificationJobSchema = z
+  .object({
+    workspaceId: idSchema,
+    storyId: idSchema,
+    revision: idSchema,
+    followId: idSchema,
+  })
+  .strict();
 export const publicStoryQuerySchema = z
   .object({
     revision: z.string().optional(),
@@ -1659,6 +1667,21 @@ export const documentDirectories = {
   { folder: string; capability: Exclude<Capability, "core"> }
 >;
 
+export function defaultMarkdownForType(type: ArtifactType): string {
+  switch (type) {
+    case "feature":
+      return "## Overview\n\nDescribe the user problem and goal this feature addresses.\n\n## Scope\n\n- In scope:\n- Out of scope:\n\n## Success criteria\n\n- ";
+    case "requirement":
+      return "## Rule\n\nState the invariant or constraint clearly and unambiguously.\n\n## Rationale\n\nWhy this rule exists.\n\n## Verification\n\nHow compliance is verified.\n";
+    case "decision":
+      return "## Context\n\nWhat problem or force prompted this decision?\n\n## Decision\n\nWhat we decided to do.\n\n## Consequences\n\n- Positive:\n- Trade-offs:\n";
+    case "plan":
+      return "## Goal\n\nWhat this plan delivers.\n\n## Milestones\n\n1. \n2. \n\n## Risks & rollback\n\n- ";
+    default:
+      return `## Overview\n\nDescribe this ${type.replaceAll("-", " ")}.\n\n## Details\n\n- \n`;
+  }
+}
+
 const draftFolders = Object.values(documentDirectories)
   .map(({ folder }) => folder)
   .join("|");
@@ -1721,6 +1744,15 @@ export type StoryAssistance = z.infer<typeof storyAssistanceSchema>;
 export const draftStoryResponseSchema = storySuggestionSchema.extend({
   assistance: storyAssistanceSchema,
 });
+export const documentNotesSchema = storyNotesSchema
+  .pick({ requestId: true, baseRevision: true, title: true })
+  .extend({
+    type: artifactTypeSchema.exclude(["story"]),
+    markdown: z.string().max(64000),
+  });
+export const draftDocumentResponseSchema = draftStoryResponseSchema
+  .omit({ description: true, acceptanceCriteria: true })
+  .extend({ markdown: z.string().max(64000) });
 export const createContextDraftSchema = z
   .object({
     assistance: storyAssistanceSchema.optional(),

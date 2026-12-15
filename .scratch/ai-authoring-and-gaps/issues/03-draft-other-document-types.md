@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Exercise each permitted document type through its existing editor. Retain the selected type, required fields and normal save validation.
-- [ ] Verify incomplete notes produce questions rather than invented decision rationale, research results or acceptance evidence. Undo restores the previous fields.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Exercise each permitted document type through its existing editor. Retain the selected type, required fields and normal save validation.
+- [x] Verify incomplete notes produce questions rather than invented decision rationale, research results or acceptance evidence. Undo restores the previous fields.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

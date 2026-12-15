@@ -266,17 +266,18 @@ type NormalizedTranscriptItem = InteractiveThreadView["items"][number];
 type PairedToolStep = {
   id: string;
   toolName: string;
-  toolCallId?: string | undefined;
+  failed?: boolean;
   argsText?: string;
   resultText?: string;
   label: string;
 };
 
+type TraceStep = PairedToolStep | { id: string; thought: string };
+
 type GroupedTurn =
   | { kind: "user"; item: NormalizedTranscriptItem }
   | { kind: "assistant"; item: NormalizedTranscriptItem }
-  | { kind: "thinking"; item: NormalizedTranscriptItem }
-  | { kind: "trace"; id: string; steps: PairedToolStep[] };
+  | { kind: "trace"; id: string; steps: TraceStep[] };
 
 function initialsFor(name: string, email?: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -589,19 +590,22 @@ const TOOL_META: Record<string, { verb: string; icon: typeof WrenchIcon }> = {
   workspace_context: { verb: "Context", icon: BookOpenIcon },
 };
 
+function toolArguments(argsText?: string): Record<string, unknown> | null {
+  if (argsText) {
+    try {
+      const v = JSON.parse(argsText);
+      if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    } catch {}
+  }
+  return null;
+}
+
 function formatToolLabel(
   toolName: string,
   argsText?: string,
   isError?: boolean,
 ): string {
-  let parsed: Record<string, unknown> | null = null;
-  if (argsText) {
-    try {
-      const v = JSON.parse(argsText);
-      if (v && typeof v === "object" && !Array.isArray(v))
-        parsed = v as Record<string, unknown>;
-    } catch {}
-  }
+  const parsed = toolArguments(argsText);
   if (toolName === "skill" && typeof parsed?.name === "string") {
     return isError
       ? `Failed loading skill ${parsed.name}`
@@ -710,6 +714,11 @@ function groupTranscriptItems(
 ): GroupedTurn[] {
   const groups: GroupedTurn[] = [];
   const stepByCallId = new Map<string, PairedToolStep>();
+  function appendStep(step: TraceStep) {
+    const previous = groups.at(-1);
+    if (previous?.kind === "trace") previous.steps.push(step);
+    else groups.push({ kind: "trace", id: `trace-${step.id}`, steps: [step] });
+  }
   const answeredCalls = new Set(
     items.flatMap((item) =>
       item.kind === "question" && item.toolCallId ? [item.toolCallId] : [],
@@ -722,23 +731,18 @@ function groupTranscriptItems(
       const step: PairedToolStep = {
         id: item.id,
         toolName: item.toolName ?? "tool",
-        toolCallId: item.toolCallId,
         argsText: item.text,
         label: formatToolLabel(item.toolName ?? "tool", item.text),
       };
       if (item.toolCallId) stepByCallId.set(item.toolCallId, step);
-      const prev = groups[groups.length - 1];
-      if (prev && prev.kind === "trace") {
-        prev.steps.push(step);
-      } else {
-        groups.push({ kind: "trace", id: `trace-${item.id}`, steps: [step] });
-      }
+      appendStep(step);
     } else if (item.kind === "tool_result") {
       const existing = item.toolCallId
         ? stepByCallId.get(item.toolCallId)
         : undefined;
       if (existing) {
         existing.resultText = item.text;
+        existing.failed = Boolean(item.isError);
         existing.label = formatToolResultLabel(
           item,
           existing.toolName,
@@ -746,24 +750,18 @@ function groupTranscriptItems(
         );
       } else {
         const toolName = item.toolName ?? "tool";
-        const step: PairedToolStep = {
+        appendStep({
           id: item.id,
           toolName,
-          toolCallId: item.toolCallId,
+          failed: Boolean(item.isError),
           resultText: item.text,
           label: formatToolResultLabel(item, toolName),
-        };
-        const prev = groups[groups.length - 1];
-        if (prev && prev.kind === "trace") {
-          prev.steps.push(step);
-        } else {
-          groups.push({ kind: "trace", id: `trace-${item.id}`, steps: [step] });
-        }
+        });
       }
     } else if (item.kind === "user") {
       groups.push({ kind: "user", item });
     } else if (item.kind === "thinking") {
-      groups.push({ kind: "thinking", item });
+      appendStep({ id: item.id, thought: item.text });
     } else {
       groups.push({ kind: "assistant", item });
     }
@@ -771,20 +769,118 @@ function groupTranscriptItems(
   return groups;
 }
 
+function summarizeTools(tools: PairedToolStep[]) {
+  if (!tools.length) return "Thought process";
+  if (tools.length === 1) return tools[0]!.label;
+  const reads = new Set<string>();
+  const changes = new Set<string>();
+  let commands = 0;
+  let requests = 0;
+  let searches = 0;
+  let other = 0;
+  for (const tool of tools) {
+    const { toolName } = tool;
+    if (toolName === "request_command") {
+      requests++;
+      continue;
+    }
+    if (tool.failed) continue;
+    if (toolName === "read" || toolName === "edit" || toolName === "write") {
+      const path = toolArguments(tool.argsText)?.path;
+      if (typeof path === "string") {
+        (toolName === "read" ? reads : changes).add(path);
+      } else other++;
+    } else if (toolName === "bash") commands++;
+    else if (toolName === "grep" || toolName === "find" || toolName === "ls")
+      searches++;
+    else other++;
+  }
+  const labels = [];
+  if (reads.size)
+    labels.push(`read ${reads.size} ${reads.size === 1 ? "file" : "files"}`);
+  if (changes.size)
+    labels.push(
+      `changed ${changes.size} ${changes.size === 1 ? "file" : "files"}`,
+    );
+  if (commands)
+    labels.push(`ran ${commands} ${commands === 1 ? "command" : "commands"}`);
+  if (requests)
+    labels.push(
+      `requested ${requests} ${requests === 1 ? "command" : "commands"}`,
+    );
+  if (searches)
+    labels.push(`ran ${searches} ${searches === 1 ? "search" : "searches"}`);
+  if (other) labels.push(`used ${other} ${other === 1 ? "tool" : "tools"}`);
+  if (!labels.length) return "Tool calls";
+  const summary = new Intl.ListFormat("en").format(labels);
+  return summary.charAt(0).toUpperCase() + summary.slice(1);
+}
+
+type LiveTools = Pick<InteractiveThreadView, "activeTools" | "nestedTools">;
+
 function WorkbenchToolTrace({
   id,
   steps,
+  live,
 }: {
   id: string;
-  steps: PairedToolStep[];
+  steps: TraceStep[];
+  live?: LiveTools | undefined;
 }) {
   const [groupOpen, setGroupOpen] = useState(false);
   const [openSteps, setOpenSteps] = useState(
     () => new Map<string, "inline" | "sheet">(),
   );
-  const grouped = steps.length > 2;
+  const { summary, failures, lastTool } = useMemo(() => {
+    const tools = steps.filter((step) => "toolName" in step);
+    return {
+      summary: summarizeTools(tools),
+      failures: tools.filter((step) => step.failed).length,
+      lastTool: tools.at(-1),
+    };
+  }, [steps]);
+  const active =
+    live?.nestedTools?.findLast((tool) => tool.status === "running") ??
+    live?.activeTools.findLast((tool) => tool.status === "running") ??
+    live?.activeTools.at(-1) ??
+    live?.nestedTools?.at(-1);
+  const grouped =
+    steps.length + (live?.activeTools.length ?? 0) > 1 ||
+    Boolean(live?.nestedTools?.length);
+  const toolName = active?.name ?? lastTool?.toolName;
+  const Icon = toolName ? (TOOL_META[toolName]?.icon ?? WrenchIcon) : BrainIcon;
 
-  const renderTraceStep = (step: PairedToolStep) => {
+  const renderTraceStep = (step: TraceStep) => {
+    if ("thought" in step) {
+      const lineCount = step.thought.split("\n").length;
+      return (
+        <TraceCollapsible
+          key={step.id}
+          onOpenChange={(open) => {
+            if (open) setGroupOpen(true);
+          }}
+        >
+          <TraceCollapsibleTrigger>
+            <TraceLine className="text-xs">
+              <TraceIcon>
+                <BrainIcon />
+              </TraceIcon>
+              <TraceTitle>Thought process</TraceTitle>
+              <TraceDescription>
+                {lineCount === 1
+                  ? `${step.thought.length} chars`
+                  : `${lineCount} lines`}
+              </TraceDescription>
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent>
+            <div className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+              {step.thought}
+            </div>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+      );
+    }
     const Icon = TOOL_META[step.toolName]?.icon ?? WrenchIcon;
     const cleanedResult =
       step.resultText !== undefined
@@ -882,25 +978,41 @@ function WorkbenchToolTrace({
 
   return (
     <MessageScrollerItem messageId={id}>
-      <Trace className="gap-1.5 pl-1">
+      <Trace className="gap-1.5 ps-1">
         <TraceCollapsible
           open={!grouped || groupOpen}
           onOpenChange={setGroupOpen}
         >
           {grouped ? (
             <TraceCollapsibleTrigger>
-              <TraceLine className="text-xs">
+              <TraceLine
+                className="min-h-6 text-xs"
+                status={active?.status === "running" ? "running" : undefined}
+              >
                 <TraceIcon>
-                  <WrenchIcon />
+                  <Icon />
                 </TraceIcon>
-                <TraceTitle>{steps.length} steps</TraceTitle>
+                <TraceTitle>
+                  {active ? `${active.name} · ${active.status}` : summary}
+                </TraceTitle>
+                {failures > 0 ? (
+                  <TraceDescription>{failures} failed</TraceDescription>
+                ) : null}
               </TraceLine>
             </TraceCollapsibleTrigger>
           ) : null}
           <TraceCollapsibleContent
             className={grouped ? "" : "m-0 border-0 p-0"}
           >
-            <Trace className="gap-1.5">{steps.map(renderTraceStep)}</Trace>
+            <Trace className="gap-1.5">
+              {(!grouped || groupOpen) && steps.map(renderTraceStep)}
+              {active && live ? (
+                <WorkbenchActiveToolsTrace
+                  activeTools={live.activeTools}
+                  nestedTools={live.nestedTools}
+                />
+              ) : null}
+            </Trace>
           </TraceCollapsibleContent>
         </TraceCollapsible>
       </Trace>
@@ -4175,43 +4287,12 @@ export function InteractiveWorkbenchPanel({
                                   key={turn.id}
                                   id={turn.id}
                                   steps={turn.steps}
+                                  live={
+                                    turn === groupedTurns.at(-1)
+                                      ? (liveTranscriptActivity ?? undefined)
+                                      : undefined
+                                  }
                                 />
-                              );
-                            }
-
-                            if (turn.kind === "thinking") {
-                              const lineCount =
-                                turn.item.text.split("\n").length;
-                              return (
-                                <MessageScrollerItem
-                                  key={turn.item.id}
-                                  messageId={turn.item.id}
-                                >
-                                  <Trace className="pl-1">
-                                    <TraceCollapsible>
-                                      <TraceCollapsibleTrigger>
-                                        <TraceLine className="text-xs text-muted-foreground">
-                                          <TraceIcon>
-                                            <BrainIcon />
-                                          </TraceIcon>
-                                          <TraceTitle>
-                                            Thought process
-                                          </TraceTitle>
-                                          <TraceDescription>
-                                            {lineCount === 1
-                                              ? `${turn.item.text.length} chars`
-                                              : `${lineCount} lines`}
-                                          </TraceDescription>
-                                        </TraceLine>
-                                      </TraceCollapsibleTrigger>
-                                      <TraceCollapsibleContent>
-                                        <div className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                                          {turn.item.text}
-                                        </div>
-                                      </TraceCollapsibleContent>
-                                    </TraceCollapsible>
-                                  </Trace>
-                                </MessageScrollerItem>
                               );
                             }
 
@@ -4328,14 +4409,14 @@ export function InteractiveWorkbenchPanel({
                             );
                           })}
 
-                          {liveTranscriptActivity?.activeTools.length ||
-                          liveTranscriptActivity?.nestedTools?.length ? (
-                            <MessageScrollerItem messageId="active-tools">
-                              <WorkbenchActiveToolsTrace
-                                activeTools={liveTranscriptActivity.activeTools}
-                                nestedTools={liveTranscriptActivity.nestedTools}
-                              />
-                            </MessageScrollerItem>
+                          {groupedTurns.at(-1)?.kind !== "trace" &&
+                          (liveTranscriptActivity?.activeTools.length ||
+                            liveTranscriptActivity?.nestedTools?.length) ? (
+                            <WorkbenchToolTrace
+                              id="active-tools"
+                              steps={[]}
+                              live={liveTranscriptActivity}
+                            />
                           ) : null}
 
                           {liveTranscriptActivity?.retry ? (

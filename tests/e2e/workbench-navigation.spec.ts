@@ -1088,7 +1088,9 @@ test("workbench docks command approvals above the composer and collapses queued 
     commandsStrip.getByText("Failed", { exact: true }),
   ).toBeVisible();
 
-  const trace = page.getByRole("button", { name: "3 steps" });
+  const trace = page.getByRole("button", {
+    name: "Requested 3 commands 2 failed",
+  });
   await expect(trace).toHaveAttribute("aria-expanded", "false");
   await trace.click();
   await expect(trace.locator('[data-status="error"]')).toHaveCount(0);

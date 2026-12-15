@@ -1,10 +1,11 @@
 import * as concord from "@/api/generated/concord";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   omitUndefined,
   contextDraftPathSchema,
+  defaultMarkdownForType,
   documentDirectories,
   artifactStatusSchema,
   artifactTypeSchema,
@@ -118,7 +119,6 @@ interface DocumentTemplate {
   type: ArtifactType;
   label: string;
   tagline: string;
-  markdown: string;
   icon: typeof LayersIcon;
 }
 
@@ -128,16 +128,12 @@ const PRIMARY_TEMPLATES: readonly DocumentTemplate[] = [
     label: "Feature",
     tagline: "Product capability grouping stories, requirements, and designs.",
     icon: LayersIcon,
-    markdown:
-      "## Overview\n\nDescribe the user problem and goal this feature addresses.\n\n## Scope\n\n- In scope:\n- Out of scope:\n\n## Success criteria\n\n- ",
   },
   {
     type: "requirement",
     label: "Requirement",
     tagline: "Canonical business rule or constraint stories must respect.",
     icon: ListChecksIcon,
-    markdown:
-      "## Rule\n\nState the invariant or constraint clearly and unambiguously.\n\n## Rationale\n\nWhy this rule exists.\n\n## Verification\n\nHow compliance is verified.\n",
   },
   {
     type: "decision",
@@ -145,25 +141,14 @@ const PRIMARY_TEMPLATES: readonly DocumentTemplate[] = [
     tagline:
       "Architecture or product decision recording context and trade-offs.",
     icon: CompassIcon,
-    markdown:
-      "## Context\n\nWhat problem or force prompted this decision?\n\n## Decision\n\nWhat we decided to do.\n\n## Consequences\n\n- Positive:\n- Trade-offs:\n",
   },
   {
     type: "plan",
     label: "Plan",
     tagline: "Technical rollout, migration, or delivery plan.",
     icon: GitBranchIcon,
-    markdown:
-      "## Goal\n\nWhat this plan delivers.\n\n## Milestones\n\n1. \n2. \n\n## Risks & rollback\n\n- ",
   },
 ];
-
-function defaultMarkdownForType(type: ArtifactType): string {
-  const match = PRIMARY_TEMPLATES.find((t) => t.type === type);
-  if (match) return match.markdown;
-  const label = type.replaceAll("-", " ");
-  return `## Overview\n\nDescribe this ${label}.\n\n## Details\n\n- \n`;
-}
 
 function slugify(value: string): string {
   return value
@@ -936,9 +921,71 @@ export function NewDocumentDraftPage({
     repositories.data?.find((repo) => repo.kind === "context")?.revision ??
     "";
   const [touched, setTouched] = useState(false);
+  const [assistance, setAssistance] = useState(initial?.assistance);
+  const [suggestion, setSuggestion] = useState<{
+    result: Awaited<
+      ReturnType<
+        typeof concord.postApiWorkspacesWorkspaceIdChangesDraftDocument
+      >
+    >;
+    title: string;
+    editedMarkdown: string | undefined;
+    previous: LocalContextEdit["assistance"];
+  }>();
+  const active = useRef<AbortController | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [notice, setNotice] = useState("");
+  useEffect(() => () => active.current?.abort(), []);
+
+  function cancelDrafting() {
+    active.current?.abort();
+    active.current = null;
+    setDrafting(false);
+  }
+  function selectType(type: ArtifactType) {
+    if (type === docType) return;
+    markEdited();
+    setDocType(type);
+    setAssistance(undefined);
+    setSuggestion(undefined);
+    setNotice("");
+  }
   function markEdited() {
+    if (active.current) {
+      cancelDrafting();
+      setNotice("Your notes changed. Draft again to include your edits.");
+    }
     if (baseRevision && !pinnedRevision) setPinnedRevision(baseRevision);
     setTouched(true);
+  }
+  async function draftDocument() {
+    if (active.current || docType === "story") return;
+    const controller = new AbortController();
+    active.current = controller;
+    setDrafting(true);
+    setNotice("");
+    try {
+      const result =
+        await concord.postApiWorkspacesWorkspaceIdChangesDraftDocument(
+          workspaceId,
+          { requestId, baseRevision, type: docType, title, markdown },
+          { signal: controller.signal },
+        );
+      if (controller.signal.aborted) return;
+      active.current = null;
+      markEdited();
+      setSuggestion({ result, title, editedMarkdown, previous: assistance });
+      setAssistance(result.assistance);
+      setTitle(result.title);
+      setMarkdown(result.markdown);
+    } catch {
+      if (!controller.signal.aborted)
+        setNotice(
+          "AI could not draft this document. Try again or keep writing.",
+        );
+    } finally {
+      if (!controller.signal.aborted) cancelDrafting();
+    }
   }
   useEffect(() => {
     if (!currentUserEmail || !baseRevision || !touched) return;
@@ -947,6 +994,7 @@ export function NewDocumentDraftPage({
       path: effectivePath,
       baseRevision,
       existing: false,
+      assistance,
       artifact: {
         ...artifact,
         capabilities: effectiveCapabilities.filter((c) =>
@@ -964,6 +1012,7 @@ export function NewDocumentDraftPage({
     effectivePath,
     baseRevision,
     touched,
+    assistance,
     artifact,
     customCapabilities,
     customId,
@@ -1067,10 +1116,7 @@ export function NewDocumentDraftPage({
                         <button
                           key={tpl.type}
                           type="button"
-                          onClick={() => {
-                            markEdited();
-                            setDocType(tpl.type);
-                          }}
+                          onClick={() => selectType(tpl.type)}
                           className={`flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left transition-colors ${
                             active
                               ? "border-primary bg-primary/8 ring-1 ring-primary/30"
@@ -1097,10 +1143,7 @@ export function NewDocumentDraftPage({
                 <NativeSelect
                   id="document-type"
                   value={docType}
-                  onChange={(e) => {
-                    markEdited();
-                    setDocType(e.target.value as ArtifactType);
-                  }}
+                  onChange={(e) => selectType(e.target.value as ArtifactType)}
                   className="h-8 w-48 text-xs"
                 >
                   {allowedTypes.map((type) => (
@@ -1130,12 +1173,14 @@ export function NewDocumentDraftPage({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!validPath || !canCreateDraft || create.isPending) return;
+                cancelDrafting();
                 create.mutate({
                   workspaceId,
                   data: {
                     path: effectivePath,
                     baseRevision,
                     requestId,
+                    ...(assistance && { assistance }),
                     artifact,
                   },
                 });
@@ -1195,6 +1240,77 @@ export function NewDocumentDraftPage({
                   />
                 </Field>
 
+                {workspace?.aiValidationEnabled && (
+                  <div className="flex flex-col gap-2 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={
+                          !drafting &&
+                          (create.isPending ||
+                            !baseRevision ||
+                            (!title.trim() &&
+                              (!markdown.trim() ||
+                                markdown === defaultMarkdownForType(docType))))
+                        }
+                        onClick={
+                          drafting ? cancelDrafting : () => void draftDocument()
+                        }
+                      >
+                        {drafting ? "Cancel drafting" : "Draft with AI"}
+                      </Button>
+                      {suggestion &&
+                        !drafting &&
+                        title === suggestion.result.title &&
+                        markdown === suggestion.result.markdown && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setTitle(suggestion.title);
+                              setMarkdown(suggestion.editedMarkdown);
+                              setAssistance(suggestion.previous);
+                              setSuggestion(undefined);
+                              setNotice("Notes restored.");
+                            }}
+                          >
+                            Undo
+                          </Button>
+                        )}
+                      <span role="status" className="text-muted-foreground">
+                        {drafting
+                          ? "Drafting…"
+                          : notice ||
+                            (!suggestion &&
+                              "Use the title or content as notes.")}
+                      </span>
+                    </div>
+                    {suggestion && (
+                      <div className="rounded-md border bg-muted/30 p-3 wrap-anywhere motion-safe:animate-in motion-safe:fade-in">
+                        {suggestion.result.questions.length > 0 && (
+                          <>
+                            <p className="font-medium">Open questions</p>
+                            <ul className="list-disc ps-5">
+                              {suggestion.result.questions.map(
+                                (question, i) => (
+                                  <li key={i}>{question}</li>
+                                ),
+                              )}
+                            </ul>
+                          </>
+                        )}
+                        <p className="text-xs text-muted-foreground">
+                          {suggestion.result.citations.length
+                            ? `Sources at ${baseRevision.slice(0, 8)}: ${suggestion.result.citations.join(", ")}`
+                            : "Based on your notes."}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="grid gap-4 lg:grid-cols-2">
                   <Field className="min-w-0">
                     <FieldLabel htmlFor="new-doc-markdown">
