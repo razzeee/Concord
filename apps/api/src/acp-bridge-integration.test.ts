@@ -33,6 +33,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { recordCommandRequest } from "@concord/commands";
+import { readInteractivePendingQuestions } from "@concord/agents/interactive";
 import {
   commandLimits,
   commandRequestSchema,
@@ -1868,12 +1869,10 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     }
   }, 15_000);
 
-  test.each(["Personal", "Organization"] as const)(
-    "ACP prompts stay on the selected read-only %s runner after a preference change",
-    exerciseSelectedRunner,
-    20000,
-  );
-  async function exerciseSelectedRunner(kind: "Personal" | "Organization") {
+  async function runnerFixture(
+    kind: "Personal" | "Organization",
+    reply: (request: string) => object,
+  ) {
     const runnerId = randomUUID();
     const organizationId = kind === "Organization" ? randomUUID() : null;
     if (organizationId) {
@@ -1917,35 +1916,247 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       let raw = "";
       for await (const chunk of req) raw += chunk;
       calls.push(raw);
-      res.end(
-        JSON.stringify({
-          choices: [{ message: { content: "Read-only answer" } }],
-        }),
-      );
+      res.end(JSON.stringify({ choices: [{ message: reply(raw) }] }));
     });
     model.listen(0, "127.0.0.1");
     await once(model, "listening");
     const address = model.address();
     if (!address || typeof address === "string")
       throw new Error("Missing model address");
-    const cli = spawn(
-      process.execPath,
-      [
-        fileURLToPath(
-          new URL("../../../scripts/personal-runner.mjs", import.meta.url),
-        ),
-        "connect",
-        runnerId,
-      ],
-      {
-        env: {
-          PATH: process.env.PATH,
-          XDG_STATE_HOME: tempDir,
-          CONCORD_RUNNER_MODEL: "gpt-4o-mini",
-          CONCORD_RUNNER_MODEL_URL: `http://127.0.0.1:${address.port}/v1`,
+    const connect = (...nodeArgs: string[]) =>
+      spawn(
+        process.execPath,
+        [
+          ...nodeArgs,
+          fileURLToPath(
+            new URL("../../../scripts/personal-runner.mjs", import.meta.url),
+          ),
+          "connect",
+          runnerId,
+        ],
+        {
+          env: {
+            PATH: process.env.PATH,
+            TMPDIR: tempDir,
+            XDG_STATE_HOME: tempDir,
+            CONCORD_RUNNER_MODEL: "gpt-4o-mini",
+            CONCORD_RUNNER_MODEL_URL: `http://127.0.0.1:${address.port}/v1`,
+          },
         },
-      },
+      );
+    return {
+      runnerId,
+      organizationId,
+      grantId,
+      grant,
+      privateKey,
+      state,
+      model,
+      calls,
+      connect,
+    };
+  }
+
+  test("a Personal runner resumes a Structured question once after a device restart", async () => {
+    const { runnerId, grant, state, model, calls, connect } =
+      await runnerFixture("Personal", (raw) =>
+        raw.includes('"role":"tool"')
+          ? { content: "Selected Vitest" }
+          : {
+              tool_calls: [
+                {
+                  id: "choose",
+                  type: "function",
+                  function: {
+                    name: "question",
+                    arguments: JSON.stringify({
+                      questions: [
+                        {
+                          id: "framework",
+                          header: "Test runner",
+                          question:
+                            "Which framework? /home/device/private sk-secret",
+                          options: [{ label: "Vitest", value: "vitest" }],
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            },
+      );
+    const interrupt = join(tempDir, "interrupt.mjs");
+    await writeFile(
+      interrupt,
+      `import { StatementSync } from "node:sqlite";
+const run = StatementSync.prototype.run;
+StatementSync.prototype.run = function (...args) {
+  const result = run.apply(this, args);
+  if (this.sourceSQL.startsWith("INSERT INTO questions")) process.exit(42);
+  return result;
+};`,
     );
+    let cli = connect("--import", interrupt);
+    const interrupted = once(cli, "exit");
+    const headers = { authorization: `Bearer ${writePatSecret}` };
+    const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+    let id = "";
+    try {
+      await expect
+        .poll(
+          async () =>
+            (
+              await app.inject({
+                url: `/api/workspaces/${workspaceId}/personal-runners`,
+                headers: { cookie: ownerCookie },
+              })
+            )
+              .json()
+              .available.some(
+                (r: { id: string; worktree: boolean }) =>
+                  r.id === runnerId && r.worktree,
+              ),
+          { timeout: 5000 },
+        )
+        .toBe(true);
+      await database.db.insert(personalRunnerPreferences).values(grant);
+      const created = await app.inject({
+        method: "POST",
+        url: threads,
+        headers,
+        payload: { agentProfileId: botProfileId },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      id = created.json().id;
+      const path = `${threads}/${id}`;
+      const view = async () =>
+        (await app.inject({ url: path, headers })).json().view;
+      const posted = await app.inject({
+        method: "POST",
+        url: `${path}/messages`,
+        headers,
+        payload: { content: "Ask me about tests" },
+      });
+      expect(posted.statusCode, posted.body).toBe(202);
+      expect((await interrupted)[0]).toBe(42);
+      cli = connect();
+      await expect
+        .poll(async () => (await view()).pendingQuestions.length, {
+          timeout: 10000,
+        })
+        .toBe(1);
+      const taskId = (await view()).pendingQuestions[0].taskId;
+      const answer = () =>
+        app.inject({
+          method: "POST",
+          url: `${path}/questions/${taskId}/respond`,
+          headers,
+          payload: {
+            kind: "answered",
+            answers: [{ id: "framework", values: ["vitest"] }],
+          },
+        });
+      cli.kill();
+      await once(cli, "exit");
+      await closeInteractiveSession(id);
+      const journal = join(state, "journals", runnerId, id);
+      const [operation] = await readdir(journal);
+      const local = join(journal, operation!);
+      expect(await readInteractivePendingQuestions(local)).toMatchObject([
+        { questions: [{ id: "framework" }] },
+      ]);
+      await rename(journal, `${journal}.parked`);
+      cli = connect();
+      await expect
+        .poll(async () => (await view()).runFailure?.reason, { timeout: 5000 })
+        .toBe("history_only");
+      const history = await view();
+      expect(JSON.stringify(history.items)).toContain("Which framework?");
+      expect(JSON.stringify(history)).not.toMatch(/private|sk-secret/);
+      expect(history.pendingQuestions).toEqual([]);
+      expect((await answer()).statusCode).toBe(409);
+      await rename(`${journal}.parked`, journal);
+      await expect
+        .poll(async () => (await view()).pendingQuestions.length, {
+          timeout: 8000,
+        })
+        .toBe(1);
+      const [row] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, id));
+      await rename(local, `${local}.backup`);
+      await cp(row!.storagePath, local, { recursive: true });
+      expect((await answer()).statusCode).toBe(409);
+      expect((await view()).runFailure?.reason).toBe("history_only");
+      await rm(local, { recursive: true });
+      await cp(`${local}.backup`, local, { recursive: true });
+      await expect
+        .poll(async () => (await view()).pendingQuestions.length, {
+          timeout: 5000,
+        })
+        .toBe(1);
+      const [originalGrant] = await database.db
+        .delete(personalRunnerGrants)
+        .where(eq(personalRunnerGrants.runnerId, runnerId))
+        .returning();
+      await database.db.insert(personalRunnerGrants).values(grant);
+      expect((await answer()).statusCode).toBe(403);
+      await database.db
+        .delete(personalRunnerGrants)
+        .where(eq(personalRunnerGrants.runnerId, runnerId));
+      await database.db.insert(personalRunnerGrants).values(originalGrant!);
+      expect(calls).toHaveLength(1);
+      const response = await answer();
+      expect(response.statusCode, response.body).toBe(200);
+      expect([404, 409]).toContain((await answer()).statusCode);
+      await expect
+        .poll(async () => JSON.stringify((await view()).items), {
+          timeout: 10000,
+        })
+        .toContain("Selected Vitest");
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toContain("vitest");
+      expect(calls[1]).not.toContain(tempDir);
+      expect(
+        JSON.parse(calls[1]!).messages.map(
+          (message: { role: string }) => message.role,
+        ),
+      ).toEqual(["user", "assistant", "tool"]);
+      expect(await readInteractivePendingQuestions(local)).toEqual([]);
+      await rename(local, `${local}.finished`);
+      await rename(`${local}.backup`, local);
+      await closeInteractiveSession(id);
+      expect([404, 409]).toContain((await answer()).statusCode);
+      expect(calls).toHaveLength(2);
+    } finally {
+      cli.kill();
+      model.close();
+      if (id) await closeInteractiveSession(id);
+      await database.db
+        .delete(personalRunnerPreferences)
+        .where(eq(personalRunnerPreferences.runnerId, runnerId));
+    }
+  }, 40000);
+
+  test.each(["Personal", "Organization"] as const)(
+    "ACP prompts stay on the selected read-only %s runner after a preference change",
+    exerciseSelectedRunner,
+    20000,
+  );
+  async function exerciseSelectedRunner(kind: "Personal" | "Organization") {
+    const {
+      runnerId,
+      organizationId,
+      grantId,
+      grant,
+      privateKey,
+      state,
+      model,
+      calls,
+      connect,
+    } = await runnerFixture(kind, () => ({ content: "Read-only answer" }));
+    const cli = connect();
     const driver = createBridgeDriver({
       url: serverUrl,
       workspaceId,

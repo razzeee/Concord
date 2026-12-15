@@ -7,7 +7,7 @@ Approved commands run in fresh QEMU/KVM guests. The runner never executes an app
 Configured Instance runners need no pairing. To register a separate device, run these commands from a Concord checkout with dependencies installed:
 
 ```sh
-pnpm --filter @concord/contracts build
+pnpm --filter @concord/agents... build
 node scripts/personal-runner.mjs pair https://concord.example.org "Linux laptop"
 ```
 
@@ -18,6 +18,10 @@ For an Organization runner, an Admin or Owner selects the organization under **R
 To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the same Linux user. The CLI uses `secret-tool` with the session keyring when available. On a headless machine without a session bus or `secret-tool`, it stores the key in a private file under `$XDG_STATE_HOME/concord/runners` or `~/.local/state/concord/runners`. Keep the key on that device. If you lose the key, revoke the device in Account settings and pair again.
 
 ### Upgrade the Linux CLI
+
+For Structured questions, upgrade the API, contracts, agents and CLI together. Stop new turns and let the CLI finish sending results. Stop the CLI and API. Back up PostgreSQL, the API's Workbench journals and each device's state directory at the same recovery point. Keep the SQLite outbox and the device's Pi Durable journals together.
+
+Apply migration `0061_runner_questions` on the server. On each device, install the matching checkout and dependencies, then run `pnpm --filter @concord/agents... build`. This builds the contracts too. A signed script upgrade alone cannot update those packages. Start the API and reconnect the same device with its original model. If you need to roll back the coordinated upgrade, stop both processes and restore the matching software and backups together. Check for work since the backup before restoring. Never replay a turn with an uncertain outcome.
 
 Stop the CLI and keep a copy of the working `scripts/personal-runner.mjs`. Obtain the release publisher's Ed25519 public key through a trusted channel independent of the download. Save it as `scripts/personal-runner.pub` in PEM format. Keep the checkout writable only by trusted operators.
 
@@ -40,11 +44,11 @@ Choose **Prefer** on a trusted device, then **Request worktree**. Give the displ
 
 The CLI prints the path to a separate, shallow checkout of the committed `HEAD` under the device's state directory. Staged edits, unstaged changes and untracked files stay in the original checkout. The owner supplies the path locally. Concord receives neither the path nor the files. This step prepares a working copy without starting a Workbench turn.
 
-**Remove access** cancels pending requests for that grant. **Clear preference** clears your choice for that workspace. Neither deletes local copies. If preparation fails, check Git and free space, inspect any partial copy and request a new worktree. If the device lacks worktree support, rebuild the contracts and reconnect with the updated CLI and the same device ID.
+**Remove access** cancels pending requests for that grant. **Clear preference** clears your choice for that workspace. Neither deletes local copies. If preparation fails, check Git and free space, inspect any partial copy and request a new worktree. If the device lacks worktree support, follow the [upgrade instructions](#upgrade-the-linux-cli) and reconnect with the same device ID.
 
 ### Run a read-only Workbench turn
 
-Apply the database migrations and rebuild the contracts before reconnecting. On the device, choose an OpenAI-compatible Chat Completions endpoint and the model name used by the enabled Workbench agent profile. For example:
+On the device, choose an OpenAI-compatible Chat Completions endpoint and the model name used by the enabled Workbench agent profile. For example:
 
 ```sh
 CONCORD_RUNNER_MODEL=local-code \
@@ -54,9 +58,9 @@ node scripts/personal-runner.mjs connect RUNNER_ID
 
 For a provider, use an HTTPS base URL and supply `CONCORD_RUNNER_MODEL_KEY` through the device's secret manager. Leave it unset for a local model that needs no key. The CLI sends the key only to the configured endpoint and refuses redirects. The profile needs no provider credential in Concord for these turns.
 
-Grant access and choose **Prefer** before starting a new Workbench thread in supervised mode. The device receives conversation text, including files you mention with `@`, and sends it to the model you configured. Grant access only to participants who may use that model and incur its costs. The Runner accepts text replies only. It cannot edit files, run commands or launch previews. ACP uses the same Workbench API and permissions.
+Grant access and choose **Prefer** before starting a new Workbench thread in supervised mode. The device receives conversation text, including files you mention with `@`, and sends it to the model you configured. Grant access only to participants who may use that model and incur its costs. A Personal runner can return text or ask a Structured question. An Organization runner returns text only. Neither can edit files, run commands or launch previews. ACP uses the same Workbench API and permissions.
 
-Migration `0057_runner_turns` leaves existing threads on their original executor. Clearing a preference affects new threads only. If the device goes offline, reconnect the same ID with the matching model. Check access before continuing. Keep the API process that owns the Workbench session and the device connection together. This pilot keeps the Pi Durable journal and the repository copy used for mentions on the API host. The separate checkout from **Request worktree** stays private to the device.
+Migration `0057_runner_turns` leaves existing threads on their original executor. Clearing a preference affects new threads only. If the device goes offline, reconnect the same ID with the matching model. Check access before continuing. Keep the API process that owns the Workbench session and the device connection together. The API host keeps its own Workbench journal and the repository copy used for mentions. Answering a Structured question also requires the original grant and matching journal on the Personal runner. If the journal is missing, you can still read synchronized history. The separate checkout from **Request worktree** stays private to the device.
 
 ## Storage and deployment
 

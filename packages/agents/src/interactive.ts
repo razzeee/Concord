@@ -3121,7 +3121,7 @@ export async function openInteractivePiSession(
     runnerTurn?: (
       actor: InteractiveMcpActor,
       ...args: Parameters<NonNullable<ConfiguredModel["runnerCompletion"]>>
-    ) => Promise<string>;
+    ) => ReturnType<NonNullable<ConfiguredModel["runnerCompletion"]>>;
     storageDir: string;
     openForAbort?: boolean;
     closeEnvironment?: () => void;
@@ -3421,8 +3421,8 @@ export async function openInteractivePiSession(
     registry.install(createToolSearchExtension());
   }
   registry.install(createConcordGuardExtension({ env }));
+  registry.install(questionExtension);
   if (!runnerTurn) {
-    registry.install(questionExtension);
     registry.install(createConcordSubagentExtension());
   }
   const childSubscriptions = new Map<TaskId, () => Promise<void>>();

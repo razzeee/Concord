@@ -1,7 +1,11 @@
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { lockActiveAccount } from "./account-lock.js";
 import { preferredRunner, runnerConnection } from "./personal-runner-access.js";
-import { dispatchRunnerTurn } from "./runner-turns.js";
+import {
+  confirmRunnerJournal,
+  dispatchRunnerTurn,
+  latestRunnerEvent,
+} from "./runner-turns.js";
 import { retainParkedQuestion, retainedHistory } from "./workbench-history.js";
 import type { runnerTurnSchema } from "@concord/contracts";
 import {
@@ -220,6 +224,7 @@ import {
   findingWorkbenchQuerySchema,
   findingRequestSchema,
   questionActionSchema,
+  type QuestionResponse,
   importAgentSkillSchema,
   mcpTokenSchema,
   patchWorkbenchThreadSchema,
@@ -8355,6 +8360,10 @@ export function registerPlatformExtensionRoutes(
           actor: InteractiveMcpActor,
           messages: z.infer<typeof runnerTurnSchema>["messages"],
           signal: AbortSignal,
+          answered?: {
+            id: string;
+            response: QuestionResponse;
+          },
         ) {
           if (actor.kind !== "user")
             throw new Error("Missing Workbench participant");
@@ -8367,7 +8376,12 @@ export function registerPlatformExtensionRoutes(
             runnerId,
             lease.grantId,
             thread.storagePath,
-            { threadId: thread.id, model, messages },
+            {
+              threadId: thread.id,
+              model,
+              messages,
+              actorId: lease.personal ? actor.userId : undefined,
+            },
             signal,
             async (connectionId) => {
               const restricted = await threadToolRestrictions(
@@ -8382,6 +8396,7 @@ export function registerPlatformExtensionRoutes(
                 current.grantId === lease.grantId
               );
             },
+            answered,
           );
         },
       };
@@ -12916,6 +12931,40 @@ export function registerPlatformExtensionRoutes(
       await requireMatchingJournal(thread);
       const response = questionActionSchema.parse(request.body);
       const taskId = (request.params as { taskId: string }).taskId;
+      if (thread.personalRunnerId) {
+        const event = await latestRunnerEvent(db, thread.id);
+        if (!event?.parked)
+          throw new ExtensionHttpError(
+            409,
+            "question_closed",
+            "Question no longer awaits a response",
+          );
+        if (
+          !(await confirmRunnerJournal(
+            thread.personalRunnerId,
+            event.parked.digest,
+          ))
+        )
+          throw new ExtensionHttpError(
+            409,
+            "history_only",
+            "Reconnect the original Runner with the matching journal before answering.",
+          );
+        const lease = await runnerConnection(
+          db,
+          ctx.workspaceId,
+          ctx.user.id,
+          thread.personalRunnerId,
+          event.model,
+        );
+        if (
+          response.kind === "delegate" ||
+          !lease ||
+          event.parked.grantId !== lease.grantId ||
+          event.parked.actorId !== ctx.user.id
+        )
+          throw runnerUnavailable();
+      }
       const outcome = await signals.respondToQuestion(thread, taskId, {
         ...(response.kind === "delegate"
           ? await parentClarification(ctx, thread, taskId)

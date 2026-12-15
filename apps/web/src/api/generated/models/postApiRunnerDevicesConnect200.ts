@@ -27,10 +27,40 @@ export type PostApiRunnerDevicesConnect200 = {
      * @maxLength 160
      */
   model: string;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  actorId?: string;
+  resume?: {
+  /** @pattern ^[a-f0-9]{64}$ */
+  digest: string;
+  response: {
+  kind: 'dismissed';
+} | {
+  kind: 'answered';
   /**
      * @minItems 1
-     * @maxItems 256
+     * @maxItems 32
      */
+  answers: {
+  /**
+     * @minLength 1
+     * @maxLength 4000
+     */
+  id: string;
+  /**
+     * @maxItems 64
+     * @items.minLength 1
+     * @items.maxLength 4000
+     */
+  values: string[];
+  /**
+     * @minLength 1
+     * @maxLength 4000
+     */
+  custom?: string;
+}[];
+};
+};
+  /** @maxItems 256 */
   messages: ({
   role: 'user' | 'assistant';
   /** @maxLength 200000 */
