@@ -595,7 +595,7 @@ export function StoryForm({
               </span>
             </div>
             {suggestion && (
-              <div className="space-y-2 rounded-md border bg-muted/30 p-3 break-words motion-safe:animate-in motion-safe:fade-in">
+              <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3 break-words motion-safe:animate-in motion-safe:fade-in">
                 {suggestion.result.questions.length > 0 && (
                   <div>
                     <p className="font-medium">Open questions</p>
