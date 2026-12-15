@@ -14,6 +14,42 @@ interface FakeItem {
 const item = (id: string, text = `Message ${id}`): FakeItem => ({ id, text });
 
 describe("workbench transcript paging helpers", () => {
+  test("keeps the start of an open thread when the live window advances", () => {
+    const initial = retainLiveTranscriptItems(null, "thread-1", {
+      items: [item("1"), item("2")],
+      beforeEntryId: null,
+      hasEarlier: false,
+    });
+    const next = {
+      items: [item("2", "Updated"), item("3")],
+      beforeEntryId: "1",
+      hasEarlier: true,
+    };
+    expect(retainLiveTranscriptItems(initial, "thread-1", next)).toEqual({
+      windowId: "thread-1",
+      items: [item("1"), ...next.items],
+      beforeEntryId: null,
+      hasEarlier: false,
+    });
+  });
+
+  test("allows paging across a gap after reconnecting", () => {
+    const initial = retainLiveTranscriptItems(null, "thread-1", {
+      items: [item("1")],
+      beforeEntryId: null,
+      hasEarlier: false,
+    });
+    const afterGap = {
+      items: [item("4"), item("5")],
+      beforeEntryId: "3",
+      hasEarlier: true,
+    };
+    expect(retainLiveTranscriptItems(initial, "thread-1", afterGap)).toEqual({
+      windowId: "thread-1",
+      ...afterGap,
+    });
+  });
+
   test("prepends multiple older pages in chronological order and deduplicates overlapping live SSE items", () => {
     const live = {
       items: [item("51"), item("52"), item("53")],
@@ -100,14 +136,14 @@ describe("workbench transcript paging helpers", () => {
       beforeEntryId: "51",
       hasEarlier: true,
     };
-    earlier = retainLiveTranscriptItems(earlier, "thread-1", sse1.items);
+    earlier = retainLiveTranscriptItems(earlier, "thread-1", sse1);
 
     const sse2 = {
       items: [item("54", "Updated 54"), item("55"), item("56")],
       beforeEntryId: "53",
       hasEarlier: true,
     };
-    earlier = retainLiveTranscriptItems(earlier, "thread-1", sse2.items);
+    earlier = retainLiveTranscriptItems(earlier, "thread-1", sse2);
 
     const merged = mergeTranscriptWindow(earlier, "thread-1", sse2);
     expect(merged).toEqual({

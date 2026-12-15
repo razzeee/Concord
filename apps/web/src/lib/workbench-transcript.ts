@@ -51,18 +51,19 @@ export function prependEarlierTranscriptPage<TItem extends { id: string }>(
 
 export function retainLiveTranscriptItems<TItem extends { id: string }>(
   current: TranscriptPaginationState<TItem> | null,
-  windowId: string | null,
-  liveItems: readonly TItem[],
-): TranscriptPaginationState<TItem> | null {
-  if (!current || current.windowId !== windowId) {
-    return current;
-  }
-  if (liveItems.length === 0) {
-    return current;
-  }
+  windowId: string,
+  liveView: TranscriptPagePayload<TItem>,
+): TranscriptPaginationState<TItem> {
+  const first = liveView.items[0];
+  const contiguous =
+    current?.windowId === windowId &&
+    current.items.length > 0 &&
+    (!first ||
+      current.items.at(-1)?.id === liveView.beforeEntryId ||
+      current.items.some((item) => item.id === first.id));
   return {
-    ...current,
-    items: dedupeOrderedItems([current.items, liveItems]),
+    windowId,
+    ...mergeTranscriptWindow(contiguous ? current : null, windowId, liveView),
   };
 }
 
