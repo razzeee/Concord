@@ -60,13 +60,18 @@ export const runnerPulseSchema = z
   .object({
     id: idSchema,
     connectionId: idSchema.nullable(),
+    worktree: z.literal(true).optional(),
     at: z.number().int().positive(),
     signature: pairRunnerSchema.shape.signature,
   })
   .strict();
 export const runnerLeaseSchema = z.union([
   z.object({ state: z.literal("pending") }),
-  z.object({ state: z.literal("connected"), connectionId: idSchema }),
+  z.object({
+    state: z.literal("connected"),
+    connectionId: idSchema,
+    acceptsWorktree: z.boolean().optional(),
+  }),
 ]);
 export const personalRunnersSchema = z.array(
   z.object({
@@ -75,6 +80,36 @@ export const personalRunnersSchema = z.array(
     state: z.enum(["offline", "websocket", "https", "revoked"]),
   }),
 );
+
+export const personalRunnerGrantSchema = z.strictObject({
+  runnerId: idSchema,
+  email: z.string().email().nullable(),
+});
+export const requestRunnerWorktreeSchema = z.strictObject({
+  runnerId: idSchema,
+});
+export const runnerWorktreeSchema = z.strictObject({ threadId: idSchema });
+export const claimRunnerWorktreeSchema = runnerWorktreeSchema.extend({
+  id: idSchema,
+  signature: pairRunnerSchema.shape.signature,
+});
+export const personalRunnerPreferenceSchema = z.strictObject({
+  runnerId: idSchema.nullable(),
+});
+export const personalRunnerChoicesSchema = z.object({
+  grants: z.array(personalRunnerGrantSchema.extend({ id: idSchema })),
+  available: z.array(
+    z.object({
+      id: idSchema,
+      name: z.string(),
+      owner: z.string(),
+      online: z.boolean(),
+      worktree: z.boolean(),
+    }),
+  ),
+  preferred: idSchema.nullable(),
+  blocked: z.enum(["access", "offline", "capability"]).nullable(),
+});
 
 export const errorSchema = z.object({
   error: z.object({

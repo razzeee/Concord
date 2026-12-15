@@ -217,6 +217,7 @@ export const personalRunners = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     connectionId: uuid("connection_id"),
+    worktree: boolean("worktree").notNull().default(false),
     transport: text("transport").$type<"websocket" | "https">(),
     lastSignedAt: bigint("last_signed_at", { mode: "number" })
       .notNull()
@@ -516,6 +517,37 @@ export const workspaceInvitations = pgTable(
       table.workspaceId,
     ),
   ],
+);
+
+export const personalRunnerGrants = pgTable(
+  "personal_runner_grants",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    runnerId: uuid("runner_id")
+      .notNull()
+      .references(() => personalRunners.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [unique().on(t.workspaceId, t.runnerId, t.userId).nullsNotDistinct()],
+);
+
+export const personalRunnerPreferences = pgTable(
+  "personal_runner_preferences",
+  {
+    threadId: uuid("thread_id").unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    runnerId: uuid("runner_id").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.userId] })],
 );
 
 export const workspaceMemberships = pgTable(

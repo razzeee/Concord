@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -11,6 +12,7 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
   baseURL,
 }, testInfo) => {
   test.skip(process.platform !== "linux");
+  test.setTimeout(60_000);
   await page.emulateMedia({
     colorScheme: testInfo.project.name === "narrow" ? "dark" : "light",
     reducedMotion: "reduce",
@@ -23,6 +25,17 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
     },
   });
   expect(login.ok()).toBe(true);
+  const workspace = await (
+    await page.request.post("/api/workspaces", {
+      headers: { origin: baseURL! },
+      data: {
+        name: "Runner pilot",
+        slug: `pilot-${crypto.randomUUID()}`,
+        capabilities: ["core"],
+      },
+    })
+  ).json();
+  const actor = (await (await page.request.get("/api/session")).json()).user;
   await page.goto("/");
   await openAccountSettings(page);
   await page.getByRole("link", { name: "Runners", exact: true }).click();
@@ -68,6 +81,86 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
       path: testInfo.outputPath("connected.png"),
       scale: "css",
     });
+    await section.getByLabel("Runner workspace").selectOption(workspace.id);
+    await row.getByRole("button", { name: "Share" }).click();
+    await row.getByLabel("Member email").fill(actor.email);
+    await row.getByRole("button", { name: "Grant access" }).click();
+    await expect(section).toContainText("Local worktree");
+    await expect(section).toContainText("disk space");
+    await section.getByRole("button", { name: "Prefer", exact: true }).click();
+    const clear = section.getByRole("button", { name: "Clear preference" });
+    await expect(clear).toBeVisible();
+    await clear.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: testInfo.outputPath("preferred.png"),
+      scale: "css",
+    });
+    const repo = join(home, "checkout");
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
+    execFileSync("git", ["init", "-q", repo]);
+    await writeFile(join(repo, "story"), "committed");
+    git("add", "story");
+    git(
+      "-c",
+      "user.name=Owner",
+      "-c",
+      "user.email=owner@example.com",
+      "commit",
+      "-qm",
+      "Base",
+    );
+    await writeFile(join(repo, "story"), "staged");
+    git("add", "story");
+    await writeFile(join(repo, "story"), "draft");
+    await writeFile(join(repo, "private"), "untracked");
+    const runnerId = output.match(/Runner ID: ([a-f0-9-]+)/)![1]!;
+    const requestCopy = async () => {
+      const response = page.waitForResponse((r) =>
+        r.url().endsWith("/personal-runners/worktrees"),
+      );
+      await section.getByRole("button", { name: "Request worktree" }).click();
+      const { threadId } = await (await response).json();
+      await expect(section).toContainText(threadId);
+      return threadId;
+    };
+    const prepare = async (thread: string) =>
+      (
+        await promisify(execFile)(
+          process.execPath,
+          ["scripts/personal-runner.mjs", "prepare", runnerId, thread, repo],
+          {
+            env: {
+              ...process.env,
+              XDG_STATE_HOME: home,
+              DBUS_SESSION_BUS_ADDRESS: "",
+            },
+          },
+        )
+      ).stdout.trim();
+    const firstId = await requestCopy();
+    const first = await prepare(firstId);
+    await writeFile(join(first, "story"), "first thread");
+    await expect(prepare(firstId)).rejects.toThrow();
+    const second = await prepare(await requestCopy());
+    expect(await readFile(join(second, "story"), "utf8")).toBe("committed");
+    await expect(readFile(join(second, "private"))).rejects.toThrow();
+    expect(await readFile(join(first, "story"), "utf8")).toBe("first thread");
+    expect(await readFile(join(repo, "story"), "utf8")).toBe("draft");
+    expect(git("show", ":story")).toBe("staged");
+    expect(await readFile(join(repo, "private"), "utf8")).toBe("untracked");
+    const pending = await requestCopy();
+    await row.getByRole("button", { name: "Remove access" }).click();
+    await expect(section).toContainText("no longer have access");
+    await expect(prepare(pending)).rejects.toThrow();
+    await clear.click();
+    await expect(clear).toHaveCount(0);
+    await row.getByRole("button", { name: "Share" }).click();
+    await row.getByLabel("Grant access to").selectOption("workspace");
+    await row.getByRole("button", { name: "Grant access" }).click();
+    await expect(row).toContainText("Shared with the entire workspace");
+    await row.getByRole("button", { name: "Remove access" }).click();
+    await expect(row).not.toContainText("Shared with the entire workspace");
     await row.getByRole("button", { name: "Revoke" }).press("Enter");
     await row.getByRole("button", { name: "Cancel" }).click();
     await expect(row).toContainText("Connected via WebSocket");

@@ -5,7 +5,7 @@ import { bootstrapAdministrator } from "@concord/auth";
 import { createDatabase, migrateDatabase } from "@concord/database";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
-import { canDispatchToPersonalRunner } from "./personal-runners.js";
+import { hasPersonalRunnerLease } from "./personal-runners.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
@@ -142,14 +142,14 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
     ).toBe(403);
     const initial = pulse();
     const first = (await send(initial)).json().connectionId;
-    expect(
-      await canDispatchToPersonalRunner(database.db, owner, id, first),
-    ).toBe(true);
+    expect(await hasPersonalRunnerLease(database.db, owner, id, first)).toBe(
+      true,
+    );
     expect((await send(initial)).statusCode).toBe(403);
     const current = (await send(pulse())).json().connectionId;
-    expect(
-      await canDispatchToPersonalRunner(database.db, owner, id, first),
-    ).toBe(false);
+    expect(await hasPersonalRunnerLease(database.db, owner, id, first)).toBe(
+      false,
+    );
     expect((await send(pulse(first))).statusCode).toBe(403);
     expect(await list()).toContainEqual({ id, name: "Laptop", state: "https" });
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -161,18 +161,18 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
         state: "offline",
       });
       expect(
-        await canDispatchToPersonalRunner(database.db, owner, id, current),
+        await hasPersonalRunnerLease(database.db, owner, id, current),
       ).toBe(false);
     } finally {
       vi.useRealTimers();
     }
-    expect(
-      await canDispatchToPersonalRunner(database.db, owner, id, current),
-    ).toBe(true);
+    expect(await hasPersonalRunnerLease(database.db, owner, id, current)).toBe(
+      true,
+    );
     expect((await revoke(cookie)).statusCode).toBe(204);
-    expect(
-      await canDispatchToPersonalRunner(database.db, owner, id, current),
-    ).toBe(false);
+    expect(await hasPersonalRunnerLease(database.db, owner, id, current)).toBe(
+      false,
+    );
     expect((await send(pulse(current))).statusCode).toBe(403);
     await app.close();
     app = await createApp(options);
@@ -182,6 +182,164 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       name: "Laptop",
       state: "revoked",
     });
+  });
+  test("workspace membership alone cannot select a Personal runner", async () => {
+    const { id, code, privateKey } = await pair();
+    await confirm(code);
+    async function reconnect(
+      deviceId: string,
+      key: typeof privateKey,
+      worktree: boolean,
+    ) {
+      const time = Date.now();
+      const signed = sign(
+        null,
+        Buffer.from(
+          JSON.stringify([
+            "https",
+            deviceId,
+            null,
+            time,
+            ...(worktree ? ["worktree"] : []),
+          ]),
+        ),
+        key,
+      ).toString("base64url");
+      const response = await post("/api/runner-devices/connect", {
+        id: deviceId,
+        connectionId: null,
+        at: time,
+        signature: signed,
+        ...(worktree ? { worktree: true } : {}),
+      });
+      expect(response.statusCode).toBe(200);
+    }
+    await reconnect(id, privateKey, true);
+    const member = {
+      email: "engineer@example.com",
+      password: "acceptance-password",
+    };
+    await post("/api/admin/users", { ...member, name: "Engineer" }, cookie);
+    const guest = String(
+      (await post("/api/auth/login", member)).headers["set-cookie"],
+    ).split(";")[0]!;
+    const workspace = (
+      await post(
+        "/api/workspaces",
+        {
+          name: "Pilot",
+          slug: `pilot-${crypto.randomUUID()}`,
+          capabilities: ["core"],
+        },
+        cookie,
+      )
+    ).json();
+    const base = `/api/workspaces/${workspace.id}`;
+    expect(
+      (
+        await post(
+          `${base}/members`,
+          { email: member.email, roles: ["engineer"] },
+          cookie,
+        )
+      ).statusCode,
+    ).toBeLessThan(300);
+    const url = `${base}/personal-runners`;
+    const choices = async (session = guest) =>
+      (await app.inject({ url, headers: { cookie: session } })).json();
+    expect(await choices()).toMatchObject({ available: [], preferred: null });
+    const select = () => post(`${url}/preference`, { runnerId: id }, guest);
+    expect((await select()).statusCode).toBe(403);
+    const grant = (session: string, email: string | null) =>
+      post(`${url}/grants`, { runnerId: id, email }, session);
+    expect((await grant(guest, null)).statusCode).toBe(404);
+    expect((await grant(cookie, member.email)).statusCode).toBe(204);
+    expect(await choices(cookie)).toMatchObject({ available: [] });
+    expect(await choices()).toMatchObject({
+      available: [{ id, name: "Laptop", online: true }],
+    });
+    expect((await select()).statusCode).toBe(204);
+    expect(await choices()).toMatchObject({ preferred: id, blocked: null });
+    const requestCopy = async () => {
+      const request = await post(`${url}/worktrees`, { runnerId: id }, guest);
+      expect(request.statusCode).toBe(200);
+      return request.json().threadId;
+    };
+    const prepare = (threadId: string, key = privateKey) =>
+      post("/api/runner-devices/worktrees", {
+        id,
+        threadId,
+        signature: sign(
+          null,
+          Buffer.from(JSON.stringify(["worktree", id, threadId])),
+          key,
+        ).toString("base64url"),
+      });
+    const threadId = await requestCopy();
+    expect(
+      (await prepare(threadId, generateKeyPairSync("ed25519").privateKey))
+        .statusCode,
+    ).toBe(403);
+    expect((await prepare(threadId)).statusCode).toBe(204);
+    expect((await prepare(threadId)).statusCode).toBe(403);
+    const pending = await requestCopy();
+    const grantId = (await choices(cookie)).grants[0].id;
+    const remove = (session: string) =>
+      app.inject({
+        method: "DELETE",
+        url: `${url}/grants/${grantId}`,
+        headers: { origin, cookie: session },
+      });
+    expect((await remove(guest)).statusCode).toBe(404);
+    expect((await remove(cookie)).statusCode).toBe(204);
+    expect((await prepare(pending)).statusCode).toBe(403);
+    expect(await choices()).toMatchObject({
+      available: [],
+      preferred: id,
+      blocked: "access",
+    });
+    expect((await select()).statusCode).toBe(403);
+    expect((await grant(cookie, null)).statusCode).toBe(204);
+    expect((await prepare(pending)).statusCode).toBe(403);
+    expect((await select()).statusCode).toBe(204);
+    expect(await choices(cookie)).toMatchObject({ available: [{ id }] });
+    const alternate = await pair();
+    await confirm(alternate.code);
+    await reconnect(alternate.id, alternate.privateKey, true);
+    expect(
+      (
+        await post(
+          `${url}/grants`,
+          { runnerId: alternate.id, email: null },
+          cookie,
+        )
+      ).statusCode,
+    ).toBe(204);
+    const queued = await requestCopy();
+    await reconnect(id, privateKey, false);
+    expect(await choices()).toMatchObject({
+      preferred: id,
+      blocked: "capability",
+    });
+    expect((await prepare(queued)).statusCode).toBe(403);
+    expect(
+      (await post(`${url}/worktrees`, { runnerId: alternate.id }, guest))
+        .statusCode,
+    ).toBe(403);
+    await app.inject({
+      method: "DELETE",
+      url: `/api/account/runners/${id}`,
+      headers: { origin, cookie },
+    });
+    expect(await choices()).toMatchObject({
+      available: [{ id: alternate.id, online: true }],
+      preferred: id,
+      blocked: "access",
+    });
+    expect(
+      (await post(`${url}/preference`, { runnerId: null }, guest)).statusCode,
+    ).toBe(204);
+    expect(await choices()).toMatchObject({ preferred: null, blocked: null });
   });
   test("outbound sockets close on replacement and owner revocation", async () => {
     const { id, code, privateKey } = await pair();

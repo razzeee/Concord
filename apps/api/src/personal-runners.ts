@@ -19,7 +19,7 @@ type Database = ReturnType<typeof createDatabase>["db"];
 function digest(code: string) {
   return createHash("sha256").update(code).digest("hex");
 }
-function authentic(key: string, message: unknown[], signature: string) {
+export function authentic(key: string, message: unknown[], signature: string) {
   const publicKey = createPublicKey({
     format: "jwk",
     key: { kty: "OKP", crv: "Ed25519", x: key },
@@ -117,7 +117,13 @@ function active(db: Database) {
 
 export async function connectRunner(
   db: Database,
-  { id, connectionId, at, signature }: z.infer<typeof runnerPulseSchema>,
+  {
+    id,
+    connectionId,
+    at,
+    signature,
+    worktree,
+  }: z.infer<typeof runnerPulseSchema>,
   transport: "websocket" | "https",
 ): Promise<z.infer<typeof runnerLeaseSchema> | undefined> {
   if (Math.abs(Date.now() - at) > 30000) return;
@@ -125,7 +131,11 @@ export async function connectRunner(
   if (
     !runner ||
     runner.revokedAt ||
-    !authentic(runner.publicKey, [transport, id, connectionId, at], signature)
+    !authentic(
+      runner.publicKey,
+      [transport, id, connectionId, at, ...(worktree ? ["worktree"] : [])],
+      signature,
+    )
   )
     return;
   if (!runner.ownerId) {
@@ -148,6 +158,7 @@ export async function connectRunner(
     .update(runners)
     .set({
       connectionId: next,
+      worktree: worktree ?? false,
       transport,
       lastSignedAt: at,
       expiresAt: new Date(Date.now() + 30000),
@@ -167,10 +178,12 @@ export async function connectRunner(
       ),
     )
     .returning({ id: runners.id });
-  return updated ? { state: "connected", connectionId: next } : undefined;
+  return updated
+    ? { state: "connected", connectionId: next, acceptsWorktree: true }
+    : undefined;
 }
 
-export async function canDispatchToPersonalRunner(
+export async function hasPersonalRunnerLease(
   db: Database,
   actorId: string,
   id: string,

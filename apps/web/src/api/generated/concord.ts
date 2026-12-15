@@ -106,6 +106,7 @@ import type {
   GetApiWorkspacesWorkspaceIdPenpot200,
   GetApiWorkspacesWorkspaceIdPenpotSources200,
   GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200,
+  GetApiWorkspacesWorkspaceIdPersonalRunners200,
   GetApiWorkspacesWorkspaceIdPrompts200Item,
   GetApiWorkspacesWorkspaceIdPullRequests200,
   GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200,
@@ -227,6 +228,7 @@ import type {
   PostApiRunnerDevicesConnectBody,
   PostApiRunnerDevicesPair200,
   PostApiRunnerDevicesPairBody,
+  PostApiRunnerDevicesWorktreesBody,
   PostApiSessionImpersonationStop200,
   PostApiSystemWorkspacesWorkspaceIdProvisioningRetry202,
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanup200,
@@ -322,6 +324,10 @@ import type {
   PostApiWorkspacesWorkspaceIdPenpotTest200,
   PostApiWorkspacesWorkspaceIdPenpotTestBody,
   PostApiWorkspacesWorkspaceIdPenpotWebhook200,
+  PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsBody,
+  PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceBody,
+  PostApiWorkspacesWorkspaceIdPersonalRunnersWorktrees200,
+  PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesBody,
   PostApiWorkspacesWorkspaceIdPublicationPreview200,
   PostApiWorkspacesWorkspaceIdPublicationPreviewBody,
   PostApiWorkspacesWorkspaceIdPullRequestsNumberMerge200,
@@ -13711,6 +13717,445 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiSessionImpersonationStopMutationOptions(options), queryClient);
+    }
+
+export const getPostApiRunnerDevicesWorktreesUrl = () => {
+
+
+
+
+  return `/api/runner-devices/worktrees`
+}
+
+export const postApiRunnerDevicesWorktrees = async (postApiRunnerDevicesWorktreesBody: PostApiRunnerDevicesWorktreesBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiRunnerDevicesWorktreesUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiRunnerDevicesWorktreesBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiRunnerDevicesWorktreesMutationKey = () => ['postApiRunnerDevicesWorktrees'] as const;
+
+export const getPostApiRunnerDevicesWorktreesMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesWorktrees>>, TError,PostApiRunnerDevicesWorktreesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesWorktrees>>, TError,PostApiRunnerDevicesWorktreesMutationVariables, TContext> => {
+
+const mutationKey = getPostApiRunnerDevicesWorktreesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiRunnerDevicesWorktrees>>, PostApiRunnerDevicesWorktreesMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiRunnerDevicesWorktrees(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiRunnerDevicesWorktreesMutationResult = NonNullable<Awaited<ReturnType<typeof postApiRunnerDevicesWorktrees>>>
+    export type PostApiRunnerDevicesWorktreesMutationBody = PostApiRunnerDevicesWorktreesBody
+    export type PostApiRunnerDevicesWorktreesMutationError = ErrorType<ApiError>
+    export type PostApiRunnerDevicesWorktreesMutationVariables = {data: PostApiRunnerDevicesWorktreesBody}
+
+    export const usePostApiRunnerDevicesWorktrees = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiRunnerDevicesWorktrees>>, TError,PostApiRunnerDevicesWorktreesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiRunnerDevicesWorktrees>>,
+        TError,
+        PostApiRunnerDevicesWorktreesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiRunnerDevicesWorktreesMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/personal-runners/worktrees`
+}
+
+export const postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdPersonalRunnersWorktreesBody: PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdPersonalRunnersWorktrees200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdPersonalRunnersWorktrees200>(getPostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdPersonalRunnersWorktreesBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationKey = () => ['postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees>>, PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees>>>
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationBody = PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesBody
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesBody}
+
+    export const usePostApiWorkspacesWorkspaceIdPersonalRunnersWorktrees = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersWorktrees>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdPersonalRunnersUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/personal-runners`
+}
+
+export const getApiWorkspacesWorkspaceIdPersonalRunners = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdPersonalRunners200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdPersonalRunners200>(getGetApiWorkspacesWorkspaceIdPersonalRunnersUrl(workspaceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdPersonalRunnersQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'personal-runners'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdPersonalRunnersQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdPersonalRunnersQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>> = ({ signal }) => getApiWorkspacesWorkspaceIdPersonalRunners(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdPersonalRunnersQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>>
+export type GetApiWorkspacesWorkspaceIdPersonalRunnersQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdPersonalRunners<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPersonalRunners<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPersonalRunners<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPersonalRunners<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPersonalRunners>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdPersonalRunnersQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersGrantsUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/personal-runners/grants`
+}
+
+export const postApiWorkspacesWorkspaceIdPersonalRunnersGrants = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdPersonalRunnersGrantsBody: PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiWorkspacesWorkspaceIdPersonalRunnersGrantsUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdPersonalRunnersGrantsBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationKey = () => ['postApiWorkspacesWorkspaceIdPersonalRunnersGrants'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersGrants>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersGrants>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersGrants>>, PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdPersonalRunnersGrants(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersGrants>>>
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationBody = PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsBody
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsBody}
+
+    export const usePostApiWorkspacesWorkspaceIdPersonalRunnersGrants = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersGrants>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersGrants>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdPersonalRunnersGrantsMutationOptions(options), queryClient);
+    }
+
+export const getDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdUrl = (workspaceId: string,
+    grantId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/personal-runners/grants/${grantId}`
+}
+
+export const deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId = async (workspaceId: string,
+    grantId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdUrl(workspaceId,grantId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationKey = () => ['deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId'] as const;
+
+export const getDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId>>, TError,DeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId>>, TError,DeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId>>, DeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationVariables> = (props) => {
+          const {workspaceId,grantId} = props ?? {};
+
+          return  deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId(workspaceId,grantId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId>>>
+
+    export type DeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationError = ErrorType<ApiError>
+    export type DeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationVariables = {workspaceId: string;grantId: string}
+
+    export const useDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId>>, TError,DeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId>>,
+        TError,
+        DeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantIdMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/personal-runners/preference`
+}
+
+export const postApiWorkspacesWorkspaceIdPersonalRunnersPreference = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdPersonalRunnersPreferenceBody: PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdPersonalRunnersPreferenceBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationKey = () => ['postApiWorkspacesWorkspaceIdPersonalRunnersPreference'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersPreference>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersPreference>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersPreference>>, PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdPersonalRunnersPreference(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersPreference>>>
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationBody = PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceBody
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceBody}
+
+    export const usePostApiWorkspacesWorkspaceIdPersonalRunnersPreference = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersPreference>>, TError,PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPersonalRunnersPreference>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceMutationOptions(options), queryClient);
     }
 
 export const getDeleteApiAccountRunnersRunnerIdUrl = (runnerId: string,) => {

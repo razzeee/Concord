@@ -15,6 +15,16 @@ Use your installation's HTTPS origin. Open the link printed by the CLI or choose
 
 To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the same Linux user. The CLI uses `secret-tool` with the session keyring when available. On a headless machine without a session bus or `secret-tool`, it stores the key in a private file under `$XDG_STATE_HOME/concord/runners` or `~/.local/state/concord/runners`. Keep the key on that device. If you lose the key, revoke the device in Account settings and pair again.
 
+### Prepare a local worktree
+
+In Account settings, choose a workspace under Runners. Select **Share** on your device and grant access to one member by email or to the entire workspace. Grant yourself access if you plan to use your own device. Participants still need Workbench and repository access.
+
+Choose **Prefer** on a trusted device, then **Request worktree**. Give the displayed command to the device owner. The owner keeps the CLI connected and runs the command in another terminal with the path to a local checkout. The request expires after five minutes. A new request replaces the previous one.
+
+The CLI prints the path to a separate, shallow checkout of the committed `HEAD` under the device's state directory. Staged edits, unstaged changes and untracked files stay in the original checkout. The owner supplies the path locally. Concord receives neither the path nor the files. This step prepares a working copy without starting a Workbench turn.
+
+**Remove access** cancels pending requests for that grant. **Clear preference** clears your choice for that workspace. Neither deletes local copies. If preparation fails, check Git and free space, inspect any partial copy and request a new worktree. If the device lacks worktree support, rebuild the contracts and reconnect with the updated CLI and the same device ID.
+
 ## Storage and deployment
 
 Use one non-root runner on x86-64 Linux. It needs read/write access to `/dev/kvm`, QEMU, Git, GNU tar, coreutils, util-linux and e2fsprogs. Use a private, persistent `RUNNER_CHECKOUT_ROOT` on a filesystem that supports `flock`, SQLite and preallocation. Keep the runner and its keys off public networks.

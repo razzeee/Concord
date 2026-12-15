@@ -16,6 +16,10 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 
 import {
   CodeBlock,
@@ -59,6 +63,42 @@ const runnerStatus = {
   revoked: "Revoked",
 };
 export function AccountRunnersSection() {
+  const workspaces = concord.useGetApiWorkspaces();
+  const eligible = workspaces.data?.filter(
+    (w) => !w.archivedAt && w.actions.includes("engineering.use"),
+  );
+  const [workspace, setWorkspace] = useState("");
+  const workspaceId = eligible?.find((w) => w.id === workspace)?.id ?? "";
+  const choices = concord.useGetApiWorkspacesWorkspaceIdPersonalRunners(
+    workspaceId,
+    { query: { enabled: Boolean(workspaceId), refetchInterval: 5000 } },
+  );
+  const access = workspaceId && !choices.isError ? choices.data : undefined;
+  const [sharing, setSharing] = useState("");
+  const [everyone, setEveryone] = useState(false);
+  const mutation = {
+    onSuccess: async () => {
+      setSharing("");
+      setError(null);
+      await choices.refetch();
+    },
+    onError: (err: Error) => setError(err.message),
+  };
+  const grant = concord.usePostApiWorkspacesWorkspaceIdPersonalRunnersGrants({
+    mutation,
+  });
+  const remove =
+    concord.useDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId({
+      mutation,
+    });
+  const prefer =
+    concord.usePostApiWorkspacesWorkspaceIdPersonalRunnersPreference({
+      mutation,
+    });
+  const request =
+    concord.usePostApiWorkspacesWorkspaceIdPersonalRunnersWorktrees({
+      mutation: { onError: mutation.onError },
+    });
   const runners = concord.useGetApiAccountRunners({
     query: { refetchInterval: 5000 },
   });
@@ -72,6 +112,7 @@ export function AccountRunnersSection() {
         setError(null);
         toast({ title: "Runner revoked" });
         await runners.refetch();
+        if (workspaceId) await choices.refetch();
       },
       onError: (err) => setError(err.message),
     },
@@ -194,6 +235,36 @@ export function AccountRunnersSection() {
           </p>
         </div>
       ) : null}
+      {eligible?.length ? (
+        <NativeSelect
+          aria-label="Runner workspace"
+          className="w-full"
+          value={workspaceId}
+          onChange={(event) => {
+            setWorkspace(event.target.value);
+            request.reset();
+            setSharing("");
+            setError(null);
+          }}
+        >
+          <NativeSelectOption value="">
+            Choose a workspace for runner access
+          </NativeSelectOption>
+          {eligible.map((w) => (
+            <NativeSelectOption key={w.id} value={w.id}>
+              {w.name} · {w.slug}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      ) : null}
+      {choices.isError && workspaceId ? (
+        <Alert variant="destructive">
+          <AlertDescription>
+            Cannot verify workspace or repository access. No runner was
+            selected.
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {error || runners.error ? (
         <Alert variant="destructive">
           <AlertDescription>{error ?? runners.error?.message}</AlertDescription>
@@ -245,16 +316,81 @@ export function AccountRunnersSection() {
                   </Button>
                 </div>
               ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setError(null);
-                    setConfirmId(id);
+                <div className="flex gap-2">
+                  {access && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setSharing(sharing === id ? "" : id);
+                        setEveryone(false);
+                      }}
+                    >
+                      {sharing === id ? "Cancel" : "Share"}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setError(null);
+                      setSharing("");
+                      setConfirmId(id);
+                    }}
+                  >
+                    Revoke
+                  </Button>
+                </div>
+              )}
+              {access && sharing === id && state !== "revoked" && (
+                <form
+                  className="flex w-full flex-wrap items-end gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    grant.mutate({
+                      workspaceId,
+                      data: {
+                        runnerId: id,
+                        email: everyone
+                          ? null
+                          : String(
+                              new FormData(event.currentTarget).get("email"),
+                            ).trim(),
+                      },
+                    });
                   }}
                 >
-                  Revoke
-                </Button>
+                  <NativeSelect
+                    aria-label="Grant access to"
+                    value={everyone ? "workspace" : "member"}
+                    onChange={(event) =>
+                      setEveryone(event.target.value === "workspace")
+                    }
+                  >
+                    <NativeSelectOption value="member">
+                      One member
+                    </NativeSelectOption>
+                    <NativeSelectOption value="workspace">
+                      Entire workspace
+                    </NativeSelectOption>
+                  </NativeSelect>
+                  {!everyone && (
+                    <Field className="min-w-40 flex-1">
+                      <FieldLabel htmlFor="runner-member">
+                        Member email
+                      </FieldLabel>
+                      <Input
+                        type="email"
+                        name="email"
+                        id="runner-member"
+                        required
+                      />
+                    </Field>
+                  )}
+                  <Button type="submit" size="sm" disabled={grant.isPending}>
+                    Grant access
+                  </Button>
+                </form>
               )}
               {state === "offline" && confirmId !== id && (
                 <details className="w-full min-w-0 text-sm">
@@ -268,10 +404,131 @@ export function AccountRunnersSection() {
                   <RunnerCommand id={id} />
                 </details>
               )}
+              {access?.grants
+                .filter((g) => g.runnerId === id)
+                .map((g) => (
+                  <div
+                    key={g.id}
+                    className="flex w-full flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="wrap-anywhere">
+                      Shared with {g.email ?? "the entire workspace"}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={remove.isPending}
+                      onClick={() =>
+                        remove.mutate({ workspaceId, grantId: g.id })
+                      }
+                    >
+                      Remove access
+                    </Button>
+                  </div>
+                ))}
             </li>
           ))}
         </ul>
       ) : null}
+      {access && (
+        <div className="flex flex-col gap-2 text-xs">
+          <h4 className="text-sm font-medium">Preferred runner</h4>
+          <p className="text-muted-foreground">
+            Local worktree only. Each copy uses the owner's disk space. No model
+            or command runs.
+          </p>
+          {access.blocked && (
+            <Alert variant="destructive">
+              <AlertDescription>
+                {access.blocked === "offline"
+                  ? "Your preferred runner is offline."
+                  : access.blocked === "capability"
+                    ? "Your preferred runner cannot prepare worktrees."
+                    : "You no longer have access to your preferred runner."}{" "}
+                No other runner was selected.
+              </AlertDescription>
+            </Alert>
+          )}
+          {!access.available.length && !access.preferred && (
+            <p>No one has granted you access in this workspace.</p>
+          )}
+          {access.available.map((r) => (
+            <div
+              key={r.id}
+              className="flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="min-w-0 wrap-anywhere">
+                <p className="font-medium">
+                  {r.name} · {r.id.slice(0, 8)}
+                </p>
+                <p className="text-muted-foreground">
+                  {r.owner} · {r.online ? "Online" : "Offline"}
+                  {!r.worktree && " · Worktrees unavailable"}
+                </p>
+              </div>
+              {access.preferred === r.id ? (
+                <Badge>Preferred</Badge>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={!r.online || !r.worktree || prefer.isPending}
+                  onClick={() => {
+                    request.reset();
+                    prefer.mutate({ workspaceId, data: { runnerId: r.id } });
+                  }}
+                >
+                  Prefer
+                </Button>
+              )}
+            </div>
+          ))}
+          {access.preferred && (
+            <div className="flex flex-wrap gap-2">
+              {!access.blocked && (
+                <Button
+                  size="sm"
+                  disabled={request.isPending}
+                  onClick={() =>
+                    request.mutate({
+                      workspaceId,
+                      data: { runnerId: access.preferred! },
+                    })
+                  }
+                >
+                  Request worktree
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={prefer.isPending}
+                onClick={() => {
+                  request.reset();
+                  prefer.mutate({ workspaceId, data: { runnerId: null } });
+                }}
+              >
+                Clear preference
+              </Button>
+            </div>
+          )}
+          {request.data &&
+            access.preferred &&
+            !access.blocked &&
+            request.variables?.data.runnerId === access.preferred && (
+              <div className="flex flex-col gap-1">
+                <p>
+                  Ask the owner to run this once within five minutes. Replace
+                  PATH with the local checkout. A new request replaces the
+                  previous one.
+                </p>
+                <code className="wrap-anywhere">
+                  node scripts/personal-runner.mjs prepare {access.preferred}{" "}
+                  {request.data.threadId} PATH
+                </code>
+              </div>
+            )}
+        </div>
+      )}
     </section>
   );
 }
