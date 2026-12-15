@@ -1732,6 +1732,25 @@ export const draftArtifactInputSchema = z
     markdown: z.string().max(512 * 1024),
   })
   .strict();
+export const bulkStoryEditSchema = z
+  .object({
+    baseRevision: runnerCheckoutSchema.shape.revision,
+    publicationMode: contextPublicationModeSchema,
+    paths: z.array(contextDraftPathSchema).min(1).max(10_000),
+    changes: z
+      .object({
+        status: artifactStatusSchema.optional(),
+        owners: draftArtifactInputSchema.shape.owners.min(1).optional(),
+        feature: z.string().min(1).nullable().optional(),
+      })
+      .strict(),
+  })
+  .strict();
+export type BulkStoryEdit = z.infer<typeof bulkStoryEditSchema>;
+export const bulkStoryResultSchema = z.object({
+  revision: runnerCheckoutSchema.shape.revision,
+  reviewUrl: z.string().url().nullable(),
+});
 const reviewUpdateSchema = z.object({
   draftId: idSchema,
   head: runnerCheckoutSchema.shape.revision,

@@ -3492,6 +3492,171 @@ describe.skipIf(!url)(
       }
     });
 
+    test("publishes selected stories together against one revision without saving drafts", async () => {
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [workspace] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Story publication",
+          slug: randomUUID(),
+          capabilities: ["core", "product"],
+        })
+        .returning();
+      const workspaceId = workspace!.id;
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: owner!.id, roles: ["product_owner"] });
+      const baseRevision = "a".repeat(40);
+      const revision = "b".repeat(40);
+      const files = ["one", "two", "three"].map((id) => ({
+        path: `context/product/stories/${id}.md`,
+        content: `---\nid: ${id}\ntype: story\ntitle: Story ${id}\nstatus: proposed\nowners: [Product]\ncapabilities: [product]\n---\n\n## Description\nOutcome ${id}\n\n## Acceptance criteria\n- Condition\n`,
+      }));
+      const encrypted = encryptRepositoryCredential(
+        { token: "fixture" },
+        encryptionKey,
+      );
+      const [forge] = await database.db
+        .insert(gitForgeConnections)
+        .values({
+          workspaceId,
+          provider: "gitlab",
+          baseUrl: "https://stories.example.test",
+          accountId: 7,
+          accountUsername: "owner",
+          apiTokenEncrypted: encrypted,
+          webhookSecretEncrypted: encrypted,
+        })
+        .returning();
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          url: "https://stories.example.test/team/context.git",
+          defaultBranch: "main",
+          gitForgeConnectionId: forge!.id,
+          fullName: "team/context",
+          externalRepositoryId: 7,
+          ref: "main",
+          currentRevision: baseRevision,
+        })
+        .returning();
+      const publish = vi.fn(
+        async ({
+          branch,
+          files,
+        }: {
+          branch: string;
+          files: { path: string; content: string }[];
+        }) => ({ branch, revision, filesWritten: files.length }),
+      );
+      const server = await createApp({
+        databaseUrl: url!,
+        webOrigin: "http://web.test",
+        cookieSecure: false,
+        repositoryEncryptionKey: encryptionKey,
+        logger: false,
+        repositorySnapshotReader: async () => ({
+          revision: baseRevision,
+          files,
+        }),
+        skillPublisher: publish,
+      });
+      const reviewUrl =
+        "https://stories.example.test/team/context/merge_requests/3";
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (_url, init) => {
+          if (init?.method !== "POST") return Response.json([]);
+          const { source_branch, target_branch } = JSON.parse(
+            String(init.body),
+          );
+          return Response.json({
+            id: 3,
+            iid: 3,
+            state: "opened",
+            web_url: reviewUrl,
+            source_branch,
+            target_branch,
+          });
+        });
+      const mode = (contextPublicationMode: "direct" | "forge_review") =>
+        database.db
+          .update(workspaces)
+          .set({ contextPublicationMode })
+          .where(eq(workspaces.id, workspaceId));
+      try {
+        const paths = files.slice(0, 2).map((file) => file.path);
+        const submit = (selected = paths, publicationMode = "direct") =>
+          server.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/stories/bulk-edit`,
+            headers: { cookie: ownerCookie },
+            payload: {
+              paths: selected,
+              baseRevision,
+              publicationMode,
+              changes: { status: "approved" },
+            },
+          });
+        expect(
+          (await submit([...paths, "context/product/stories/missing.md"]))
+            .statusCode,
+        ).toBe(409);
+        expect((await submit(paths, "forge_review")).statusCode).toBe(409);
+        expect(publish).not.toHaveBeenCalled();
+        await mode("forge_review");
+        const review = await submit(paths, "forge_review");
+        expect(review.statusCode, review.body).toBe(200);
+        expect(review.json()).toEqual({ revision, reviewUrl });
+        expect(publish).toHaveBeenCalledTimes(1);
+        expect(publish.mock.calls[0]![0]).toMatchObject({
+          advanceSource: false,
+          files: paths.map((path) => ({ path })),
+        });
+        expect(
+          fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
+        ).toHaveLength(1);
+        await mode("direct");
+        publish.mockClear();
+        const result = await submit();
+        expect(result.statusCode, result.body).toBe(200);
+        expect(result.json()).toEqual({ revision, reviewUrl: null });
+        expect(publish).toHaveBeenCalledWith(
+          expect.objectContaining({
+            advanceSource: true,
+            baseRevision,
+            files: paths.map((path, index) => ({
+              path,
+              content: expect.stringContaining(
+                files[index]!.content.split("## Description")[1]!,
+              ),
+            })),
+          }),
+        );
+        for (const file of publish.mock.calls[0]![0].files)
+          expect(file.content).toContain("status: approved");
+        expect((await submit()).statusCode).toBe(409);
+        expect(publish).toHaveBeenCalledTimes(1);
+        expect(
+          await database.db
+            .select()
+            .from(contextDrafts)
+            .where(eq(contextDrafts.connectionId, repo!.id)),
+        ).toHaveLength(0);
+      } finally {
+        fetch.mockRestore();
+        await server.close();
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, workspaceId));
+      }
+    });
+
     test("publishes skills to the context repository and keeps proposed edits out of the active catalog", async () => {
       const workspace = otherWorkspaceId;
       const base = "a".repeat(40);

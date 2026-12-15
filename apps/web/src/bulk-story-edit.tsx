@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { ListChecksIcon, XIcon } from "lucide-react";
 import {
   artifactStatusSchema,
@@ -7,9 +7,13 @@ import {
   omitUndefined,
   type ArtifactCollection,
   type ContextDraft,
+  type ContextPublicationMode,
   type DraftArtifactInput,
 } from "@concord/contracts";
-import { editableArtifactFields } from "@concord/context/editable";
+import {
+  applyStoryEdit,
+  editableArtifactFields,
+} from "@concord/context/editable";
 import * as concord from "@/api/generated/concord";
 import {
   featureToRichOption,
@@ -38,7 +42,6 @@ import {
 } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api-client";
-import { createUuid } from "@/lib/uuid";
 
 type StoryEdit = {
   path: string;
@@ -49,6 +52,7 @@ type StoryEdit = {
 
 export function useBulkStoryEdit({
   workspaceId,
+  publicationMode,
   enabled,
   scope,
   stories,
@@ -56,6 +60,7 @@ export function useBulkStoryEdit({
   features,
 }: {
   workspaceId: string;
+  publicationMode: ContextPublicationMode | undefined;
   enabled: boolean;
   scope: string;
   stories: ArtifactCollection | undefined;
@@ -173,6 +178,7 @@ export function useBulkStoryEdit({
   const dialog = editing && (
     <BulkStoryDialog
       workspaceId={workspaceId}
+      publicationMode={publicationMode}
       edits={editing}
       features={features}
       onClose={(finished) => {
@@ -186,24 +192,25 @@ export function useBulkStoryEdit({
 
 type SaveFailure = {
   edit: StoryEdit;
-  requestId: string;
   message: string;
   retryable: boolean;
 };
 
 function BulkStoryDialog({
   workspaceId,
+  publicationMode,
   edits,
   features,
   onClose,
 }: {
   workspaceId: string;
+  publicationMode: ContextPublicationMode | undefined;
   edits: StoryEdit[];
   features: ArtifactCollection | undefined;
   onClose: (finished: boolean) => void;
 }) {
   const client = useQueryClient();
-  const create = concord.usePostApiWorkspacesWorkspaceIdDrafts();
+  const publish = concord.usePostApiWorkspacesWorkspaceIdStoriesBulkEdit();
   const update = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
   const [status, setStatus] = useState("");
   const [feature, setFeature] = useState("");
@@ -213,56 +220,71 @@ function BulkStoryDialog({
   const current =
     features?.indexStatus === "current" &&
     edits.every((edit) => edit.baseRevision === features.indexedRevision);
+  const drafts = Boolean(edits[0]?.draft);
+  const review = publicationMode === "forge_review";
+  const fields = omitUndefined({
+    status: status ? artifactStatusSchema.parse(status) : undefined,
+    owners: owners.length ? owners : undefined,
+    feature: feature === "@unlinked" ? null : feature || undefined,
+  });
   const changes = edits.flatMap((edit) => {
     const original = edit.artifact;
-    const artifact = { ...original };
-    if (status) artifact.status = artifactStatusSchema.parse(status);
-    if (owners.length) artifact.owners = owners;
-    if (feature) {
-      const parent = original.relationships.find((r) => r.type === "part-of");
-      if (parent?.target !== feature) {
-        artifact.relationships = original.relationships.filter(
-          (r) => r.type !== "part-of",
-        );
-        if (feature !== "@unlinked")
-          artifact.relationships.push({ type: "part-of", target: feature });
-      }
-    }
-    return replaceEqualDeep(original, artifact) === original
-      ? []
-      : [{ ...edit, artifact }];
+    const artifact = applyStoryEdit(original, fields);
+    return artifact === original ? [] : [{ ...edit, artifact }];
   });
-  const saving = progress !== undefined;
+  const saving = progress !== undefined || publish.isPending;
   const retries = failures?.filter((failure) => failure.retryable);
+  const reviewUrl = publish.data?.reviewUrl;
+  const storyCount =
+    changes.length === 1 ? "1 story" : `${changes.length} stories`;
+  function submitBatch() {
+    if (!publicationMode || !changes.length) return;
+    publish.mutate(
+      {
+        workspaceId,
+        data: {
+          publicationMode,
+          baseRevision: changes[0]!.baseRevision,
+          paths: changes.map((edit) => edit.path),
+          changes: fields,
+        },
+      },
+      {
+        onSuccess: (result) => {
+          if (result.reviewUrl) return;
+          void client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+                workspaceId,
+              ),
+          });
+          void client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(
+                workspaceId,
+              ),
+          });
+          toast({ title: `Published ${storyCount}` });
+          onClose(true);
+        },
+      },
+    );
+  }
   async function save() {
     const errors = failures?.filter((failure) => !failure.retryable) ?? [];
-    const pending =
-      retries ?? changes.map((edit) => ({ edit, requestId: createUuid() }));
+    const pending = retries ?? changes.map((edit) => ({ edit }));
     setProgress(0);
-    for (const { edit, requestId } of pending) {
-      const { draft, artifact, path, baseRevision } = edit;
+    for (const { edit } of pending) {
+      const { draft, artifact, path } = edit;
       try {
-        if (draft) {
-          await update.mutateAsync({
-            workspaceId,
-            draftId: draft.id,
-            data: omitUndefined({
-              ...artifact,
-              expectedUpdatedAt: draft.updatedAt,
-            }),
-          });
-        } else {
-          await create.mutateAsync({
-            workspaceId,
-            data: {
-              requestId,
-              existing: true,
-              baseRevision,
-              path,
-              artifact: omitUndefined(artifact),
-            },
-          });
-        }
+        await update.mutateAsync({
+          workspaceId,
+          draftId: draft!.id,
+          data: omitUndefined({
+            ...artifact,
+            expectedUpdatedAt: draft!.updatedAt,
+          }),
+        });
       } catch (error) {
         const retryable =
           !(error instanceof ApiError) ||
@@ -270,7 +292,6 @@ function BulkStoryDialog({
           [408, 429].includes(error.status);
         errors.push({
           edit,
-          requestId,
           retryable,
           message: `${artifact.title || path}: ${retryable ? "Could not confirm the save." : error.message}`,
         });
@@ -303,7 +324,7 @@ function BulkStoryDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving) onClose(Boolean(failures));
+        if (!open && !saving) onClose(Boolean(failures || reviewUrl));
       }}
     >
       <DialogContent
@@ -312,24 +333,39 @@ function BulkStoryDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {failures
-              ? `Saved ${changes.length - failures.length} of ${changes.length} drafts`
-              : `Edit ${edits.length === 1 ? "1 story" : `${edits.length} stories`}`}
+            {reviewUrl
+              ? "Review requested"
+              : failures
+                ? `Saved ${changes.length - failures.length} of ${changes.length} drafts`
+                : `Edit ${edits.length === 1 ? "1 story" : `${edits.length} stories`}`}
           </DialogTitle>
           <DialogDescription>
-            {failures
-              ? retries?.length
-                ? "You can retry unconfirmed saves without creating duplicate drafts."
-                : "Check these stories before trying again."
-              : edits[0]?.draft
-                ? "Changes apply to the selected drafts."
-                : "Save a new draft for each changed story. Nothing gets published."}
+            {reviewUrl
+              ? "The published stories will change when the review is merged."
+              : failures
+                ? retries?.length
+                  ? "You can retry unconfirmed saves."
+                  : "Check these stories before trying again."
+                : drafts
+                  ? "Changes apply to the selected drafts."
+                  : review
+                    ? "Submit all changes for review together."
+                    : "Publish all changes in one commit."}
           </DialogDescription>
         </DialogHeader>
-        {failures ? (
+        {reviewUrl ? (
+          <a
+            href={reviewUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="underline"
+          >
+            Open review
+          </a>
+        ) : failures ? (
           <ul role="alert" className="flex flex-col gap-2 break-words">
-            {failures.map(({ requestId, message }) => (
-              <li key={requestId}>{message}</li>
+            {failures.map(({ edit, message }) => (
+              <li key={edit.draft?.id}>{message}</li>
             ))}
           </ul>
         ) : (
@@ -404,15 +440,42 @@ function BulkStoryDialog({
             </fieldset>
           </>
         )}
+        {publish.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {publish.error.message}
+          </p>
+        )}
         <DialogFooter>
           <Button
             variant="outline"
             disabled={saving}
-            onClick={() => onClose(Boolean(failures))}
+            onClick={() => onClose(Boolean(failures || reviewUrl))}
           >
-            {failures ? "Done" : "Cancel"}
+            {failures || reviewUrl ? "Done" : "Cancel"}
           </Button>
-          {retries?.length ? (
+          {!drafts ? (
+            !reviewUrl && (
+              <Button
+                disabled={
+                  saving ||
+                  !publicationMode ||
+                  !changes.length ||
+                  Boolean(feature && !current)
+                }
+                onClick={submitBatch}
+              >
+                {review
+                  ? saving
+                    ? "Requesting review…"
+                    : "Request review"
+                  : saving
+                    ? "Publishing…"
+                    : changes.length
+                      ? `Publish ${storyCount}`
+                      : "Publish changes"}
+              </Button>
+            )
+          ) : retries?.length ? (
             <Button disabled={saving} onClick={() => void save()}>
               {saving
                 ? `Retrying ${progress} of ${retries.length}`

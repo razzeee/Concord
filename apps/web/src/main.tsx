@@ -9203,6 +9203,7 @@ function ProductStories({
   );
   const bulk = useBulkStoryEdit({
     workspaceId,
+    publicationMode: workspace?.contextPublicationMode,
     enabled: canEdit && !workspace?.archivedAt,
     scope: JSON.stringify([tab, storyFilters(filters)]),
     stories: tab === "stories" ? stories.data : undefined,
