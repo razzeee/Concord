@@ -47,6 +47,21 @@ _Avoid_: Latest draft, review head
 A suggested change to a document or design that a contributor submits for review. Acceptance records the reviewer's decision but does not change the **authoritative revision**.
 _Avoid_: Pull request as a synonym
 
+**Gap**:
+A finding backed by evidence that product knowledge is missing, incomplete, inconsistent or lacks a relevant link.
+
+**Gap impact**:
+The consequence of leaving a **Gap** unaddressed. It is independent of how strongly the evidence supports the finding.
+
+**Gap dismissal**:
+A workspace member's decision that a **Gap** requires no action given the current evidence.
+
+**Gap resolution**:
+Confirmation that the underlying **Gap** has been addressed. A **Context draft** alone records work in progress.
+
+**Product idea**:
+A suggestion for new product behavior. A suggestion alone does not establish a **Gap**.
+
 **Story validation**:
 An evidence-backed analysis of a story's feasibility, affected areas, gaps, and risks, with source provenance and uncertainty. It does not constitute acceptance of the delivered outcome.
 _Avoid_: Schema validation, acceptance proof
