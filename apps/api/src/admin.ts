@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createTransport } from "nodemailer";
 import { recordAudit } from "@concord/audit";
 import { readPolicy, requireSignup } from "./registration.js";
+import { renderSignupEmail } from "./signup-email.js";
 import { isLastOrganizationOwner } from "./organization-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
@@ -267,20 +268,16 @@ export function registerAdminRoutes(
         "smtp_unavailable",
         "Email verification is unavailable. Contact your administrator.",
       );
-    const token = randomBytes(32).toString("base64url");
-    const link = new URL(`/login#verify=${token}`, options.webOrigin);
     const [existing] = await db
       .select({ id: users.id })
       .from(users)
       .where(sql`lower(${users.email}) = ${email}`);
+    const token = existing ? undefined : randomBytes(32).toString("base64url");
     try {
       await createTransport(options.smtpUrl).sendMail({
         from: options.smtpFrom,
         to: email,
-        subject: "Your Concord account",
-        text: existing
-          ? `You already have an account at ${link.host}. Sign in at ${link.origin}/login.`
-          : `Verify your email address and create your Concord account at ${link.host}.\n\n${link.href}\n\nThis link expires in 30 minutes. If you did not request it, ignore this message.`,
+        ...(await renderSignupEmail(options.webOrigin, token)),
       });
     } catch {
       throw new AdminHttpError(
@@ -289,7 +286,7 @@ export function registerAdminRoutes(
         "Concord could not send the email. Try again later.",
       );
     }
-    if (!existing)
+    if (token)
       await db.transaction(async (tx) => {
         await tx
           .delete(signupVerifications)
