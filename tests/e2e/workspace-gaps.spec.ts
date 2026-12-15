@@ -121,6 +121,30 @@ async function workspaceGaps(page: Page) {
       actions: ["Review the suggested Penpot link"],
     },
     code,
+    {
+      ...gap,
+      id: "delivery",
+      documentType: "story",
+      kind: "missing",
+      evidence: gap.relatedEvidence,
+      relatedEvidence: undefined,
+      reason: "No published acceptance evidence links to story-refund.",
+      impactReason:
+        "Reviewers cannot tell whether the refund met the criteria.",
+      uncertainty: "The team may have recorded acceptance elsewhere.",
+      actions: ["Review the merge receipts"],
+      deliveryEvidence: [
+        {
+          receiptId: 83,
+          repositoryId: workspaceId,
+          generation: 1,
+          repository: "store/web",
+          pullRequestNumber: 7,
+          revision: "b".repeat(40),
+          mergedRevision: true,
+        },
+      ],
+    },
     ...Array.from({ length: 17 }, (_, i) => ({
       ...gap,
       id: `order-${i}`,
@@ -218,9 +242,9 @@ async function workspaceGaps(page: Page) {
           id: workspaceId,
           slug: "atlas",
           name: "Atlas",
-          actions: ["workspace.view", "product.use"],
-          roles: ["product_owner"],
-          capabilities: ["core", "product", "design"],
+          actions: ["workspace.view", "product.use", "delivery.use"],
+          roles: ["product_owner", "engineer"],
+          capabilities: ["core", "product", "design", "delivery"],
           archivedAt: null,
           aiValidationEnabled: true,
         },
@@ -357,6 +381,18 @@ test("browse consolidated gaps and return to the selected finding", async ({
   await filter("Assignee", "Unassigned");
   await filter("Status", "Open");
   await expect(download).toHaveCount(0);
+  await expect(refund).toBeVisible();
+  await filter("Source", "Delivery");
+  await expect(refund).toHaveCount(0);
+  await page.getByRole("button", { name: /Request a refund/ }).click();
+  const delivery = isMobile
+    ? page.getByRole("article")
+    : page.getByRole("dialog");
+  await expect(delivery).toContainText("store/web");
+  await expect(delivery).toContainText("Receipt #83");
+  await expect(delivery).toContainText("b".repeat(40));
+  await page.goBack();
+  await filter("Source", "All sources");
   await expect(refund).toBeVisible();
   await refund.scrollIntoViewIfNeeded();
   const top = await page.evaluate(() => window.scrollY);

@@ -17,6 +17,7 @@ import {
 import { decideWorkspaceAction } from "@concord/policy";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { currentDocument, documentGaps } from "./document-gaps.js";
+import { deliveryGaps } from "./delivery-gaps.js";
 import { designGaps } from "./design-gaps.js";
 import { applicationGaps } from "./application-gaps.js";
 import { suggestProductIdeas } from "./product-ideas.js";
@@ -101,6 +102,16 @@ export async function processGapScan(
         ...(encryptionKey && { encryptionKey }),
       });
     if (!(await canRead(source.url))) return fail("access_denied");
+    if (
+      scan.selection?.includeDelivery &&
+      decideWorkspaceAction(
+        access.roles,
+        access.capabilities,
+        "delivery.use",
+        access.archived,
+      ).outcome !== "allow"
+    )
+      return fail("access_denied");
     let errorCode = null;
     let selection = scan.selection;
     if (scan.selection) {
@@ -238,6 +249,21 @@ export async function processGapScan(
           errorCode === "sources_unavailable"
             ? "sources_unavailable"
             : "repository_unavailable";
+      if (selection.includeDelivery) {
+        const delivery = await deliveryGaps(
+          tx,
+          workspaceId,
+          selection,
+          readable,
+          artifacts,
+          connections,
+        );
+        if (delivery) findings.push(...delivery);
+        else
+          errorCode = errorCode
+            ? "multiple_sources_unavailable"
+            : "delivery_unavailable";
+      }
     }
     for (const { subject, discrepancy, ...evidence } of findings) {
       const identity = { workspaceId, subject, discrepancy };

@@ -17,6 +17,7 @@ export type PostApiWorkspacesWorkspaceIdGapScansScanIdCancel200Selection = {
      */
   documentCount: number;
   focus: string;
+  includeDelivery?: boolean;
   includeIdeas?: boolean;
   repositories: PostApiWorkspacesWorkspaceIdGapScansScanIdCancel200SelectionRepositoriesItem[];
   designs: PostApiWorkspacesWorkspaceIdGapScansScanIdCancel200SelectionDesignsItem[];

@@ -7,6 +7,7 @@ export const gapScanRequestSchema = z.strictObject({
   repositoryIds: ids.optional(),
   designIds: ids.optional(),
   focus: z.string().trim().max(500).optional(),
+  includeDelivery: z.boolean().optional(),
   includeIdeas: z.boolean().optional(),
 });
 export const startGapScanSchema = gapScanRequestSchema.extend({
@@ -17,6 +18,7 @@ export const gapScanSelectionSchema = z.object({
   documentIds: z.array(z.uuid()),
   documentCount: z.number().int(),
   focus: z.string(),
+  includeDelivery: z.boolean().optional(),
   includeIdeas: z.boolean().optional(),
   repositories: z.array(
     z.object({
@@ -104,6 +106,19 @@ export const gapAssessmentSchema = z.object({
       revision: z.string(),
       object: penpotObjectSchema,
     })
+    .optional(),
+  deliveryEvidence: z
+    .array(
+      z.object({
+        receiptId: z.number().int(),
+        repositoryId: z.uuid(),
+        generation: z.number().int(),
+        repository: z.string(),
+        pullRequestNumber: z.number().int(),
+        revision: z.string(),
+        mergedRevision: z.boolean(),
+      }),
+    )
     .optional(),
   impact: z.enum(["High", "Medium", "Low"]),
   impactReason: z.string(),

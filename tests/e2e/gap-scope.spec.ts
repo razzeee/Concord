@@ -73,6 +73,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
         json: {
           previewId: "b".repeat(64),
           documentCount: input.documentIds?.length ?? 4,
+          includeDelivery: input.includeDelivery ?? true,
           documentIds: input.documentIds ?? [artifact.artifactId],
           focus: input.focus ?? "",
           repositories: repositories.filter(
@@ -135,9 +136,9 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
           id: workspaceId,
           slug: "atlas",
           name: "Atlas",
-          actions: ["workspace.view", "product.use"],
-          roles: ["product_owner"],
-          capabilities: ["core", "product", "design"],
+          actions: ["workspace.view", "product.use", "delivery.use"],
+          roles: ["product_owner", "engineer"],
+          capabilities: ["core", "product", "design", "delivery"],
           archivedAt: null,
           aiValidationEnabled: true,
         },
@@ -194,6 +195,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     await expect(dialog).toContainText(
       /compares static JSX control labels and duration constants with published text/,
     );
+    await expect(dialog.getByLabel("Check merge receipts")).toBeChecked();
     await expect(dialog.getByLabel("Include product ideas")).not.toBeChecked();
     if (!path.startsWith("/product")) {
       await page.keyboard.press("Escape");
@@ -207,10 +209,16 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   await dialog.getByLabel("Focus").fill(artifact.title);
   await dialog.getByRole("button", { name: "Clear repositories" }).click();
   await expect(dialog).toContainText("0 repositories");
+  await expect(dialog.getByLabel("Check merge receipts")).toBeDisabled();
   await dialog.getByRole("button", { name: "Select all repositories" }).click();
   await expect(dialog).toContainText("2 repositories");
   await dialog.getByLabel("Mobile").click();
   await expect(dialog).toContainText("1 repository");
+  const delivery = dialog.getByLabel("Check merge receipts");
+  await delivery.click();
+  await expect(delivery).not.toBeChecked();
+  await delivery.click();
+  await expect(delivery).toBeChecked();
   await dialog.getByRole("button", { name: "Start scan" }).click();
   await expect(dialog).toContainText("Scan queued");
   expect(started).toEqual([
@@ -218,6 +226,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
       documentIds: [artifact.artifactId],
       focus: artifact.title,
       includeIdeas: false,
+      includeDelivery: true,
       repositoryIds: [repositories[0]!.id],
       designIds: [design.id],
       previewId: "b".repeat(64),

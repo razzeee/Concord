@@ -17,6 +17,7 @@ export type PostApiWorkspacesWorkspaceIdGapScansPreview200 = {
      */
   documentCount: number;
   focus: string;
+  includeDelivery?: boolean;
   includeIdeas?: boolean;
   repositories: PostApiWorkspacesWorkspaceIdGapScansPreview200RepositoriesItem[];
   designs: PostApiWorkspacesWorkspaceIdGapScansPreview200DesignsItem[];

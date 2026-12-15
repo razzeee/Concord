@@ -33,7 +33,11 @@ import { recordCommandRequest } from "@concord/commands";
 import { prepareCommandExecution } from "@concord/commands/execution";
 import { recordCommandSourceDelivery } from "@concord/commands/source-preparation";
 import { commandBodyDigest } from "@concord/commands/protocol";
-import { commandJobSchema, gapCollectionSchema } from "@concord/contracts";
+import {
+  commandJobSchema,
+  gapCollectionSchema,
+  type GapScanSelection,
+} from "@concord/contracts";
 import {
   auditEvents,
   backfillWorkspaceOwners,
@@ -10623,6 +10627,400 @@ integration("walking-skeleton API", () => {
       error: { code: "invalid_code_filters" },
     });
   });
+
+  test("delivery gap scans check merge receipts against published acceptance evidence", async () => {
+    const owner = await signIn();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie: owner, origin },
+        payload: {
+          name: "Delivery checks",
+          slug: "delivery-checks",
+          capabilities: ["core", "product", "design", "delivery"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [forge] = await database.db
+      .insert(gitForgeConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://git.example",
+        apiTokenEncrypted: "fixture",
+        webhookSecretEncrypted: "fixture",
+        accountId: 42,
+        accountUsername: "store",
+      })
+      .returning();
+    const [context, web, mobile] = await database.db
+      .insert(repositoryConnections)
+      .values(
+        ["context", "web", "mobile"].map((name, i) => ({
+          workspaceId,
+          ...(i && {
+            gitForgeConnectionId: forge!.id,
+            externalRepositoryId: i,
+            defaultBranch: "main",
+          }),
+          kind:
+            name === "context"
+              ? ("context" as const)
+              : ("application" as const),
+          fullName: `store/${name}`,
+          url: `https://git.example/store/${name}.git`,
+          ref: "main",
+          status: "current" as const,
+          currentRevision: pinnedRevision,
+        })),
+      )
+      .returning();
+    const indexes = await database.db
+      .insert(applicationIndexRuns)
+      .values(
+        [web!, mobile!].map((repo) => ({
+          workspaceId,
+          connectionId: repo.id,
+          revision: pinnedRevision,
+          sourceUrl: repo.url!,
+          sourceRef: "main",
+          sourceFullName: repo.fullName,
+          jobId: repo.id,
+          status: "completed" as const,
+          current: true,
+          fileCount: 1,
+          coverage: {
+            totalFileCount: 1,
+            indexedFileCount: 1,
+            excludedFileCount: 0,
+            exclusionCounts: {
+              binary: 0,
+              oversized: 0,
+              generated: 0,
+              ignored: 0,
+              policyDenied: 0,
+              symlink: 0,
+            },
+          },
+        })),
+      )
+      .returning();
+    const content = "export const Checkout = () => null;";
+    await database.db.insert(indexedApplicationFiles).values(
+      indexes.map((index) => ({
+        runId: index.id,
+        path: "src/Checkout.tsx",
+        language: "typescript",
+        content,
+        byteCount: content.length,
+        checksum: "a".repeat(64),
+        searchDocument: content,
+      })),
+    );
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: context!.id,
+      operationId: crypto.randomUUID(),
+      revision: pinnedRevision,
+      url: context!.url!,
+      ref: "main",
+      sourceTimestamp: new Date(),
+    });
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: context!.id,
+        revision: pinnedRevision,
+        jobId: "delivery",
+        status: "completed",
+        current: true,
+        artifactCount: 4,
+      })
+      .returning();
+    const stories = await database.db
+      .insert(indexedContextArtifacts)
+      .values(
+        ["Download receipts", "Print receipts", "Share receipts"].map(
+          (title, i) => ({
+            runId: run!.id,
+            path: `context/product/stories/receipt-${i}.md`,
+            stableId: `story-receipt-${i}`,
+            type: "story" as const,
+            title,
+            markdown: `## Description\n\n${title}\n\n## Acceptance criteria\n\n- Customers can ${title.toLowerCase()}.`,
+            searchDocument: title,
+            authoritative: true,
+            status: "approved" as const,
+            capabilities: ["product" as const],
+          }),
+        ),
+      )
+      .returning();
+    const [proof] = await database.db
+      .insert(indexedContextArtifacts)
+      .values({
+        runId: run!.id,
+        path: "context/delivery/acceptance-evidence/print.md",
+        stableId: "acceptance-evidence-print",
+        type: "acceptance-evidence",
+        title: "Print check",
+        markdown: "The reviewer printed a receipt and checked the total.",
+        searchDocument: "Print check",
+        authoritative: true,
+        status: "approved",
+        capabilities: ["delivery"],
+      })
+      .returning();
+    await database.db.insert(indexedContextRelationships).values({
+      runId: run!.id,
+      sourceArtifactId: stories[1]!.id,
+      resolvedTargetArtifactId: proof!.id,
+      key: "print-check",
+      type: "verified-by",
+      target: proof!.stableId!,
+      targetPath: proof!.path,
+    });
+    for (const [i, story] of [...stories, stories[0]!].entries()) {
+      const repo = i >= 2 ? mobile! : web!;
+      await database.db.insert(auditEvents).values({
+        workspaceId,
+        action: "pull_request.merged_in_tandem",
+        targetType: "repository_connection",
+        targetId: repo.id,
+        requestId: `receipt-${i}`,
+        outcome: "succeeded",
+        metadata: {
+          connectionId: repo.id,
+          sourceGeneration: 1,
+          repositoryFullName: repo.fullName,
+          pullRequestUrl: `https://git.example/${repo.fullName}/pulls/${7 + i}`,
+          reviewedHead: pinnedRevision,
+          merged: true,
+          pullRequestNumber: 7 + i,
+          mergeCommitSha: "b".repeat(40),
+          contextUpdated: false,
+          updatedStoryPath: null,
+          linkedStoryPath: story.path,
+          linkedStoryId: story.stableId,
+          storyOutcome: "requires_review",
+        },
+      });
+    }
+    const url = `/api/workspaces/${workspaceId}`;
+    const get = (path: string, cookie = owner) =>
+      app.inject({ method: "GET", url: `${url}/${path}`, headers: { cookie } });
+    const post = (path: string, payload: object, cookie = owner) =>
+      app.inject({
+        method: "POST",
+        url: `${url}/gap-scans${path}`,
+        headers: { cookie, origin },
+        payload,
+      });
+    const queue = async (input: object, cookie = owner) => {
+      const preview = await post("/preview", input, cookie);
+      expect(preview.statusCode, preview.body).toBe(200);
+      const response = await post(
+        "",
+        { ...input, previewId: preview.json().previewId },
+        cookie,
+      );
+      expect(response.statusCode, response.body).toBe(202);
+      return response.json<{ id: string }>().id;
+    };
+    const finish = async (scanId: string) => {
+      await promisify(execFile)(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+        import {createDatabase} from "@concord/database";
+        import {processGapScan} from "../worker/src/gap-scans.ts";
+        const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
+        await processGapScan(db,{scanId:process.argv[1]});
+        await pool.end();
+      `,
+          scanId,
+        ],
+        { cwd: new URL("../", import.meta.url), timeout: 15000 },
+      );
+      return (await get(`gap-scans/${scanId}`)).json();
+    };
+    const before = (await get("artifacts")).json();
+    const scope = { repositoryIds: [web!.id] };
+    const empty = { openCount: 0, items: [] };
+    await finish(await queue({ ...scope, includeDelivery: false }));
+    await finish(await queue({ ...scope, documentIds: [stories[1]!.id] }));
+    expect((await get("gaps")).json()).toEqual(empty);
+    const mobileScope = { repositoryIds: [mobile!.id] };
+    const unavailable = await queue(mobileScope);
+    const mixed = await queue({ repositoryIds: [web!.id, mobile!.id] });
+    await database.db
+      .update(repositoryConnections)
+      .set({ status: "unavailable" })
+      .where(eq(repositoryConnections.id, mobile!.id));
+    expect(await finish(unavailable)).toMatchObject({
+      status: "partial",
+      errorCode: "repository_unavailable",
+    });
+    expect((await get("gaps")).json()).toEqual(empty);
+    await database.db
+      .update(repositoryConnections)
+      .set({ status: "current" })
+      .where(eq(repositoryConnections.id, mobile!.id));
+    const failedRead = await queue(mobileScope);
+    await database.db
+      .update(gitForgeConnections)
+      .set({ status: "unavailable", errorCode: "git_forge_permission_denied" })
+      .where(eq(gitForgeConnections.id, forge!.id));
+    expect(await finish(failedRead)).toMatchObject({
+      status: "partial",
+      errorCode: "delivery_unavailable",
+    });
+    expect((await get("gaps")).json()).toEqual(empty);
+    await database.db
+      .update(gitForgeConnections)
+      .set({ status: "current", errorCode: null })
+      .where(eq(gitForgeConnections.id, forge!.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ pendingUrl: "https://git.example/replacement.git" })
+      .where(eq(repositoryConnections.id, mobile!.id));
+    expect(await finish(mixed)).toMatchObject({
+      status: "partial",
+      errorCode: "repository_unavailable",
+    });
+    expect((await get("gaps")).json().items).toMatchObject([
+      { deliveryEvidence: [{ repository: "store/web" }] },
+    ]);
+    await database.db
+      .update(repositoryConnections)
+      .set({ pendingUrl: null })
+      .where(eq(repositoryConnections.id, mobile!.id));
+    const staleDesign = await queue(scope);
+    await database.db
+      .update(gapScans)
+      .set({
+        selection: {
+          ...(await post("/preview", scope)).json<GapScanSelection>(),
+          designs: [
+            {
+              id: crypto.randomUUID(),
+              name: "Receipts",
+              snapshotId: crypto.randomUUID(),
+            },
+          ],
+        },
+      })
+      .where(eq(gapScans.id, staleDesign));
+    expect(await finish(staleDesign)).toMatchObject({
+      status: "partial",
+      errorCode: "design_unavailable",
+    });
+    expect((await get("gaps")).json().items).toMatchObject([
+      { deliveryEvidence: [{ repository: "store/web" }] },
+    ]);
+    expect(await finish(await queue(scope))).toMatchObject({
+      status: "completed",
+    });
+    const gaps = (await get("gaps")).json();
+    expect(gaps).toMatchObject({
+      openCount: 1,
+      items: [
+        {
+          kind: "missing",
+          evidence: {
+            stableId: "story-receipt-0",
+            revision: pinnedRevision,
+            quote: expect.stringContaining("Customers can download receipts."),
+          },
+          deliveryEvidence: [
+            {
+              repository: "store/web",
+              pullRequestNumber: 7,
+              revision: "b".repeat(40),
+              receiptId: expect.any(Number),
+            },
+          ],
+          reason: expect.stringContaining("acceptance-evidence-print"),
+        },
+      ],
+    });
+    expect((await get("artifacts")).json()).toEqual(before);
+    const reviewer = await signIn("reviewer@example.com");
+    const [member] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "reviewer@example.com"));
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId,
+      userId: member!.id,
+      roles: ["product_owner", "engineer"],
+    });
+    expect((await get("gaps", reviewer)).json()).toEqual(gaps);
+    const dismiss = (cookie: string) =>
+      app.inject({
+        method: "POST",
+        url: `${url}/gaps/${gaps.items[0].id}/actions`,
+        headers: { cookie, origin },
+        payload: {
+          version: gaps.items[0].version,
+          action: { type: "dismiss", reason: "See store/web receipt." },
+        },
+      });
+    const pending = await queue(mobileScope, reviewer);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ roles: ["product_owner"] })
+      .where(
+        and(
+          eq(workspaceMemberships.workspaceId, workspaceId),
+          eq(workspaceMemberships.userId, member!.id),
+        ),
+      );
+    expect((await dismiss(reviewer)).statusCode).toBe(404);
+    expect((await get("gaps", reviewer)).json()).toEqual(empty);
+    expect(
+      (await post("/preview", { includeDelivery: true }, reviewer)).statusCode,
+    ).toBe(403);
+    expect(await finish(pending)).toMatchObject({
+      status: "failed",
+      errorCode: "access_denied",
+    });
+    expect((await get("gaps")).json()).toEqual(gaps);
+    expect((await dismiss(owner)).statusCode).toBe(200);
+    expect((await dismiss(owner)).statusCode).toBe(409);
+    expect((await get("gaps")).json()).toMatchObject({
+      openCount: 0,
+      items: [
+        {
+          status: "dismissed",
+          deliveryEvidence: gaps.items[0].deliveryEvidence,
+          activity: [
+            { action: { type: "found" } },
+            { action: { type: "dismiss" } },
+          ],
+        },
+      ],
+    });
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, web!.id));
+    expect((await get("gaps")).json()).toEqual(empty);
+    expect((await dismiss(owner)).statusCode).toBe(404);
+    await finish(
+      await queue({ ...mobileScope, documentIds: [stories[0]!.id] }),
+    );
+    const mobileGaps = await get("gaps");
+    expect(mobileGaps.body).not.toContain("store/web");
+    expect(mobileGaps.json()).toMatchObject({
+      openCount: 1,
+      items: [{ deliveryEvidence: [{ repository: "store/mobile" }] }],
+    });
+  }, 60000);
 
   test("published gap scans share cited discrepancies without editing context", async ({
     onTestFinished,

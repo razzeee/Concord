@@ -6,6 +6,7 @@
  */
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee';
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemDeliveryEvidenceItem } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemDeliveryEvidenceItem';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidence';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemFeature } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemFeature';
@@ -21,6 +22,7 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItem = {
   kind: GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind;
   relatedEvidence?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence;
   designEvidence?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidence;
+  deliveryEvidence?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemDeliveryEvidenceItem[];
   impact: GetApiWorkspacesWorkspaceIdGaps200ItemsItemImpact;
   impactReason: string;
   uncertainty: string;
