@@ -40,6 +40,9 @@ services:
     ports: !reset []
   api:
     ports: !reset []
+    environment:
+      CONCORD_SMTP_URL: smtp://127.0.0.1:2525
+      CONCORD_SMTP_FROM: concord@example.test
   web:
     ports: !reset []
     tmpfs:
