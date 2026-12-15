@@ -1,4 +1,16 @@
-import { Body, Head, Html, Link, Text, render, toPlainText } from "react-email";
+import {
+  Body,
+  Button,
+  Container,
+  Head,
+  Heading,
+  Hr,
+  Html,
+  Img,
+  Text,
+  render,
+  toPlainText,
+} from "react-email";
 
 export async function renderSignupEmail(webOrigin: string, token?: string) {
   const link = new URL("/login", webOrigin);
@@ -7,25 +19,70 @@ export async function renderSignupEmail(webOrigin: string, token?: string) {
   const html = await render(
     <Html lang="en">
       <Head />
-      <Body style={{ fontFamily: "Arial, sans-serif" }}>
-        {token ? (
-          <>
-            <Text>
-              Verify your email address and create your Concord account at{" "}
-              {link.host}.
-            </Text>
-            <Link href={link.href}>Verify email address</Link>
-            <Text>
-              This link expires in 30 minutes. If you did not request it, ignore
-              this message.
-            </Text>
-          </>
-        ) : (
-          <>
-            <Text>You already have an account at {link.host}.</Text>
-            <Link href={link.href}>Sign in to Concord</Link>
-          </>
-        )}
+      <Body
+        style={{
+          margin: 0,
+          backgroundColor: "#f8f9fb",
+          color: "#0f172a",
+          fontFamily: "Arial, sans-serif",
+        }}
+      >
+        <Container style={{ maxWidth: "520px", padding: "36px 24px" }}>
+          <Text style={{ margin: 0, fontSize: "20px", fontWeight: 700 }}>
+            <Img
+              src={`${link.origin}/concord.png`}
+              alt=""
+              width="32"
+              height="32"
+              style={{
+                display: "inline",
+                verticalAlign: "middle",
+                marginRight: "8px",
+              }}
+            />
+            Concord
+          </Text>
+          <Heading
+            style={{
+              margin: "32px 0 12px",
+              fontSize: "26px",
+              lineHeight: "32px",
+            }}
+          >
+            {token
+              ? "Verify your email address"
+              : "You already have an account"}
+          </Heading>
+          <Text
+            style={{
+              margin: "0 0 24px",
+              fontSize: "16px",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {token
+              ? `Confirm your email address to finish creating your account at ${link.host}.`
+              : `This email address is already registered at ${link.host}. Sign in to use your existing account.`}
+          </Text>
+          <Button
+            href={link.href}
+            style={{
+              backgroundColor: "#1d4ed8",
+              borderRadius: "6px",
+              color: "#ffffff",
+              fontSize: "16px",
+              fontWeight: 600,
+              padding: "14px 22px",
+            }}
+          >
+            {token ? "Verify email address" : "Sign in to Concord"}
+          </Button>
+          <Hr style={{ margin: "32px 0 16px", borderColor: "#dce1e9" }} />
+          <Text style={{ margin: 0, color: "#526075", lineHeight: "21px" }}>
+            {token && "This link expires in 30 minutes. "}
+            If you did not try to create an account, you can ignore this email.
+          </Text>
+        </Container>
       </Body>
     </Html>,
   );
