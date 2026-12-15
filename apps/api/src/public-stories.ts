@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { containsSecret } from "./publication-preview.js";
+import { visibleComments } from "./discussions.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   idSchema,
@@ -71,6 +72,7 @@ function page(
   comparison: Revision | undefined,
   history: Pick<Revision, "id" | "publishedAt">[],
   posts: { name: string; text: string }[],
+  comments: Awaited<ReturnType<typeof visibleComments>>,
 ) {
   const url = path(row.storyId);
   const entries = history.map(({ id, publishedAt }, i) => {
@@ -82,7 +84,8 @@ function page(
   <main>${comparison ? `<h2>Compared with</h2>${article(comparison)}<hr><h2>Selected revision</h2>` : ""}${article(row)}
   <p><a href="/suggest/${row.id}">Suggest a change</a></p>
   ${posts.length ? `<h2>Suggested changes</h2>${posts.map((post) => `<section>Submitted by ${escape(post.name)}<p>${escape(post.text)}</p></section>`).join("")}` : ""}
-  <nav><h2>Public revisions</h2><a href="${url}">Latest revision</a><ul>${entries.join("")}</ul></nav></main></html>`;
+  <nav><h2>Public revisions</h2><a href="${url}">Latest revision</a><ul>${entries.join("")}</ul></nav>
+  <section><h2>Discussion</h2>${comments.map((c) => `<article><strong>${escape(c.author)}</strong> · ${c.createdAt.slice(0, 10)}<p>${escape(c.text)}</p></article>`).join("")}<a href="/discussion/${row.storyId}">Join discussion</a></section></main></html>`;
 }
 
 export function protect(reply: FastifyReply) {
@@ -406,6 +409,7 @@ export function registerPublicStories(
               : name,
           text,
         })),
+        await visibleComments(db, storyId),
       ),
     );
   });

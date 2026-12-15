@@ -1,3 +1,4 @@
+import { registerDiscussions } from "./discussions.js";
 import {
   workbenchActor,
   requestUser,
@@ -606,6 +607,7 @@ export async function createApp(options: AppOptions) {
         } else if (
           recovery ||
           reporting ||
+          route.url === "/api/discussions/:storyId" ||
           pairing ||
           invitation ||
           /\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork|retry))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|code-reviews\/run|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(
@@ -757,6 +759,7 @@ export async function createApp(options: AppOptions) {
       return (
         routeUrl === "/api/reports" ||
         routeUrl.startsWith("/api/account/suggestions/") ||
+        routeUrl.startsWith("/api/discussions/") ||
         (!isRead && routeUrl.startsWith("/api/account/")) ||
         routeUrl.endsWith("/git-forge/personal") ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
@@ -810,8 +813,10 @@ export async function createApp(options: AppOptions) {
     });
 
     app.setErrorHandler((error, request, reply) => {
-      const privateReport =
+      const privateParticipation =
         request.routeOptions.url === "/api/reports" ||
+        request.routeOptions.url?.startsWith("/api/discussions/") ||
+        request.routeOptions.url?.startsWith("/api/account/suggestions/") ||
         request.routeOptions.url?.startsWith("/api/admin/reports");
       const remoteCatalog =
         request.routeOptions.url?.endsWith("/disclosures") ||
@@ -819,10 +824,8 @@ export async function createApp(options: AppOptions) {
         request.routeOptions.url?.startsWith("/api/webhooks/schedules/") ||
         request.routeOptions.url?.endsWith("/web-search") ||
         request.routeOptions.url?.includes("/remote-connections");
-      if (request.routeOptions.url?.startsWith("/api/account/suggestions/"))
-        request.log.error("Suggestion request failed");
-      else if (privateReport)
-        request.log.error("Private report request failed");
+      if (privateParticipation)
+        request.log.error("Private participation request failed");
       else if (remoteCatalog)
         request.log.error("Remote catalog request failed");
       else if (
@@ -858,7 +861,7 @@ export async function createApp(options: AppOptions) {
                 typeof knownError.statusCode === "number"
               ? knownError.statusCode
               : 500;
-      if (status >= 500 && !remoteCatalog && !privateReport)
+      if (status >= 500 && !remoteCatalog && !privateParticipation)
         reportException(error, { requestId: request.id });
       const code =
         "errorCode" in knownError && typeof knownError.errorCode === "string"
@@ -7492,6 +7495,7 @@ export async function createApp(options: AppOptions) {
         });
       },
     );
+    registerDiscussions(app, db, requireUser);
     registerPublicProjects(app, db);
     const activeProject = (workspaceId: string) =>
       and(eq(projects.workspaceId, workspaceId), isNull(projects.withdrawnAt));

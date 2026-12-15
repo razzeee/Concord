@@ -492,6 +492,17 @@ export const publicContracts: Record<string, HttpContract> = {
     c.saveAdminOidcProviderSchema,
   ),
   "DELETE /api/admin/auth/oidc": noContent,
+  "GET /api/discussions/:storyId": read(c.discussionSchema),
+  "POST /api/discussions/:storyId": response(
+    201,
+    z.object({ approved: z.boolean() }),
+    c.postCommentSchema,
+  ),
+  "POST /api/discussions/:storyId/moderation": response(
+    204,
+    z.null(),
+    c.moderateDiscussionSchema,
+  ),
   "POST /api/reports": response(204, z.null(), c.submitReportSchema),
   "GET /api/admin/reports": read(z.array(c.abuseReportSchema)),
   "POST /api/admin/reports/:reportId/decision": response(

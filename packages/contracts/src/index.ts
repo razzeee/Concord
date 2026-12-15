@@ -1560,6 +1560,67 @@ export const documentSuggestionSchema = suggestionPolicySchema.extend({
 });
 export type DocumentSuggestion = z.infer<typeof documentSuggestionSchema>;
 
+export const commentPolicySchema = z.enum([
+  "disabled",
+  "first-post",
+  "review-all",
+  "immediate",
+]);
+export const postCommentSchema = z.strictObject({
+  text: z.string().trim().min(1).max(4000),
+});
+export const commentDecisionSchema = z.union([
+  z.strictObject({
+    action: z.literal("policy"),
+    policy: commentPolicySchema,
+  }),
+  z.strictObject({ action: z.enum(["approve", "hide"]), commentId: idSchema }),
+  z.strictObject({ action: z.enum(["block", "unblock"]), authorId: idSchema }),
+  z.strictObject({ action: z.enum(["lock", "unlock"]) }),
+]);
+export const moderateDiscussionSchema = z.strictObject({
+  version: idSchema.nullable(),
+  reason: z.string().trim().min(1).max(1000),
+  change: commentDecisionSchema,
+});
+export type CommentDecision = z.infer<typeof commentDecisionSchema>;
+export const storyCommentSchema = z.object({
+  id: idSchema,
+  author: z.string(),
+  text: z.string(),
+  createdAt: z.string(),
+});
+export const commentStatusSchema = z.enum(["pending", "approved", "hidden"]);
+export type CommentStatus = z.infer<typeof commentStatusSchema>;
+export const discussionSchema = z.object({
+  title: z.string(),
+  policy: commentPolicySchema,
+  locked: z.boolean(),
+  blocked: z.boolean(),
+  comments: storyCommentSchema.array(),
+  moderation: z
+    .object({
+      version: idSchema.nullable(),
+      blockedAuthors: z.array(z.object({ id: idSchema, name: z.string() })),
+      queue: z.array(
+        storyCommentSchema.extend({
+          authorId: idSchema,
+          status: commentStatusSchema,
+        }),
+      ),
+      history: z.array(
+        z.object({
+          actor: z.string(),
+          actorId: idSchema,
+          storyId: idSchema,
+          createdAt: z.string(),
+          reason: z.string(),
+          change: commentDecisionSchema,
+        }),
+      ),
+    })
+    .nullable(),
+});
 export const publicStorySchema = z.object({
   id: idSchema,
   revision: idSchema,

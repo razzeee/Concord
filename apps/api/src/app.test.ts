@@ -6998,6 +6998,342 @@ integration("walking-skeleton API", () => {
     });
   });
 
+  test("public discussion and document suggestions share withdrawal but not posting rules", async () => {
+    const { policy, edit, load, headers, visitor, id, revision, base, url } =
+      await suggestionFixture();
+    const discussion = `/api/discussions/${id}`;
+    const post = () =>
+      app.inject({
+        method: "POST",
+        url: discussion,
+        headers: visitor,
+        payload: { text: "Can I pay by card?" },
+      });
+    await policy("immediate");
+    const suggestion = {
+      action: "submit",
+      version: 0,
+      text: "List payment methods.",
+      mode: "immediate",
+    };
+    expect((await edit(suggestion)).json().proposal.posted).toBe(true);
+    expect((await post()).statusCode).toBe(403);
+    const { moderation } = (
+      await app.inject({ url: discussion, headers })
+    ).json();
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${discussion}/moderation`,
+          headers,
+          payload: {
+            version: moderation.version,
+            reason: "Open questions",
+            change: { action: "policy", policy: "immediate" },
+          },
+        })
+      ).statusCode,
+    ).toBe(204);
+    await policy("review-all", "immediate");
+    expect((await post()).json().approved).toBe(true);
+    const page = await app.inject(url);
+    expect(page.body).toContain(`/suggest/${revision}`);
+    expect(page.body).toContain(`/discussion/${id}`);
+    expect(page.body).toContain(suggestion.text);
+    expect(page.body).toContain("Can I pay by card?");
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${id}/${revision}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await app.inject(url)).statusCode).toBe(404);
+    expect((await load()).statusCode).toBe(404);
+    expect(
+      (await app.inject({ url: discussion, headers: visitor })).statusCode,
+    ).toBe(404);
+    expect((await post()).statusCode).toBe(404);
+    expect(
+      (await edit({ ...suggestion, version: 1, mode: "review-all" }))
+        .statusCode,
+    ).toBe(404);
+  });
+
+  async function discussionFixture() {
+    const { preview, publish, story, headers, base, workspaceId } =
+      await publicationFixture();
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    const { id, url, revision } = (
+      await publish({ selection, approval, confirm: true })
+    ).json();
+    const visitor = { origin, cookie: await signIn("visitor@example.test") };
+    await database.db
+      .update(users)
+      .set({ name: "Jo", isAdministrator: false })
+      .where(eq(users.email, "visitor@example.test"));
+    const discussion = `/api/discussions/${id}`;
+    const read = (session = headers) =>
+      app.inject({ url: discussion, headers: session });
+    const post = (text: string, session = visitor) =>
+      app.inject({
+        method: "POST",
+        url: discussion,
+        headers: session,
+        payload: { text },
+      });
+    const moderate = async (
+      change: object,
+      session = headers,
+      reason = "Community guidelines",
+    ) =>
+      app.inject({
+        method: "POST",
+        url: `${discussion}/moderation`,
+        headers: session,
+        payload: {
+          version: (await read()).json().moderation.version,
+          reason,
+          change,
+        },
+      });
+    return {
+      read,
+      post,
+      moderate,
+      visitor,
+      headers,
+      url,
+      discussion,
+      workspaceId,
+      republish: async () => {
+        const approval = (await preview({ selection })).json().fingerprint;
+        return publish({ selection, approval, confirm: true });
+      },
+      withdraw: () =>
+        app.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${id}/${revision}`,
+          headers,
+        }),
+    };
+  }
+
+  test("public discussion starts disabled and only workspace administrators can enable immediate comments", async () => {
+    const { post, read, moderate, visitor, url, discussion } =
+      await discussionFixture();
+    expect((await post("Disabled")).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: discussion,
+          payload: { text: "Anonymous" },
+        })
+      ).statusCode,
+    ).toBe(401);
+    const change = { action: "policy", policy: "immediate" };
+    expect((await moderate(change, visitor)).statusCode).toBe(403);
+    expect((await moderate(change, undefined, " ")).statusCode).toBe(400);
+    expect((await moderate(change)).statusCode).toBe(204);
+    expect((await post("Hello <script>")).statusCode).toBe(201);
+    const page = await app.inject(url);
+    expect(page.body).toContain("Hello &lt;script&gt;");
+    expect(page.body).toContain("Jo");
+    expect(page.body).not.toContain("Disabled");
+    expect(page.body).not.toContain("visitor@example.test");
+    expect((await read(visitor)).json().moderation).toBeNull();
+    expect((await read()).json().moderation.history[0]).toMatchObject({
+      reason: "Community guidelines",
+      actor: "Ada",
+      createdAt: expect.any(String),
+      change,
+    });
+  });
+
+  test("public discussion first-post review requires approval, review-all never inherits it", async () => {
+    const { post, read, moderate, visitor, url } = await discussionFixture();
+    await moderate({ action: "policy", policy: "first-post" });
+    expect((await post("First draft")).json()).toEqual({ approved: false });
+    expect((await post("Another pending")).json()).toEqual({ approved: false });
+    expect((await app.inject(url)).body).not.toContain("First draft");
+    expect((await read(visitor)).body).not.toContain("First draft");
+    const first = (await read()).json().moderation.queue[0];
+    expect(first).toMatchObject({
+      author: "Jo",
+      status: "pending",
+      text: "First draft",
+    });
+    const approve = { action: "approve", commentId: first.id };
+    expect((await moderate(approve, visitor)).statusCode).toBe(403);
+    expect((await moderate(approve)).statusCode).toBe(204);
+    expect((await post("Another approved")).json()).toEqual({ approved: true });
+    expect(
+      (await moderate({ action: "policy", policy: "review-all" })).statusCode,
+    ).toBe(204);
+    expect((await post("Still pending")).json()).toEqual({ approved: false });
+    await moderate({ action: "policy", policy: "immediate" });
+    const page = await app.inject(url);
+    expect(page.body).toContain("First draft");
+    expect(page.body).toContain("Another approved");
+    expect(page.body).not.toContain("pending");
+  });
+
+  test("public discussion locks and blocks compose without restoring hidden comments", async () => {
+    const {
+      post,
+      read,
+      moderate,
+      visitor,
+      url,
+      withdraw,
+      republish,
+      discussion,
+      headers,
+    } = await discussionFixture();
+    await moderate({ action: "policy", policy: "immediate" });
+    await post("Original comment");
+    const { id: commentId, authorId } = (await read()).json().moderation
+      .queue[0];
+    for (const change of [
+      { action: "hide", commentId },
+      { action: "block", authorId },
+      { action: "lock" },
+    ]) {
+      expect((await moderate(change, visitor)).statusCode).toBe(403);
+      expect((await moderate(change)).statusCode).toBe(204);
+    }
+    expect((await app.inject(url)).body).not.toContain("Original comment");
+    expect((await read(visitor)).body).not.toContain("Original comment");
+    expect((await post("Locked", headers)).statusCode).toBe(403);
+    await moderate({ action: "unlock" });
+    expect((await post("Blocked")).statusCode).toBe(403);
+    expect((await post("Other participant", headers)).statusCode).toBe(201);
+    await moderate({ action: "lock" });
+    await moderate({ action: "unblock", authorId });
+    expect((await post("Still locked")).statusCode).toBe(403);
+    await moderate({ action: "policy", policy: "disabled" });
+    await moderate({ action: "unlock" });
+    expect((await post("Still disabled")).statusCode).toBe(403);
+    await moderate({ action: "policy", policy: "immediate" });
+    expect((await post("Allowed")).statusCode).toBe(201);
+    expect((await app.inject(url)).body).not.toContain("Original comment");
+    expect((await moderate({ action: "approve", commentId })).statusCode).toBe(
+      204,
+    );
+    expect((await app.inject(url)).body).toContain("Original comment");
+    const stale = (await read()).json().moderation.version;
+    await moderate({ action: "hide", commentId });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${discussion}/moderation`,
+          headers,
+          payload: {
+            version: stale,
+            change: { action: "approve", commentId },
+            reason: "Late",
+          },
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect((await withdraw()).statusCode).toBe(204);
+    expect((await read()).statusCode).toBe(404);
+    expect((await post("Withdrawn")).statusCode).toBe(404);
+    expect((await app.inject(url)).statusCode).toBe(404);
+    expect((await republish()).json().url).toBe(url);
+    expect((await app.inject(url)).body).not.toContain("Other participant");
+    expect((await read()).json().moderation.queue).toEqual([]);
+    expect((await moderate({ action: "approve", commentId })).statusCode).toBe(
+      409,
+    );
+  });
+
+  test("public discussion rechecks workspace authority when a decision waits for a role change", async () => {
+    const { discussion, read, headers, workspaceId } =
+      await discussionFixture();
+    const { version } = (await read()).json().moderation;
+    const revoking = await database.pool.connect();
+    let request: Promise<{ statusCode: number }> | undefined;
+    try {
+      await revoking.query("begin");
+      await revoking.query("select id from workspaces where id=$1 for update", [
+        workspaceId,
+      ]);
+      await revoking.query(
+        "update workspace_memberships set roles='{viewer}' where workspace_id=$1",
+        [workspaceId],
+      );
+      request = app.inject({
+        method: "POST",
+        url: `${discussion}/moderation`,
+        headers,
+        payload: {
+          version,
+          reason: "No longer authorized",
+          change: { action: "policy", policy: "immediate" },
+        },
+      });
+      await vi.waitFor(async () => {
+        const waiting = await database.pool.query(
+          "select 1 from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query like '%workspaces%'",
+        );
+        expect(waiting.rowCount).toBeGreaterThan(0);
+      });
+      await revoking.query("commit");
+      expect((await request).statusCode).toBe(403);
+      expect((await read()).json()).toMatchObject({
+        moderation: null,
+        policy: "disabled",
+      });
+    } finally {
+      await revoking.query("rollback");
+      revoking.release();
+      await request;
+    }
+  });
+
+  test("public discussion persists across restart and throttles only the frequent poster", async () => {
+    const { moderate, visitor, discussion, headers, url } =
+      await discussionFixture();
+    await moderate({ action: "policy", policy: "immediate" });
+    const restarted = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin: origin,
+      cookieSecure: false,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      logger: false,
+    });
+    const send = (text: string, session = visitor) =>
+      restarted.inject({
+        method: "POST",
+        headers: session,
+        url: discussion,
+        payload: { text },
+      });
+    try {
+      for (let i = 0; i < 20; i++)
+        expect((await send(`Comment ${i}`)).statusCode).toBe(201);
+      expect((await send("Too many")).statusCode).toBe(429);
+      expect((await send("Moderator", headers)).statusCode).toBe(201);
+    } finally {
+      await restarted.close();
+    }
+    expect(
+      (await deleteAccount(visitor.cookie, "visitor@example.test")).statusCode,
+    ).toBe(204);
+    const page = await app.inject(url);
+    expect(page.body).toContain("Ghost");
+    expect(page.body).toContain("Comment 19");
+    expect(page.body).not.toContain("Too many");
+    expect(page.body).not.toContain(">Jo<");
+  });
+
   test("private abuse reports throttle only the reporter for one minute", async () => {
     const { preview, publish, story, headers } = await publicationFixture();
     const selection = [story.id];
