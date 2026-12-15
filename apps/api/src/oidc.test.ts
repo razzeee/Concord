@@ -684,12 +684,25 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
       });
       expect(workspacesRes.json()).toEqual([]);
 
-      const deleted = await app.inject({
-        method: "DELETE",
-        url: "/api/admin/auth/oidc",
-        headers: { cookie: adminCookie, origin: options.webOrigin },
-      });
-      expect(deleted.statusCode).toBe(204);
+      let deleted: number | undefined;
+      const interrupted = await runOidcFlow(
+        { sub: subjectId },
+        {
+          duringExchange: async () => {
+            const response = await app.inject({
+              method: "DELETE",
+              url: "/api/admin/auth/oidc",
+              headers: { cookie: adminCookie, origin: options.webOrigin },
+            });
+            deleted = response.statusCode;
+          },
+        },
+      );
+      expect(deleted).toBe(204);
+      expect(interrupted.headers.location).toBe("/login?oidc=failed");
+      expect(
+        interrupted.cookies.some((c) => c.name === sessionCookieName),
+      ).toBe(false);
       expect((await app.inject("/api/auth/options")).json()).toEqual({
         oidcEnabled: false,
       });
