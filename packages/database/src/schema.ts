@@ -11,6 +11,8 @@ import type {
   SuggestionPolicy,
   DocumentSuggestion,
   GapActivity,
+  CommentDecision,
+  CommentStatus,
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
@@ -575,6 +577,52 @@ export const documentSuggestions = pgTable(
       .notNull(),
   },
   (t) => [primaryKey({ columns: [t.revision, t.contributorId, t.version] })],
+);
+
+export const storyComments = pgTable(
+  "story_comments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    storyId: uuid("story_id").notNull(),
+    revision: uuid("revision")
+      .notNull()
+      .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id")
+      .notNull()
+      .references(() => users.id),
+    text: text("text").notNull(),
+    status: text("status").$type<CommentStatus>().notNull(),
+    reviewed: boolean("reviewed").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("story_comments_thread").on(t.storyId, t.createdAt)],
+);
+export const commentDecisions = pgTable(
+  "comment_decisions",
+  {
+    sequence: bigint("sequence", { mode: "number" })
+      .primaryKey()
+      .generatedAlwaysAsIdentity(),
+    id: uuid("id").notNull().defaultRandom().unique(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    storyId: uuid("story_id").notNull(),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    reason: text("reason").notNull(),
+    change: jsonb("change").$type<CommentDecision>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("comment_decisions_workspace").on(t.workspaceId, t.sequence)],
 );
 
 export const abuseReports = pgTable("abuse_reports", {

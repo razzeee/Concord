@@ -379,6 +379,7 @@ const LoginPageView = lazy(() =>
   import("@/pages/login-page").then((m) => ({ default: m.LoginPage })),
 );
 const SuggestionPage = lazy(() => import("@/pages/suggestion-page"));
+const DiscussionPage = lazy(() => import("@/pages/discussion"));
 const ReportPage = lazy(() =>
   import("@/pages/reports").then((m) => ({ default: m.ReportPage })),
 );
@@ -599,6 +600,18 @@ const suggestionRoute = createRoute({
     return (
       <Suspense fallback={<PageSkeleton />}>
         <SuggestionPage key={revision} revision={revision} />
+      </Suspense>
+    );
+  },
+});
+const discussionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/discussion/$storyId",
+  component: function Discussion() {
+    const { storyId } = discussionRoute.useParams();
+    return (
+      <Suspense fallback={<PageSkeleton />}>
+        <DiscussionPage key={storyId} storyId={storyId} />
       </Suspense>
     );
   },
@@ -1221,6 +1234,7 @@ const routeTree = rootRoute.addChildren([
   }),
   loginRoute,
   suggestionRoute,
+  discussionRoute,
   reportRoute,
   appRoute.addChildren([
     workspacesRoute,

@@ -56,6 +56,7 @@ import type {
   GetApiAuthOidcStartParams,
   GetApiAuthOptions200,
   GetApiAuthSignup200,
+  GetApiDiscussionsStoryId200,
   GetApiOrganizations200,
   GetApiOwnedWorkspaces200Item,
   GetApiPublicStoriesStoryIdParams,
@@ -224,6 +225,9 @@ import type {
   PostApiAuthLoginBody,
   PostApiAuthSignupRequestBody,
   PostApiAuthSignupVerifyBody,
+  PostApiDiscussionsStoryId201,
+  PostApiDiscussionsStoryIdBody,
+  PostApiDiscussionsStoryIdModerationBody,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench200,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench403,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbenchBody,
@@ -21825,6 +21829,238 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPutApiWorkspacesWorkspaceIdSuggestionPolicyMutationOptions(options), queryClient);
+    }
+
+export const getGetApiDiscussionsStoryIdUrl = (storyId: string,) => {
+
+
+
+
+  return `/api/discussions/${storyId}`
+}
+
+export const getApiDiscussionsStoryId = async (storyId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiDiscussionsStoryId200> => {
+
+  return concordFetch<GetApiDiscussionsStoryId200>(getGetApiDiscussionsStoryIdUrl(storyId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiDiscussionsStoryIdQueryKey = (storyId: string,) => {
+    return [
+    'api','discussions',storyId
+    ] as const;
+    }
+
+
+export const getGetApiDiscussionsStoryIdQueryOptions = <TData = Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError = ErrorType<ApiError>>(storyId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiDiscussionsStoryIdQueryKey(storyId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiDiscussionsStoryId>>> = ({ signal }) => getApiDiscussionsStoryId(storyId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: storyId !== null && storyId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiDiscussionsStoryIdQueryResult = NonNullable<Awaited<ReturnType<typeof getApiDiscussionsStoryId>>>
+export type GetApiDiscussionsStoryIdQueryError = ErrorType<ApiError>
+
+
+export function useGetApiDiscussionsStoryId<TData = Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError = ErrorType<ApiError>>(
+ storyId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiDiscussionsStoryId>>,
+          TError,
+          Awaited<ReturnType<typeof getApiDiscussionsStoryId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiDiscussionsStoryId<TData = Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError = ErrorType<ApiError>>(
+ storyId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiDiscussionsStoryId>>,
+          TError,
+          Awaited<ReturnType<typeof getApiDiscussionsStoryId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiDiscussionsStoryId<TData = Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError = ErrorType<ApiError>>(
+ storyId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiDiscussionsStoryId<TData = Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError = ErrorType<ApiError>>(
+ storyId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiDiscussionsStoryId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiDiscussionsStoryIdQueryOptions(storyId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiDiscussionsStoryIdUrl = (storyId: string,) => {
+
+
+
+
+  return `/api/discussions/${storyId}`
+}
+
+export const postApiDiscussionsStoryId = async (storyId: string,
+    postApiDiscussionsStoryIdBody: PostApiDiscussionsStoryIdBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiDiscussionsStoryId201> => {
+
+  return concordFetch<PostApiDiscussionsStoryId201>(getPostApiDiscussionsStoryIdUrl(storyId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiDiscussionsStoryIdBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiDiscussionsStoryIdMutationKey = () => ['postApiDiscussionsStoryId'] as const;
+
+export const getPostApiDiscussionsStoryIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiDiscussionsStoryId>>, TError,PostApiDiscussionsStoryIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiDiscussionsStoryId>>, TError,PostApiDiscussionsStoryIdMutationVariables, TContext> => {
+
+const mutationKey = getPostApiDiscussionsStoryIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiDiscussionsStoryId>>, PostApiDiscussionsStoryIdMutationVariables> = (props) => {
+          const {storyId,data} = props ?? {};
+
+          return  postApiDiscussionsStoryId(storyId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiDiscussionsStoryIdMutationResult = NonNullable<Awaited<ReturnType<typeof postApiDiscussionsStoryId>>>
+    export type PostApiDiscussionsStoryIdMutationBody = PostApiDiscussionsStoryIdBody
+    export type PostApiDiscussionsStoryIdMutationError = ErrorType<ApiError>
+    export type PostApiDiscussionsStoryIdMutationVariables = {storyId: string;data: PostApiDiscussionsStoryIdBody}
+
+    export const usePostApiDiscussionsStoryId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiDiscussionsStoryId>>, TError,PostApiDiscussionsStoryIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiDiscussionsStoryId>>,
+        TError,
+        PostApiDiscussionsStoryIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiDiscussionsStoryIdMutationOptions(options), queryClient);
+    }
+
+export const getPostApiDiscussionsStoryIdModerationUrl = (storyId: string,) => {
+
+
+
+
+  return `/api/discussions/${storyId}/moderation`
+}
+
+export const postApiDiscussionsStoryIdModeration = async (storyId: string,
+    postApiDiscussionsStoryIdModerationBody: PostApiDiscussionsStoryIdModerationBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiDiscussionsStoryIdModerationUrl(storyId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiDiscussionsStoryIdModerationBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiDiscussionsStoryIdModerationMutationKey = () => ['postApiDiscussionsStoryIdModeration'] as const;
+
+export const getPostApiDiscussionsStoryIdModerationMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiDiscussionsStoryIdModeration>>, TError,PostApiDiscussionsStoryIdModerationMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiDiscussionsStoryIdModeration>>, TError,PostApiDiscussionsStoryIdModerationMutationVariables, TContext> => {
+
+const mutationKey = getPostApiDiscussionsStoryIdModerationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiDiscussionsStoryIdModeration>>, PostApiDiscussionsStoryIdModerationMutationVariables> = (props) => {
+          const {storyId,data} = props ?? {};
+
+          return  postApiDiscussionsStoryIdModeration(storyId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiDiscussionsStoryIdModerationMutationResult = NonNullable<Awaited<ReturnType<typeof postApiDiscussionsStoryIdModeration>>>
+    export type PostApiDiscussionsStoryIdModerationMutationBody = PostApiDiscussionsStoryIdModerationBody
+    export type PostApiDiscussionsStoryIdModerationMutationError = ErrorType<ApiError>
+    export type PostApiDiscussionsStoryIdModerationMutationVariables = {storyId: string;data: PostApiDiscussionsStoryIdModerationBody}
+
+    export const usePostApiDiscussionsStoryIdModeration = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiDiscussionsStoryIdModeration>>, TError,PostApiDiscussionsStoryIdModerationMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiDiscussionsStoryIdModeration>>,
+        TError,
+        PostApiDiscussionsStoryIdModerationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiDiscussionsStoryIdModerationMutationOptions(options), queryClient);
     }
 
 export const getGetApiPublicProjectsProjectIdUrl = (projectId: string,) => {
