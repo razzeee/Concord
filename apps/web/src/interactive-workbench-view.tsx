@@ -63,6 +63,7 @@ import {
   ChevronRightIcon,
   Code2Icon,
   DownloadIcon,
+  ExternalLinkIcon,
   FileDiffIcon,
   FileIcon,
   FilePenIcon,
@@ -3290,7 +3291,9 @@ export function InteractiveWorkbenchPanel({
                       size: "sm",
                     })}
                   >
-                    Review PR #{thread.pullRequestNumber}
+                    {pullRequestCount === 1 && primaryPullRequest
+                      ? "View in Delivery"
+                      : `View PR #${thread.pullRequestNumber} in Delivery`}
                   </Link>
                 ) : null}
                 {thread.scheduleId ? (
@@ -3349,11 +3352,12 @@ export function InteractiveWorkbenchPanel({
                     href={browserForgeUrl(singlePullRequest.url)}
                     target="_blank"
                     rel="noreferrer"
-                    className="px-1.5 font-mono text-xs text-primary hover:underline"
+                    className="inline-flex items-center gap-1 px-1.5 font-mono text-xs text-primary hover:underline"
                   >
                     PR #{singlePullRequest.number}
                     {primaryPullRequest?.status &&
                       ` · ${primaryPullRequest.status}`}
+                    <ExternalLinkIcon aria-hidden="true" className="size-3" />
                   </a>
                 ) : null}
                 {sourceAvailable && canPush && thread.pullRequestNumber ? (
@@ -3387,7 +3391,7 @@ export function InteractiveWorkbenchPanel({
                         ? "Review history unavailable"
                         : selectedPrReview
                           ? `${openReviewFindings} open ${openReviewFindings === 1 ? "finding" : "findings"} at ${selectedPrReview.headRevision.slice(0, 8)}`
-                          : "Review PR"}
+                          : "Run code review"}
                   </Button>
                 ) : null}
                 {sourceAvailable &&
