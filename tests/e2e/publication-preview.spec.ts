@@ -12,6 +12,8 @@ test("an admin previews, publishes and withdraws a Story", async ({
     url: "/api/public/stories/checkout",
   };
   let published = false;
+  let projectPublished = false;
+  const projectLink = { revision: "two", url: "/api/public/projects/billing" };
   const responses: Record<string, unknown> = {
     "/api/session": {
       user: {
@@ -44,6 +46,25 @@ test("an admin previews, publishes and withdraws a Story", async ({
     if (!path.startsWith("/api/")) return route.continue();
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (path === `${base}/public-project`) {
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual({
+          project: { delivery: "In progress" },
+          selection: ["feature"],
+          approval: "progress",
+          confirm: true,
+        });
+        projectPublished = true;
+      }
+      return route.fulfill({ json: projectPublished ? projectLink : null });
+    }
+    if (
+      path === `${base}/public-project/two` &&
+      request.method() === "DELETE"
+    ) {
+      projectPublished = false;
+      return route.fulfill({ status: 204 });
+    }
     if (path === `${base}/public-stories`) {
       if (request.method() === "POST") {
         expect(request.postDataJSON()).toEqual({
@@ -64,7 +85,32 @@ test("an admin previews, publishes and withdraws a Story", async ({
       return route.fulfill({ status: 204 });
     }
     if (path === `${base}/publication-preview`) {
-      const { selection, approval } = request.postDataJSON();
+      const { selection, approval, project } = request.postDataJSON();
+      if (project) {
+        const selected = selection?.includes("feature") ?? false;
+        return route.fulfill({
+          json: {
+            visibility: "private",
+            publicContext: false,
+            choices: [{ id: "feature", title: "Invoices", selected }],
+            warnings: [],
+            documents: selected
+              ? [
+                  {
+                    title: "Invoices",
+                    type: "feature",
+                    status: "active",
+                    text: "Download a receipt.",
+                    contributors: [],
+                    attachments: [],
+                    relationships: [],
+                  },
+                ]
+              : [],
+            fingerprint: selected ? "progress" : null,
+          },
+        });
+      }
       const selected = selection?.includes("story") ?? false;
       const blocked = selection?.includes("secret") ?? false;
       const missing = selection?.includes("unsupported") ?? false;
@@ -173,6 +219,20 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(link).toBeVisible();
   await page.getByRole("button", { name: "Withdraw story" }).click();
   await expect(link).not.toBeVisible();
+  await expect(page.getByText("Private", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Preview project progress" }).click();
+  await page.getByRole("checkbox", { name: "Invoices" }).click();
+  await expect(result).toContainText("Download a receipt.");
+  await page.getByLabel("Delivery status").selectOption("In progress");
+  await expect(result).toContainText("In progress");
+  await page.getByRole("button", { name: "Confirm review" }).click();
+  await page.getByRole("button", { name: "Publish project progress" }).click();
+  const progress = page.getByRole("link", { name: "Project progress" });
+  await expect(progress).toHaveAttribute("href", projectLink.url);
+  await page.reload();
+  await expect(progress).toBeVisible();
+  await page.getByRole("button", { name: "Withdraw project progress" }).click();
+  await expect(progress).not.toBeVisible();
   await expect(page.getByText("Private", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Preview as a visitor" }),

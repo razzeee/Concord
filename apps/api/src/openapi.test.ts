@@ -56,6 +56,7 @@ test("publishes a valid public OpenAPI contract for every registered operation",
       .content,
   ).toHaveProperty("text/event-stream");
   for (const operation of [
+    document.paths["/api/public/projects/{projectId}"].get,
     document.paths["/api/public/stories/{storyId}"].get,
     document.paths[
       "/api/public/stories/{storyId}/{revision}/attachments/{index}"

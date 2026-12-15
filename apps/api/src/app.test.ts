@@ -6599,6 +6599,180 @@ integration("walking-skeleton API", () => {
     };
   }
 
+  test("public project progress requires explicit private selection and publishes only reviewed product activity", async () => {
+    const { preview, feature, base, headers, workspaceId } =
+      await publicationFixture();
+    const project = { delivery: "In progress" };
+    const initial = await preview({ project });
+    expect(initial.statusCode, initial.body).toBe(200);
+    expect(initial.json().documents).toEqual([]);
+    const selection = [feature.id];
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    const payload = { project, selection, approval, confirm: true };
+    const url = `${base}/public-project`;
+    const publish = (body: object, cookie = headers.cookie) =>
+      app.inject({
+        method: "POST",
+        url,
+        headers: { ...headers, cookie },
+        payload: body,
+      });
+    const visitor = await signIn("visitor@example.test");
+    const [user] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "visitor@example.test"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: user!.id, roles: ["viewer"] });
+    expect((await publish(payload, visitor)).statusCode).toBe(403);
+    expect(
+      (await publish({ ...payload, project: { delivery: "Delivered" } }))
+        .statusCode,
+    ).toBe(409);
+    const result = await publish(payload);
+    expect(result.statusCode, result.body).toBe(200);
+    expect((await publish(payload)).statusCode).toBe(409);
+    const page = await app.inject(result.json().url);
+    expect(page.statusCode).toBe(200);
+    expect(page.headers["cache-control"]).toContain("no-store");
+    expect(page.headers["set-cookie"]).toBeUndefined();
+    expect(page.body).toContain("Billing");
+    expect(page.body).toContain("Invoices");
+    expect(page.body).toContain("In progress");
+    expect(page.body).toContain("Public activity");
+    expect(
+      (await app.inject({ url, headers: { ...headers, cookie: visitor } }))
+        .statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${url}/${result.json().revision}`,
+          headers: { ...headers, cookie: visitor },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(page.body).not.toMatch(
+      /internal-|private|Checkout|Invalid|example|\.md|permission|audit|repository|commit|script/i,
+    );
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${url}/${result.json().revision}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await app.inject(result.json().url)).statusCode).toBe(404);
+  });
+
+  test("public project progress excludes unselected context and withdraws permanently on a source visibility change", async () => {
+    const { preview, feature, base, headers } = await publicationFixture();
+    forgejoRepositories[0]!.public = true;
+    forgejoRepositories[1]!.public = false;
+    await database.db.insert(indexedContextArtifacts).values(
+      (["initiative", "decision", "requirement"] as const).map((type) => ({
+        runId: feature.runId,
+        type,
+        title: `Published ${type}`,
+        stableId: `internal-${type}`,
+        path: `context/product/${type}s/current.md`,
+        status: "active" as const,
+        authoritative: true,
+        owners: [],
+        capabilities: ["product" as const],
+        searchDocument: "hidden",
+        markdown: "Reviewed result",
+      })),
+    );
+    const project = { delivery: null };
+    const defaults = (await preview({ project })).json();
+    expect(defaults.documents).toHaveLength(4);
+    const selection = defaults.choices
+      .filter((choice: { id: string }) => choice.id !== feature.id)
+      .map((choice: { id: string }) => choice.id);
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    const publish = () =>
+      app.inject({
+        method: "POST",
+        url: `${base}/public-project`,
+        headers,
+        payload: { project, selection, approval, confirm: true },
+      });
+    const result = await publish();
+    expect(result.statusCode, result.body).toBe(200);
+    const { url } = result.json();
+    const page = await app.inject(url);
+    expect(page.body).toContain("Roadmap");
+    expect(page.body).toContain("Published initiative");
+    expect(page.body).toContain("Published decision");
+    expect(page.body).toContain("Published requirement");
+    expect(page.body).not.toMatch(
+      /Billing|Delivery|private|internal-|Checkout|audit|\.git|admin|Invalid/i,
+    );
+    forgejoRepositories[0]!.public = false;
+    expect((await app.inject(url)).statusCode).toBe(404);
+    forgejoRepositories[0]!.public = true;
+    expect((await app.inject(url)).statusCode).toBe(404);
+    expect((await publish()).statusCode).toBe(409);
+    expect(
+      (await app.inject({ url: `${base}/public-project`, headers })).json(),
+    ).toBeNull();
+    const refreshed = (await preview({ project, selection })).json();
+    const restored = await app.inject({
+      method: "POST",
+      url: `${base}/public-project`,
+      headers,
+      payload: {
+        project,
+        selection,
+        approval: refreshed.fingerprint,
+        confirm: true,
+      },
+    });
+    expect(restored.json().url).toBe(url);
+    expect((await app.inject(url)).statusCode).toBe(200);
+    for (const archived of [true, false]) {
+      const response = await app.inject({
+        method: "PATCH",
+        url: base,
+        headers,
+        payload: { archived },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect((await app.inject(url)).statusCode).toBe(404);
+    }
+  });
+
+  test("public project progress can publish delivery alone and a visibility change observed in preview withdraws it", async () => {
+    const { preview, base, headers } = await publicationFixture();
+    forgejoRepositories[1]!.public = false;
+    const project = { delivery: "Delivered" };
+    const selection: string[] = [];
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    expect(approval).toBeTruthy();
+    const result = await app.inject({
+      method: "POST",
+      url: `${base}/public-project`,
+      headers,
+      payload: { project, selection, approval, confirm: true },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    const { url } = result.json();
+    const page = await app.inject(url);
+    expect(page.body).toContain("Delivered");
+    expect(page.body).not.toMatch(
+      /Billing|Checkout|Invalid|private|internal-|audit|\.git|admin|code|permissions/i,
+    );
+    forgejoRepositories[0]!.public = true;
+    expect((await preview({ project })).json().publicContext).toBe(true);
+    forgejoRepositories[0]!.public = false;
+    expect((await app.inject(url)).statusCode).toBe(404);
+  });
+
   test("anonymous publication serves only the reviewed Story and its attachment without a session", async () => {
     const { preview, publish, story, base, headers } =
       await publicationFixture();
