@@ -320,7 +320,7 @@ test.describe("Workspace Import", () => {
       reviewReceipt.getByRole("link", { name: "Review Pull Request #7" }),
     ).toHaveAttribute("href", reviewUrl);
     await directReceipt.getByRole("link", { name: "Published" }).click();
-    await expect(page.getByRole("tab", { name: /Published/ })).toHaveAttribute(
+    await expect(page.getByRole("tab", { name: /Stories/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );

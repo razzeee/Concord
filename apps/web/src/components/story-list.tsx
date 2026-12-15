@@ -5,8 +5,6 @@ import {
   CircleDashedIcon,
   CircleDotIcon,
   CircleMinusIcon,
-  FilePenLineIcon,
-  TriangleAlertIcon,
 } from "lucide-react";
 import type { ArtifactStatus } from "@concord/contracts";
 import { RelativeTime } from "@/components/relative-time";
@@ -18,9 +16,6 @@ const states = {
   deprecated: [CircleMinusIcon, "text-muted-foreground"],
   superseded: [CircleMinusIcon, "text-muted-foreground"],
   archived: [ArchiveIcon, "text-muted-foreground"],
-  draft: [FilePenLineIcon, "text-primary"],
-  stale: [TriangleAlertIcon, "text-warning"],
-  conflicted: [TriangleAlertIcon, "text-destructive"],
 } as const;
 
 type DateLabel = "Created" | "Updated" | "Last saved";
@@ -28,11 +23,9 @@ type DateLabel = "Created" | "Updated" | "Last saved";
 export function StoryList({
   children,
   dateLabel,
-  drafts = false,
 }: {
   children: ReactNode;
   dateLabel: DateLabel;
-  drafts?: boolean;
 }) {
   return (
     <div className="@container">
@@ -43,11 +36,11 @@ export function StoryList({
         >
           <span>Story</span>
           <span>Status</span>
-          <span>{drafts ? "Saved by" : "Owner"}</span>
+          <span>Owner</span>
           <span>{dateLabel}</span>
         </div>
         <ul
-          aria-label={drafts ? "Story drafts" : "Published stories"}
+          aria-label="Stories"
           className="col-span-full grid grid-cols-subgrid divide-y"
         >
           {children}
@@ -70,7 +63,7 @@ export function StoryRow({
   children,
 }: {
   title: ReactNode;
-  status: ArtifactStatus | "draft" | "stale" | "conflicted";
+  status: ArtifactStatus;
   owner: ReactNode;
   date: string | undefined;
   dateLabel: DateLabel;

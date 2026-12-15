@@ -12242,6 +12242,37 @@ export async function createApp(options: AppOptions) {
               "Choose a document related to this gap.",
             );
         }
+        if (
+          request.headers["x-concord-story-autosave"] === "1" &&
+          artifact.type === "story" &&
+          input.existing &&
+          !input.reviewUpdate &&
+          !input.mergeReceiptId
+        ) {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`story:${workspaceId}:${input.path}`}))`,
+          );
+          const [shared] = await tx
+            .select({ id: contextDrafts.id })
+            .from(contextDrafts)
+            .where(
+              and(
+                eq(contextDrafts.workspaceId, workspaceId),
+                eq(contextDrafts.connectionId, source.connection.id),
+                eq(contextDrafts.path, input.path),
+                eq(contextDrafts.reviewInputOnly, false),
+                isNull(contextDrafts.reviewUpdate),
+                inArray(contextDrafts.status, ["draft", "stale", "conflicted"]),
+              ),
+            )
+            .limit(1);
+          if (shared)
+            throw new HttpError(
+              409,
+              "story_edit_started",
+              "Another editor started editing this story. Compare the shared changes before continuing.",
+            );
+        }
         const created = await insertContextDraft(
           tx,
           {
@@ -13205,7 +13236,16 @@ export async function createApp(options: AppOptions) {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
           );
-          const draft = await loadDraft(user.id, workspaceId, draftId, tx);
+          const draft = await loadDraft(user.id, workspaceId, draftId, tx, {
+            lock: true,
+          });
+          const expected = request.headers["if-match"];
+          if (expected && expected !== `"${draft.updatedAt.toISOString()}"`)
+            throw new HttpError(
+              412,
+              "draft_changed",
+              "Another editor saved changes. Review them before discarding.",
+            );
           if (draft.status === "publishing" || draft.status === "published")
             throw new HttpError(
               409,

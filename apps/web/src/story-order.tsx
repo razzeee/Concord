@@ -55,13 +55,11 @@ export function orderStories<T extends Story>(stories: T[], order: Order) {
 export function StoryOrderSelect({
   order,
   search,
-  drafts,
   hasDates,
   onChange,
 }: {
   order: Order;
   search: boolean;
-  drafts: boolean;
   hasDates: boolean;
   onChange: (value: ReturnType<typeof storyOrder>) => void;
 }) {
@@ -80,7 +78,7 @@ export function StoryOrderSelect({
           value={key}
           disabled={!hasDates && key !== "az" && key !== "za"}
         >
-          {drafts && key === "updated" ? "Last saved" : label}
+          {label}
         </NativeSelectOption>
       ))}
     </NativeSelect>

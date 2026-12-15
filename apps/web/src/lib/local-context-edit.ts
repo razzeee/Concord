@@ -126,7 +126,7 @@ export function rememberEdit(
   } catch {
     toast({
       title:
-        "This device could not keep your edits. Save a draft before leaving.",
+        "This device could not keep your edits. Wait for a successful save before leaving.",
     });
     return false;
   }

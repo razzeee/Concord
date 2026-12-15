@@ -70,15 +70,20 @@ export function useBulkStoryEdit({
   const [selection, setSelection] = useState<{
     scope: string;
     keys: Set<string>;
+    unpublished: boolean;
   }>();
   const [editing, setEditing] = useState<StoryEdit[]>();
   if (selection && (selection.scope !== scope || !enabled)) {
     setSelection(undefined);
     setEditing(undefined);
   }
+  const hasChanges = drafts?.some((draft) => draft.status === "draft");
+  const unpublished = Boolean(
+    hasChanges && (selection?.unpublished ?? !stories?.artifacts.length),
+  );
   const candidates = useMemo(() => {
     const items = new Map<string, StoryEdit>();
-    if (enabled && stories?.indexStatus === "current") {
+    if (enabled && !unpublished && stories?.indexStatus === "current") {
       for (const story of stories.artifacts) {
         if (
           !story.authoritative ||
@@ -95,7 +100,7 @@ export function useBulkStoryEdit({
           });
       }
     }
-    if (enabled && drafts) {
+    if (enabled && unpublished && drafts) {
       for (const draft of drafts) {
         if (draft.status === "draft")
           items.set(draft.id, {
@@ -107,13 +112,13 @@ export function useBulkStoryEdit({
       }
     }
     return items;
-  }, [enabled, stories, drafts]);
+  }, [enabled, stories, drafts, unpublished]);
   const selected = new Set(
     [...candidates.keys()].filter((key) => selection?.keys.has(key)),
   );
   const all = selected.size === candidates.size;
   function select(keys: Set<string>) {
-    setSelection({ scope, keys });
+    setSelection({ scope, keys, unpublished });
   }
   function checkbox(key: string) {
     const item = candidates.get(key);
@@ -132,8 +137,28 @@ export function useBulkStoryEdit({
     ) : null;
   }
   const toolbar =
-    candidates.size === 0 ? null : selection ? (
+    !selection && candidates.size === 0 && !hasChanges ? null : selection ? (
       <div className="sticky top-16 z-10 flex flex-wrap items-center gap-1 rounded-lg bg-accent p-2 motion-safe:animate-in motion-safe:fade-in sm:gap-2">
+        {hasChanges && Boolean(stories?.artifacts.length) && (
+          <NativeSelect
+            aria-label="Bulk edit target"
+            value={unpublished ? "changes" : "published"}
+            onChange={(event) =>
+              setSelection({
+                scope,
+                keys: new Set(),
+                unpublished: event.target.value === "changes",
+              })
+            }
+          >
+            <NativeSelectOption value="published">
+              Published stories
+            </NativeSelectOption>
+            <NativeSelectOption value="changes">
+              Unpublished changes
+            </NativeSelectOption>
+          </NativeSelect>
+        )}
         <Button
           type="button"
           size="sm"
@@ -187,7 +212,14 @@ export function useBulkStoryEdit({
       }}
     />
   );
-  return { selected, selecting: Boolean(selection), checkbox, toolbar, dialog };
+  return {
+    selected,
+    selecting: Boolean(selection),
+    unpublished,
+    checkbox,
+    toolbar,
+    dialog,
+  };
 }
 
 type SaveFailure = {
@@ -312,10 +344,7 @@ function BulkStoryDialog({
     if (errors.length) setFailures(errors);
     else {
       toast({
-        title:
-          changes.length === 1
-            ? "Draft saved"
-            : `${changes.length} drafts saved`,
+        title: changes.length === 1 ? "Draft saved" : `Updated ${storyCount}`,
       });
       onClose(true);
     }
@@ -336,7 +365,7 @@ function BulkStoryDialog({
             {reviewUrl
               ? "Review requested"
               : failures
-                ? `Saved ${changes.length - failures.length} of ${changes.length} drafts`
+                ? `Updated ${changes.length - failures.length} of ${changes.length} stories`
                 : `Edit ${edits.length === 1 ? "1 story" : `${edits.length} stories`}`}
           </DialogTitle>
           <DialogDescription>
@@ -347,7 +376,7 @@ function BulkStoryDialog({
                   ? "You can retry unconfirmed saves."
                   : "Check these stories before trying again."
                 : drafts
-                  ? "Changes apply to the selected drafts."
+                  ? "These changes stay unpublished."
                   : review
                     ? "Submit all changes for review together."
                     : "Publish all changes in one commit."}
@@ -491,11 +520,9 @@ function BulkStoryDialog({
               >
                 {saving
                   ? `Saving ${progress} of ${changes.length}`
-                  : changes.length === 1
-                    ? "Save 1 draft"
-                    : changes.length
-                      ? `Save ${changes.length} drafts`
-                      : "Save drafts"}
+                  : changes.length
+                    ? `Update ${storyCount}`
+                    : "Apply changes"}
               </Button>
             )
           )}
