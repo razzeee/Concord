@@ -21,10 +21,13 @@ import { isDeepStrictEqual } from "node:util";
 import { EventEmitter, once } from "node:events";
 import { getCachedInteractiveSession } from "./interactive-workbench.js";
 import type { z } from "zod";
+import { reserve, release } from "./runner-capacity.js";
+import { ExtensionHttpError } from "./extension-http-error.js";
 
 type Turn = z.infer<typeof runnerTurnSchema>;
 type Database = ReturnType<typeof createDatabase>["db"];
 type Pending = {
+  runnerId: string;
   turn: Turn;
   grantId: string;
   claimed: boolean;
@@ -42,7 +45,7 @@ export async function confirmRunnerJournal(runnerId: string, digest: string) {
 }
 
 export function hasPendingTurn(runnerId: string, id: string) {
-  return pending.get(runnerId)?.turn.id === id;
+  return pending.get(id)?.runnerId === runnerId;
 }
 
 export async function latestRunnerEvent(db: Database, threadId: string) {
@@ -83,8 +86,7 @@ export async function dispatchRunnerTurn(
     input.messages = [];
   }
   const turn = runnerTurnSchema.parse({ ...input, id: crypto.randomUUID() });
-  if (pending.has(runnerId) || signal.aborted)
-    throw new Error("Personal runner unavailable");
+  if (signal.aborted) throw new Error("Personal runner unavailable");
   const view = await (
     await getCachedInteractiveSession(turn.threadId)
   )?.snapshot();
@@ -115,21 +117,20 @@ export async function dispatchRunnerTurn(
     model: turn.model,
     prompt,
   });
-  if (pending.has(runnerId) || signal.aborted)
-    throw new Error("Personal runner unavailable");
+  if (signal.aborted) throw new Error("Personal runner unavailable");
   return new Promise<
     string | { id: string; questions: RunnerQuestion["questions"] }
   >((resolve, reject) => {
     const abort = () => finish(null);
     function finish(text: string | null, parked?: RunnerQuestion) {
-      if (pending.get(runnerId)?.turn !== turn) return;
-      pending.delete(runnerId);
+      if (!pending.delete(turn.id)) return;
       signal.removeEventListener("abort", abort);
       if (parked) resolve({ id: turn.id, questions: parked.questions });
       else if (text) resolve(text);
       else reject(new Error("Personal runner unavailable"));
     }
-    pending.set(runnerId, {
+    pending.set(turn.id, {
+      runnerId,
       turn,
       grantId,
       claimed: false,
@@ -151,9 +152,13 @@ export async function exchangeRunnerTurn(
   journals?: string[],
 ) {
   pulses.emit(id, journals);
-  const entry = pending.get(id);
   if (!model) return;
-  if (result && result.id !== entry?.turn.id) {
+  const entry = result
+    ? pending.get(result.id)
+    : Array.from(pending.values()).find(
+        (p) => p.runnerId === id && p.turn.model === model && !p.claimed,
+      );
+  if (result && entry?.runnerId !== id) {
     const [receipt] = await db
       .select({ result: runnerEvents.result, parked: runnerEvents.parked })
       .from(runnerEvents)
@@ -174,18 +179,42 @@ export async function exchangeRunnerTurn(
       )
     )
       return { acknowledged: result.id };
+    await db.transaction((tx) => release(tx, id, result.id, "turn", false));
     return { rejected: result.id };
   }
   if (!entry || entry.turn.model !== model || (result && !entry.claimed))
     return;
   if (!(await entry.authorize(connectionId).catch(() => false))) {
+    if (result)
+      await db.transaction((tx) => release(tx, id, result.id, "turn", false));
     entry.finish(null);
     return result ? { rejected: result.id } : undefined;
   }
-  if (pending.get(id) !== entry) return;
+  if (pending.get(entry.turn.id) !== entry) return;
   if (!entry.claimed) {
     if (entry.turn.resume && !journals?.includes(entry.turn.resume.digest)) {
       entry.finish(null);
+      return;
+    }
+    try {
+      const admitted = await db.transaction((tx) =>
+        reserve(tx, id, entry.turn.id, {
+          kind: "turn",
+          connectionId,
+          grantId: entry.grantId,
+        }),
+      );
+      if (!admitted) return;
+    } catch (error) {
+      if (!(error instanceof ExtensionHttpError)) throw error;
+      if (error.errorCode === "runner_capacity") return;
+      entry.finish(null);
+      return;
+    }
+    if (!pending.has(entry.turn.id)) {
+      await db.transaction((tx) =>
+        release(tx, id, entry.turn.id, "turn", false),
+      );
       return;
     }
     entry.claimed = true;
@@ -195,6 +224,7 @@ export async function exchangeRunnerTurn(
   const text = clean(result.text);
   const parked = result.parked;
   if (entry.turn.resume && !text && !parked) {
+    await db.transaction((tx) => release(tx, id, result.id, "turn", false));
     entry.finish(null);
     return { rejected: result.id };
   }
@@ -206,56 +236,61 @@ export async function exchangeRunnerTurn(
         typeof v === "string" ? clean(v) : v,
       ) !== JSON.stringify(parked))
   ) {
+    await db.transaction((tx) => release(tx, id, result.id, "turn", false));
     entry.finish(null);
     return { rejected: result.id };
   }
-  const [accepted] = await db
-    .update(runnerEvents)
-    .set({
-      result: text,
-      accepted: true,
-      parked: parked
-        ? { ...parked, grantId: entry.grantId, actorId: entry.turn.actorId! }
-        : null,
-    })
-    .where(
-      and(
-        eq(runnerEvents.id, result.id),
-        eq(runnerEvents.accepted, false),
-        exists(
-          db
-            .select({ id: personalRunners.id })
-            .from(personalRunners)
-            .innerJoin(
-              personalRunnerGrants,
-              eq(personalRunnerGrants.runnerId, personalRunners.id),
-            )
-            .innerJoin(
-              interactiveThreads,
-              and(
-                eq(interactiveThreads.id, entry.turn.threadId),
-                eq(
-                  interactiveThreads.workspaceId,
-                  personalRunnerGrants.workspaceId,
+  const accepted = await db.transaction(async (tx) => {
+    const [saved] = await tx
+      .update(runnerEvents)
+      .set({
+        result: text,
+        accepted: true,
+        parked: parked
+          ? { ...parked, grantId: entry.grantId, actorId: entry.turn.actorId! }
+          : null,
+      })
+      .where(
+        and(
+          eq(runnerEvents.id, result.id),
+          eq(runnerEvents.accepted, false),
+          exists(
+            tx
+              .select({ id: personalRunners.id })
+              .from(personalRunners)
+              .innerJoin(
+                personalRunnerGrants,
+                eq(personalRunnerGrants.runnerId, personalRunners.id),
+              )
+              .innerJoin(
+                interactiveThreads,
+                and(
+                  eq(interactiveThreads.id, entry.turn.threadId),
+                  eq(
+                    interactiveThreads.workspaceId,
+                    personalRunnerGrants.workspaceId,
+                  ),
+                ),
+              )
+              .where(
+                and(
+                  eq(personalRunners.id, id),
+                  eq(personalRunnerGrants.id, entry.grantId),
+                  eq(personalRunners.connectionId, connectionId),
+                  isNull(personalRunners.revokedAt),
+                  gt(personalRunners.expiresAt, new Date()),
+                  eq(personalRunners.model, model),
+                  eq(interactiveThreads.personalRunnerId, id),
+                  eq(interactiveThreads.status, "active"),
                 ),
               ),
-            )
-            .where(
-              and(
-                eq(personalRunners.id, id),
-                eq(personalRunnerGrants.id, entry.grantId),
-                eq(personalRunners.connectionId, connectionId),
-                isNull(personalRunners.revokedAt),
-                gt(personalRunners.expiresAt, new Date()),
-                eq(personalRunners.model, model),
-                eq(interactiveThreads.personalRunnerId, id),
-                eq(interactiveThreads.status, "active"),
-              ),
-            ),
+          ),
         ),
-      ),
-    )
-    .returning({ id: runnerEvents.id });
+      )
+      .returning({ id: runnerEvents.id });
+    if (saved) await release(tx, id, result.id, "turn", !!text || !!parked);
+    return saved;
+  });
   if (!accepted) return;
   entry.finish(text, parked);
   return { acknowledged: result.id };

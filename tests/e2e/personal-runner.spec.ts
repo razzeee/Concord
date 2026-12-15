@@ -100,6 +100,20 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
       path: testInfo.outputPath("preferred.png"),
       scale: "css",
     });
+    await row.getByRole("button", { name: "Edit limits" }).click();
+    await row.getByLabel("Memory in MiB").fill("128");
+    await row.getByRole("button", { name: "Save limits" }).click();
+    await expect(row).toContainText("too little memory");
+    await expect(
+      section.getByRole("button", { name: "Request worktree" }),
+    ).toHaveCount(0);
+    await row.getByRole("button", { name: "Edit limits" }).click();
+    await row.getByLabel("Memory in MiB").fill("1024");
+    await row.getByRole("button", { name: "Save limits" }).click();
+    await row.getByRole("button", { name: "Pause" }).click();
+    await expect(row).toContainText("runner is paused");
+    await row.getByRole("button", { name: "Resume" }).click();
+    await expect(row).not.toContainText("runner is paused");
     const repo = join(home, "checkout");
     const git = (...args: string[]) =>
       execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" });
@@ -129,11 +143,11 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
       await expect(section).toContainText(threadId);
       return threadId;
     };
-    const prepare = async (thread: string) =>
+    const prepare = async (thread: string, source = repo) =>
       (
         await promisify(execFile)(
           process.execPath,
-          ["scripts/personal-runner.mjs", "prepare", runnerId, thread, repo],
+          ["scripts/personal-runner.mjs", "prepare", runnerId, thread, source],
           {
             env: {
               ...process.env,
@@ -143,6 +157,16 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
           },
         )
       ).stdout.trim();
+    const failed = await requestCopy();
+    await expect(prepare(failed, join(repo, "story"))).rejects.toThrow();
+    const devices = await (
+      await page.request.get("/api/account/runners")
+    ).json();
+    expect(
+      devices.find((r: { id: string }) => r.id === runnerId).capacity.failures,
+    ).toEqual([{ kind: "worktree", at: expect.any(String) }]);
+    await expect(row).toContainText("Worktree failed", { timeout: 10000 });
+    expect(await row.textContent()).not.toContain(home);
     const firstId = await requestCopy();
     const first = await prepare(firstId);
     await writeFile(join(first, "story"), "first thread");
@@ -260,6 +284,11 @@ test("share an Organization runner and see active Schedules before removing acce
   const grant = row.getByRole("button", { name: "Grant access" });
   await grant.click();
   await expect(row).toContainText("Weekly review");
+  await row.getByRole("button", { name: "Pause" }).click();
+  await expect(row).toContainText("runner is paused");
+  await row.getByRole("button", { name: "Resume" }).click();
+  await expect(row).not.toContainText("runner is paused");
+  await row.getByRole("button", { name: "Edit limits" }).click();
   await row.scrollIntoViewIfNeeded();
   await page.screenshot({
     path: testInfo.outputPath("organization.png"),

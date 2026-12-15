@@ -2,6 +2,9 @@ import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   OrganizationRole,
+  RunnerSettings,
+  RunnerJob,
+  RunnerFailure,
   InteractiveTranscriptItem,
   RunnerQuestion,
   CodeReviewFinding,
@@ -223,6 +226,12 @@ export const personalRunners = pgTable(
     }),
     name: text("name").notNull(),
     publicKey: text("public_key").notNull().unique(),
+    settings: jsonb("settings").$type<RunnerSettings>(),
+    reservations: jsonb("reservations")
+      .$type<Record<string, RunnerJob>>()
+      .notNull()
+      .default({}),
+    failures: jsonb("failures").$type<RunnerFailure[]>().notNull().default([]),
     pairingHash: text("pairing_hash").unique(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),

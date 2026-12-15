@@ -30,6 +30,8 @@ import {
 import { canManageOrganization, decideWorkspaceAction } from "@concord/policy";
 import {
   type pairRunnerSchema,
+  type RunnerSettings,
+  defaultRunnerSettings,
   type confirmRunnerSchema,
   ACTIVE_SCHEDULE_RUN_STATUSES,
   type organizationRunnerAccessSchema,
@@ -40,6 +42,7 @@ import type { FastifyInstance } from "fastify";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { z } from "zod";
 import { exchangeRunnerTurn } from "./runner-turns.js";
+import { capacityBlock } from "./runner-capacity.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -282,6 +285,58 @@ async function affectedSchedules(
   return names;
 }
 
+export async function changeRunnerLimits(
+  db: Database,
+  actorId: string,
+  requestId: string,
+  id: string,
+  { limits, revision }: RunnerSettings,
+) {
+  return db.transaction(async (tx) => {
+    const managed = await managedOrganizations(tx, actorId);
+    const [runner] = await tx
+      .select()
+      .from(runners)
+      .where(
+        and(
+          eq(runners.id, id),
+          isNull(runners.revokedAt),
+          or(
+            eq(runners.ownerId, actorId),
+            inArray(
+              runners.organizationId,
+              managed.map((o) => o.id),
+            ),
+          ),
+        ),
+      )
+      .for("update");
+    if (!runner) return "missing";
+    if ((runner.settings?.revision ?? 0) !== revision) return "conflict";
+    await tx
+      .update(runners)
+      .set({ settings: { limits, revision: revision + 1 } })
+      .where(eq(runners.id, id));
+    await recordAudit(tx, {
+      workspaceId: null,
+      actorId,
+      requestId,
+      targetType: runner.organizationId
+        ? "organization_runner"
+        : "personal_runner",
+      targetId: id,
+      action: "runner.limits_changed",
+      outcome: "succeeded",
+      metadata: {
+        limits,
+        revision: revision + 1,
+        organizationId: runner.organizationId,
+      },
+    });
+    return "saved";
+  });
+}
+
 export async function listPersonalRunners(db: Database, userId: string) {
   return db.transaction(async (tx) => {
     const managed = await managedOrganizations(tx, userId);
@@ -335,9 +390,27 @@ export async function listPersonalRunners(db: Database, userId: string) {
       access.flatMap((w) => (w.grantId ? [w.grantId] : [])),
     );
     return rows.map(
-      ({ id, name, revokedAt, expiresAt, transport, organizationId }) => ({
+      ({
         id,
         name,
+        revokedAt,
+        expiresAt,
+        transport,
+        organizationId,
+        settings,
+        reservations,
+        failures,
+      }) => ({
+        id,
+        name,
+        capacity: revokedAt
+          ? undefined
+          : {
+              ...(settings ?? defaultRunnerSettings),
+              active: Object.values(reservations),
+              failures,
+              blocked: capacityBlock({ settings, reservations }, "worktree"),
+            },
         organization: organizationId
           ? {
               id: organizationId,

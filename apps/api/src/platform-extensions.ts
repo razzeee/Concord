@@ -8367,9 +8367,16 @@ export function registerPlatformExtensionRoutes(
         ) {
           if (actor.kind !== "user")
             throw new Error("Missing Workbench participant");
-          const connection = () =>
-            runnerConnection(db, workspaceId, actor.userId, runnerId, model);
-          const lease = await connection();
+          const connection = (authorizeExisting = false) =>
+            runnerConnection(
+              db,
+              workspaceId,
+              actor.userId,
+              runnerId,
+              model,
+              authorizeExisting,
+            );
+          const lease = await connection(!!answered);
           if (!lease) throw runnerUnavailable();
           return dispatchRunnerTurn(
             db,
@@ -8389,7 +8396,7 @@ export function registerPlatformExtensionRoutes(
                 actor,
                 profile.id,
               );
-              const current = await connection();
+              const current = await connection(true);
               return (
                 !restricted("read") &&
                 current?.connectionId === connectionId &&
