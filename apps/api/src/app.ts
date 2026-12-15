@@ -223,6 +223,8 @@ import {
   projectScopeSchema,
   idSchema,
   startGapScanSchema,
+  reportGapSchema,
+  gapActionSchema,
   type GapActivity,
   missingStoryAssessment,
   loginSchema,
@@ -291,6 +293,7 @@ import {
   hasGapSources,
   gaps,
   gapEvidence,
+  gapReports,
   indexedContextLinks,
   indexedContextRelationships,
   jobOutbox,
@@ -486,6 +489,7 @@ async function authorizeWorkspace(
     independentDraft?: boolean;
     configureHost?: boolean;
     indexedRead?: boolean;
+    forShare?: boolean;
   } = {},
 ) {
   if (!idSchema.safeParse(workspaceId).success)
@@ -495,6 +499,7 @@ async function authorizeWorkspace(
       ? loadWorkspaceMembership
       : loadWorkspaceAccess;
   const access = await loadAccess(executor, userId, workspaceId, {
+    forShare: options.forShare ?? false,
     includeOrganization:
       options.organizationSettings ||
       options.indexedRead ||
@@ -8422,11 +8427,12 @@ export async function createApp(options: AppOptions) {
     );
 
     async function gapProposals(
+      executor: SqlExecutor,
       userId: string,
       connection: typeof repositoryConnections.$inferSelect,
     ) {
       const { workspaceId } = connection;
-      const access = await loadWorkspaceAccess(db, userId, workspaceId);
+      const access = await loadWorkspaceAccess(executor, userId, workspaceId);
       if (
         !access ||
         decideWorkspaceAction(
@@ -8437,7 +8443,7 @@ export async function createApp(options: AppOptions) {
         ).outcome !== "allow"
       )
         return [];
-      const rows = await db
+      const rows = await executor
         .selectDistinctOn([contextDrafts.id], {
           draft: contextDrafts,
           author: users.name,
@@ -8495,8 +8501,11 @@ export async function createApp(options: AppOptions) {
           {
             covers: storyCoverage([draft.artifact]),
             created: {
-              kind: "draft_created",
-              actor: author ?? "A former member",
+              action: { type: "draft_created" },
+              actor: {
+                id: draft.createdByUserId,
+                name: author ?? "A former member",
+              },
               at: draft.createdAt.toISOString(),
             } satisfies GapActivity,
             relationships: draft.artifact.relationships,
@@ -8511,34 +8520,200 @@ export async function createApp(options: AppOptions) {
       });
     }
 
-    app.get("/api/workspaces/:workspaceId/gaps", async (request, reply) => {
+    type GapContext = Awaited<ReturnType<typeof indexedContext>>;
+
+    function gapEvent(
+      context: GapContext,
+      capabilities: Capability[],
+      user: GapActivity["actor"],
+      action: GapActivity["action"],
+    ) {
+      return {
+        connectionId: context.connection.id,
+        sourceGeneration: context.connection.sourceGeneration,
+        capabilities,
+        entry: {
+          actor: { id: user.id, name: user.name },
+          at: new Date().toISOString(),
+          action,
+        },
+      };
+    }
+
+    async function lockGapSource(
+      tx: Transaction,
+      userId: string,
+      context: GapContext,
+    ) {
+      const { connection, run } = context;
+      const access = await authorizeWorkspace(
+        tx,
+        userId,
+        run.workspaceId,
+        "product.use",
+        { forShare: true },
+      );
+      const [source] = await tx
+        .select({ id: contextIndexRuns.id })
+        .from(contextIndexRuns)
+        .innerJoin(
+          repositoryConnections,
+          eq(repositoryConnections.id, contextIndexRuns.connectionId),
+        )
+        .where(
+          and(
+            eq(contextIndexRuns.id, run.id),
+            eq(contextIndexRuns.current, true),
+            eq(
+              repositoryConnections.sourceGeneration,
+              connection.sourceGeneration,
+            ),
+            eq(repositoryConnections.currentRevision, run.revision),
+            eq(repositoryConnections.status, "current"),
+            isNull(repositoryConnections.pendingUrl),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .for("share");
+      if (
+        !context.currentOrigin ||
+        !source ||
+        context.access.capabilities.some(
+          (cap) => !access.capabilities.includes(cap),
+        )
+      )
+        throw new HttpError(
+          409,
+          "source_changed",
+          "Refresh the published context and try again.",
+        );
+    }
+
+    app.post("/api/workspaces/:workspaceId/gaps", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
+      const { artifactId, quote, reason, kind, impact, impactReason } =
+        reportGapSchema.parse(request.body);
       const context = await indexedContext(user.id, workspaceId);
+      const id = await db.transaction(async (tx) => {
+        await lockGapSource(tx, user.id, context);
+        const [artifact] = await tx
+          .select()
+          .from(indexedContextArtifacts)
+          .where(
+            and(
+              context.visibleArtifacts,
+              eq(indexedContextArtifacts.id, artifactId),
+              eq(indexedContextArtifacts.authoritative, true),
+            ),
+          );
+        if (!artifact?.stableId || !artifact.title)
+          throw new HttpError(
+            404,
+            "not_found",
+            "Published document not found.",
+          );
+        if (!artifact.markdown.includes(quote))
+          throw new HttpError(
+            400,
+            "invalid_quote",
+            "Quote a passage from the published document.",
+          );
+        const id = randomUUID();
+        const discrepancy = createHash("sha256")
+          .update(
+            JSON.stringify([
+              context.connection.id,
+              context.connection.sourceGeneration,
+              kind,
+              reason.toLowerCase(),
+            ]),
+          )
+          .digest("hex");
+        const [created] = await tx
+          .insert(gaps)
+          .values({
+            id,
+            workspaceId,
+            subject: artifact.stableId,
+            discrepancy: `manual:${discrepancy}`,
+            activity: [
+              gapEvent(context, artifact.capabilities, user, {
+                type: "report",
+              }),
+            ],
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (!created)
+          throw new HttpError(
+            409,
+            "duplicate_gap",
+            "Someone already reported this gap.",
+          );
+        await tx.insert(gapReports).values({
+          gapId: id,
+          artifactId,
+          quote,
+          reason,
+          sourceGeneration: context.connection.sourceGeneration,
+          assessment: {
+            kind,
+            impact,
+            impactReason,
+            uncertainty:
+              "A workspace member reported this gap. No scan verified it.",
+            actions: [],
+          },
+        });
+        return id;
+      });
+      return reply.code(201).send({ id });
+    });
+
+    async function visibleGaps(
+      executor: SqlExecutor,
+      context: GapContext,
+      userId: string,
+      gapId?: string,
+    ) {
+      const { workspaceId } = context.run;
       const visible = visibleGapScans(context);
-      const rows = await db
-        .selectDistinctOn([gaps.id], {
-          id: gaps.id,
-          documentType: indexedContextArtifacts.type,
-          feature: sql`(
+      const identity = and(
+        eq(gaps.workspaceId, workspaceId),
+        gapId ? eq(gaps.id, gapId) : undefined,
+      );
+      const feature = (
+        assessment:
+          typeof gapEvidence.assessment | typeof gapReports.assessment,
+      ) => sql`(
             select json_build_object('id', f.stable_id, 'title', f.title)
             from ${indexedContextArtifacts} f
-            where f.run_id = ${gapScans.runId} and f.authoritative and f.type = 'feature'
+            where f.run_id = ${indexedContextArtifacts.runId} and f.authoritative and f.type = 'feature'
               and f.capabilities <@ ${sql.param(context.access.capabilities)}::text[]
-              and (f.id = ${gapEvidence.artifactId} or exists (
+              and (f.id = ${indexedContextArtifacts.id} or exists (
                 select 1 from ${indexedContextRelationships} edge
                 join ${indexedContextArtifacts} subject on subject.id = edge.source_artifact_id
                 where edge.run_id = f.run_id and subject.run_id = f.run_id
                   and edge.resolved_target_artifact_id = f.id and edge.type = 'part-of'
-                  and (subject.id = ${gapEvidence.artifactId}
-                    or subject.stable_id = ${gapEvidence.assessment}->'relatedEvidence'->>'stableId')
+                  and (subject.id = ${indexedContextArtifacts.id}
+                    or subject.stable_id = ${assessment}->'relatedEvidence'->>'stableId')
               ))
-            order by (f.id = ${gapEvidence.artifactId}) desc, f.stable_id limit 1
-          )`,
-          found: sql<GapActivity>`first_value(json_build_object(
-            'kind', 'found', 'actor', ${users.name}, 'at', ${gapScans.completedAt}
+            order by (f.id = ${indexedContextArtifacts.id}) desc, f.stable_id limit 1
+          )`;
+      const rows = await executor
+        .selectDistinctOn([gaps.id], {
+          id: gaps.id,
+          documentType: indexedContextArtifacts.type,
+          feature: feature(gapEvidence.assessment),
+          found: sql<GapActivity | null>`first_value(json_build_object(
+            'action', json_build_object('type','found'),
+            'actor', json_build_object('id', ${users.id}, 'name', ${users.name}),
+            'at', to_char(${gapScans.completedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
           )) over (partition by ${gaps.id} order by ${gapScans.completedAt}, ${gapScans.id})`,
+          activity: gaps.activity,
+          capabilities: gapScans.capabilities,
           assessment: gapEvidence.assessment,
           discrepancy: gaps.discrepancy,
           status: gaps.status,
@@ -8569,42 +8744,278 @@ export async function createApp(options: AppOptions) {
         .where(
           and(
             visible,
-            eq(gaps.workspaceId, workspaceId),
-            eq(gaps.status, "open"),
+            identity,
             inArray(gapScans.status, ["completed", "partial"]),
           ),
         )
         .orderBy(gaps.id, desc(gapScans.createdAt), desc(gapScans.id));
-      const proposals = rows.some((row) => row.discrepancy === "missing-story")
-        ? await gapProposals(user.id, context.connection)
-        : [];
-      const items = rows.map(
-        ({ markdown, discrepancy, assessment, found, ...row }) => {
-          const item = {
-            ...row,
-            assignee: null,
-            activity: [found],
-            ...(assessment ?? missingStoryAssessment),
-          };
-          if (discrepancy !== "missing-story") return item;
-          const match = proposals.find(
-            ({ covers, relationships }) =>
-              relationships.some(
-                (edge) => edge.target === item.evidence.stableId,
-              ) || covers({ ...item.evidence, markdown }),
+      if (
+        context.currentOrigin &&
+        !context.connection.pendingUrl &&
+        context.access.capabilities.includes("product")
+      ) {
+        const reports = await executor
+          .select({
+            id: gaps.id,
+            documentType: indexedContextArtifacts.type,
+            feature: feature(gapReports.assessment),
+            activity: gaps.activity,
+            capabilities: indexedContextArtifacts.capabilities,
+            discrepancy: gaps.discrepancy,
+            status: gaps.status,
+            markdown: indexedContextArtifacts.markdown,
+            assessment: gapReports.assessment,
+            reason: gapReports.reason,
+            evidence: {
+              stableId: gaps.subject,
+              title: indexedContextArtifacts.title,
+              path: indexedContextArtifacts.path,
+              quote: gapReports.quote,
+              revision: contextIndexRuns.revision,
+            },
+          })
+          .from(gaps)
+          .innerJoin(gapReports, eq(gapReports.gapId, gaps.id))
+          .innerJoin(
+            indexedContextArtifacts,
+            eq(indexedContextArtifacts.id, gapReports.artifactId),
+          )
+          .innerJoin(
+            contextIndexRuns,
+            eq(contextIndexRuns.id, indexedContextArtifacts.runId),
+          )
+          .where(
+            and(
+              identity,
+              eq(contextIndexRuns.connectionId, context.connection.id),
+              eq(
+                gapReports.sourceGeneration,
+                context.connection.sourceGeneration,
+              ),
+              arrayContained(
+                indexedContextArtifacts.capabilities,
+                context.access.capabilities,
+              ),
+            ),
           );
-          return match
-            ? {
-                ...item,
-                status: "in_progress",
-                proposal: match.proposal,
-                activity: [found, match.created].sort(
-                  (a, b) => Date.parse(a.at) - Date.parse(b.at),
+        for (const report of reports)
+          rows.push({
+            ...report,
+            found: null,
+            scope: "published",
+            storyCount: 0,
+          });
+      }
+      const proposals = rows.some((row) => row.discrepancy === "missing-story")
+        ? await gapProposals(executor, userId, context.connection)
+        : [];
+      return rows.map(
+        ({
+          markdown,
+          discrepancy,
+          assessment,
+          capabilities,
+          activity: history,
+          found,
+          ...row
+        }) => {
+          const activity = history
+            .filter(
+              (event) =>
+                event.connectionId === context.connection.id &&
+                event.sourceGeneration ===
+                  context.connection.sourceGeneration &&
+                event.capabilities.every((cap) =>
+                  context.access.capabilities.includes(cap),
                 ),
-              }
-            : item;
+            )
+            .map((event) => event.entry);
+          const assignment = activity.findLast(
+            (entry) => entry.action.type === "assign",
+          )?.action;
+          const override = activity.findLast(
+            (entry) => entry.action.type === "impact",
+          )?.action;
+          const lastDecision = activity.findLast(({ action }) =>
+            ["dismiss", "resolve", "reopen"].includes(action.type),
+          )?.action.type;
+          const decisionStatus =
+            lastDecision === "dismiss"
+              ? "dismissed"
+              : lastDecision === "resolve"
+                ? "resolved"
+                : "open";
+          const match =
+            discrepancy === "missing-story"
+              ? proposals.find(
+                  ({ covers, relationships }) =>
+                    relationships.some(
+                      (edge) => edge.target === row.evidence.stableId,
+                    ) || covers({ ...row.evidence, markdown }),
+                )
+              : undefined;
+          const proposal = match?.proposal;
+          if (found) activity.push(found);
+          if (match) activity.push(match.created);
+          activity.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+          const version = createHash("sha256")
+            .update(
+              JSON.stringify([
+                context.connection.id,
+                context.connection.sourceGeneration,
+                row.id,
+                row.evidence,
+                row.reason,
+                assessment,
+                activity,
+                proposal,
+              ]),
+            )
+            .digest("hex");
+          return {
+            capabilities,
+            history,
+            item: {
+              ...row,
+              activity,
+              status:
+                proposal && decisionStatus === "open"
+                  ? "in_progress"
+                  : decisionStatus,
+              ...(proposal && { proposal }),
+              ...(assessment ?? missingStoryAssessment),
+              version,
+              assignee:
+                assignment?.type === "assign" ? assignment.member : null,
+              ...(override?.type === "impact" && {
+                impact: override.impact,
+                impactReason: override.reason,
+              }),
+            },
+          };
         },
       );
+    }
+
+    app.get(
+      "/api/workspaces/:workspaceId/gap-assignees",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+        return db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .innerJoin(
+            workspaceMemberships,
+            eq(workspaceMemberships.userId, users.id),
+          )
+          .where(
+            and(
+              eq(workspaceMemberships.workspaceId, workspaceId),
+              eq(users.suspended, false),
+              isNull(users.deactivatedAt),
+            ),
+          )
+          .orderBy(users.name, users.id);
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/gaps/:gapId/actions",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, gapId } = request.params as {
+          workspaceId: string;
+          gapId: string;
+        };
+        const id = idSchema.parse(gapId);
+        const input = gapActionSchema.parse(request.body);
+        const context = await indexedContext(user.id, workspaceId);
+        return db.transaction(async (tx) => {
+          await lockGapSource(tx, user.id, context);
+          const identity = and(
+            eq(gaps.id, id),
+            eq(gaps.workspaceId, workspaceId),
+          );
+          await tx
+            .select({ id: gaps.id })
+            .from(gaps)
+            .where(identity)
+            .for("update");
+          const [visible] = await visibleGaps(tx, context, user.id, id);
+          if (!visible) throw new HttpError(404, "not_found", "Gap not found.");
+          const { item } = visible;
+          const { action } = input;
+          const closed =
+            item.status === "resolved" || item.status === "dismissed";
+          if (
+            input.version !== item.version ||
+            (action.type === "reopen" && !closed) ||
+            (closed && (action.type === "dismiss" || action.type === "resolve"))
+          )
+            throw new HttpError(
+              409,
+              "gap_changed",
+              "This gap changed. Check the latest activity before trying again.",
+            );
+          let decision: GapActivity["action"];
+          if (action.type === "assign") {
+            const { userId } = action;
+            let member = null;
+            if (userId) {
+              const access = await loadWorkspaceAccess(
+                tx,
+                userId,
+                workspaceId,
+                { forShare: true },
+              );
+              const [target] = await tx
+                .select({ id: users.id, name: users.name })
+                .from(users)
+                .where(and(eq(users.id, userId), isNull(users.deactivatedAt)));
+              if (!access || !target)
+                throw new HttpError(
+                  400,
+                  "invalid_assignee",
+                  "Choose a workspace member with access.",
+                );
+              member = target;
+            }
+            decision = { type: "assign", member };
+          } else decision = action;
+          const status =
+            action.type === "resolve"
+              ? "resolved"
+              : action.type === "dismiss"
+                ? "dismissed"
+                : action.type === "reopen"
+                  ? "open"
+                  : undefined;
+          await tx
+            .update(gaps)
+            .set({
+              status,
+              activity: [
+                ...visible.history,
+                gapEvent(context, visible.capabilities, user, decision),
+              ],
+            })
+            .where(identity);
+          return { id };
+        });
+      },
+    );
+
+    app.get("/api/workspaces/:workspaceId/gaps", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const context = await indexedContext(user.id, workspaceId);
+      const rows = await visibleGaps(db, context, user.id);
+      const items = rows.map(({ item }) => item);
       return {
         items,
         openCount: items.filter((item) => item.status === "open").length,

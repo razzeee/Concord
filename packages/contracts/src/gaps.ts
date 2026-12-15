@@ -101,10 +101,49 @@ export const missingStoryAssessment: GapAssessment = {
   actions: ["Draft a story", "Link an existing story"],
 };
 
+const explanation = z.string().trim().min(1).max(2000);
+export const reportGapSchema = z.strictObject({
+  artifactId: z.uuid(),
+  quote: explanation,
+  reason: explanation,
+  kind: gapAssessmentSchema.shape.kind,
+  impact: gapAssessmentSchema.shape.impact,
+  impactReason: explanation,
+});
+export const gapReceiptSchema = z.object({ id: z.uuid() });
+export const gapMemberSchema = z.object({ id: z.uuid(), name: z.string() });
+export const gapMembersSchema = z.array(gapMemberSchema);
+const decisions = [
+  z.strictObject({ type: z.literal("comment"), text: explanation }),
+  z.strictObject({
+    type: z.literal("impact"),
+    impact: gapAssessmentSchema.shape.impact,
+    reason: explanation,
+  }),
+  z.strictObject({
+    type: z.literal("dismiss"),
+    reason: explanation.optional(),
+  }),
+  z.strictObject({ type: z.literal("resolve") }),
+  z.strictObject({ type: z.literal("reopen") }),
+] as const;
+export const gapActionSchema = z.strictObject({
+  version: z.string().length(64),
+  action: z.discriminatedUnion("type", [
+    ...decisions,
+    z.strictObject({ type: z.literal("assign"), userId: z.uuid().nullable() }),
+  ]),
+});
 const gapActivitySchema = z.object({
-  kind: z.enum(["found", "draft_created"]),
-  actor: z.string(),
-  at: z.string(),
+  actor: gapMemberSchema.extend({ id: z.uuid().nullable() }),
+  at: z.iso.datetime(),
+  action: z.discriminatedUnion("type", [
+    ...decisions,
+    z.object({ type: z.literal("found") }),
+    z.object({ type: z.literal("draft_created") }),
+    z.object({ type: z.literal("report") }),
+    z.object({ type: z.literal("assign"), member: gapMemberSchema.nullable() }),
+  ]),
 });
 export type GapActivity = z.infer<typeof gapActivitySchema>;
 
@@ -112,9 +151,10 @@ export const gapSchema = gapAssessmentSchema.extend({
   id: z.uuid(),
   documentType: z.string(),
   feature: z.object({ id: z.string(), title: z.string() }).nullable(),
-  assignee: z.object({ id: z.uuid(), name: z.string() }).nullable(),
   activity: z.array(gapActivitySchema),
-  status: z.enum(["open", "in_progress"]),
+  version: z.string(),
+  assignee: gapMemberSchema.nullable(),
+  status: z.enum(["open", "in_progress", "resolved", "dismissed"]),
   proposal: z
     .object({
       kind: z.enum(["draft", "review"]),

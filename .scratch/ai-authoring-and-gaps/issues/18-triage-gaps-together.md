@@ -6,9 +6,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Require evidence for a manual report. Allow optional assignment, comments and explained impact overrides without changing story ownership.
-- [ ] Dismiss with an optional reason, resolve manually and reopen. Keep attributed history and update another member's view. Reject stale and unauthorized actions.
-- [ ] Preserve a dismissal across scans of unchanged evidence. Exercise reporting and decisions without a model provider.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Require evidence for a manual report. Allow optional assignment, comments and explained impact overrides without changing story ownership.
+- [x] Dismiss with an optional reason, resolve manually and reopen. Keep attributed history and update another member's view. Reject stale and unauthorized actions.
+- [x] Preserve a dismissal across scans of unchanged evidence. Exercise reporting and decisions without a model provider.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

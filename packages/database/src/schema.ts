@@ -10,6 +10,7 @@ import type {
   AbuseReport,
   SuggestionPolicy,
   DocumentSuggestion,
+  GapActivity,
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
@@ -1641,6 +1642,17 @@ export const gaps = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     subject: text("subject").notNull(),
     discrepancy: text("discrepancy").notNull(),
+    activity: jsonb("activity")
+      .$type<
+        {
+          connectionId: string;
+          sourceGeneration: number;
+          capabilities: Capability[];
+          entry: GapActivity;
+        }[]
+      >()
+      .notNull()
+      .default([]),
     status: text("status").notNull().default("open"),
   },
   (table) => [
@@ -1651,6 +1663,19 @@ export const gaps = pgTable(
     ),
   ],
 );
+
+export const gapReports = pgTable("gap_reports", {
+  gapId: uuid("gap_id")
+    .primaryKey()
+    .references(() => gaps.id, { onDelete: "cascade" }),
+  artifactId: uuid("artifact_id")
+    .notNull()
+    .references(() => indexedContextArtifacts.id, { onDelete: "cascade" }),
+  sourceGeneration: integer("source_generation").notNull(),
+  quote: text("quote").notNull(),
+  reason: text("reason").notNull(),
+  assessment: jsonb("assessment").$type<GapAssessment>().notNull(),
+});
 
 export const gapEvidence = pgTable(
   "gap_evidence",

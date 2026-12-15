@@ -4,6 +4,7 @@ import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import * as concord from "@/api/generated/concord";
 import { FindGaps } from "@/components/find-gaps";
+import { GapActions, ReportGapDialog } from "@/components/gap-triage";
 import { Button } from "@/components/ui/button";
 import {
   NativeSelect,
@@ -20,13 +21,16 @@ import { useWorkspaceRoute } from "@/lib/workspace-route";
 
 type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
 
-export function useGaps(workspace: ReturnType<typeof useWorkspace>["data"]) {
+export function useGaps(
+  workspace: ReturnType<typeof useWorkspace>["data"],
+  refetchInterval = 30_000,
+) {
   return concord.useGetApiWorkspacesWorkspaceIdGaps(workspace?.id ?? "", {
     query: {
       enabled: Boolean(
         workspace?.capabilities.includes("product") && !workspace.inheritedOnly,
       ),
-      refetchInterval: 30_000,
+      refetchInterval,
       retry: false,
     },
   });
@@ -69,10 +73,11 @@ function watchWidth(update: () => void) {
 }
 
 function GapDetails({ gap }: { gap: Gap }) {
+  const { workspaceId } = useWorkspaceRoute();
   return (
     <div className="grid min-w-0 gap-5 text-sm [overflow-wrap:anywhere]">
       <div>
-        <p className="mb-2 text-xs text-muted-foreground">
+        <p aria-live="polite" className="mb-2 text-xs text-muted-foreground">
           {label(gap.kind)} · {label(gap.status)} ·{" "}
           {gap.assignee?.name ?? "Unassigned"}
         </p>
@@ -111,31 +116,17 @@ function GapDetails({ gap }: { gap: Gap }) {
           </a>
         </section>
       )}
-      <section>
-        <h2 className="mb-1 font-semibold">Possible actions</h2>
-        <ul className="list-disc ps-5">
-          {gap.actions.map((action) => (
-            <li key={action}>{action}</li>
-          ))}
-        </ul>
-      </section>
-      <section>
-        <h2 className="mb-2 font-semibold">Activity</h2>
-        <ol className="grid gap-2">
-          {gap.activity.map(({ actor, at, kind }) => (
-            <li key={`${kind}-${at}`}>
-              <p>
-                {kind === "found"
-                  ? `${actor}'s scan found this gap.`
-                  : `${actor} created the linked draft.`}
-              </p>
-              <time className="text-xs text-muted-foreground" dateTime={at}>
-                {new Date(at).toLocaleString()}
-              </time>
-            </li>
-          ))}
-        </ol>
-      </section>
+      {!!gap.actions.length && (
+        <section>
+          <h2 className="mb-1 font-semibold">Possible actions</h2>
+          <ul className="list-disc ps-5">
+            {gap.actions.map((action) => (
+              <li key={action}>{action}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <GapActions key={gap.id} gap={gap} workspaceId={workspaceId} />
     </div>
   );
 }
@@ -143,7 +134,7 @@ function GapDetails({ gap }: { gap: Gap }) {
 export function GapsPage() {
   const { workspaceId } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
-  const query = useGaps(workspace);
+  const query = useGaps(workspace, 3000);
   const search = useSearch({ from: "/app/$workspaceSlug/gaps" });
   const navigate = useNavigate({ from: "/$workspaceSlug/gaps" });
   const items =
@@ -177,6 +168,11 @@ export function GapsPage() {
   >();
   for (const item of items) {
     if (
+      !search.status &&
+      (item.status === "resolved" || item.status === "dismissed")
+    )
+      continue;
+    if (
       !filters.every(
         ([key]) => !search[key] || values(item, key).includes(search[key]),
       )
@@ -204,9 +200,22 @@ export function GapsPage() {
         </article>
       )}
       <section className={pagePad} hidden={!!selected && mobile}>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className={pageTitle}>Gaps</h1>
-          {query.isEnabled && <FindGaps workspaceId={workspaceId} />}
+          {query.isEnabled && (
+            <div className="flex items-center gap-2">
+              <FindGaps workspaceId={workspaceId} />
+              {workspace?.actions.includes("product.use") &&
+                !workspace.archivedAt && (
+                  <ReportGapDialog
+                    workspaceId={workspaceId}
+                    onReported={(gap) =>
+                      void navigate({ search: { ...search, gap } })
+                    }
+                  />
+                )}
+            </div>
+          )}
         </div>
         {!query.isEnabled ? (
           <p>Gaps are unavailable.</p>
@@ -219,6 +228,14 @@ export function GapsPage() {
             <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
               {filters.map(([key, title, all]) => {
                 const options = new Map<string, string>();
+                if (key === "status")
+                  for (const value of [
+                    "open",
+                    "in_progress",
+                    "dismissed",
+                    "resolved",
+                  ])
+                    options.set(value, label(value));
                 for (const item of items)
                   for (const value of values(item, key))
                     options.set(

@@ -26,8 +26,9 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItem = {
   id: string;
   documentType: string;
   feature: GetApiWorkspacesWorkspaceIdGaps200ItemsItemFeature;
-  assignee: GetApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee;
   activity: GetApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem[];
+  version: string;
+  assignee: GetApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee;
   status: GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus;
   proposal?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemProposal;
   scope: GetApiWorkspacesWorkspaceIdGaps200ItemsItemScope;
