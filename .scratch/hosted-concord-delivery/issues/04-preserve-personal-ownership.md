@@ -29,6 +29,6 @@ The compiled migration ran twice against a populated copy of the `a312b596` sche
 
 ## Upgrade and recovery
 
-Back up the database and drain writers before running `pnpm db:migrate`. Migration `0044_workspace_owners` adds a table. The migration command then assigns each unowned workspace to its sole workspace administrator only if that account is active and no successful creation audit contradicts it. Memberships still determine access.
+Back up the database and drain writers before running `pnpm db:migrate`. Migration `0044_workspace_owners` adds a table. For each unowned workspace, the migration assigns ownership to the creator if all successful creation events identify the same person and that person is still an active workspace administrator. Without a successful creation event, the workspace must have exactly one administrator and that account must be active. Memberships still determine access.
 
 On ambiguity, keep the previous reader and stop the rollout. The installation owner must verify each reported workspace and account independently. Record the decision and insert the confirmed `workspace_id` and `user_id` into `workspace_owners` without editing roles. Rerun the command and compare access before reopening writes. If ownership cannot be established or access differs, retain the previous release. Run the backfill again after any writes by the previous release.

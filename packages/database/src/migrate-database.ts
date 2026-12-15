@@ -25,16 +25,18 @@ export async function backfillWorkspaceOwners(
       left join workspace_owners o on o.workspace_id = m.workspace_id
       where o.workspace_id is null and 'admin' = any(m.roles)
         and u.deactivated_at is null
-        and not exists (
-          select 1 from workspace_memberships other
-          where other.workspace_id = m.workspace_id
-            and other.user_id <> m.user_id and 'admin' = any(other.roles)
-        )
-        and not exists (
-          select 1 from audit_events a
-          where a.workspace_id = m.workspace_id
-            and a.action = 'workspace.created' and a.outcome = 'succeeded'
-            and a.actor_id is distinct from m.user_id
+        and coalesce(
+          (
+            select bool_and(a.actor_id is not distinct from m.user_id)
+            from audit_events a
+            where a.workspace_id = m.workspace_id
+              and a.action = 'workspace.created' and a.outcome = 'succeeded'
+          ),
+          not exists (
+            select 1 from workspace_memberships other
+            where other.workspace_id = m.workspace_id
+              and other.user_id <> m.user_id and 'admin' = any(other.roles)
+          )
         )
       on conflict (workspace_id) do nothing
     `);

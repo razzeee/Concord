@@ -1673,37 +1673,85 @@ integration("walking-skeleton API", () => {
     expect(await access()).toEqual(before);
   });
 
+  function legacyCreation(workspaceId: string, actorId: string | null) {
+    return {
+      workspaceId,
+      actorId,
+      action: "workspace.created",
+      targetType: "workspace",
+      targetId: workspaceId,
+      requestId: "legacy",
+      outcome: "succeeded",
+    };
+  }
+
+  test("legacy ownership follows the recorded creator among multiple admins", async () => {
+    await signIn();
+    await signIn("second@example.com");
+    const [other, creator] = await database.db.select().from(users);
+    const [workspace] = await database.db
+      .insert(workspaces)
+      .values({ name: "Shared", slug: "shared" })
+      .returning();
+    const workspaceId = workspace!.id;
+    await database.db.insert(workspaceMemberships).values([
+      { workspaceId, userId: other!.id, roles: ["admin"] },
+      { workspaceId, userId: creator!.id, roles: ["admin"] },
+    ]);
+    await database.db
+      .insert(auditEvents)
+      .values([
+        legacyCreation(workspaceId, creator!.id),
+        { ...legacyCreation(workspaceId, other!.id), outcome: "failed" },
+      ]);
+    await backfillWorkspaceOwners(database.db);
+    expect(await database.db.select().from(workspaceOwners)).toEqual([
+      { workspaceId, userId: creator!.id, organizationId: null },
+    ]);
+  });
+
   test("ambiguous legacy ownership reports workspace IDs and blocks the whole backfill", async () => {
     await signIn();
     await signIn("second@example.com");
     const [first, second] = await database.db.select().from(users);
-    const [clear, shared, missing, changed] = await database.db
-      .insert(workspaces)
-      .values(
-        ["clear", "shared", "missing", "changed"].map((slug) => ({
-          slug,
-          name: slug,
-        })),
-      )
-      .returning();
+    const [clear, shared, missing, changed, disputed, unknown] =
+      await database.db
+        .insert(workspaces)
+        .values(
+          ["clear", "shared", "missing", "changed", "disputed", "unknown"].map(
+            (slug) => ({
+              slug,
+              name: slug,
+            }),
+          ),
+        )
+        .returning();
     await database.db.insert(workspaceMemberships).values([
       { workspaceId: clear!.id, userId: first!.id, roles: ["admin"] },
       { workspaceId: shared!.id, userId: first!.id, roles: ["admin"] },
       { workspaceId: shared!.id, userId: second!.id, roles: ["admin"] },
       { workspaceId: missing!.id, userId: second!.id, roles: ["viewer"] },
       { workspaceId: changed!.id, userId: second!.id, roles: ["admin"] },
+      { workspaceId: disputed!.id, userId: first!.id, roles: ["admin"] },
+      { workspaceId: disputed!.id, userId: second!.id, roles: ["admin"] },
+      { workspaceId: unknown!.id, userId: first!.id, roles: ["admin"] },
     ]);
-    await database.db.insert(auditEvents).values({
-      workspaceId: changed!.id,
-      actorId: first!.id,
-      action: "workspace.created",
-      targetType: "workspace",
-      targetId: changed!.id,
-      requestId: "legacy",
-      outcome: "succeeded",
-    });
+    await database.db
+      .insert(auditEvents)
+      .values([
+        legacyCreation(changed!.id, first!.id),
+        legacyCreation(disputed!.id, first!.id),
+        legacyCreation(disputed!.id, second!.id),
+        legacyCreation(unknown!.id, null),
+      ]);
     const before = await database.db.select().from(workspaceMemberships);
-    const blocked = [shared!.id, missing!.id, changed!.id].sort();
+    const blocked = [
+      shared!.id,
+      missing!.id,
+      changed!.id,
+      disputed!.id,
+      unknown!.id,
+    ].sort();
     await expect(backfillWorkspaceOwners(database.db)).rejects.toThrow(
       `Ambiguous workspace ownership: ${blocked.join(", ")}`,
     );
