@@ -191,13 +191,13 @@ export async function connectRunner(
     )
     .returning({ id: runners.id });
   if (!updated) return;
-  const turn = await exchangeRunnerTurn(id, next, model, result);
+  const exchange = await exchangeRunnerTurn(db, id, next, model, result);
   return {
     state: "connected",
     connectionId: next,
     acceptsWorktree: true,
     acceptsTurns: true,
-    turn,
+    ...exchange,
   };
 }
 

@@ -116,9 +116,26 @@ export async function runnerConnection(
   const selected = (await eligible(db, workspaceId, actorId)).find(
     (r) => r.id === runnerId,
   );
-  return selected?.online && selected.worktree && selected.model === model
-    ? selected.connectionId
-    : null;
+  if (
+    !selected?.online ||
+    !selected.worktree ||
+    selected.model !== model ||
+    !selected.connectionId
+  )
+    return null;
+  const [grant] = await db
+    .select({ id: grants.id })
+    .from(grants)
+    .where(
+      and(
+        eq(grants.workspaceId, workspaceId),
+        eq(grants.runnerId, runnerId),
+        or(isNull(grants.userId), eq(grants.userId, actorId)),
+      ),
+    )
+    .orderBy(grants.id)
+    .limit(1);
+  return grant && { connectionId: selected.connectionId, grantId: grant.id };
 }
 
 async function canPrepare(

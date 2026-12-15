@@ -248,6 +248,8 @@ export function CommandPalette({
               activeWorkbenchThread &&
               !activeWorkbenchThread.profileRestriction &&
               activeThreadDetail.data &&
+              activeThreadDetail.data.view.runFailure?.reason !==
+                "history_only" &&
               !activeThreadDetail.isError ? (
                 <CommandItem
                   value="Reset context clear workbench thread handoff"

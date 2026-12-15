@@ -36,7 +36,13 @@ for (const key of ["", "provider-fixture-secret"]) {
       });
       res.end(
         JSON.stringify({
-          choices: [{ message: { content: `Explanation ${key}` } }],
+          choices: [
+            {
+              message: {
+                content: `Explanation ${key} /home/device/private TOKEN=fixture-sensitive`,
+              },
+            },
+          ],
         }),
       );
     });
@@ -49,14 +55,22 @@ for (const key of ["", "provider-fixture-secret"]) {
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
       pulses.push(body);
-      if (body.result || pulses.length > 2) return res.writeHead(403).end();
+      const deliveries = pulses.filter((p) => p.result).length;
+      if (
+        (body.result && deliveries <= 2) ||
+        deliveries > 3 ||
+        (deliveries === 3 && !body.result) ||
+        pulses.length > 8
+      )
+        return res.writeHead(403).end();
       res.end(
         JSON.stringify({
           state: "connected",
           connectionId,
           acceptsWorktree: true,
           acceptsTurns: true,
-          ...(body.model ? { turn } : {}),
+          ...(body.model && pulses.length <= 2 ? { turn } : {}),
+          ...(body.result ? { acknowledged: turn.id, turn } : {}),
         }),
       );
     });
@@ -74,19 +88,24 @@ for (const key of ["", "provider-fixture-secret"]) {
         localKey: privateKey.export({ type: "pkcs8", format: "pem" }),
       }),
     );
-    await assert.rejects(
-      promisify(execFile)(process.execPath, [cli, "connect", id], {
-        timeout: 40000,
-        env: {
-          XDG_STATE_HOME: root,
-          HOME: root,
-          CONCORD_RUNNER_MODEL: "fixture",
-          CONCORD_RUNNER_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-          CONCORD_RUNNER_MODEL_KEY: key,
-        },
-      }),
-      /Connection denied/,
-    );
+    const connect = () =>
+      assert.rejects(
+        promisify(execFile)(process.execPath, [cli, "connect", id], {
+          timeout: 40000,
+          env: {
+            XDG_STATE_HOME: root,
+            HOME: root,
+            CONCORD_RUNNER_MODEL: "fixture",
+            CONCORD_RUNNER_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
+            CONCORD_RUNNER_MODEL_KEY: key,
+          },
+        }),
+        /Connection denied/,
+      );
+    await connect();
+    const first = pulses.at(-1).result;
+    await connect();
+    assert.equal(pulses.at(-1).result, undefined);
     assert.deepEqual(calls, [
       {
         authorization: key ? `Bearer ${key}` : undefined,
@@ -95,8 +114,16 @@ for (const key of ["", "provider-fixture-secret"]) {
     ]);
     assert.deepEqual(
       pulses.flatMap((pulse) => pulse.result ?? []),
-      [{ id: turn.id, text: `Explanation ${key ? "[redacted]" : ""}` }],
+      [first, first, first],
     );
-    assert.doesNotMatch(JSON.stringify(pulses), /provider-fixture-secret/);
+    assert.equal(first.id, turn.id);
+    assert.equal(
+      first.text,
+      `Explanation ${key ? "[redacted]" : ""} [local path] [redacted]`,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(pulses),
+      /provider-fixture-secret|private|fixture-sensitive/,
+    );
   });
 }

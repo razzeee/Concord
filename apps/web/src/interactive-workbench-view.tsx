@@ -477,6 +477,7 @@ function TranscriptSkeleton({
 function formatRunFailureTitle(
   failure: NonNullable<InteractiveThreadView["runFailure"]>,
 ): string {
+  if (failure.reason === "history_only") return "Read-only history";
   switch (failure.kind) {
     case "context_limit":
       return "Context window limit reached";
@@ -1085,6 +1086,8 @@ export function InteractiveWorkbenchPanel({
       detailQuery.error.code === "agent_profile_required"),
   );
   const accessibleDetail = profileUnavailable ? undefined : detailQuery.data;
+  const historyOnly =
+    accessibleDetail?.view.runFailure?.reason === "history_only";
   const linkedMessageId = search.message?.split(".")[0];
   const [messageLink, setMessageLink] = useState<{
     entryId: string;
@@ -1100,6 +1103,7 @@ export function InteractiveWorkbenchPanel({
           enabled: Boolean(
             activeId &&
             linkedMessageId &&
+            !historyOnly &&
             accessibleDetail &&
             !detailQuery.isError,
           ),
@@ -1258,13 +1262,13 @@ export function InteractiveWorkbenchPanel({
   } = useWorkbenchTranscript({
     workspaceId,
     threadId: activeId,
-    profileUnavailable,
+    profileUnavailable: profileUnavailable || historyOnly,
     detail: accessibleDetail,
     detailUpdatedAt: detailQuery.dataUpdatedAt,
     detailKey,
     threadsKey,
     linkedMessage:
-      linkedMessageId && search.message
+      !historyOnly && linkedMessageId && search.message
         ? { key: search.message, page: linkedMessagePage }
         : undefined,
   });
@@ -1272,7 +1276,7 @@ export function InteractiveWorkbenchPanel({
   const canAccessProfile = Boolean(accessibleDetail);
   const canManageRun =
     canEdit && (canAccessProfile || profileRestriction === "disabled");
-  const canEditRun = canEdit && canAccessProfile;
+  const canEditRun = canEdit && canAccessProfile && !historyOnly;
   const canPush =
     canEditRun &&
     thread?.status === "active" &&

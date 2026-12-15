@@ -1,24 +1,75 @@
-import { runnerTurnSchema, type runnerPulseSchema } from "@concord/contracts";
+import {
+  runnerTurnSchema,
+  sanitizeRunnerText,
+  type runnerPulseSchema,
+} from "@concord/contracts";
+import {
+  readWorkbenchCheckpoint,
+  redactToolSecrets,
+} from "@concord/agents/interactive";
+import {
+  runnerEvents,
+  personalRunnerGrants,
+  personalRunners,
+  interactiveThreads,
+  type createDatabase,
+} from "@concord/database";
+import { and, eq, exists, gt, isNull } from "drizzle-orm";
+import { getCachedInteractiveSession } from "./interactive-workbench.js";
 import type { z } from "zod";
 
 type Turn = z.infer<typeof runnerTurnSchema>;
+type Database = ReturnType<typeof createDatabase>["db"];
 type Pending = {
   turn: Turn;
-  connectionId: string;
+  grantId: string;
   claimed: boolean;
-  authorize: () => Promise<boolean>;
+  authorize: (connectionId: string) => Promise<boolean>;
   finish: (text: string | null) => void;
 };
 const pending = new Map<string, Pending>();
 
+export function hasPendingTurn(runnerId: string, id: string) {
+  return pending.get(runnerId)?.turn.id === id;
+}
+
 export async function dispatchRunnerTurn(
+  db: Database,
   runnerId: string,
-  connectionId: string,
+  grantId: string,
+  storagePath: string,
   input: Omit<Turn, "id">,
   signal: AbortSignal,
   authorize: Pending["authorize"],
 ) {
   const turn = runnerTurnSchema.parse({ ...input, id: crypto.randomUUID() });
+  if (pending.has(runnerId) || signal.aborted)
+    throw new Error("Personal runner unavailable");
+  const view = await (
+    await getCachedInteractiveSession(turn.threadId)
+  )?.snapshot();
+  const user = view?.items.findLast((item) => item.kind === "user");
+  const entryId = view?.lastEntryId;
+  if (!entryId || !user) throw new Error("Missing Runner submission");
+  const journalIdentity = await readWorkbenchCheckpoint(storagePath, entryId);
+  if (!journalIdentity) throw new Error("Missing Runner journal");
+  const prompt = {
+    id: user.id,
+    kind: user.kind,
+    author: user.author,
+    text: sanitizeRunnerText(
+      redactToolSecrets(user.submittedText ?? user.text),
+    ),
+  };
+  await db.insert(runnerEvents).values({
+    id: turn.id,
+    runnerId,
+    threadId: turn.threadId,
+    entryId,
+    journalIdentity,
+    model: turn.model,
+    prompt,
+  });
   if (pending.has(runnerId) || signal.aborted)
     throw new Error("Personal runner unavailable");
   return new Promise<string>((resolve, reject) => {
@@ -32,9 +83,11 @@ export async function dispatchRunnerTurn(
     }
     pending.set(runnerId, {
       turn,
-      connectionId,
+      grantId,
       claimed: false,
-      authorize,
+      authorize: async (connectionId) =>
+        (await readWorkbenchCheckpoint(storagePath, entryId)) ===
+          journalIdentity && (await authorize(connectionId)),
       finish,
     });
     signal.addEventListener("abort", abort, { once: true });
@@ -42,27 +95,89 @@ export async function dispatchRunnerTurn(
 }
 
 export async function exchangeRunnerTurn(
+  db: Database,
   id: string,
   connectionId: string,
   model: string | undefined,
   result: z.infer<typeof runnerPulseSchema>["result"],
 ) {
   const entry = pending.get(id);
-  if (!entry) return;
-  if (entry.connectionId !== connectionId || entry.turn.model !== model) {
-    entry.finish(null);
-    return;
+  if (!model) return;
+  if (result && result.id !== entry?.turn.id) {
+    const [receipt] = await db
+      .select({ result: runnerEvents.result })
+      .from(runnerEvents)
+      .where(
+        and(
+          eq(runnerEvents.runnerId, id),
+          eq(runnerEvents.id, result.id),
+          eq(runnerEvents.model, model),
+          eq(runnerEvents.accepted, true),
+        ),
+      );
+    if (receipt && receipt.result === clean(result.text))
+      return { acknowledged: result.id };
+    return { rejected: result.id };
   }
-  if (entry.claimed && result?.id !== entry.turn.id) return;
-  if (!(await entry.authorize().catch(() => false))) {
-    entry.finish(null);
+  if (!entry || entry.turn.model !== model || (result && !entry.claimed))
     return;
+  if (!(await entry.authorize(connectionId).catch(() => false))) {
+    entry.finish(null);
+    return result ? { rejected: result.id } : undefined;
   }
   if (pending.get(id) !== entry) return;
   if (!entry.claimed) {
     entry.claimed = true;
-    return entry.turn;
+    return { turn: entry.turn };
   }
-  if (result?.id === entry.turn.id) entry.finish(result.text);
-  return;
+  if (!result) return;
+  const text = clean(result.text);
+  const [accepted] = await db
+    .update(runnerEvents)
+    .set({ result: text, accepted: true })
+    .where(
+      and(
+        eq(runnerEvents.id, result.id),
+        eq(runnerEvents.accepted, false),
+        exists(
+          db
+            .select({ id: personalRunners.id })
+            .from(personalRunners)
+            .innerJoin(
+              personalRunnerGrants,
+              eq(personalRunnerGrants.runnerId, personalRunners.id),
+            )
+            .innerJoin(
+              interactiveThreads,
+              and(
+                eq(interactiveThreads.id, entry.turn.threadId),
+                eq(
+                  interactiveThreads.workspaceId,
+                  personalRunnerGrants.workspaceId,
+                ),
+              ),
+            )
+            .where(
+              and(
+                eq(personalRunners.id, id),
+                eq(personalRunnerGrants.id, entry.grantId),
+                eq(personalRunners.connectionId, connectionId),
+                isNull(personalRunners.revokedAt),
+                gt(personalRunners.expiresAt, new Date()),
+                eq(personalRunners.model, model),
+                eq(interactiveThreads.personalRunnerId, id),
+                eq(interactiveThreads.status, "active"),
+              ),
+            ),
+        ),
+      ),
+    )
+    .returning({ id: runnerEvents.id });
+  if (!accepted) return;
+  entry.finish(text);
+  return { acknowledged: result.id };
+}
+
+function clean(text: string | null) {
+  return text && sanitizeRunnerText(redactToolSecrets(text));
 }

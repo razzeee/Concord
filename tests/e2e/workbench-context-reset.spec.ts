@@ -15,6 +15,7 @@ test("resets workbench context via thread menu and command palette", async ({
     updatedAt: new Date().toISOString(),
   };
   const resetPayloads: Array<Record<string, unknown>> = [];
+  let historyOnly = true;
   let profileRestriction: "private" | "disabled" | undefined;
   const items: Array<{
     id: string;
@@ -87,7 +88,13 @@ test("resets workbench context via thread menu and command palette", async ({
         pendingQuestions: [],
         queuedInputs: 0,
         streamingText: "",
-        runFailure: null,
+        runFailure: historyOnly
+          ? {
+              reason: "history_only",
+              detail: "The original journal is missing.",
+              retryable: false,
+            }
+          : null,
         compactionFailure: null,
       },
       diff: { changedFiles: [], diff: "" },
@@ -131,6 +138,16 @@ test("resets workbench context via thread menu and command palette", async ({
   });
 
   await page.goto(`/${workspaceSlug}/workbench/${thread.number}`);
+  await expect(page.getByText("Read-only history")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("dialog").getByRole("combobox").fill("Reset context");
+  await expect(page.getByRole("option", { name: "Reset context" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+
+  historyOnly = false;
+  await page.reload();
   await expect(page.getByText("Earlier investigation message")).toBeVisible({
     timeout: 10_000,
   });

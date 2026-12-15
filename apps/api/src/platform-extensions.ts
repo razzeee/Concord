@@ -2,6 +2,7 @@ import { ExtensionHttpError } from "./extension-http-error.js";
 import { lockActiveAccount } from "./account-lock.js";
 import { preferredRunner, runnerConnection } from "./personal-runner-access.js";
 import { dispatchRunnerTurn } from "./runner-turns.js";
+import { retainParkedQuestion, retainedHistory } from "./workbench-history.js";
 import type { runnerTurnSchema } from "@concord/contracts";
 import {
   disclosureDigest,
@@ -8257,12 +8258,25 @@ export function registerPlatformExtensionRoutes(
     return status === "Finished" && awaitingResult(thread) ? null : status;
   }
 
+  async function requireMatchingJournal(
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    const history = await retainedHistory(db, thread);
+    if (history)
+      throw new ExtensionHttpError(
+        409,
+        "history_only",
+        history.runFailure?.detail ?? missingJournal,
+      );
+  }
+
   async function resolveInteractiveContext(
     workspaceId: string,
     userId: string,
     thread: typeof interactiveThreads.$inferSelect,
     purpose?: "abort" | { replacementId: string; model: string | null },
   ) {
+    await requireMatchingJournal(thread);
     if (!hasWaitJournal(thread.storagePath)) {
       const [wait] = await db
         .select({ id: workbenchWatches.id })
@@ -8349,17 +8363,24 @@ export function registerPlatformExtensionRoutes(
           const lease = await connection();
           if (!lease) throw runnerUnavailable();
           return dispatchRunnerTurn(
+            db,
             runnerId,
-            lease,
+            lease.grantId,
+            thread.storagePath,
             { threadId: thread.id, model, messages },
             signal,
-            async () => {
+            async (connectionId) => {
               const restricted = await threadToolRestrictions(
                 thread,
                 actor,
                 profile.id,
               );
-              return !restricted("read") && (await connection()) === lease;
+              const current = await connection();
+              return (
+                !restricted("read") &&
+                current?.connectionId === connectionId &&
+                current.grantId === lease.grantId
+              );
             },
           );
         },
@@ -10034,15 +10055,23 @@ export function registerPlatformExtensionRoutes(
         threadRow.threadVersion,
         openingSource?.existingPr ?? null,
       );
-      const { view, activeModel, thread } = await readThreadSession(
-        ctx,
-        openingThread,
-        async (handle, current) => ({
-          view: await handle.snapshot(),
-          activeModel: handle.getModel(),
-          thread: current,
-        }),
-      );
+      const history = await retainedHistory(db, openingThread);
+      const { view, activeModel, thread } = history
+        ? {
+            view: history,
+            activeModel: { provider: null, model: null },
+            thread: await requireReadableJournalThread(ctx, openingThread),
+          }
+        : await readThreadSession(
+            ctx,
+            openingThread,
+            async (handle, current) => ({
+              view: await handle.snapshot(),
+              activeModel: handle.getModel(),
+              thread: current,
+            }),
+          );
+      await retainParkedQuestion(db, thread, view);
       const [
         diff,
         [profileRow],
@@ -11139,6 +11168,9 @@ export function registerPlatformExtensionRoutes(
               if (closed || reply.raw.destroyed || reply.raw.writableEnded)
                 return finish();
               const batch = pending.splice(0);
+              for (const event of batch)
+                if (typeof event !== "string")
+                  await retainParkedQuestion(tx, thread, event);
               const events = await Promise.all(
                 batch.map(async (event) =>
                   typeof event === "string"
@@ -12537,6 +12569,7 @@ export function registerPlatformExtensionRoutes(
       ))
     )
       throw runnerUnavailable();
+    await requireMatchingJournal(thread);
     if (target && finding) await resolveFindingRequest(ctx, target, finding);
 
     const handle = await openMutationSession(ctx, resolved, requestedModel);
@@ -12880,6 +12913,7 @@ export function registerPlatformExtensionRoutes(
           "thread_closed",
           "Thread is no longer active",
         );
+      await requireMatchingJournal(thread);
       const response = questionActionSchema.parse(request.body);
       const taskId = (request.params as { taskId: string }).taskId;
       const outcome = await signals.respondToQuestion(thread, taskId, {

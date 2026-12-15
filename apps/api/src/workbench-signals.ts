@@ -5,7 +5,12 @@ import type {
   QuestionDelegation,
   WorkbenchCommandResult,
 } from "@concord/contracts";
-import type { createDatabase, interactiveThreads } from "@concord/database";
+import {
+  auditEvents,
+  type createDatabase,
+  type interactiveThreads,
+} from "@concord/database";
+import { and, eq, sql } from "drizzle-orm";
 import { getOrOpenInteractiveSession } from "./interactive-workbench.js";
 import {
   attachRunMonitor,
@@ -82,6 +87,21 @@ export function workbenchSignals({
       },
     ) {
       const { actor, response, requestId } = input;
+      const [answered] = await db
+        .select({ id: auditEvents.id })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, thread.workspaceId),
+            eq(auditEvents.targetType, "interactive_thread"),
+            eq(auditEvents.targetId, thread.id),
+            eq(auditEvents.action, "workbench.question_responded"),
+            eq(auditEvents.outcome, "succeeded"),
+            sql`${auditEvents.metadata}->>'taskId' = ${taskId}`,
+          ),
+        )
+        .limit(1);
+      if (answered) return "closed";
       const delivery = await deliver(thread, actor.id, (handle) =>
         input.delegation
           ? handle.respond(taskId, response, undefined, input.delegation)
