@@ -188,8 +188,9 @@ export function FindGaps({ workspaceId, documents, title }: Props) {
           <DialogDescription>
             Check selected documents against published context for missing
             documents, incomplete criteria, conflicting rules and missing links.
-            This scan records repository and design revisions but does not
-            compare them yet.
+            Concord suggests links when story and screen titles match Penpot
+            object names. It records repository revisions without comparing
+            code.
           </DialogDescription>
         </DialogHeader>
         {history.error && <ErrorAlert message={history.error.message} />}

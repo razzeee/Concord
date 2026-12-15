@@ -1501,7 +1501,7 @@ function revisionLabel(raw: string) {
   return "Imported revision";
 }
 
-function SourceLink({
+export function SourceLink({
   url,
   children,
 }: {

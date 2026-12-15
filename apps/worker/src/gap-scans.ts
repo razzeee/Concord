@@ -17,6 +17,7 @@ import {
 import { decideWorkspaceAction } from "@concord/policy";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { currentDocument, documentGaps } from "./document-gaps.js";
+import { designGaps } from "./design-gaps.js";
 import { suggestProductIdeas } from "./product-ideas.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -66,7 +67,10 @@ export async function processGapScan(
     )
       return fail("access_denied");
     const [source] = await tx
-      .select({ revision: contextIndexRuns.revision })
+      .select({
+        revision: contextIndexRuns.revision,
+        connectionId: contextIndexRuns.connectionId,
+      })
       .from(contextIndexRuns)
       .innerJoin(
         repositoryConnections,
@@ -172,6 +176,17 @@ export async function processGapScan(
       source.revision,
       selected,
     );
+    if (scan.selection?.designs.length && scan.capabilities.includes("design"))
+      findings.push(
+        ...(await designGaps(
+          tx,
+          workspaceId,
+          runId,
+          source.connectionId,
+          scan.selection,
+          readable,
+        )),
+      );
     for (const requirement of readable) {
       if (
         requirement.type !== "requirement" ||

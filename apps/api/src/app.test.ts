@@ -33,7 +33,7 @@ import { recordCommandRequest } from "@concord/commands";
 import { prepareCommandExecution } from "@concord/commands/execution";
 import { recordCommandSourceDelivery } from "@concord/commands/source-preparation";
 import { commandBodyDigest } from "@concord/commands/protocol";
-import { commandJobSchema } from "@concord/contracts";
+import { commandJobSchema, gapCollectionSchema } from "@concord/contracts";
 import {
   auditEvents,
   backfillWorkspaceOwners,
@@ -10223,6 +10223,13 @@ integration("walking-skeleton API", () => {
         name: "Checkout",
       })
       .returning();
+    const board = {
+      id: crypto.randomUUID(),
+      kind: "board" as const,
+      name: "Request refunds",
+      pageId: crypto.randomUUID(),
+      sourceUrl: "https://penpot.test/#/workspace?board=refunds",
+    };
     const [snapshot] = await database.db
       .insert(penpotSnapshots)
       .values({
@@ -10232,7 +10239,7 @@ integration("walking-skeleton API", () => {
         checksum: "a".repeat(64),
         sourceUrl: "https://penpot.test/#/workspace",
         sourceModifiedAt: new Date(),
-        objects: [],
+        objects: [board],
         documentKey: "checkout",
         documentChecksum: "b".repeat(64),
         documentBytes: 1024,
@@ -10302,7 +10309,138 @@ integration("walking-skeleton API", () => {
         { evidence: { stableId: "requirement-refund" } },
       ],
     });
-    const queued = await start(owner, { previewId: all.previewId });
+    const linksPath = "stories/story-request/design-links";
+    const mappings = async () => (await get(linksPath)).json();
+    const originalMappings = await mappings();
+    expect(originalMappings.links).toEqual([]);
+    await scan();
+    const suggestion = {
+      kind: "unlinked",
+      evidence: expect.objectContaining({ stableId: "story-request" }),
+      designEvidence: {
+        match: "suggested",
+        sourceId: design!.id,
+        snapshotId: snapshot!.id,
+        revision: "4:1",
+        object: board,
+      },
+    };
+    const designItems = gapCollectionSchema.parse(
+      (await get("gaps")).json(),
+    ).items;
+    expect(designItems).toContainEqual(expect.objectContaining(suggestion));
+    const designGap = designItems.find((item) => item.designEvidence)!;
+    const designComment = {
+      type: "comment",
+      text: "Check the board with design.",
+    };
+    const commentOnDesign = () =>
+      start(
+        owner,
+        {
+          version: designGap.version,
+          action: designComment,
+        },
+        `gaps/${designGap.id}/actions`,
+      );
+    const expectHiddenDesign = async () => {
+      const response = await commentOnDesign();
+      expect(response.statusCode).toBe(404);
+      expect(response.body).not.toContain(board.id);
+      expect(response.body).not.toContain(snapshot!.id);
+    };
+    expect(await mappings()).toEqual(originalMappings);
+    expect((await commentOnDesign()).statusCode).toBe(200);
+    await database.db
+      .update(penpotSources)
+      .set({ status: "unavailable" })
+      .where(eq(penpotSources.id, design!.id));
+    const unavailable = await get("gaps");
+    await expectHiddenDesign();
+    expect(unavailable.json().openCount).toBe(5);
+    expect(unavailable.body).not.toContain(board.id);
+    expect(unavailable.body).not.toContain(snapshot!.id);
+    expect(unavailable.body).not.toContain(designComment.text);
+    await database.db
+      .update(penpotSources)
+      .set({ status: "current" })
+      .where(eq(penpotSources.id, design!.id));
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core", "product"] })
+      .where(eq(workspaces.id, workspaceId));
+    expect((await get("gaps", viewer)).json()).toEqual({
+      items: [],
+      openCount: 0,
+    });
+    expect((await get(linksPath)).statusCode).toBe(403);
+    await expectHiddenDesign();
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core", "product", "design"] })
+      .where(eq(workspaces.id, workspaceId));
+    const pending = await start(owner);
+    const [changed] = await database.db
+      .insert(penpotSnapshots)
+      .values({
+        ...snapshot!,
+        id: crypto.randomUUID(),
+        sourceRevision: "5:1",
+        documentKey: "checkout-5",
+        checksum: "c".repeat(64),
+        documentChecksum: "d".repeat(64),
+      })
+      .returning();
+    await database.db
+      .update(penpotSources)
+      .set({ currentSnapshotId: changed!.id })
+      .where(eq(penpotSources.id, design!.id));
+    expect(await processScan(pending.json().id)).toMatchObject({
+      status: "partial",
+      errorCode: "design_unavailable",
+      selection: null,
+    });
+    await expectHiddenDesign();
+    expect((await get("gaps")).json().openCount).toBe(5);
+    await scan();
+    expect((await get("gaps")).json().items).toContainEqual(
+      expect.objectContaining({
+        ...suggestion,
+        activity: expect.arrayContaining([
+          expect.objectContaining({ action: designComment }),
+        ]),
+        designEvidence: {
+          ...suggestion.designEvidence,
+          snapshotId: changed!.id,
+          revision: "5:1",
+        },
+      }),
+    );
+    expect((await mappings()).links).toEqual([]);
+    expect((await commentOnDesign()).statusCode).toBe(409);
+    const confirmed = await start(
+      owner,
+      {
+        penpotSourceId: design!.id,
+        penpotObjectId: board.id,
+        snapshotId: changed!.id,
+        artifactRevision: pinnedRevision,
+      },
+      linksPath,
+    );
+    expect(confirmed.statusCode, confirmed.body).toBeLessThan(300);
+    await expectHiddenDesign();
+    expect((await get("gaps")).body).not.toContain(designComment.text);
+    const linked = await mappings();
+    expect(linked.links).toMatchObject([
+      { penpotObjectId: board.id, pinnedSnapshotId: changed!.id, stale: false },
+    ]);
+    expect((await get("gaps")).json().openCount).toBe(5);
+    await scan();
+    expect((await get("gaps")).json().openCount).toBe(5);
+    expect(await mappings()).toEqual(linked);
+    const latest = (await preview()).json();
+    const queued = await start(owner, { previewId: latest.previewId });
     expect(queued.statusCode, queued.body).toBe(202);
     const history = async (cookie = owner) =>
       (await get("gap-scans", cookie)).json();

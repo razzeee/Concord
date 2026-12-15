@@ -28,6 +28,11 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     revision,
     generation: 1,
   }));
+  const design = {
+    id: "11111111-2222-4333-8444-555555555559",
+    name: "Observer screens",
+    snapshotId: "11111111-2222-4333-8444-555555555560",
+  };
   const started: unknown[] = [];
   let status = "queued";
   let id = "11111111-2222-4333-8444-555555555557";
@@ -73,7 +78,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
           repositories: repositories.filter(
             (r) => !input.repositoryIds || input.repositoryIds.includes(r.id),
           ),
-          designs: [],
+          designs: input.designIds?.length === 0 ? [] : [design],
         },
       });
     }
@@ -132,7 +137,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
           name: "Atlas",
           actions: ["workspace.view", "product.use"],
           roles: ["product_owner"],
-          capabilities: ["core", "product"],
+          capabilities: ["core", "product", "design"],
           archivedAt: null,
           aiValidationEnabled: true,
         },
@@ -182,12 +187,23 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     await expect(dialog).toContainText(label);
     await expect(dialog).toContainText(path ? "1 document" : "4 documents");
     await expect(dialog).toContainText("2 repositories");
+    await expect(dialog).toContainText("1 design");
+    await expect(dialog).toContainText(
+      /story and screen titles.*Penpot object names/,
+    );
+    await expect(dialog).toContainText(
+      /records repository revisions without comparing code/,
+    );
     await expect(dialog.getByLabel("Include product ideas")).not.toBeChecked();
     if (!path.startsWith("/product")) {
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
     }
   }
+  await dialog.getByLabel(design.name).click();
+  await expect(dialog).toContainText("0 designs");
+  await dialog.getByLabel(design.name).click();
+  await expect(dialog).toContainText("1 design");
   await dialog.getByLabel("Focus").fill(artifact.title);
   await dialog.getByRole("button", { name: "Clear repositories" }).click();
   await expect(dialog).toContainText("0 repositories");
@@ -203,7 +219,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
       focus: artifact.title,
       includeIdeas: false,
       repositoryIds: [repositories[0]!.id],
-      designIds: [],
+      designIds: [design.id],
       previewId: "b".repeat(64),
     },
   ]);
