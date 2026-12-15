@@ -203,7 +203,7 @@ test("resets workbench context via thread menu and command palette", async ({
   await expect(
     page.getByRole("menuitem", { name: "Rename thread" }),
   ).toBeVisible();
-  for (const name of ["Reset context", "Archive thread", "Delete thread"]) {
+  for (const name of ["Reset context", "Mark as settled", "Delete thread"]) {
     await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
   }
   await page.keyboard.press("Escape");
@@ -227,7 +227,7 @@ test("resets workbench context via thread menu and command palette", async ({
   ).toBeEnabled();
   await page.getByRole("button", { name: "Thread actions" }).click();
   await expect(
-    page.getByRole("menuitem", { name: "Archive thread" }),
+    page.getByRole("menuitem", { name: "Mark as settled" }),
   ).toBeVisible();
   await expect(
     page.getByRole("menuitem", { name: "Reset context" }),

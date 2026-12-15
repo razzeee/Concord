@@ -11,7 +11,10 @@ import {
   isRepositoryGuidancePath,
   repositorySnapshotLimits,
 } from "./repository-guidance.js";
-import { workbenchProfileRestrictionSchema } from "./delivery.js";
+import {
+  workbenchProfileRestrictionSchema,
+  workbenchThreadStatusSchema,
+} from "./delivery.js";
 import {
   questionResponseSchema,
   questionParametersSchema,
@@ -3858,6 +3861,7 @@ export const workbenchSearchPageSchema = z.object({
         .pick({ id: true, number: true, title: true })
         .extend({
           archived: z.boolean(),
+          status: workbenchThreadStatusSchema.optional(),
           scheduled: z.boolean(),
         }),
     }),

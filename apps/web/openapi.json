@@ -20654,6 +20654,15 @@
                               "archived": {
                                 "type": "boolean"
                               },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "active",
+                                  "merged",
+                                  "archived",
+                                  "settled"
+                                ]
+                              },
                               "scheduled": {
                                 "type": "boolean"
                               }

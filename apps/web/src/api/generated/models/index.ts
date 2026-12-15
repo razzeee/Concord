@@ -672,6 +672,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemThread';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemThreadStatus';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchSearchParams';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreads200Item';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreads200ItemCreatedBy';
