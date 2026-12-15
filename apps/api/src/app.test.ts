@@ -649,6 +649,123 @@ integration("walking-skeleton API", () => {
       payload: { email, role, expectedRole },
     });
 
+  const deleteAccount = (cookie: string, email = "admin@example.com") =>
+    app.inject({
+      method: "POST",
+      url: "/api/account/delete",
+      headers: { cookie, origin },
+      payload: { email },
+    });
+
+  test("account deletion requires another administrator, another Owner and disposal of personal workspaces", async () => {
+    const cookie = await signIn();
+    expect((await deleteAccount(cookie)).json().error.code).toBe(
+      "last_administrator",
+    );
+    const other = "other@example.com";
+    await signIn(other);
+    const id = await createOrganization(cookie);
+    expect((await deleteAccount(cookie)).json().error.code).toBe(
+      "last_organization_owner",
+    );
+    await setRole(cookie, id, other, "owner");
+    const headers = { cookie, origin };
+    const workspace = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers,
+      payload: { name: "Garden", slug: "garden", capabilities: ["core"] },
+    });
+    expect((await deleteAccount(cookie)).json().error.code).toBe(
+      "personal_workspace",
+    );
+    await app.inject({
+      method: "DELETE",
+      url: `/api/workspaces/${workspace.json().id}`,
+      headers,
+    });
+    expect((await deleteAccount(cookie, other)).statusCode).toBe(409);
+    expect((await deleteAccount(cookie)).statusCode).toBe(204);
+    expect((await organizations(cookie)).statusCode).toBe(401);
+  });
+
+  test("account deletion keeps shared history as Ghost without opening it to outsiders or restoring access", async () => {
+    const cookie = await signIn();
+    const email = "author@example.com";
+    const author = await signIn(email);
+    const outsider = await signIn("outsider@example.com");
+    const organizationId = await createOrganization(cookie);
+    await setRole(cookie, organizationId, email, "admin");
+    const headers = { cookie: author, origin };
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers,
+      payload: {
+        organizationId,
+        name: "Shared",
+        slug: "shared",
+        capabilities: ["core"],
+      },
+    });
+    const workspaceId = created.json().id;
+    const base = `/api/workspaces/${workspaceId}`;
+    const read = (cookie: string) =>
+      app.inject({ url: `${base}/activity`, headers: { cookie } });
+    const event = async () =>
+      (await read(cookie))
+        .json()
+        .find((row: { action: string }) => row.action === "workspace.created");
+    const original = await event();
+    const change = (payload: object) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/admin/users/${original.actor.id}`,
+        headers: { cookie, origin },
+        payload,
+      });
+    expect((await read(outsider)).statusCode).toBe(404);
+    for (const suspended of [true, false]) {
+      expect(
+        (await change({ suspension: { suspended, reason: "Account review" } }))
+          .statusCode,
+      ).toBe(200);
+      expect(await event()).toEqual(original);
+    }
+    const first = await signIn(email);
+    const second = await signIn(email);
+    await app.inject({
+      method: "POST",
+      url: `${base}/members`,
+      headers: { cookie, origin },
+      payload: { email, roles: ["engineer"] },
+    });
+    const token = await app.inject({
+      method: "POST",
+      url: `${base}/access-tokens`,
+      headers: { cookie: first, origin },
+      payload: { name: "Reader", scopes: ["workbench:read"] },
+    });
+    expect(token.statusCode, token.body).toBe(201);
+    const threads = () =>
+      app.inject({
+        url: `${base}/workbench/threads`,
+        headers: { authorization: `Bearer ${token.json().secret}` },
+      });
+    expect((await threads()).statusCode).toBe(200);
+    expect((await deleteAccount(first, email)).statusCode).toBe(204);
+    expect((await threads()).statusCode).toBe(401);
+    for (const session of [first, second])
+      expect((await read(session)).statusCode).toBe(401);
+    expect((await change({ deactivated: false })).statusCode).toBe(404);
+    expect(await event()).toEqual({
+      ...original,
+      actor: { id: "ghost", name: "Ghost", email: "" },
+    });
+    expect((await read(outsider)).statusCode).toBe(404);
+    expect((await read(await signIn(email))).statusCode).toBe(404);
+  });
+
   test("account suspension requires a reason and fresh sign-in after restoration", async () => {
     const cookie = await signIn();
     const email = "reader@example.com";

@@ -17,7 +17,10 @@ import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.
 import { getCachedInteractiveSession } from "./interactive-workbench.js";
 import { hasWaitJournal, readableProfile } from "./workbench-followups.js";
 import { awaitingResult } from "./workbench-results.js";
-import { legacyWorkbenchQuestionAttribution } from "./workbench-search.js";
+import {
+  attributeTranscript,
+  legacyWorkbenchQuestionAttribution,
+} from "./workbench-search.js";
 
 type Thread = typeof interactiveThreads.$inferSelect;
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -167,11 +170,13 @@ export async function commandTasks(
 async function journalStatus(db: Database, thread: Thread) {
   if (!hasWaitJournal(thread.storagePath)) return null;
   const cached = await getCachedInteractiveSession(thread.id);
-  if (cached) return cached.snapshot();
-  return readInteractiveTaskStatus(
-    thread.storagePath,
-    legacyWorkbenchQuestionAttribution(db, thread.id),
-  );
+  const view = cached
+    ? await cached.snapshot()
+    : await readInteractiveTaskStatus(
+        thread.storagePath,
+        legacyWorkbenchQuestionAttribution(db, thread.id),
+      );
+  return view && attributeTranscript(db, view);
 }
 
 export async function delegatedTasks(

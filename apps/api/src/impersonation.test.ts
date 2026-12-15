@@ -219,6 +219,11 @@ describe.skipIf(!databaseUrl)("user impersonation", () => {
         url: `/api/workspaces/${workspaceId}/access-tokens/${member.id}`,
       },
       {
+        method: "POST" as const,
+        url: "/api/account/delete",
+        payload: { email: member.email },
+      },
+      {
         method: "PATCH" as const,
         url: "/api/account/theme",
         payload: { themePreference: "dark" },

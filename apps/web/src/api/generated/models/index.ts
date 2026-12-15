@@ -894,6 +894,7 @@ export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody';
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyPermissionMode';
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyStatus';
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody';
+export * from './postApiAccountDeleteBody';
 export * from './postApiAccountPasswordBody';
 export * from './postApiAccountPenpotCredentials200';
 export * from './postApiAccountPenpotProvision200';

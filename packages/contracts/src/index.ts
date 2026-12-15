@@ -174,6 +174,9 @@ export const updateAccountProfileSchema = z
     name: z.string().trim().min(1).max(120),
   })
   .strict();
+export const deleteAccountSchema = z
+  .object({ email: z.string().email() })
+  .strict();
 export const changeAccountPasswordSchema = z
   .object({
     currentPassword: z.string().min(1).max(256),

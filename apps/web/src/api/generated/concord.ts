@@ -183,6 +183,7 @@ import type {
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody,
+  PostApiAccountDeleteBody,
   PostApiAccountPasswordBody,
   PostApiAccountPenpotCredentials200,
   PostApiAccountPenpotProvision200,
@@ -14820,6 +14821,74 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPatchApiAccountProfileMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAccountDeleteUrl = () => {
+
+
+
+
+  return `/api/account/delete`
+}
+
+export const postApiAccountDelete = async (postApiAccountDeleteBody: PostApiAccountDeleteBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAccountDeleteUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountDeleteBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountDeleteMutationKey = () => ['postApiAccountDelete'] as const;
+
+export const getPostApiAccountDeleteMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountDelete>>, TError,PostApiAccountDeleteMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountDelete>>, TError,PostApiAccountDeleteMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountDeleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountDelete>>, PostApiAccountDeleteMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountDelete(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountDeleteMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountDelete>>>
+    export type PostApiAccountDeleteMutationBody = PostApiAccountDeleteBody
+    export type PostApiAccountDeleteMutationError = ErrorType<ApiError>
+    export type PostApiAccountDeleteMutationVariables = {data: PostApiAccountDeleteBody}
+
+    export const usePostApiAccountDelete = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountDelete>>, TError,PostApiAccountDeleteMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountDelete>>,
+        TError,
+        PostApiAccountDeleteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountDeleteMutationOptions(options), queryClient);
     }
 
 export const getPostApiAccountPasswordUrl = () => {
