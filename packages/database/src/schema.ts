@@ -1,5 +1,9 @@
 import { sql } from "drizzle-orm";
-import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
+import {
+  DEFAULT_THEME_CONFIG,
+  defaultDiffPreferences,
+  type DiffPreferences,
+} from "@concord/contracts";
 import type {
   OrganizationRole,
   RunnerSettings,
@@ -193,6 +197,10 @@ export const users = pgTable(
       .$type<ThemeConfig>()
       .notNull()
       .default(DEFAULT_THEME_CONFIG),
+    diffPreferences: jsonb("diff_preferences")
+      .$type<DiffPreferences>()
+      .notNull()
+      .default(defaultDiffPreferences),
     avatarDataUrl: text("avatar_data_url"),
     deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
@@ -211,6 +219,23 @@ export const users = pgTable(
       "suspended_user_inactive",
       sql`not ${table.suspended} or ${table.deactivatedAt} is not null`,
     ),
+  ],
+);
+
+export const diffFilesSeen = pgTable(
+  "diff_files_seen",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    comparisonKey: text("comparison_key").notNull(),
+    pathHash: text("path_hash").notNull(),
+    path: text("path").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.userId, table.comparisonKey, table.pathHash],
+    }),
   ],
 );
 

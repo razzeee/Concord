@@ -150,7 +150,25 @@ for (const theme of ["light", "dark"] as const)
     const send = await issueStream(page, "/stream");
     const shared: { kind: string; frames: (typeof latest)[] }[] = [];
     let hasLink = true;
+    let diffPreferences = {
+      layout: "unified",
+      ignoreWhitespace: false,
+      minimizeComments: false,
+      compact: false,
+      wrap: false,
+    };
     await page.route("/api/**", async (route) => {
+      if (
+        new URL(route.request().url()).pathname ===
+        "/api/account/diff-preferences"
+      ) {
+        if (route.request().method() === "PATCH")
+          diffPreferences = {
+            ...diffPreferences,
+            ...route.request().postDataJSON(),
+          };
+        return route.fulfill({ json: diffPreferences });
+      }
       const path = new URL(route.request().url()).pathname.replace(
         /\/workbench\/threads\/1$/,
         `/workbench/threads/${thread.id}`,
@@ -450,14 +468,20 @@ for (const theme of ["light", "dark"] as const)
       .first()
       .click();
     await expect(page.locator("diffs-container")).toHaveCount(1);
-    const layout = page.getByRole("button", { name: "Side-by-side diff" });
-    await layout.click();
-    await expect(layout).toHaveAttribute("aria-pressed", "true");
+    const settings = page.getByRole("button", { name: "Diff settings" });
+    const layout = page.locator("diffs-container pre[data-diff-type]");
+    await settings.click();
+    await page
+      .getByRole("menuitemradio", { name: "Split", exact: true })
+      .click();
+    await expect(layout).toHaveAttribute("data-diff-type", "split");
     await expect(page.locator("diffs-container")).toContainText(
       "const int amount",
     );
-    await layout.click();
-    await expect(layout).toHaveAttribute("aria-pressed", "false");
+    await page
+      .getByRole("menuitemradio", { name: "Unified", exact: true })
+      .click();
+    await expect(layout).toHaveAttribute("data-diff-type", "single");
   });
 
 test("workbench rail keeps active sessions open at the top and collapses settled sessions", async ({

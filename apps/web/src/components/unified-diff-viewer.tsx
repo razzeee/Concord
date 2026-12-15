@@ -4,15 +4,19 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { parsePatchFiles } from "@pierre/diffs";
+import { defaultDiffPreferences } from "@concord/contracts";
+import { useQueryClient } from "@tanstack/react-query";
+import * as concord from "@/api/generated/concord";
+import { DiffSettingsMenu } from "@/components/diff-settings-menu";
 import { FindingEvidence } from "@/components/finding-evidence";
 import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
 import {
   FileDiff,
   type DiffLineAnnotation,
-  type FileDiffMetadata,
   type SelectedLineRange,
 } from "@pierre/diffs/react";
 import {
@@ -35,6 +39,7 @@ import {
   type ReviewFindingDecision,
   type ReviewFindingSeverity,
 } from "@/lib/diff-annotations";
+import { ignoreDiffWhitespace } from "@/lib/diff-whitespace";
 import { cn } from "@/lib/utils";
 
 export type { DiffReviewFinding, ReviewFindingDecision, ReviewFindingSeverity };
@@ -85,12 +90,14 @@ interface AnnotationGroup {
 function InlineDiffFindingCard({
   item,
   isActive,
+  minimized,
   onSelect,
   onAskAgent,
   renderFindingActions,
 }: {
   item: AnchoredDiffFinding;
   isActive: boolean;
+  minimized: boolean;
   onSelect?: ((findingId: string) => void) | undefined;
   onAskAgent?: ((finding: DiffReviewFinding) => void) | undefined;
   renderFindingActions?:
@@ -98,13 +105,12 @@ function InlineDiffFindingCard({
 }) {
   const { finding, outsideHunk } = item;
   const isResolved = finding.decision !== "open";
-  const [expanded, setExpanded] = useState(!isResolved);
+  const [expanded, setExpanded] = useState<boolean>();
   const style = SEVERITY_STYLE[finding.severity];
 
-  // Auto-expand when navigated to via the finding stepper.
-  const isExpanded = !isResolved || expanded || isActive;
+  const isExpanded = expanded ?? (isActive || (!isResolved && !minimized));
 
-  if (isResolved && !isExpanded) {
+  if (!isExpanded) {
     return (
       <div
         data-finding-id={finding.id}
@@ -115,6 +121,7 @@ function InlineDiffFindingCard({
       >
         <button
           type="button"
+          aria-expanded={false}
           onClick={() => {
             setExpanded(true);
             onSelect?.(finding.id);
@@ -124,13 +131,18 @@ function InlineDiffFindingCard({
           <ChevronRightIcon className="size-3.5 shrink-0" />
           {finding.decision === "fixed" ? (
             <CheckCircle2Icon className="size-3.5 shrink-0 text-success" />
-          ) : (
+          ) : isResolved ? (
             <MinusCircleIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          )}
+          ) : null}
           <span className="shrink-0 font-medium capitalize text-foreground/75">
-            {finding.decision}
+            {isResolved ? finding.decision : style.label}
           </span>
-          <span className="truncate line-through decoration-muted-foreground/50">
+          <span
+            className={cn(
+              "truncate",
+              isResolved && "line-through decoration-muted-foreground/50",
+            )}
+          >
             {finding.title}
           </span>
           <span className="shrink-0 font-mono text-2xs text-muted-foreground">
@@ -201,7 +213,7 @@ function InlineDiffFindingCard({
                   : "Outside diff hunk"}
               </span>
             ) : null}
-            {isResolved ? (
+            {isResolved || minimized ? (
               <Button
                 type="button"
                 size="icon-xs"
@@ -210,7 +222,10 @@ function InlineDiffFindingCard({
                   event.stopPropagation();
                   setExpanded(false);
                 }}
-                aria-label="Collapse resolved finding"
+                aria-label={
+                  isResolved ? "Collapse resolved finding" : "Collapse finding"
+                }
+                aria-expanded={true}
               >
                 <ChevronDownIcon />
               </Button>
@@ -275,7 +290,7 @@ function InlineDiffFindingCard({
 export default function UnifiedDiffViewer({
   diff,
   selectedFile,
-  split = false,
+  renderSeen,
   findings,
   activeFindingId,
   showFindings = true,
@@ -285,7 +300,7 @@ export default function UnifiedDiffViewer({
 }: {
   diff: string;
   selectedFile?: string | null;
-  split?: boolean;
+  renderSeen?: (path: string) => ReactNode;
   findings?: DiffReviewFinding[];
   activeFindingId?: string | null;
   showFindings?: boolean;
@@ -295,17 +310,31 @@ export default function UnifiedDiffViewer({
     ((finding: DiffReviewFinding) => ReactNode) | undefined;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const client = useQueryClient();
+  const preferencesQuery = concord.useGetApiAccountDiffPreferences();
+  const savePreferences = concord.usePatchApiAccountDiffPreferences({
+    mutation: {
+      onSuccess: async (preferences) => {
+        const queryKey = concord.getGetApiAccountDiffPreferencesQueryKey();
+        await client.cancelQueries({ queryKey });
+        client.setQueryData(queryKey, preferences);
+      },
+    },
+  });
+  const preferences = preferencesQuery.data ?? defaultDiffPreferences;
+  const { ignoreWhitespace, minimizeComments } = preferences;
   const files = useMemo(() => {
     try {
-      return parsePatchFiles(diff).flatMap((patch) => patch.files);
+      return parsePatchFiles(diff, { disableLineMatching: ignoreWhitespace })
+        .flatMap((patch) => patch.files)
+        .map((file) => (ignoreWhitespace ? ignoreDiffWhitespace(file) : file));
     } catch {
       return [];
     }
-  }, [diff]);
+  }, [diff, ignoreWhitespace]);
   const dark = useSyncExternalStore(subscribeTheme, () =>
     document.documentElement.classList.contains("dark"),
   );
-  const [wrap, setWrap] = useState(false);
 
   const normalizedSelectedFile = selectedFile
     ? normalizeDiffPath(selectedFile)
@@ -409,17 +438,29 @@ export default function UnifiedDiffViewer({
   return (
     <div ref={containerRef} className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 items-center justify-end gap-2">
-        <Button
-          size="compact"
-          variant="ghost"
-
-          aria-pressed={wrap}
-          onClick={() => setWrap(!wrap)}
-        >
-          Wrap lines
-        </Button>
+        <DiffSettingsMenu
+          preferences={preferences}
+          disabled={!preferencesQuery.isSuccess || savePreferences.isPending}
+          onChange={(data) => savePreferences.mutate({ data })}
+        />
         <CodeBlockCopyButton value={diff} aria-label="Copy patch" />
       </div>
+      {preferencesQuery.isError ? (
+        <p role="alert" className="text-xs text-destructive">
+          Could not load diff settings.{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => void preferencesQuery.refetch()}
+          >
+            Retry
+          </button>
+        </p>
+      ) : savePreferences.isError ? (
+        <p role="alert" className="text-xs text-destructive">
+          Could not save diff settings. Choose the setting again to retry.
+        </p>
+      ) : null}
 
       {!selectedFile && showFindings && unmatchedFindings.length > 0 ? (
         <div className="flex flex-col gap-2 rounded-lg border border-border/80 bg-muted/30 p-3">
@@ -435,6 +476,7 @@ export default function UnifiedDiffViewer({
                   {finding.filePath}
                 </code>
                 <InlineDiffFindingCard
+                  key={`${finding.id}:${minimizeComments}:${activeFindingId === finding.id}`}
                   item={{
                     finding,
                     side: "additions",
@@ -442,6 +484,7 @@ export default function UnifiedDiffViewer({
                     outsideHunk: true,
                   }}
                   isActive={activeFindingId === finding.id}
+                  minimized={minimizeComments}
                   onSelect={onSelectFinding}
                   onAskAgent={onAskAgent}
                   renderFindingActions={renderFindingActions}
@@ -487,21 +530,24 @@ export default function UnifiedDiffViewer({
         return (
           <FileDiff<AnnotationGroup>
             key={file.name}
+            {...(preferences.compact
+              ? { style: { "--diffs-line-height": "16px" } as CSSProperties }
+              : {})}
             fileDiff={file}
             {...(fileAnnotations?.length
               ? { lineAnnotations: fileAnnotations }
               : {})}
             selectedLines={selectedLines}
             options={{
-              diffStyle: split ? "split" : "unified",
+              diffStyle: preferences.layout,
               lineDiffType: "word",
               diffIndicators: "classic",
               themeType: dark ? "dark" : "light",
-              overflow: wrap ? "wrap" : "scroll",
+              overflow: preferences.wrap ? "wrap" : "scroll",
             }}
-            {...(anchoredList.length > 0
+            {...(anchoredList.length > 0 || renderSeen
               ? {
-                  renderHeaderMetadata: (_fileDiff: FileDiffMetadata) => (
+                  renderHeaderMetadata: () => (
                     <div className="flex items-center gap-1.5 font-sans">
                       {openCount > 0 && highestOpen ? (
                         <span
@@ -525,6 +571,7 @@ export default function UnifiedDiffViewer({
                           {resolvedCount} resolved
                         </span>
                       ) : null}
+                      {renderSeen?.(file.name)}
                     </div>
                   ),
                 }
@@ -538,9 +585,10 @@ export default function UnifiedDiffViewer({
                       <div className="sticky left-0 flex w-full max-w-[min(100%,calc(100vw-5.5rem))] flex-col gap-2 border-y border-border/70 bg-muted/25 px-3 py-2.5 md:max-w-full">
                         {items.map((item) => (
                           <InlineDiffFindingCard
-                            key={item.finding.id}
+                            key={`${item.finding.id}:${minimizeComments}:${activeFindingId === item.finding.id}`}
                             item={item}
                             isActive={activeFindingId === item.finding.id}
+                            minimized={minimizeComments}
                             onSelect={onSelectFinding}
                             onAskAgent={onAskAgent}
                             renderFindingActions={renderFindingActions}

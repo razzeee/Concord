@@ -86,11 +86,13 @@ import type {
 import {
   ArrowLeftIcon,
   BookOpenIcon,
+  CheckIcon,
   ChevronRightIcon,
   GitMergeIcon,
   MoreHorizontalIcon,
   ExternalLinkIcon,
   FileDiffIcon,
+  FilesIcon,
   GitPullRequestIcon,
   HistoryIcon,
   LayersIcon,
@@ -128,6 +130,12 @@ import {
 import { Field, FieldLabel } from "./components/ui/field.js";
 import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
 import { Input } from "./components/ui/input.js";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   NativeSelect,
   NativeSelectOption,
@@ -2562,7 +2570,8 @@ function DeliveryPrDiffPanel({
   review: CodeReview | null;
   renderFindingActions: (finding: DiffReviewFinding) => React.ReactNode;
 }) {
-  const [split, setSplit] = useState(false);
+  const client = useQueryClient();
+  const [filesOpen, setFilesOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [findingFilter, setFindingFilter] =
     useState<ReviewFindingFilter>("open");
@@ -2581,6 +2590,32 @@ function DeliveryPrDiffPanel({
         expectedHeadRevision: headRevision ?? undefined,
       }),
     );
+  const comparisonKey = diffQuery.data?.comparisonKey ?? "";
+  const seenQuery = concord.useGetApiAccountDiffSeenComparisonKey(
+    comparisonKey,
+    {
+      query: { enabled: Boolean(comparisonKey) },
+    },
+  );
+  const seenPaths = useMemo(() => new Set(seenQuery.data), [seenQuery.data]);
+  const saveSeen = concord.usePutApiAccountDiffSeenComparisonKey({
+    mutation: {
+      onSuccess: async ({ path, seen }, { comparisonKey }) => {
+        const queryKey =
+          concord.getGetApiAccountDiffSeenComparisonKeyQueryKey(comparisonKey);
+        await client.cancelQueries({ queryKey });
+        client.setQueryData<string[]>(queryKey, (previous = []) =>
+          seen
+            ? [...new Set([...previous, path])]
+            : previous.filter((file) => file !== path),
+        );
+        await client.invalidateQueries({ queryKey });
+      },
+    },
+  });
+  const seenCount =
+    diffQuery.data?.changedFiles.filter(({ path }) => seenPaths.has(path))
+      .length ?? 0;
 
   const allFindings = useMemo<DiffReviewFinding[]>(() => {
     if (!review) return [];
@@ -2658,17 +2693,37 @@ function DeliveryPrDiffPanel({
             : ""}
         </span>
         <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-
-            aria-label="Side-by-side diff"
-            aria-pressed={split}
-            onClick={() => setSplit((v) => !v)}
-          >
-            {split ? "Split" : "Unified"}
-          </Button>
+          {diffQuery.data && diffQuery.data.changedFiles.length > 0 ? (
+            <Popover open={filesOpen} onOpenChange={setFilesOpen}>
+              <PopoverTrigger
+                render={<Button type="button" size="xs" variant="outline" />}
+              >
+                <FilesIcon data-icon="inline-start" />
+                Files
+                {seenQuery.isSuccess ? (
+                  <span className="text-muted-foreground tabular-nums">
+                    {seenCount}/{diffQuery.data.changedFiles.length} seen
+                  </span>
+                ) : null}
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className="max-h-[min(60vh,var(--available-height))] max-w-[calc(100vw-2rem)] overflow-y-auto"
+              >
+                <PopoverTitle>Changed files</PopoverTitle>
+                <ChangedFilesTree
+                  files={diffQuery.data.changedFiles}
+                  selectedPath={selectedFile}
+                  onSelect={(path) => {
+                    setSelectedFile(path);
+                    setFilesOpen(false);
+                  }}
+                  findingCounts={fileFindingCounts}
+                  seenPaths={seenPaths}
+                />
+              </PopoverContent>
+            </Popover>
+          ) : null}
           {selectedFile ? (
             <Button
               type="button"
@@ -2734,50 +2789,78 @@ function DeliveryPrDiffPanel({
           </Alert>
         </div>
       ) : (
-        <div className="grid grid-cols-1 overflow-hidden lg:grid-cols-[232px_minmax(0,1fr)]">
-          <div className="max-h-44 overflow-y-auto border-b p-3 lg:max-h-[70vh] lg:border-r lg:border-b-0">
-            {diffQuery.data.changedFiles.length > 0 ? (
-              <ChangedFilesTree
-                files={diffQuery.data.changedFiles}
-                selectedPath={selectedFile}
-                onSelect={setSelectedFile}
-                findingCounts={fileFindingCounts}
-              />
-            ) : (
-              <p className="px-2 py-4 text-xs text-muted-foreground">
-                No file changes in this pull request.
-              </p>
-            )}
-          </div>
-          <div className="max-h-[70vh] min-w-0 overflow-y-auto p-4">
-            {diffQuery.data.diff || filteredFindings.length ? (
-              <Suspense
-                fallback={
-                  <p
-                    role="status"
-                    className="py-8 text-center text-xs text-muted-foreground"
-                  >
-                    Loading diff viewer...
-                  </p>
-                }
+        <div className="min-w-0 p-2 sm:p-4">
+          {comparisonKey && seenQuery.isError ? (
+            <p role="alert" className="mb-2 text-xs text-destructive">
+              Could not load seen files.{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => void seenQuery.refetch()}
               >
-                <UnifiedDiffViewer
-                  split={split}
-                  diff={diffQuery.data.diff}
-                  selectedFile={selectedFile}
-                  findings={filteredFindings}
-                  activeFindingId={activeFindingId}
-                  showFindings={showInlineFindings}
-                  onSelectFinding={setActiveFindingId}
-                  renderFindingActions={renderFindingActions}
-                />
-              </Suspense>
-            ) : (
-              <p className="py-12 text-center text-xs text-muted-foreground">
-                No diff recorded yet.
-              </p>
-            )}
-          </div>
+                Retry
+              </button>
+            </p>
+          ) : saveSeen.isError &&
+            saveSeen.variables?.comparisonKey === comparisonKey ? (
+            <p role="alert" className="mb-2 text-xs text-destructive">
+              Could not update the seen status. Try again.
+            </p>
+          ) : null}
+          {diffQuery.data.diff || filteredFindings.length ? (
+            <Suspense
+              fallback={
+                <p
+                  role="status"
+                  className="py-8 text-center text-xs text-muted-foreground"
+                >
+                  Loading diff viewer...
+                </p>
+              }
+            >
+              <UnifiedDiffViewer
+                diff={diffQuery.data.diff}
+                selectedFile={selectedFile}
+                {...(comparisonKey && seenQuery.isSuccess
+                  ? {
+                      renderSeen: (path: string) => {
+                        const seen = seenPaths.has(path);
+                        return (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={seen ? "secondary" : "outline"}
+                            aria-label={`Seen: ${path}`}
+                            aria-pressed={seen}
+                            disabled={saveSeen.isPending}
+                            onClick={() =>
+                              saveSeen.mutate({
+                                comparisonKey,
+                                data: { path, seen: !seen },
+                              })
+                            }
+                          >
+                            {seen ? (
+                              <CheckIcon data-icon="inline-start" />
+                            ) : null}
+                            Seen
+                          </Button>
+                        );
+                      },
+                    }
+                  : {})}
+                findings={filteredFindings}
+                activeFindingId={activeFindingId}
+                showFindings={showInlineFindings}
+                onSelectFinding={setActiveFindingId}
+                renderFindingActions={renderFindingActions}
+              />
+            </Suspense>
+          ) : (
+            <p className="py-12 text-center text-xs text-muted-foreground">
+              No diff recorded yet.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -3494,7 +3577,12 @@ export function DeliveryHubView({
   }
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
+    <div
+      className={cn(
+        "mx-auto flex min-w-0 flex-col gap-6",
+        !initialPrNumber && "max-w-6xl",
+      )}
+    >
       <section id={selectedPr ? `delivery-pr-${selectedPr.number}` : undefined}>
         <header className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
           <div className="flex min-w-0 flex-col gap-1">

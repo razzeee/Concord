@@ -38,6 +38,7 @@ import {
   workbenchPermissionModeSchema,
 } from "./delivery.js";
 export * from "./delivery.js";
+export * from "./diff-review.js";
 export * from "./command-execution.js";
 export * from "./command-source-preparation.js";
 export { repositoryCredentialSchema } from "./repository-credential.js";

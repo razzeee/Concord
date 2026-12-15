@@ -6322,6 +6322,20 @@ export function registerPlatformExtensionRoutes(
         ...diff,
         baseSha: after?.baseSha ?? null,
         headSha: after?.headSha ?? null,
+        comparisonKey:
+          after?.baseSha && after.headSha
+            ? createHash("sha256")
+                .update(
+                  JSON.stringify([
+                    repository.id,
+                    repository.pin.sourceGeneration,
+                    prNumber,
+                    after.baseSha,
+                    after.headSha,
+                  ]),
+                )
+                .digest("hex")
+            : null,
       };
     },
   );

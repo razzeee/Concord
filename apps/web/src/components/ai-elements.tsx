@@ -3,6 +3,7 @@ import * as concord from "@/api/generated/concord";
 import type { InteractiveContextUsage } from "@concord/contracts";
 import * as React from "react";
 import {
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FileCodeIcon,
@@ -289,11 +290,13 @@ function FileTreeItem({
   selectedPath,
   onSelect,
   findingCounts,
+  seenPaths,
 }: {
   node: FileTreeNode;
   selectedPath: string | null;
   onSelect: (path: string | null) => void;
   findingCounts?: Map<string, FileFindingSummary> | undefined;
+  seenPaths?: ReadonlySet<string> | undefined;
 }) {
   if (node.type === "folder") {
     return (
@@ -320,6 +323,7 @@ function FileTreeItem({
                 selectedPath={selectedPath}
                 onSelect={onSelect}
                 findingCounts={findingCounts}
+                seenPaths={seenPaths}
               />
             ))}
           </div>
@@ -358,6 +362,13 @@ function FileTreeItem({
         <span className="truncate">{node.name}</span>
       </span>
       <span className="flex shrink-0 items-center gap-1">
+        {seenPaths?.has(node.path) ? (
+          <CheckIcon
+            role="img"
+            aria-label="Seen"
+            className="size-3.5 text-success"
+          />
+        ) : null}
         {summary && summary.total > 0 ? (
           <Tooltip>
             <TooltipTrigger
@@ -394,11 +405,13 @@ export function ChangedFilesTree({
   selectedPath,
   onSelect,
   findingCounts,
+  seenPaths,
 }: {
   files: Array<{ status: string; path: string }>;
   selectedPath: string | null;
   onSelect: (path: string | null) => void;
   findingCounts?: Map<string, FileFindingSummary>;
+  seenPaths?: ReadonlySet<string>;
 }) {
   const tree = React.useMemo(() => buildFileTree(files), [files]);
   if (files.length === 0) return null;
@@ -411,6 +424,7 @@ export function ChangedFilesTree({
           selectedPath={selectedPath}
           onSelect={onSelect}
           findingCounts={findingCounts}
+          seenPaths={seenPaths}
         />
       ))}
     </div>
