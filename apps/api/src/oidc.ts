@@ -130,17 +130,20 @@ export function registerOidcRoutes(
   let cachedConfigKey: string | undefined;
   let configuration: Promise<client.Configuration> | undefined;
 
-  async function resolveActiveProvider(): Promise<ActiveOidcProvider | null> {
+  async function resolveActiveProvider(
+    tx?: Pick<Database, "select">,
+  ): Promise<ActiveOidcProvider | null> {
     if (oidc) {
       return { ...oidc, autoProvisionUsers: false, allowedEmailDomains: [] };
     }
     if (!isOidcHttpsReady(options)) return null;
     try {
-      const [row] = await db
+      const query = (tx ?? db)
         .select()
         .from(oidcProviders)
         .where(eq(oidcProviders.singleton, 1))
         .limit(1);
+      const [row] = await (tx ? query.for("share") : query);
       if (!row || !row.enabled) return null;
       const { token: clientSecret } = decryptRepositoryCredential(
         row.clientSecretEncrypted,
@@ -197,11 +200,11 @@ export function registerOidcRoutes(
     const parsedEmail = normalizedEmailSchema.safeParse(claims.email);
     if (!parsedEmail.success) return null;
     const email = parsedEmail.data;
-    if (provider.allowedEmailDomains.length > 0) {
-      const domain = email.split("@")[1]?.toLowerCase();
-      if (!domain || !provider.allowedEmailDomains.includes(domain))
-        return null;
-    }
+    const domain = email.split("@")[1]?.toLowerCase();
+    const allowsDomain = ({ allowedEmailDomains }: ActiveOidcProvider) =>
+      !allowedEmailDomains.length ||
+      (domain && allowedEmailDomains.includes(domain));
+    if (!allowsDomain(provider)) return null;
     const rawName =
       typeof claims.name === "string" && claims.name.trim()
         ? claims.name.trim()
@@ -212,6 +215,15 @@ export function registerOidcRoutes(
     const displayName = rawName.slice(0, 120);
 
     return db.transaction(async (tx) => {
+      const current = await resolveActiveProvider(tx);
+      if (
+        !current?.autoProvisionUsers ||
+        current.issuer !== issuer ||
+        current.clientId !== provider.clientId ||
+        current.clientSecret !== provider.clientSecret ||
+        !allowsDomain(current)
+      )
+        return null;
       const [concurrentIdentity] = await tx
         .select({ userId: oidcIdentities.userId })
         .from(oidcIdentities)
