@@ -27,8 +27,9 @@ async function newStory(page: Page, workspace: string) {
   await login(page);
   await page.goto(await workspaceUrl(page, workspace!));
   await page.getByRole("button", { name: "New story", exact: true }).click();
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await page.getByLabel("Title", { exact: true }).fill("Review a receipt");
   await expect(page).toHaveURL(/\/drafts\/\d+$/);
+  await page.reload();
 }
 
 function storyReviewTab(page: Page) {
@@ -66,7 +67,6 @@ test("revoking workspace membership denies both AI validation and a stale Produc
     const saved = page.waitForResponse(
       (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
     );
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
     return saved;
   };
   const contributor = process.env.FEATURE_REVIEW_EMAIL!;
@@ -308,9 +308,6 @@ for (const race of [false, true])
             (r) =>
               r.request().method() === "PATCH" && r.url().includes("/drafts/"),
           );
-          await page
-            .getByRole("button", { name: "Save draft", exact: true })
-            .click();
           const response = await saved;
           expect(response.ok()).toBe(true);
           return response.json();
@@ -590,7 +587,6 @@ test("a real saved-story provider request uses the scoped endpoint and exposes n
     const save = page.waitForResponse(
       (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
     );
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
     const draft = await (await save).json();
     await storyReviewTab(page).click();
     const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
@@ -664,7 +660,6 @@ test("administrator redrive queues one retry and refuses a stale attempt", async
   const save = page.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   expect((await save).ok()).toBe(true);
   const created = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/ai-review"),
@@ -785,7 +780,6 @@ test("a provider outage survives reload and the contributor retries the original
     const save = page.waitForResponse(
       (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
     );
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
     const response = await save;
     expect(response.ok()).toBe(true);
     return response.json();
@@ -890,7 +884,6 @@ test("a saved story distinguishes a duplicate refund risk from unknown implement
   const save = page.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const draft = await (await save).json();
   const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
   const queued = page.waitForResponse(
@@ -980,7 +973,10 @@ test("a contributor applies a story review finding and publishes only after prot
     artifactUrl(await workspaceUrl(page, workspace!), path, base),
   );
   await page.getByRole("button", { name: "Edit story" }).click();
-  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByLabel("Title", { exact: true }).press("End");
+  await page.keyboard.type(" for review");
+  await expect(page).toHaveURL(/\/drafts\/\d+$/);
+  await page.reload();
   await storyReviewTab(page).click();
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/ai-review"),
@@ -988,7 +984,7 @@ test("a contributor applies a story review finding and publishes only after prot
   await page.getByRole("button", { name: "Review with AI" }).click();
   const response = await queued;
   expect(response.status()).toBe(202);
-  const { sessionId, draftId } = await response.json();
+  const { sessionId } = await response.json();
   const reviewUrl = response.url();
   await expect
     .poll(
@@ -1025,13 +1021,7 @@ test("a contributor applies a story review finding and publishes only after prot
     page.getByRole("button", { name: "Request review" }),
   ).toBeEnabled();
   await unchanged();
-  const save = page.waitForResponse(
-    (r) =>
-      r.request().method() === "PATCH" &&
-      r.url().endsWith(`/drafts/${draftId}`),
-  );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  expect((await save).ok()).toBe(true);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   const checked = page.waitForResponse(
     (r) =>
       r.url().endsWith("/changes/preview") && r.request().method() === "POST",
@@ -1104,7 +1094,6 @@ async function reviewBalanceStory(page: Page, workspace: string) {
   const save = page.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const draft = await (await save).json();
   const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
   const queued = page.waitForResponse(
@@ -1287,8 +1276,10 @@ test("a reloaded story design conflict opens the human-confirmed object at its a
     await db.end();
   }
   await page.getByRole("button", { name: "Edit story" }).click();
-  await page.getByRole("button", { name: "Save draft" }).click();
+  await page.getByLabel("Title", { exact: true }).press("End");
+  await page.keyboard.type(" for review");
   await expect(page).toHaveURL(/\/drafts\/\d+$/);
+  await page.reload();
   await page
     .getByLabel("Acceptance criteria", { exact: true })
     .fill(
@@ -1297,7 +1288,6 @@ test("a reloaded story design conflict opens the human-confirmed object at its a
   const save = page.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const draft = await (await save).json();
   const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
   const queued = page.waitForResponse(
@@ -1380,7 +1370,6 @@ test("reload a story review with a cited acceptance gap and requirement conflict
   const save = page.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const draft = await (await save).json();
   const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
   const queued = page.waitForResponse(
@@ -1456,7 +1445,6 @@ test("review a saved Product story against its selected parent feature", async (
   const save = page.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const draft = await (await save).json();
   expect(draft.artifact.relationships).toContainEqual({
     type: "part-of",
@@ -1528,7 +1516,6 @@ test("a Product-only profile reviews without application code and the contributo
   const save = page.waitForResponse(
     (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const draft = await (await save).json();
   const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
   const queued = page.waitForResponse(
@@ -1613,7 +1600,6 @@ test("a Product-only profile reviews without application code and the contributo
       r.request().method() === "PATCH" &&
       r.url().endsWith(`/drafts/${draft.id}`),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   expect((await edited).ok()).toBe(true);
   await page.reload();
   await expect(criteria).toHaveValue(edit);

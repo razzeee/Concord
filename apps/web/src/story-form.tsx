@@ -1,9 +1,10 @@
 import * as concord from "@/api/generated/concord";
 import { useAuthoringContext } from "@/authoring-context";
 import { RefineDraft } from "@/refine-draft";
+import { ApiError } from "@/lib/api-client";
 import { ProposedEdits } from "@/proposed-edits";
 import { LinkedDrafts } from "@/linked-drafts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import {
@@ -133,7 +134,6 @@ export function StoryForm({
   onChange,
   onDraftChange,
   onSave,
-  saveLabel = "Save draft",
   saveDisabled = false,
   onDelete,
   resolveMode,
@@ -177,10 +177,10 @@ export function StoryForm({
   ) => void;
   onSave?: (
     artifact: DraftArtifactInput,
+    isCurrent: () => boolean,
     assistance?: StoryAssistance,
     confirmedRelated?: string,
   ) => Promise<unknown>;
-  saveLabel?: string;
   saveDisabled?: boolean;
   onDelete?: () => void;
   resolveMode?: {
@@ -219,6 +219,8 @@ export function StoryForm({
   );
   const [sectionSource, setSectionSource] = useState(startingArtifact.markdown);
   const [dirty, setDirty] = useState(initialDirty);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
   const editVersion = useRef(0);
   const assistance = useRef(authoring?.assistance);
   const context = useAuthoringContext(workspaceId, "story", draft.baseRevision);
@@ -349,7 +351,8 @@ export function StoryForm({
       ([name, value]) =>
         replaceEqualDeep(baseline[name], value) !== baseline[name],
     );
-    const changed = hasSectionError || initialDirty || changedFields.length > 0;
+    const changed = hasSectionError || saving || changedFields.length > 0;
+    setFailed(false);
     setArtifact(next);
     onDraftChange?.(
       hasSectionError
@@ -477,22 +480,64 @@ export function StoryForm({
     }
   }
 
-  const stateBadge = dirty
-    ? { label: "Unsaved changes", variant: "secondary" as const }
-    : hasErrors
+  const paused =
+    pending ||
+    saveDisabled ||
+    context.blocked ||
+    drafting ||
+    Boolean(localError) ||
+    !onSave;
+  const autosave = useEffectEvent(async () => {
+    if (!onSave || paused || saving || !dirty) return;
+    const version = editVersion.current;
+    const isCurrent = () => version === editVersion.current;
+    setSaving(true);
+    try {
+      await onSave(
+        artifact,
+        isCurrent,
+        assistance.current,
+        context.confirmedRelated,
+      );
+      if (isCurrent()) setDirty(false);
+    } catch (error) {
+      context.onSaveError(error, artifact);
+      if (
+        isCurrent() &&
+        !(error instanceof ApiError && error.code === "related_work_changed")
+      )
+        setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  });
+  useEffect(() => {
+    if (!dirty || paused || saving || failed) return;
+    const timer = window.setTimeout(() => void autosave(), 650);
+    return () => window.clearTimeout(timer);
+  }, [artifact, dirty, paused, saving, failed]);
+
+  const stateBadge = failed
+    ? { label: "Save failed", variant: "destructive" as const }
+    : dirty
       ? {
-          label: `${preview!.errors.length} ${preview!.errors.length === 1 ? "issue" : "issues"}`,
-          variant: "destructive" as const,
+          label: paused ? "Unsaved changes" : "Saving...",
+          variant: "secondary" as const,
         }
-      : ready
+      : hasErrors
         ? {
-            label: review ? "Ready for review" : "Ready to publish",
-            variant: "default" as const,
+            label: `${preview!.errors.length} ${preview!.errors.length === 1 ? "issue" : "issues"}`,
+            variant: "destructive" as const,
           }
-        : {
-            label: draft.id ? "Draft saved" : "Not saved",
-            variant: "outline" as const,
-          };
+        : ready
+          ? {
+              label: review ? "Ready for review" : "Ready to publish",
+              variant: "default" as const,
+            }
+          : {
+              label: draft.id ? "Saved" : "No changes",
+              variant: "outline" as const,
+            };
 
   function addFinding(area: string, text: string) {
     const field =
@@ -507,32 +552,31 @@ export function StoryForm({
     <>
       <form
         className="flex min-w-0 flex-col gap-5"
-        onSubmit={async (event) => {
+        onSubmit={(event) => {
           event.preventDefault();
           if (pending || localError || saveDisabled) return;
           if (resolveMode) {
             resolveMode.onSubmit(artifact);
             return;
           }
-          if (!onSave || context.blocked) return;
-          const savingVersion = editVersion.current;
-          try {
-            cancelDrafting();
-            await onSave(
-              artifact,
-              assistance.current,
-              context.confirmedRelated,
-            );
-            if (savingVersion === editVersion.current) setDirty(false);
-          } catch (error) {
-            context.onSaveError(error, artifact);
-          }
         }}
       >
         {!resolveMode ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3">
             <div className="flex flex-wrap items-center gap-2.5">
-              <Badge variant={stateBadge.variant}>{stateBadge.label}</Badge>
+              <Badge role="status" variant={stateBadge.variant}>
+                {stateBadge.label}
+              </Badge>
+              {failed && !paused && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setFailed(false)}
+                >
+                  Retry
+                </Button>
+              )}
               <span className="text-xs text-muted-foreground">
                 {!publicationMode
                   ? "Loading publication settings..."
@@ -549,11 +593,11 @@ export function StoryForm({
                 size="sm"
                 variant="ghost-destructive"
                 className="text-muted-foreground"
-                disabled={pending}
+                disabled={pending || dirty || saving}
                 onClick={() => setConfirmCloseOpen(true)}
               >
                 <Trash2Icon data-icon="inline-start" />
-                Delete draft
+                Discard changes
               </Button>
             ) : null}
           </div>
@@ -837,8 +881,8 @@ export function StoryForm({
                   : !features
                     ? "Loading features..."
                     : !featureCurrent
-                      ? "Features aren't available for this draft. The current parent is kept."
-                      : "Links this story to a parent feature from the draft's commit."}
+                      ? "Features are unavailable. The current parent stays linked."
+                      : "Choose the parent feature for this story."}
               </FieldDescription>
               <FieldError errors={errors("relationships")} />
             </Field>
@@ -1059,24 +1103,14 @@ export function StoryForm({
                 disabled={pending}
                 onClick={() => setConfirmCloseOpen(true)}
               >
-                Abandon draft
+                Discard changes
               </Button>
             </>
           ) : (
             <>
-              <Button
-                type="submit"
-                variant={dirty || !ready ? "default" : "outline"}
-                disabled={
-                  pending ||
-                  saveDisabled ||
-                  context.blocked ||
-                  Boolean(localError)
-                }
-              >
-                {pending ? "Saving..." : saveLabel}
-              </Button>
-              {!localError && renderSubmission?.(artifact)}
+              {!localError &&
+                ((!dirty && !saving) || saveDisabled) &&
+                renderSubmission?.(artifact)}
               {preview && onPreview ? (
                 <Button type="button" variant="link" onClick={onPreview}>
                   View publication checks
@@ -1085,7 +1119,7 @@ export function StoryForm({
               <p role="status" className="w-full text-xs text-muted-foreground">
                 {localError
                   ? "Repair the story sections before saving."
-                  : "Workspace editors can resume a saved draft."}
+                  : "Changes save automatically for workspace editors. Publishing is separate."}
               </p>
             </>
           )}
@@ -1109,17 +1143,9 @@ export function StoryForm({
       <ConfirmDialog
         open={confirmCloseOpen}
         onOpenChange={setConfirmCloseOpen}
-        title={
-          resolveMode ? "Abandon conflicted draft?" : "Delete story draft?"
-        }
-        description={
-          resolveMode
-            ? "This draft will be closed without publishing. You can still inspect or reopen its saved content later."
-            : dirty
-              ? "You have unsaved edits in this story. Closing the draft discards unsaved edits, though previously saved content stays in history."
-              : "This draft will be closed without publishing. Previously saved content stays in history and can be reopened later."
-        }
-        confirmLabel={resolveMode ? "Abandon draft" : "Delete draft"}
+        title="Discard changes?"
+        description="This removes the unpublished changes for all editors. You can reopen them from the story list."
+        confirmLabel="Discard changes"
         pending={pending}
         onConfirm={() => {
           setConfirmCloseOpen(false);

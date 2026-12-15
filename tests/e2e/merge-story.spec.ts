@@ -20,7 +20,7 @@ test("reopening Workbench waits for the host PR status before offering Push", as
   let detailRequested = Promise.withResolvers<void>();
   let hostChecked = Promise.withResolvers<void>();
   let hostState = "closed";
-  await page.route("**/api/**", async (route) => {
+  await page.route("/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/artifact"))
       return route.fulfill({
@@ -248,7 +248,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
             });
             return route.fulfill({
               status: 201,
-              json: { id: thread.id, number: 2 },
+              json: draft,
             });
           }
           if (path === `${base}/pull-requests/7/merge`) {
@@ -375,6 +375,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
             },
             [`${base}/drafts`]: { drafts: [] },
             [`${base}/drafts/2`]: draft,
+            [`${base}/drafts/${thread.id}`]: draft,
             [`${base}/stories/drafts`]: { drafts: [draft] },
             [`${base}/analysis-sessions`]: { sessions: [] },
             [`${base}/schedules`]: { schedules: [] },
@@ -501,9 +502,13 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       if (scenario === "editor") {
         await page.clock.fastForward(6000);
         storyLookup.resolve();
-        await action.click();
+        if (entry.startsWith("delivery"))
+          await page.getByRole("link", { name: "Open current story" }).click();
+        else await action.click();
         await page.getByRole("button", { name: "Edit story" }).click();
-        await page.getByRole("button", { name: "Save draft" }).click();
+        await page
+          .getByLabel("Title", { exact: true })
+          .fill("Follow up on the merge");
         await expect(page).toHaveURL(/\/billing\/drafts\/2/);
         await expect(
           page.getByRole("link", { name: "team/app #7" }),
@@ -531,7 +536,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       }
       reopened = true;
       if (scenario === "editor") {
-        await page.goto("/billing/product?tab=drafts");
+        await page.goto("/billing/product");
         await page
           .getByRole("link", { name: "Merge receipt: team/app #7" })
           .click();
@@ -555,7 +560,9 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         await followUp.click();
         await expect(page).not.toHaveURL(/[?&]rev=/);
         await page.getByRole("button", { name: "Edit story" }).click();
-        await page.getByRole("button", { name: "Save draft" }).click();
+        await page
+          .getByLabel("Title", { exact: true })
+          .fill("Follow up on the merge");
         await expect(page).toHaveURL(/\/billing\/drafts\/2/);
         await page.reload();
         await expect(

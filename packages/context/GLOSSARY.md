@@ -36,7 +36,7 @@ The declared standing of product knowledge, such as proposed or approved. It is 
 _Avoid_: Draft status, sprint status
 
 **Context draft**:
-A proposed artifact change that an author explicitly saves to resume later, based on a recorded context revision. Saving it leaves the **authoritative revision** unchanged.
+A proposed artifact change saved against a recorded context revision. Concord saves story edits automatically so other workspace editors can resume them. Saving leaves the **authoritative revision** unchanged.
 _Avoid_: Unsaved edits, submitted review, published artifact
 
 **Authoritative revision**:

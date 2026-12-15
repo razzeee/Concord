@@ -57,10 +57,38 @@ test.beforeEach(async ({ page }) => {
       },
     ],
   };
+  let shared: typeof savedDocument | undefined;
   await page.context().route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (
+        path === `${base}/drafts` &&
+        route.request().method() === "POST" &&
+        route.request().postDataJSON().artifact?.type === "story"
+      ) {
+        const input = route.request().postDataJSON();
+        shared = { ...savedDocument, ...input, id: input.requestId };
+        return route.fulfill({ status: 201, json: shared });
+      }
+      if (
+        shared &&
+        (path === `${base}/drafts/${shared.id}` ||
+          path === `${base}/drafts/${shared.number}`)
+      ) {
+        if (route.request().method() === "PATCH") {
+          const { expectedUpdatedAt, ...artifact } = route
+            .request()
+            .postDataJSON();
+          expect(expectedUpdatedAt).toBe(shared.updatedAt);
+          shared = {
+            ...shared,
+            artifact,
+            updatedAt: new Date(Date.parse(shared.updatedAt) + 1).toISOString(),
+          };
+        }
+        return route.fulfill({ json: shared });
+      }
       if (
         [
           `${base}/drafts`,
@@ -223,12 +251,19 @@ for (const kind of ["story", "document"]) {
     await expect(editor).toHaveValue("Keep my new wording.");
     await accept.first().evaluate((e) => e.scrollIntoView({ block: "center" }));
     await capture("conflict");
-    expect(writes).toEqual([]);
+    if (!story) expect(writes).toEqual([]);
     const saved = page.waitForRequest(
-      (r) => r.method() === "POST" && r.url().endsWith("/drafts"),
+      (r) =>
+        ((r.method() === "POST" && r.url().endsWith("/drafts")) ||
+          r.method() === "PATCH") &&
+        JSON.stringify(r.postDataJSON()).includes("Keep my new wording."),
     );
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
-    expect((await saved).postDataJSON().artifact.markdown).toBe(
+    if (!story)
+      await page
+        .getByRole("button", { name: "Save draft", exact: true })
+        .click();
+    const input = (await saved).postDataJSON();
+    expect((input.artifact ?? input).markdown).toBe(
       markdown.replace(body, "Keep my new wording."),
     );
   });
@@ -289,6 +324,8 @@ for (const kind of ["story", "document"]) {
     }[] = [];
     await page.route(`${base}/drafts`, (route) => {
       if (route.request().method() !== "POST") return route.fallback();
+      if (route.request().headers()["x-concord-story-autosave"])
+        return route.fallback();
       saves.push(route.request().postDataJSON());
       if (saves.length === 2)
         return route.fulfill({
@@ -525,18 +562,21 @@ for (const kind of ["story", "document"]) {
     await expect(matchedTitle).toHaveValue("Refund ledger");
     await match.close();
     const save = page.getByRole("button", { name: "Save draft", exact: true });
-    await expect(save).toBeDisabled();
+    if (kind !== "story") await expect(save).toBeDisabled();
     const proceed = page.getByRole("checkbox", {
-      name: "Save as a separate draft",
+      name:
+        kind === "story"
+          ? "Keep as a separate story"
+          : "Save as a separate draft",
     });
     await proceed.evaluate((e) => e.scrollIntoView({ block: "center" }));
     await capture("published");
     await proceed.check();
-    await expect(save).toBeEnabled();
+    if (kind !== "story") await expect(save).toBeEnabled();
     await proceed.uncheck();
-    await expect(save).toBeDisabled();
+    if (kind !== "story") await expect(save).toBeDisabled();
     await proceed.check();
-    await save.click();
+    if (kind !== "story") await save.click();
     await expect(
       page.getByRole("link", { name: /Refund amount/ }),
     ).toHaveAttribute("href", "/product-workspace/drafts/42");
@@ -545,7 +585,7 @@ for (const kind of ["story", "document"]) {
     await proceed.evaluate((e) => e.scrollIntoView({ block: "center" }));
     await capture("review");
     await proceed.check();
-    await save.click();
+    if (kind !== "story") await save.click();
     await expect
       .poll(() => confirmations)
       .toEqual([related.version, updated.version]);
@@ -782,16 +822,31 @@ test("drafts a story without losing notes or intervening edits", async ({
   const save = page.waitForRequest(
     (r) => r.method() === "POST" && r.url().endsWith("/drafts"),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   expect((await save).postDataJSON()).toMatchObject({
     assistance,
     artifact: { title: "Edited receipt" },
   });
 });
 
-test("opens a new story without saving a draft when the browser lacks crypto.randomUUID", async ({
+test("autosaves the first edit and resumes it from Stories without crypto.randomUUID", async ({
   page,
 }) => {
+  let shared: Record<string, unknown> | undefined;
+  await page.route(`**${base}/drafts`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    shared = {
+      ...savedDocument,
+      ...route.request().postDataJSON(),
+      existing: false,
+    };
+    return route.fulfill({ json: shared });
+  });
+  await page.route(`**${base}/stories/drafts`, (route) =>
+    route.fulfill({ json: { drafts: shared ? [shared] : [] } }),
+  );
+  await page.route(`**${base}/drafts/{${draftNumber},${draftId}}`, (route) =>
+    route.fulfill({ json: shared }),
+  );
   await page.goto("/product-workspace/product");
   const create = page.locator("#start-story");
   await expect(create).toBeEnabled();
@@ -809,13 +864,22 @@ test("opens a new story without saving a draft when the browser lacks crypto.ran
         response.url().endsWith(`${base}/drafts`) &&
         response.request().method() === "POST",
     ),
-    page.getByRole("button", { name: "Save draft", exact: true }).click(),
+    page.getByLabel("Title", { exact: true }).fill("Order history"),
   ]);
   expect(response.request().postDataJSON().requestId).toMatch(uuid);
   await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
+  await expect(page.getByLabel("Title", { exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
+  await page.goto("/product-workspace/product");
+  await expect(page.getByRole("tab", { name: /Drafts/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "Order history", exact: true }).click();
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+    "Order history",
+  );
+  expect(saves).toHaveLength(1);
 });
 
-test("recovers an unsaved story on this device and confirms publication without creating a shared draft", async ({
+test("recovers local edits, autosaves them and waits for publication confirmation", async ({
   page,
 }) => {
   const writes: string[] = [];
@@ -889,7 +953,7 @@ test("recovers an unsaved story on this device and confirms publication without 
     writes.filter((path) => path === `${base}/changes/submit`),
   ).toHaveLength(1);
   expect(writes).not.toContain(`${base}/stories/drafts`);
-  expect(writes).not.toContain(`${base}/drafts`);
+  expect(writes.filter((path) => path === `${base}/drafts`)).toHaveLength(1);
   await page.goto("/product-workspace/product");
   await expect(
     page.getByRole("link", { name: /Restore unsaved edits/ }),
@@ -1441,6 +1505,71 @@ test("shows the requester and consulted revision on a saved document", async ({
   await expect(page.getByText(source)).toBeHidden();
 });
 
+test("keeps typing during a save, retries failures and discards only the saved version", async ({
+  page,
+}) => {
+  const story = {
+    ...savedDocument,
+    path: "context/product/stories/receipts.md",
+    artifact: {
+      ...savedDocument.artifact,
+      id: "receipts",
+      type: "story",
+      title: "Receipts",
+      markdown:
+        "## Description\nSend receipts.\n\n## Acceptance criteria\nShow tax.",
+    },
+  };
+  const release = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({ json: story }),
+  );
+  await page.route(`**${base}/drafts/${draftId}`, async (route) => {
+    const { expectedUpdatedAt, ...artifact } = route.request().postDataJSON();
+    expect(expectedUpdatedAt).toBe(story.updatedAt);
+    writes.push(artifact.title);
+    if (writes.length === 1) await release.promise;
+    if (writes.length === 2)
+      return route.fulfill({
+        status: 503,
+        json: { error: { message: "Offline" } },
+      });
+    story.updatedAt = new Date(Date.parse(story.updatedAt) + 1).toISOString();
+    story.artifact = artifact;
+    return route.fulfill({ json: story });
+  });
+  await page.route(`**${base}/drafts/${draftId}/abandon`, (route) => {
+    expect(route.request().headers()["if-match"]).toBe(`"${story.updatedAt}"`);
+    story.status = "abandoned";
+    return route.fulfill({ json: story });
+  });
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("Print receipts");
+  await expect.poll(() => writes).toEqual(["Print receipts"]);
+  await title.fill("Print itemized receipts");
+  release.resolve();
+  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
+  await expect(title).toBeFocused();
+  await expect(title).toHaveValue("Print itemized receipts");
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(writes).toEqual([
+    "Print receipts",
+    "Print itemized receipts",
+    "Print itemized receipts",
+  ]);
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Discard changes" })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Restore changes" }),
+  ).toBeVisible();
+});
+
 test("lists the workspace default repository once and preserves an existing pin until cleared", async ({
   page,
 }) => {
@@ -1500,17 +1629,14 @@ test("lists the workspace default repository once and preserves an existing pin 
     .getByLabel("Title", { exact: true })
     .fill("Email a refund receipt");
   const save = async () => {
-    const [response] = await Promise.all([
-      page.waitForResponse(
-        (res) =>
-          res.request().method() === "PATCH" &&
-          res.url().endsWith(`/drafts/${draftId}`),
-      ),
-      page.getByRole("button", { name: "Save draft", exact: true }).click(),
-    ]);
+    const response = await page.waitForResponse(
+      (res) =>
+        res.request().method() === "PATCH" &&
+        res.url().endsWith(`/drafts/${draftId}`),
+    );
     expect(response.ok()).toBe(true);
     await expect(
-      page.getByRole("main").getByText("Draft saved", { exact: true }),
+      page.getByRole("main").getByText("Saved", { exact: true }),
     ).toBeVisible();
     return response.request().postDataJSON().targetRepositoryId;
   };
@@ -1857,7 +1983,7 @@ for (const [failure, message] of [
 
 for (const [status, notice] of [
   ["published", "Changes published"],
-  ["abandoned", "Draft closed without publishing"],
+  ["abandoned", "Changes discarded"],
 ] as const)
   test(`story editor refreshes clean fields and preserves dirty fields when remotely ${status}`, async ({
     page,

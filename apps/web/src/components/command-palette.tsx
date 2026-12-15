@@ -452,7 +452,7 @@ export function CommandPalette({
               </CommandGroup>
             )}
             {canEditDrafts && activeDrafts.length > 0 && (
-              <CommandGroup heading="Active drafts">
+              <CommandGroup heading="Unpublished changes">
                 {activeDrafts.map((draft) => {
                   const href = `${base}/drafts/${draft.number}`;
                   const label = draft.artifact.title || draft.path;
@@ -467,7 +467,10 @@ export function CommandPalette({
                     >
                       <span className="truncate">{label}</span>
                       <span className="ml-auto text-xs capitalize text-muted-foreground">
-                        {draft.artifact.type} · {draft.status}
+                        {draft.artifact.type} ·{" "}
+                        {draft.status === "draft"
+                          ? draft.artifact.status
+                          : draft.status}
                       </span>
                     </CommandItem>
                   );

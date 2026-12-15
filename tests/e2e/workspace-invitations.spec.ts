@@ -146,6 +146,8 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   await expect(writer.locator(`a[href="/${slug}"]`).first()).toBeVisible();
   await Promise.all([page.goto(path), writer.goto(path)]);
   const title = writer.getByLabel("Title", { exact: true });
+  await writer.clock.install();
+  await writer.clock.pauseAt(new Date(Date.now() + 1000));
   await title.fill("Show itemized receipts");
   await page
     .getByLabel("Title", { exact: true })
@@ -153,7 +155,8 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   await page
     .getByLabel("Description", { exact: true })
     .fill("Print the receipt on request.");
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await writer.clock.resume();
   const change = writer
     .getByRole("alert")
     .filter({ hasText: "The saved draft changed" });
@@ -162,8 +165,8 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   await expect(title).toHaveValue("Show itemized receipts");
   await expect(change).toContainText("Show printable receipts");
   await expect(
-    writer.getByRole("button", { name: "Save draft", exact: true }),
-  ).toBeDisabled();
+    writer.getByRole("button", { name: "Discard changes", exact: true }),
+  ).toHaveCount(0);
   await change.screenshot({ path: info.outputPath("comparison.png") });
   await title.fill("Show printable itemized receipts");
   await change
@@ -172,7 +175,7 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   await expect(writer.getByLabel("Description", { exact: true })).toHaveValue(
     "Print the receipt on request.",
   );
-  await writer.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(writer.getByText("Saved", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
     "Show printable itemized receipts",
     { timeout: 12000 },

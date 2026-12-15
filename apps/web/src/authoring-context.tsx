@@ -261,7 +261,7 @@ export function useAuthoringContext(
                   {
                     {
                       published: "Published",
-                      draft: "Draft",
+                      draft: type === "story" ? "Unpublished changes" : "Draft",
                       review: "Pending review",
                     }[kind]
                   }
@@ -315,7 +315,9 @@ export function useAuthoringContext(
                 checked={confirmed}
                 onCheckedChange={(value) => setConfirmed(value === true)}
               />
-              Save as a separate draft
+              {type === "story"
+                ? "Keep as a separate story"
+                : "Save as a separate draft"}
             </label>
           </div>
         )}
