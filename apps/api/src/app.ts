@@ -42,6 +42,7 @@ import {
   changeWebSearchSchema,
   changeRemoteConnectionSchema,
   type RemoteConnection,
+  type OperatorLinks,
   requestCommandDestinationSchema,
   requestCommandSecretSchema,
   requestPrivateValueSchema,
@@ -342,6 +343,7 @@ declare module "fastify" {
 
 export type AppOptions = {
   registrationMode?: string | undefined;
+  operatorLinks?: OperatorLinks | undefined;
   creationPolicy?: string | undefined;
   smtpUrl?: string | undefined;
   smtpFrom?: string | undefined;

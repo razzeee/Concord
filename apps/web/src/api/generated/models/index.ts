@@ -50,6 +50,7 @@ export * from './getApiAdminUsers200UsersItemOidcIdentitiesItem';
 export * from './getApiAgentsviewAccess200';
 export * from './getApiAuthOidcStartParams';
 export * from './getApiAuthOptions200';
+export * from './getApiAuthOptions200OperatorLinks';
 export * from './getApiAuthSignup200';
 export * from './getApiOrganizations200';
 export * from './getApiOrganizations200OrganizationsItem';

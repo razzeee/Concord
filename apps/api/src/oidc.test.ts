@@ -20,7 +20,7 @@ import {
   vi,
 } from "vitest";
 import { createApp } from "./app.js";
-import { readOidcOptions } from "./oidc.js";
+import { readOidcOptions, readOperatorLinks } from "./oidc.js";
 
 const issuer = "https://id.example.test/tenant";
 const oidc = { issuer, clientId: "concord", clientSecret: "test-secret" };
@@ -32,6 +32,34 @@ const options = {
   gitForgeProviderFactory: createGitForgeProvider,
 };
 const callback = "/api/auth/oidc/callback";
+
+test("anonymous login options expose only usable operator links", async () => {
+  const app = await createApp({
+    ...options,
+    cookieSecure: false,
+    databaseUrl: "postgres://unused@localhost/unused",
+    operatorLinks: readOperatorLinks({
+      CONCORD_PRIVACY_URL: "https://example.test/privacy",
+      CONCORD_TERMS_URL: "javascript:alert(1)",
+      CONCORD_ACCEPTABLE_USE_URL: "http://intranet.test/use",
+      CONCORD_ABUSE_URL: "mailto:abuse@example.test",
+      CONCORD_IMPRINT_URL: "https://admin:secret@example.test",
+    }),
+  });
+  try {
+    expect((await app.inject("/api/auth/options")).json()).toEqual({
+      oidcEnabled: false,
+      operatorLinks: {
+        privacy: "https://example.test/privacy",
+        acceptableUse: "http://intranet.test/use",
+        abuse: "mailto:abuse@example.test",
+      },
+    });
+    expect(readOperatorLinks({ CONCORD_ABUSE_URL: " " })).toBeUndefined();
+  } finally {
+    await app.close();
+  }
+});
 
 test("OIDC is optional and rejects incomplete or insecure configuration", async () => {
   expect(readOidcOptions({})).toBeUndefined();

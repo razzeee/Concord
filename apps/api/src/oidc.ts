@@ -5,6 +5,7 @@ import {
   normalizedEmailSchema,
   oidcIssuerSchema,
   oidcStartSchema,
+  type OperatorLinks,
 } from "@concord/contracts";
 import { requireSignup, signupVersion } from "./registration.js";
 import {
@@ -75,12 +76,41 @@ export function readOidcOptions(
   return { issuer, clientId, clientSecret };
 }
 
+export function readOperatorLinks(
+  env: NodeJS.ProcessEnv,
+): OperatorLinks | undefined {
+  const links: OperatorLinks = {};
+  const settings = {
+    privacy: env.CONCORD_PRIVACY_URL,
+    terms: env.CONCORD_TERMS_URL,
+    acceptableUse: env.CONCORD_ACCEPTABLE_USE_URL,
+    abuse: env.CONCORD_ABUSE_URL,
+    imprint: env.CONCORD_IMPRINT_URL,
+  };
+  for (const key of Object.keys(settings) as (keyof OperatorLinks)[]) {
+    const value = settings[key]?.trim();
+    if (!value) continue;
+    const url = URL.parse(value);
+    if (!url || url.username || url.password) continue;
+    if (
+      /^https?:\/\//i.test(value) ||
+      (key === "abuse" &&
+        url.protocol === "mailto:" &&
+        normalizedEmailSchema.safeParse(value.slice(7)).success)
+    ) {
+      links[key] = url.href;
+    }
+  }
+  return Object.keys(links).length ? links : undefined;
+}
+
 export function registerOidcRoutes(
   app: FastifyInstance,
   db: Database,
   options: {
     oidc?: OidcOptions | undefined;
     githubSignIn?: object | undefined;
+    operatorLinks?: OperatorLinks | undefined;
     registrationMode?: string | undefined;
     webOrigin: string;
     cookieSecure: boolean;
@@ -230,6 +260,7 @@ export function registerOidcRoutes(
   app.get("/api/auth/options", async () => ({
     oidcEnabled: Boolean(await resolveActiveProvider()),
     githubEnabled: options.githubSignIn ? true : undefined,
+    operatorLinks: options.operatorLinks,
   }));
   app.get("/api/auth/signup", async (_request, reply) => {
     reply.header("Cache-Control", "no-store");
