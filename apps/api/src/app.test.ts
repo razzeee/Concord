@@ -8451,6 +8451,37 @@ integration("walking-skeleton API", () => {
     expect((await app.inject(comparison)).statusCode).toBe(404);
   });
 
+  test("anonymous publication rejects a follow waiting behind withdrawal", async () => {
+    const { workspaceId, id, revision, visitor } = await suggestionFixture();
+    const pending = await database.db.transaction(async (tx) => {
+      const lock = await tx.execute<{ pid: number }>(
+        sql`select pg_backend_pid() as pid from workspaces where id = ${workspaceId} for update`,
+      );
+      const request = app
+        .inject({
+          method: "PUT",
+          url: `/api/account/story-notifications/${id}`,
+          headers: visitor,
+        })
+        .then((response) => response);
+      await vi.waitFor(async () => {
+        const blocked = await database.db.execute(sql`
+          select 1 from pg_stat_activity
+          where ${lock.rows[0]!.pid} = any(pg_blocking_pids(pid))`);
+        expect(blocked.rowCount).toBe(1);
+      });
+      await tx.execute(
+        sql`update public_story_revisions set withdrawn_at = now() where id = ${revision}`,
+      );
+      return { request };
+    });
+    expect((await pending.request).statusCode).toBe(404);
+    const follows = await database.db.execute(
+      sql`select 1 from public_story_follows where story_id = ${id}`,
+    );
+    expect(follows.rowCount).toBe(0);
+  });
+
   test("anonymous publication delivers each public revision once and never revives dispatched notifications", async ({
     onTestFinished,
   }) => {
