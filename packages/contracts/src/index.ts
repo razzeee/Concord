@@ -1482,6 +1482,14 @@ export const publicStorySchema = z.object({
   title: z.string(),
   url: z.string(),
 });
+export const publicStoryNotificationJobSchema = z
+  .object({
+    workspaceId: idSchema,
+    storyId: idSchema,
+    revision: idSchema,
+    followId: idSchema,
+  })
+  .strict();
 export const publicStoryQuerySchema = z
   .object({
     revision: z.string().optional(),

@@ -6677,7 +6677,7 @@ integration("walking-skeleton API", () => {
   });
 
   test("anonymous publication compares only public revisions and preserves private edits through withdrawal", async () => {
-    const { preview, publish, story, base, headers, workspaceId } =
+    const { preview, publish, story, base, headers } =
       await publicationFixture();
     const selection = [story.id];
     const review = async () => ({
@@ -6686,6 +6686,21 @@ integration("walking-skeleton API", () => {
       confirm: true,
     });
     const first = (await publish(await review())).json();
+    const subscription = `/api/account/story-notifications/${first.id}`;
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: subscription,
+          headers: { origin },
+        })
+      ).statusCode,
+    ).toBe(401);
+    for (let i = 0; i < 2; i++)
+      expect(
+        (await app.inject({ method: "PUT", url: subscription, headers }))
+          .statusCode,
+      ).toBe(204);
     await database.db
       .update(indexedContextArtifacts)
       .set({ markdown: "Pay later.", title: "Installments" })
@@ -6712,10 +6727,12 @@ integration("walking-skeleton API", () => {
     ).toBe(404);
     expect((await withdraw(first.revision)).statusCode).toBe(409);
     const stale = await review();
-    await database.db.insert(jobOutbox).values({
-      queue: "public-story-notification",
-      payload: { workspaceId, storyId: first.id, revision: first.revision },
-    });
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "public-story-notification")),
+    ).toMatchObject([{ payload: { revision: second.revision } }]);
     expect((await withdraw(second.revision)).statusCode).toBe(204);
     expect(
       await database.db
@@ -6739,6 +6756,137 @@ integration("walking-skeleton API", () => {
     expect((await app.inject(attachment)).statusCode).toBe(404);
     expect((await app.inject(comparison)).statusCode).toBe(404);
   });
+
+  test("anonymous publication delivers each public revision once and never revives dispatched notifications", async ({
+    onTestFinished,
+  }) => {
+    const { preview, publish, story, base, headers, workspaceId } =
+      await publicationFixture();
+    const selection = [story.id];
+    const release = async () => {
+      const approval = (await preview({ selection })).json().fingerprint;
+      const result = await publish({ selection, approval, confirm: true });
+      expect(result.statusCode, result.body).toBe(200);
+      return result.json();
+    };
+    const first = await release();
+    const url = "/api/account/story-notifications";
+    const reader = { origin, cookie: await signIn("visitor@example.test") };
+    const follow = async (method: "PUT" | "DELETE") =>
+      app.inject({ method, url: `${url}/${first.id}`, headers: reader });
+    const inbox = async () =>
+      (await app.inject({ url, headers: reader })).json();
+    onTestFinished(async () => {
+      await database.db.execute(
+        sql`delete from pgboss.job where data->>'workspaceId'=${workspaceId}`,
+      );
+    });
+    expect((await follow("PUT")).statusCode).toBe(204);
+    const worker = (data?: object) =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `
+              import { createDatabase } from "@concord/database";
+              import { PgBoss } from "pg-boss";
+              import { createWorkerQueues } from "./src/queue-bootstrap.ts";
+              import { deliverStoryNotification } from "./src/story-notifications.ts";
+              const database = createDatabase(process.env.TEST_DATABASE_URL);
+              const data = JSON.parse(process.argv[1]);
+              if (data) {
+                const deliver = () => deliverStoryNotification(database.db, data);
+                console.log(JSON.stringify(await Promise.all([deliver(), deliver()])));
+              } else {
+                const { dispatchOutbox } = await import("./src/service.ts");
+                const boss = new PgBoss(process.env.TEST_DATABASE_URL);
+                await boss.start();
+                await createWorkerQueues(boss);
+                await dispatchOutbox(database.db, boss, false, true);
+                const [job] = await boss.fetch("public-story-notification");
+                console.log(JSON.stringify(job.data));
+                await boss.stop();
+              }
+              await database.pool.end();
+            `,
+            JSON.stringify(data ?? null),
+          ],
+          {
+            cwd: new URL("../../worker/", import.meta.url),
+            encoding: "utf8",
+            timeout: 15000,
+          },
+        ),
+      );
+    const second = await release();
+    const pending = worker();
+    expect(pending).toEqual({
+      workspaceId,
+      storyId: first.id,
+      revision: second.revision,
+      followId: expect.any(String),
+    });
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${first.id}/${second.revision}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect(worker(pending)).toEqual([false, false]);
+    expect(await inbox()).toEqual([]);
+    const withdrawn = await follow("PUT");
+    expect(withdrawn.statusCode).toBe(404);
+    expect(withdrawn.body).toBe("");
+    const third = await release();
+    expect(worker(pending)).toEqual([false, false]);
+    const current = worker();
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core"] })
+      .where(eq(workspaces.id, workspaceId));
+    expect(worker(current)).toEqual([false, false]);
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core", "product"] })
+      .where(eq(workspaces.id, workspaceId));
+    const suspendReader = (suspended: boolean) =>
+      database.db
+        .update(users)
+        .set({ suspended, deactivatedAt: suspended ? new Date() : null })
+        .where(eq(users.email, "visitor@example.test"));
+    await suspendReader(true);
+    expect(worker(current)).toEqual([false, false]);
+    await suspendReader(false);
+    expect(worker(current).sort()).toEqual([false, true]);
+    expect(await inbox()).toEqual([
+      { ...third, url: `${third.url}?revision=${third.revision}` },
+    ]);
+    expect((await app.inject({ url, headers })).json()).toEqual([]);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${first.id}/${third.revision}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect(await inbox()).toEqual([]);
+    await release();
+    const muted = worker();
+    expect((await follow("DELETE")).statusCode).toBe(204);
+    expect(worker(muted)).toEqual([false, false]);
+    expect((await follow("PUT")).statusCode).toBe(204);
+    expect(worker(muted)).toEqual([false, false]);
+    expect(await inbox()).toEqual([]);
+  }, 60000);
 
   test.each(["archive", "delete", "disable Product"])(
     "anonymous publication does not resume after workspace %s and recovery",

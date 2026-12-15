@@ -4,12 +4,12 @@
 
 **Blocked by:** 36: Preview anonymous publication
 
-**Status:** ready-for-agent
+**Status:** completed
 
 Public collaboration | [Local acceptance](../spec.md#testing-decisions)
 
 - [x] Explicitly publish a reviewed revision. Load it without JavaScript, cookies or authentication. Show comparisons only between Public revisions.
-- [ ] Withdraw it while a cached page and attachment link exist. Verify denial through direct requests, cache and pending notifications.
+- [x] Withdraw it while a cached page and attachment link exist. Verify denial through direct requests, cache and pending notifications.
 - [x] Keep the public URL stable without disclosing withdrawn metadata. Require confirmation to publish again and preserve private edits.
 - [x] Verify the affected workflow on premises without hosted credentials. Record regression coverage, upgrade impact and any migration or recovery steps. Stop on lost data, changed access or feature lockout.
 
@@ -25,10 +25,18 @@ pnpm test:e2e publication-preview --retries=0
 pnpm lint:ui
 ```
 
-Withdrawal removed a pending `public-story-notification` fixture from the job outbox in the same transaction. Concord has no public Story notification sender yet. Keep this check open until a delivery test proves that a notification already handed to a worker cannot expose a withdrawn revision.
+The first opt-in returned 404. After opt-in worked, pg-boss rejected dispatch because the queue did not exist. The regression now follows a public Story through the account API and publishes another revision. Withdrawal removes undispatched jobs. A job fetched before Withdrawal delivered nothing, even after republication. Two concurrent deliveries of a Public revision produced one entry in the follower's inbox. Removing Product access, unfollowing or following again blocked delivery of stale jobs. Withdrawal also hid delivered entries.
+
+The 23 API and OpenAPI checks above and four worker checks passed with local PostgreSQL 17 and no mail provider. The worker checks used:
+
+```sh
+pnpm exec vitest run apps/worker/src/service.test.ts -t 'pg-boss dispatches an outbox operation|a crash after send|queued work denies|shares expensive work'
+```
 
 ## Upgrade and recovery
 
-Run `pnpm db:migrate` before deploying the API and web app. Migration `0065_public_stories` adds an empty table. Applying migrations twice after `0064_diff_review_preferences` preserved the workspace, private source, owner and viewer. No Story became public.
+Run `pnpm db:migrate` before deploying the API, worker and web app. Migration `0065_public_stories` adds an empty table. Applying migrations twice after `0064_diff_review_preferences` preserved the workspace, private source, owner and viewer. No Story became public.
+
+Applying `0067_story_notifications` twice after `0066_published_gaps` preserved the owner and viewer, one Public revision and one withdrawn revision. Both the follow and inbox tables were empty. Start the updated worker before enabling publication on the updated API. Before restoring workers from a backup, reconcile opt-outs as well as withdrawals.
 
 Before reverting the app, withdraw public Stories and keep the table. Older versions do not track Withdrawal. After a restore, block public routes until you reconcile withdrawals since the backup. Stop if access or workspace data differs. Archiving, deleting or disabling Product withdraws public Stories. Review and confirm each Story again to restore public access.

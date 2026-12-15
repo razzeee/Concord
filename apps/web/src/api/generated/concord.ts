@@ -43,6 +43,7 @@ import type {
   GetApiAccountPenpot200,
   GetApiAccountPenpotParams,
   GetApiAccountRunners200Item,
+  GetApiAccountStoryNotifications200Item,
   GetApiAccountTheme200,
   GetApiAdminAuthOidc200,
   GetApiAdminAuthRegistration200,
@@ -20720,6 +20721,236 @@ export function useGetApiWorkspacesWorkspaceIdCodeFile<TData = Awaited<ReturnTyp
 
 
 
+
+export const getGetApiAccountStoryNotificationsUrl = () => {
+
+
+
+
+  return `/api/account/story-notifications`
+}
+
+export const getApiAccountStoryNotifications = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAccountStoryNotifications200Item[]> => {
+
+  return concordFetch<GetApiAccountStoryNotifications200Item[]>(getGetApiAccountStoryNotificationsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAccountStoryNotificationsQueryKey = () => {
+    return [
+    'api','account','story-notifications'
+    ] as const;
+    }
+
+
+export const getGetApiAccountStoryNotificationsQueryOptions = <TData = Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAccountStoryNotificationsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAccountStoryNotifications>>> = ({ signal }) => getApiAccountStoryNotifications({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAccountStoryNotificationsQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAccountStoryNotifications>>>
+export type GetApiAccountStoryNotificationsQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAccountStoryNotifications<TData = Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountStoryNotifications>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountStoryNotifications>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountStoryNotifications<TData = Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountStoryNotifications>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountStoryNotifications>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountStoryNotifications<TData = Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountStoryNotifications<TData = Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountStoryNotifications>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAccountStoryNotificationsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutApiAccountStoryNotificationsStoryIdUrl = (storyId: string,) => {
+
+
+
+
+  return `/api/account/story-notifications/${storyId}`
+}
+
+export const putApiAccountStoryNotificationsStoryId = async (storyId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPutApiAccountStoryNotificationsStoryIdUrl(storyId),
+  {
+    ...options,
+    method: 'PUT'
+
+
+  }
+);}
+
+
+
+
+
+export const getPutApiAccountStoryNotificationsStoryIdMutationKey = () => ['putApiAccountStoryNotificationsStoryId'] as const;
+
+export const getPutApiAccountStoryNotificationsStoryIdMutationOptions = <TError = ErrorType<ApiError | void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAccountStoryNotificationsStoryId>>, TError,PutApiAccountStoryNotificationsStoryIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiAccountStoryNotificationsStoryId>>, TError,PutApiAccountStoryNotificationsStoryIdMutationVariables, TContext> => {
+
+const mutationKey = getPutApiAccountStoryNotificationsStoryIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiAccountStoryNotificationsStoryId>>, PutApiAccountStoryNotificationsStoryIdMutationVariables> = (props) => {
+          const {storyId} = props ?? {};
+
+          return  putApiAccountStoryNotificationsStoryId(storyId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiAccountStoryNotificationsStoryIdMutationResult = NonNullable<Awaited<ReturnType<typeof putApiAccountStoryNotificationsStoryId>>>
+
+    export type PutApiAccountStoryNotificationsStoryIdMutationError = ErrorType<ApiError | void>
+    export type PutApiAccountStoryNotificationsStoryIdMutationVariables = {storyId: string}
+
+    export const usePutApiAccountStoryNotificationsStoryId = <TError = ErrorType<ApiError | void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiAccountStoryNotificationsStoryId>>, TError,PutApiAccountStoryNotificationsStoryIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiAccountStoryNotificationsStoryId>>,
+        TError,
+        PutApiAccountStoryNotificationsStoryIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiAccountStoryNotificationsStoryIdMutationOptions(options), queryClient);
+    }
+
+export const getDeleteApiAccountStoryNotificationsStoryIdUrl = (storyId: string,) => {
+
+
+
+
+  return `/api/account/story-notifications/${storyId}`
+}
+
+export const deleteApiAccountStoryNotificationsStoryId = async (storyId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiAccountStoryNotificationsStoryIdUrl(storyId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiAccountStoryNotificationsStoryIdMutationKey = () => ['deleteApiAccountStoryNotificationsStoryId'] as const;
+
+export const getDeleteApiAccountStoryNotificationsStoryIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiAccountStoryNotificationsStoryId>>, TError,DeleteApiAccountStoryNotificationsStoryIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiAccountStoryNotificationsStoryId>>, TError,DeleteApiAccountStoryNotificationsStoryIdMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiAccountStoryNotificationsStoryIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiAccountStoryNotificationsStoryId>>, DeleteApiAccountStoryNotificationsStoryIdMutationVariables> = (props) => {
+          const {storyId} = props ?? {};
+
+          return  deleteApiAccountStoryNotificationsStoryId(storyId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiAccountStoryNotificationsStoryIdMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiAccountStoryNotificationsStoryId>>>
+
+    export type DeleteApiAccountStoryNotificationsStoryIdMutationError = ErrorType<ApiError>
+    export type DeleteApiAccountStoryNotificationsStoryIdMutationVariables = {storyId: string}
+
+    export const useDeleteApiAccountStoryNotificationsStoryId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiAccountStoryNotificationsStoryId>>, TError,DeleteApiAccountStoryNotificationsStoryIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiAccountStoryNotificationsStoryId>>,
+        TError,
+        DeleteApiAccountStoryNotificationsStoryIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiAccountStoryNotificationsStoryIdMutationOptions(options), queryClient);
+    }
 
 export const getGetApiPublicStoriesStoryIdUrl = (storyId: string,
     params?: GetApiPublicStoriesStoryIdParams,) => {

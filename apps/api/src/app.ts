@@ -18,7 +18,10 @@ import {
   registerPublicStories,
   summary as publicStorySummary,
 } from "./public-stories.js";
-import { publicStoryRevisions as publications } from "@concord/database";
+import {
+  publicStoryRevisions as publications,
+  publicStoryFollows,
+} from "@concord/database";
 import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
 import {
@@ -7372,7 +7375,7 @@ export async function createApp(options: AppOptions) {
       },
     );
 
-    registerPublicStories(app, db);
+    registerPublicStories(app, db, requireUser);
     async function withdrawStories(
       tx: Transaction,
       workspaceId: string,
@@ -7687,6 +7690,13 @@ export async function createApp(options: AppOptions) {
             document: { ...document, contributorIds: contributorIds[0]! },
           })
           .returning();
+        await tx.execute(sql`
+          insert into job_outbox (queue, payload)
+          select 'public-story-notification', jsonb_build_object(
+            'workspaceId', workspace_id, 'storyId', story_id, 'revision', ${row!.id}::uuid, 'followId', id)
+          from ${publicStoryFollows}
+          where workspace_id = ${workspaceId} and story_id = ${row!.storyId}
+        `);
         await recordAudit(tx, {
           workspaceId,
           actorId: user.id,
