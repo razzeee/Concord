@@ -174,8 +174,9 @@ export function WorkbenchSearchView({
                         <span className="break-all text-sm font-medium">
                           {item.thread.title}
                         </span>
-                        {item.thread.archived ? (
-                          <Badge variant="outline">Archived</Badge>
+                        {item.thread.archived ||
+                        item.thread.status === "settled" ? (
+                          <Badge variant="outline">Settled</Badge>
                         ) : null}
                         {item.thread.scheduled ? (
                           <Badge variant="outline">Schedule</Badge>

@@ -895,6 +895,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
               thread: expect.objectContaining({
                 title: "Saturday import",
                 archived: true,
+                status: "archived",
                 scheduled: true,
               }),
             }),

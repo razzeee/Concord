@@ -484,7 +484,7 @@ for (const theme of ["light", "dark"] as const)
     await expect(layout).toHaveAttribute("data-diff-type", "single");
   });
 
-test("workbench rail groups merged and manually settled threads and can reopen a thread", async ({
+test("workbench rail groups finished threads in Settled and reopens threads", async ({
   page,
 }) => {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
@@ -518,6 +518,14 @@ test("workbench rail groups merged and manually settled threads and can reopen a
     applicationSourceGeneration: 1,
     updatedAt: now,
   };
+  const archivedThread = {
+    ...activeThread,
+    id: "99999999-9999-4999-8999-999999999999",
+    number: 3,
+    status: "archived",
+    branch: "concord/archived-cube",
+  };
+  const threads = [activeThread, mergedThread, archivedThread];
   const pendingCmd = {
     id: "33333333-3333-4333-8333-333333333333",
     status: "waiting_for_approval",
@@ -543,9 +551,8 @@ test("workbench rail groups merged and manually settled threads and can reopen a
     async (route) => {
       const url = new URL(route.request().url());
       const path = url.pathname.replace(
-        /\/workbench\/threads\/([12])$/,
-        (_, number) =>
-          `/workbench/threads/${number === "1" ? activeThread.id : mergedThread.id}`,
+        /\/workbench\/threads\/([123])$/,
+        (_, number) => `/workbench/threads/${threads[Number(number) - 1].id}`,
       );
       if (
         path.endsWith("/analysis-sessions") &&
@@ -562,15 +569,30 @@ test("workbench rail groups merged and manually settled threads and can reopen a
           },
         });
       }
-      if (
-        path ===
-          `/api/workspaces/${workspaceId}/workbench/threads/${activeThread.id}` &&
-        route.request().method() === "PATCH"
-      ) {
+      const thread = threads.find(
+        ({ id }) =>
+          path === `/api/workspaces/${workspaceId}/workbench/threads/${id}`,
+      );
+      if (thread && route.request().method() === "PATCH") {
         const { status } = route.request().postDataJSON();
         expect(["settled", "active"]).toContain(status);
-        activeThread.status = status;
-        return route.fulfill({ json: activeThread });
+        thread.status = status;
+        return route.fulfill({ json: thread });
+      }
+      if (thread) {
+        return route.fulfill({
+          json: {
+            thread,
+            view: {
+              busy: false,
+              items: [],
+              activeTools: [],
+              pendingQuestions: [],
+              queuedInputs: 0,
+            },
+            diff: { changedFiles: [], diff: "" },
+          },
+        });
       }
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
@@ -634,9 +656,7 @@ test("workbench rail groups merged and manually settled threads and can reopen a
           outgoingRelationships: [],
         },
         [`/api/workspaces/${workspaceId}/workbench/threads`]:
-          currentRevision === "b".repeat(40)
-            ? [activeThread, mergedThread]
-            : [],
+          currentRevision === "b".repeat(40) ? threads : [],
         [`/api/workspaces/${workspaceId}/analysis-sessions`]: {
           sessions: [pendingCmd, completedAnalysis],
         },
@@ -655,30 +675,6 @@ test("workbench rail groups merged and manually settled threads and can reopen a
             session: completedAnalysis,
             findings: [],
             events: [],
-          },
-        [`/api/workspaces/${workspaceId}/workbench/threads/${activeThread.id}`]:
-          {
-            thread: activeThread,
-            view: {
-              busy: false,
-              items: [],
-              activeTools: [],
-              pendingQuestions: [],
-              queuedInputs: 0,
-            },
-            diff: { changedFiles: [], diff: "" },
-          },
-        [`/api/workspaces/${workspaceId}/workbench/threads/${mergedThread.id}`]:
-          {
-            thread: mergedThread,
-            view: {
-              busy: false,
-              items: [],
-              activeTools: [],
-              pendingQuestions: [],
-              queuedInputs: 0,
-            },
-            diff: { changedFiles: [], diff: "" },
           },
         [`/api/workspaces/${workspaceId}/pull-requests/1/diff`]: {
           changedFiles: [],
@@ -750,14 +746,19 @@ test("workbench rail groups merged and manually settled threads and can reopen a
   const actions = page.getByRole("button", { name: "Thread actions" });
   const composer = page.getByPlaceholder(/Ask a follow-up/);
   const settledGroup = rail.getByRole("button", { name: /^Settled/ });
+  await expect(rail.getByRole("button", { name: /^Archived/ })).toHaveCount(0);
+  await expect(settledGroup).toHaveAccessibleName("Settled 2");
   await expect(composer).toBeVisible();
   await actions.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Archive thread" }),
+  ).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Mark as settled" }).click();
   await expect(
     page.getByText("Thread settled.", { exact: true }),
   ).toBeVisible();
   await expect(composer).toBeHidden();
-  await expect(settledGroup).toHaveAccessibleName("Settled 2");
+  await expect(settledGroup).toHaveAccessibleName("Settled 3");
   await expect(settledGroup).toHaveAttribute("aria-expanded", "true");
 
   await actions.press("Enter");
@@ -773,7 +774,21 @@ test("workbench rail groups merged and manually settled threads and can reopen a
     page.getByText("Thread reopened.", { exact: true }),
   ).toBeVisible();
   await expect(composer).toBeVisible();
+  await expect(settledGroup).toHaveAccessibleName("Settled 2");
+
+  await rail.getByText("archived-cube", { exact: true }).click();
+  await expect(page).toHaveURL(/\/rubix\/workbench\/3$/);
+  await expect(
+    page.locator("header").getByText("Settled", { exact: true }),
+  ).toBeVisible();
+  await expect(composer).toBeHidden();
+  await page.getByRole("button", { name: "Reopen", exact: true }).click();
+  await expect(composer).toBeVisible();
+  if (await railToggle.isVisible()) await railToggle.click();
   await expect(settledGroup).toHaveAccessibleName("Settled 1");
+  if ((await settledGroup.getAttribute("aria-expanded")) === "false") {
+    await settledGroup.click();
+  }
 
   await expect(rail.getByText("show-rubix-v1")).toBeVisible();
   await expect(
@@ -784,6 +799,9 @@ test("workbench rail groups merged and manually settled threads and can reopen a
   await actions.click();
   await expect(
     page.getByRole("menuitem", { name: "Reopen thread" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Reopen", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
   const pinnedStory = page.getByRole("link", { name: "Story at aaaaaaa" });

@@ -144,10 +144,21 @@ test("searches Workbench messages from the rail and command palette", async ({
                 ].filter(({ passage }) => passage.includes(query))
               : [
                   resultFor("4", passage),
-                  ...Array.from({ length: 16 }, (_, index) =>
+                  {
+                    ...resultFor("10", "Legacy importer review 1"),
+                    thread: {
+                      id: "90909090-9090-4090-8090-909090909090",
+                      number: 86,
+                      title: "Importer follow-up",
+                      archived: false,
+                      scheduled: false,
+                      status: "settled",
+                    },
+                  },
+                  ...Array.from({ length: 15 }, (_, index) =>
                     resultFor(
-                      String(10 + index),
-                      `Legacy importer review ${index + 1}`,
+                      String(11 + index),
+                      `Legacy importer review ${index + 2}`,
                     ),
                   ),
                   {
@@ -331,7 +342,10 @@ test("searches Workbench messages from the rail and command palette", async ({
   const olderResult = page.getByRole("link", {
     name: new RegExp(historicalPassage),
   });
-  await expect(olderResult).toContainText("Archived");
+  await expect(
+    page.getByRole("link", { name: /Legacy importer review 1\b/ }),
+  ).toContainText("Settled");
+  await expect(olderResult).toContainText("Settled");
   await expect(olderResult).toContainText("Schedule");
   await olderResult.scrollIntoViewIfNeeded();
   await expect(olderResult).toBeInViewport();

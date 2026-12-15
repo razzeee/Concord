@@ -55,8 +55,6 @@ import {
   type DiffReviewFinding,
 } from "@/lib/diff-annotations";
 import {
-  ArchiveIcon,
-  ArchiveRestoreIcon,
   BookOpenIcon,
   BotIcon,
   BrainIcon,
@@ -1988,39 +1986,29 @@ export function InteractiveWorkbenchPanel({
 
   const setThreadStatus = (
     threadId: string,
-    status: NonNullable<PatchWorkbenchThread["status"]>,
+    status: Exclude<NonNullable<PatchWorkbenchThread["status"]>, "archived">,
   ) => {
-    const title =
-      status === "archived"
-        ? "Thread archived."
-        : status === "settled"
-          ? "Thread settled."
-          : thread?.status === "settled"
-            ? "Thread reopened."
-            : "Thread restored.";
     updateThread.mutate(
       { workspaceId, threadId, data: { status } },
       {
         onSuccess: () => {
           if (status === "settled") setSettledOpen(true);
-          toast({ title });
+          toast({
+            title:
+              status === "settled" ? "Thread settled." : "Thread reopened.",
+          });
         },
       },
     );
   };
 
   const [settledOpen, setSettledOpen] = useState(false);
-  const [archivedOpen, setArchivedOpen] = useState(false);
-  const [archivedOpenOverride, setArchivedOpenOverride] = useState<{
-    threadId: string | null;
-    open: boolean;
-  } | null>(null);
 
   const stories = storiesQuery.data?.artifacts ?? [];
   const isWorkingThread = (t: (typeof threads)[number]) =>
     t.status === "active";
-  const isArchivedThread = (t: (typeof threads)[number]) =>
-    t.status === "archived";
+  const isReopenable = (status: string) =>
+    status === "settled" || status === "archived";
   const formatBranchLabel = (branch: string) =>
     branch.replace(/^concord\/(?:impl-)?/, "");
 
@@ -2054,22 +2042,12 @@ export function InteractiveWorkbenchPanel({
       )
     : scheduledThreads;
   const workingThreads = filteredThreads.filter(isWorkingThread);
-  const archivedThreads = filteredThreads.filter(isArchivedThread);
-  const settledThreads = filteredThreads.filter(
-    (t) => !isWorkingThread(t) && !isArchivedThread(t),
-  );
+  const settledThreads = filteredThreads.filter((t) => !isWorkingThread(t));
   const workingBucket = bucketByStory(workingThreads);
   const settledBucket = bucketByStory(settledThreads);
-  const archivedBucket = bucketByStory(archivedThreads);
   const workingCount = workingThreads.length;
   const settledCount = settledThreads.length;
-  const archivedCount = archivedThreads.length;
-  const settledSectionOpen = hasRailSearch ? true : settledOpen;
-  const archivedSectionOpen = hasRailSearch
-    ? true
-    : archivedOpenOverride && archivedOpenOverride.threadId === activeId
-      ? archivedOpenOverride.open
-      : archivedOpen || Boolean(thread && thread.status === "archived");
+  const settledSectionOpen = hasRailSearch || settledOpen;
   const unreadThreadCount = useMemo(
     () =>
       railThreads.reduce(
@@ -2478,14 +2456,10 @@ export function InteractiveWorkbenchPanel({
     compact = false,
   ) => {
     const cls = compact ? "h-5 px-1.5 text-3xs" : undefined;
-    if (status === "merged" || status === "settled" || status === "archived")
+    if (status === "merged" || isReopenable(status))
       return (
         <Badge variant="outline" className={cls}>
-          {status === "merged"
-            ? "Merged"
-            : status === "settled"
-              ? "Settled"
-              : "Archived"}
+          {status === "merged" ? "Merged" : "Settled"}
         </Badge>
       );
     if (isBusy) {
@@ -2591,10 +2565,8 @@ export function InteractiveWorkbenchPanel({
           />
         ) : t.status === "merged" ? (
           <GitMergeIcon className="size-3 shrink-0 text-muted-foreground" />
-        ) : t.status === "settled" ? (
+        ) : isReopenable(t.status) ? (
           <CircleCheckIcon className="size-3 shrink-0 text-muted-foreground" />
-        ) : t.status === "archived" ? (
-          <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
         ) : (
           <span className="size-1.5 shrink-0 rounded-full bg-primary" />
         )}
@@ -2967,41 +2939,7 @@ export function InteractiveWorkbenchPanel({
               </Collapsible>
             ) : null}
 
-            {archivedCount > 0 ? (
-              <Collapsible
-                open={archivedSectionOpen}
-                onOpenChange={(open) => {
-                  setArchivedOpen(open);
-                  setArchivedOpenOverride({ threadId: activeId, open });
-                }}
-                className={cn(
-                  (workingCount > 0 || settledCount > 0) &&
-                    "mt-1 border-t pt-1.5",
-                )}
-              >
-                <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
-                  <ChevronRightIcon
-                    className={cn(
-                      "size-3.5 shrink-0 transition-transform",
-                      archivedSectionOpen && "rotate-90",
-                    )}
-                  />
-                  <ArchiveIcon className="size-3 shrink-0" />
-                  <span className="flex-1 text-left">Archived</span>
-                  <span className="font-mono text-2xs tabular-nums">
-                    {archivedCount}
-                  </span>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  {renderBucket(archivedBucket)}
-                </CollapsibleContent>
-              </Collapsible>
-            ) : null}
-
-            {hasRailSearch &&
-            workingCount === 0 &&
-            settledCount === 0 &&
-            archivedCount === 0 ? (
+            {hasRailSearch && totalRailItems === 0 ? (
               <Empty className="px-3 py-6">
                 <EmptyHeader>
                   <EmptyTitle className="text-xs">
@@ -3044,11 +2982,7 @@ export function InteractiveWorkbenchPanel({
                 />
               </div>
             ) : null}
-            {!hasRailSearch &&
-            scheduledOnly &&
-            workingCount === 0 &&
-            settledCount === 0 &&
-            archivedCount === 0 ? (
+            {!hasRailSearch && scheduledOnly && totalRailItems === 0 ? (
               <Empty className="px-3 py-6">
                 <EmptyHeader>
                   <EmptyTitle className="text-xs">
@@ -3071,9 +3005,7 @@ export function InteractiveWorkbenchPanel({
 
             {!hasRailSearch &&
             !scheduledOnly &&
-            workingCount === 0 &&
-            settledCount === 0 &&
-            archivedCount === 0 &&
+            totalRailItems === 0 &&
             stories.length > 0 ? (
               <div className="flex flex-col gap-0.5 pt-1">
                 <span className="px-2 pb-1 text-2xs font-medium text-muted-foreground">
@@ -3112,9 +3044,7 @@ export function InteractiveWorkbenchPanel({
             {!hasRailSearch &&
             !scheduledOnly &&
             stories.length === 0 &&
-            workingCount === 0 &&
-            settledCount === 0 &&
-            archivedCount === 0 ? (
+            totalRailItems === 0 ? (
               <p className="px-3 py-6 text-center text-xs text-muted-foreground">
                 No threads yet.
               </p>
@@ -3466,7 +3396,7 @@ export function InteractiveWorkbenchPanel({
                       sourceGeneration={remotePrs.data?.sourceGeneration}
                     />
                   )}
-                {canManageRun && thread.status === "archived" ? (
+                {canManageRun && isReopenable(thread.status) ? (
                   <Button
                     type="button"
                     size="compact"
@@ -3475,8 +3405,8 @@ export function InteractiveWorkbenchPanel({
                     disabled={updateThread.isPending}
                     onClick={() => setThreadStatus(thread.id, "active")}
                   >
-                    <ArchiveRestoreIcon data-icon="inline-start" />
-                    Restore
+                    <RotateCcwIcon data-icon="inline-start" />
+                    Reopen
                   </Button>
                 ) : null}
                 {canEdit ? (
@@ -3556,30 +3486,13 @@ export function InteractiveWorkbenchPanel({
                           <CircleCheckIcon className="size-3.5" />
                           Mark as settled
                         </DropdownMenuItem>
-                      ) : canManageRun && thread.status === "settled" ? (
+                      ) : canManageRun && isReopenable(thread.status) ? (
                         <DropdownMenuItem
                           disabled={updateThread.isPending}
                           onSelect={() => setThreadStatus(thread.id, "active")}
                         >
                           <RotateCcwIcon className="size-3.5" />
                           Reopen thread
-                        </DropdownMenuItem>
-                      ) : null}
-                      {canManageRun && thread.status === "archived" ? (
-                        <DropdownMenuItem
-                          disabled={updateThread.isPending}
-                          onClick={() => setThreadStatus(thread.id, "active")}
-                        >
-                          <ArchiveRestoreIcon className="size-3.5" />
-                          Restore thread
-                        </DropdownMenuItem>
-                      ) : canManageRun && thread.status === "active" ? (
-                        <DropdownMenuItem
-                          disabled={updateThread.isPending}
-                          onClick={() => setThreadStatus(thread.id, "archived")}
-                        >
-                          <ArchiveIcon className="size-3.5" />
-                          Archive thread
                         </DropdownMenuItem>
                       ) : null}
                       {canManageRun && (
