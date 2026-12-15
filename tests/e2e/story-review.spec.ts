@@ -29,7 +29,7 @@ async function newStory(page: Page, workspace: string) {
   await page.getByRole("button", { name: "New story", exact: true }).click();
   await page.getByLabel("Title", { exact: true }).fill("Review a receipt");
   await expect(page).toHaveURL(/\/drafts\/\d+$/);
-  await page.reload();
+  await expect(storyReviewTab(page)).toBeVisible();
 }
 
 function storyReviewTab(page: Page) {
@@ -1438,12 +1438,21 @@ test("review a saved Product story against its selected parent feature", async (
     .getByLabel("Acceptance criteria", { exact: true })
     .fill("Reject refunds above the remaining balance.");
   await page.getByLabel("Owner", { exact: true }).fill("Payments");
+  const save = page.waitForResponse((response) => {
+    const request = response.request();
+    if (!(
+      (request.method() === "POST" && request.url().endsWith("/drafts")) ||
+      (request.method() === "PATCH" && request.url().includes("/drafts/"))
+    ))
+      return false;
+    const data = request.postDataJSON();
+    return (data.artifact ?? data).relationships.some(
+      (link: { target: string }) => link.target === "partial-refunds",
+    );
+  });
   await selectComboboxOption(
     page.getByLabel("Feature, optional"),
     "partial-refunds",
-  );
-  const save = page.waitForResponse(
-    (r) => r.request().method() === "PATCH" && r.url().includes("/drafts/"),
   );
   const draft = await (await save).json();
   expect(draft.artifact.relationships).toContainEqual({

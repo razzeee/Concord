@@ -208,4 +208,15 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
     status: "approved",
   });
   await button("Done").click();
+  await page.route(`**${base}/artifacts*`, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: { code: "unavailable", message: "Index unavailable" } },
+    }),
+  );
+  await page.reload();
+  await expect(page.getByText("Could not load stories")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Email receipts" }),
+  ).toHaveAttribute("href", /\/drafts\/1$/);
 });

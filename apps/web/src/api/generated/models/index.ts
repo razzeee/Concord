@@ -960,6 +960,7 @@ export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ReviewUpdate';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ReviewUpdatesItem';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200Status';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBody';
+export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyAssistance';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyCapabilitiesItem';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyFindingSelection';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItem';
