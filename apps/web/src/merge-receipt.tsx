@@ -1,8 +1,5 @@
-import type { PostApiWorkspacesWorkspaceIdPullRequestsNumberMergeBody } from "@/api/generated/models";
-import { useState } from "react";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
-import { Dialog, FormDialogContent } from "@/components/ui/dialog";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -221,30 +218,8 @@ export function ReviewMergeButton({
   threadId?: string;
   recordHostMerge?: boolean;
 }) {
-  const [reviewed, setReviewed] =
-    useState<PostApiWorkspacesWorkspaceIdPullRequestsNumberMergeBody | null>(
-      null,
-    );
   const client = useQueryClient();
   const showReceipt = useMergeReceipt(workspaceId);
-  const diff = concord.useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff(
-    workspaceId,
-    String(number),
-    omitUndefined({
-      connectionId: reviewed?.connectionId,
-      sourceGeneration: reviewed?.sourceGeneration,
-      expectedPullRequestUrl: reviewed?.expectedPullRequestUrl,
-      expectedHeadRevision: reviewed?.expectedHeadRevision,
-      threadId,
-    }),
-    {
-      query: {
-        enabled: !!reviewed,
-        retry: false,
-      },
-    },
-  );
-  const inspectedDiff = diff.data;
   const refresh = () =>
     client.invalidateQueries({
       queryKey:
@@ -254,7 +229,6 @@ export function ReviewMergeButton({
     mutation: {
       onError: refresh,
       onSuccess: async (receipt) => {
-        setReviewed(null);
         void showReceipt(receipt);
         await Promise.all([
           refresh(),
@@ -276,122 +250,45 @@ export function ReviewMergeButton({
       },
     },
   });
-  function inspect() {
-    if (!connectionId || !sourceGeneration || !head) return;
-    merge.reset();
-    setReviewed({
-      connectionId,
-      sourceGeneration,
-      ...(recordHostMerge && { recordHostMerge }),
-      expectedPullRequestUrl: url,
-      expectedHeadRevision: head,
+  function submit() {
+    if (!connectionId || !sourceGeneration || !head || merge.isPending) return;
+    merge.mutate({
+      workspaceId,
+      number: String(number),
+      data: {
+        connectionId,
+        sourceGeneration,
+        ...(recordHostMerge && { recordHostMerge }),
+        expectedPullRequestUrl: url,
+        expectedHeadRevision: head,
+        strategy: "merge",
+        deleteBranch: true,
+      },
     });
   }
-  const sourceChanged =
-    reviewed &&
-    (connectionId !== reviewed.connectionId ||
-      sourceGeneration !== reviewed.sourceGeneration ||
-      url !== reviewed.expectedPullRequestUrl);
-  const headChanged = reviewed && head !== reviewed.expectedHeadRevision;
   return (
     <>
       <Button
+        type="button"
         size="sm"
-        disabled={!head || !connectionId || !sourceGeneration}
-        onClick={inspect}
+        disabled={
+          !head || !connectionId || !sourceGeneration || merge.isPending
+        }
+        onClick={submit}
       >
-        {recordHostMerge ? "Record host merge" : "Merge PR"}
+        {recordHostMerge
+          ? merge.isPending
+            ? "Recording..."
+            : "Record host merge"
+          : merge.isPending
+            ? "Merging..."
+            : "Merge PR"}
       </Button>
-      <Dialog
-        open={!!reviewed}
-        onOpenChange={(open) => {
-          if (!open && !merge.isPending) setReviewed(null);
-        }}
-      >
-        <FormDialogContent
-          title={
-            reviewed?.recordHostMerge
-              ? `Record host merge for PR #${number}`
-              : `Review PR #${number} before merging`
-          }
-          description={
-            <span className="break-all">
-              Head {reviewed?.expectedHeadRevision}
-            </span>
-          }
-          footer={
-            <>
-              <a
-                href={browserForgeUrl(reviewed?.expectedPullRequestUrl ?? url)}
-                target="_blank"
-                rel="noreferrer"
-                className="text-sm underline"
-              >
-                Open on Git host
-              </a>
-              {headChanged && !sourceChanged ? (
-                <Button onClick={inspect}>Inspect new revision</Button>
-              ) : (
-                <Button
-                  disabled={
-                    !reviewed ||
-                    !!sourceChanged ||
-                    diff.isError ||
-                    inspectedDiff?.headSha !== reviewed?.expectedHeadRevision ||
-                    merge.isPending ||
-                    merge.isError
-                  }
-                  onClick={() => {
-                    if (reviewed)
-                      merge.mutate({
-                        workspaceId,
-                        number: String(number),
-                        data: {
-                          ...reviewed,
-                          strategy: "merge",
-                          deleteBranch: true,
-                        },
-                      });
-                  }}
-                >
-                  {reviewed?.recordHostMerge
-                    ? "Record merge receipt"
-                    : "Confirm merge"}
-                </Button>
-              )}
-            </>
-          }
-        >
-          {sourceChanged && (
-            <p role="alert">
-              The repository connection changed. Open the current pull request
-              to review it.
-            </p>
-          )}
-          {headChanged && !sourceChanged && (
-            <p role="status">
-              The pull request changed. Inspect the new revision.
-            </p>
-          )}
-          {(diff.error || merge.error) && (
-            <p role="alert">{(diff.error ?? merge.error)?.message}</p>
-          )}
-          {inspectedDiff?.partial && (
-            <p role="status">
-              This diff may omit changes. Open the pull request on the Git host
-              to review the full diff.
-            </p>
-          )}
-          {inspectedDiff &&
-          inspectedDiff.headSha === reviewed?.expectedHeadRevision ? (
-            <pre className="overflow-x-auto text-xs">
-              {inspectedDiff.diff || "No file changes."}
-            </pre>
-          ) : diff.isPending ? (
-            "Loading diff..."
-          ) : null}
-        </FormDialogContent>
-      </Dialog>
+      {merge.error && (
+        <p role="alert" className="basis-full text-sm text-destructive">
+          {merge.error.message}
+        </p>
+      )}
     </>
   );
 }
