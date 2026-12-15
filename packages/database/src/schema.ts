@@ -6,6 +6,7 @@ import {
 } from "@concord/contracts";
 import type {
   GapScanSelection,
+  ProductIdea,
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
@@ -1574,6 +1575,7 @@ export const gapScans = pgTable("gap_scans", {
   scope: text("scope").notNull().default("published"),
   selection: jsonb("selection").$type<GapScanSelection>(),
   retryId: uuid("retry_id"),
+  ideaResult: jsonb("idea_result").$type<{ ideas: ProductIdea[] | null }>(),
   status: text("status").notNull().default("queued"),
   storyCount: integer("story_count"),
   errorCode: text("error_code"),

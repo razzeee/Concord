@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdGapScansScanId200IdeasItem } from './getApiWorkspacesWorkspaceIdGapScansScanId200IdeasItem';
 import type { GetApiWorkspacesWorkspaceIdGapScansScanId200Scope } from './getApiWorkspacesWorkspaceIdGapScansScanId200Scope';
 import type { GetApiWorkspacesWorkspaceIdGapScansScanId200Selection } from './getApiWorkspacesWorkspaceIdGapScansScanId200Selection';
 import type { GetApiWorkspacesWorkspaceIdGapScansScanId200Status } from './getApiWorkspacesWorkspaceIdGapScansScanId200Status';
@@ -13,6 +14,8 @@ export type GetApiWorkspacesWorkspaceIdGapScansScanId200 = {
   id: string;
   scope: GetApiWorkspacesWorkspaceIdGapScansScanId200Scope;
   selection: GetApiWorkspacesWorkspaceIdGapScansScanId200Selection;
+  ideas: GetApiWorkspacesWorkspaceIdGapScansScanId200IdeasItem[];
+  ideasUnavailable?: boolean;
   revision: string;
   status: GetApiWorkspacesWorkspaceIdGapScansScanId200Status;
   storyCount: number | null;

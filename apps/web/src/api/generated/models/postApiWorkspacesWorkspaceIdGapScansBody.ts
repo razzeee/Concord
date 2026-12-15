@@ -23,6 +23,7 @@ export type PostApiWorkspacesWorkspaceIdGapScansBody = {
   designIds?: string[];
   /** @maxLength 500 */
   focus?: string;
+  includeIdeas?: boolean;
   /**
      * @minLength 64
      * @maxLength 64

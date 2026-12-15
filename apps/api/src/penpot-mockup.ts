@@ -14,6 +14,7 @@ import {
   repositoryConnections,
   storyDesignLinks,
   type createDatabase,
+  loadEnabledAgentProfiles,
 } from "@concord/database";
 import { decryptRepositoryCredential } from "@concord/git";
 import {
@@ -28,7 +29,6 @@ import {
   loadWorkspaceDesignContext,
 } from "@concord/penpot/design-context";
 import type { Capability, StoryMockupRequest } from "@concord/contracts";
-import { loadEnabledAgentProfiles } from "./agent-profiles.js";
 import { getWorkspacePrompt } from "./workspace-prompts.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];

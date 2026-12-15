@@ -74,7 +74,6 @@ import {
 } from "./workbench-actions.js";
 import type { SessionUser } from "@concord/auth";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
-import { loadEnabledAgentProfiles } from "./agent-profiles.js";
 import { queueBrowserCheck } from "./browser-check-command.js";
 import {
   auditRepositoryGeneration,
@@ -312,6 +311,7 @@ import {
   workspaceScheduleRuns,
   workspaces,
   webSearchSettings,
+  loadEnabledAgentProfiles,
 } from "@concord/database";
 import type { PenpotObject } from "@concord/penpot";
 import {

@@ -37,6 +37,7 @@ export function draftSourceMatches(
 
 export * from "./schema.js";
 export * from "./gap-sources.js";
+export * from "./agent-profiles.js";
 export * from "./ai-usage.js";
 export * from "./repository-reindex.js";
 export * from "./skill-adoptions.js";
