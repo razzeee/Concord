@@ -9,6 +9,9 @@ import { cn } from "@/lib/utils";
 const Streamdown = lazy(() =>
   import("streamdown").then(({ Streamdown }) => ({ default: Streamdown })),
 );
+const UnifiedDiffViewer = lazy(
+  () => import("@/components/unified-diff-viewer"),
+);
 
 const fields = {
   id: "Stable ID",
@@ -98,10 +101,13 @@ export function ChangeComparison({
   previousLabel?: string;
 }) {
   const changes: { label: string; previous: string; proposed: string }[] = [];
-  if (before) {
+  if (before && diff !== "") {
     for (const [key, label] of Object.entries(fields)) {
       const field = key as keyof typeof fields;
-      if (JSON.stringify(before[field]) !== JSON.stringify(after[field]))
+      if (
+        JSON.stringify(before[field] ?? null) !==
+        JSON.stringify(after[field] ?? null)
+      )
         changes.push({
           label,
           previous: display(before[field]),
@@ -121,6 +127,7 @@ export function ChangeComparison({
       }
     }
   }
+  const primaryDiff = before && changes.length === 0 ? diff : undefined;
   const document = (
     <Suspense fallback={<p role="status">Loading document preview...</p>}>
       <Streamdown
@@ -155,24 +162,33 @@ export function ChangeComparison({
           </dl>
         </section>
       ))}
-      {(!before || changes.length === 0) && (
+      {before && changes.length === 0 && !diff && (
+        <p className="text-muted-foreground">No changes.</p>
+      )}
+      {primaryDiff && (
+        <section className="grid min-w-0 gap-2">
+          <h3 className="font-semibold">Git diff</h3>
+          <Suspense fallback={<p role="status">Loading Git diff...</p>}>
+            <UnifiedDiffViewer diff={primaryDiff} />
+          </Suspense>
+        </section>
+      )}
+      {!before && (
         <section className="grid min-w-0 gap-3">
           <h3 className="font-heading text-xl leading-tight font-semibold tracking-tight wrap-anywhere">
             {after.title}
           </h3>
-          {!before && (
-            <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <dt className="text-xs font-medium text-muted-foreground">
-                {fields.status}
-              </dt>
-              <dd className="text-xs font-medium">{after.status}</dd>
-            </dl>
-          )}
+          <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <dt className="text-xs font-medium text-muted-foreground">
+              {fields.status}
+            </dt>
+            <dd className="text-xs font-medium">{after.status}</dd>
+          </dl>
           {document}
         </section>
       )}
       <div>
-        {before && changes.length > 0 && (
+        {before && (
           <ComparisonDetails label="Full proposed document">
             {document}
           </ComparisonDetails>
@@ -200,10 +216,10 @@ export function ChangeComparison({
             </dl>
           </ComparisonDetails>
         )}
-        {diff !== undefined && (
+        {diff && !primaryDiff && (
           <ComparisonDetails label="Exact Git diff">
             <pre className="rounded-md bg-muted/60 p-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap">
-              {diff || "No changes"}
+              {diff}
             </pre>
           </ComparisonDetails>
         )}

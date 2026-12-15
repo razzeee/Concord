@@ -39,6 +39,7 @@ test.beforeEach(async ({ page }) => {
       sourceRevision: "a".repeat(40),
     },
     [`${base}/pull-requests`]: { pullRequests: [] },
+    [`${base}/analysis-sessions`]: { sessions: [] },
     [`${base}/stories/drafts`]: { drafts: [] },
     [`${base}/drafts`]: { drafts: [] },
     [`${base}/repositories`]: [
@@ -182,6 +183,92 @@ test("recovers an unsaved story on this device and confirms publication without 
   await expect(
     page.getByRole("link", { name: /Restore unsaved edits/ }),
   ).toHaveCount(0);
+});
+
+test("shows the patch when a published story has no field-level changes", async ({
+  page,
+}, testInfo) => {
+  const path = "context/product/stories/story-receipt.md";
+  const revision = "a".repeat(40);
+  const artifact = {
+    id: "story-receipt",
+    type: "story",
+    title: "Find a refund receipt",
+    status: "active",
+    owners: [],
+    capabilities: ["product"],
+    relationships: [],
+    markdown:
+      "## Description\n\nFind refunds in order history.\n\n## Acceptance criteria\n\nThe receipt is still available after signing back in.",
+  };
+  await page.route(`**${base}/artifact?*`, (route) =>
+    route.fulfill({
+      json: {
+        artifact: {
+          ...artifact,
+          path,
+          authoritative: true,
+          properties: {},
+          links: [],
+          errors: [],
+        },
+        indexStatus: "current",
+        sourceStatus: "current",
+        indexedRevision: revision,
+        sourceRevision: revision,
+        incomingRelationships: [],
+        outgoingRelationships: [],
+        backlinks: [],
+      },
+    }),
+  );
+  let diff = `diff --git a/${path} b/${path}
+--- a/${path}
++++ b/${path}
+@@ -2 +2 @@
+-title: 'Find a refund receipt'
++title: Find a refund receipt
+`;
+  await page.route(`**${base}/changes/preview`, (route) =>
+    route.fulfill({
+      json: {
+        previousArtifact: artifact,
+        errors: [],
+        contentHash: revision,
+        diff,
+        markdown: artifact.markdown,
+      },
+    }),
+  );
+
+  await page.goto(`/product-workspace/artifacts/${path}`);
+  await page.getByRole("button", { name: "Edit story", exact: true }).click();
+  const publish = page.getByRole("button", { name: "Publish story" });
+  await publish.click();
+  const dialog = page.getByRole("dialog", { name: "Check changes" });
+  await expect(dialog.getByRole("heading", { name: "Git diff" })).toBeVisible();
+  await expect(
+    dialog.getByText("title: 'Find a refund receipt'", { exact: true }),
+  ).toBeVisible();
+  await expect(dialog.getByText("Find refunds in order history.")).toBeHidden();
+  await dialog.screenshot({
+    path: testInfo.outputPath("story-change-diff.png"),
+  });
+  await dialog.getByText("Full proposed document", { exact: true }).click();
+  await expect(
+    dialog.getByText("Find refunds in order history."),
+  ).toBeVisible();
+  await dialog.getByText("Full proposed document", { exact: true }).click();
+  await expect(dialog.getByText("Find refunds in order history.")).toBeHidden();
+
+  await dialog.getByRole("button", { name: "Continue editing" }).click();
+  await expect(dialog).toBeHidden();
+  diff = "";
+  await publish.click();
+  await expect(dialog.getByText("No changes.", { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Publish story" }),
+  ).toBeDisabled();
 });
 
 test("recovers the accepted submission when the confirmation response is lost", async ({
