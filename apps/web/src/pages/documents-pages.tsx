@@ -1,5 +1,6 @@
 import * as concord from "@/api/generated/concord";
 import { ConsultedSources, useAuthoringContext } from "@/authoring-context";
+import { ProposedEdits } from "@/proposed-edits";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -1329,6 +1330,26 @@ export function NewDocumentDraftPage({
                       </div>
                     )}
                     {context.panel}
+                    <ProposedEdits
+                      key={docType}
+                      workspaceId={workspaceId}
+                      type={docType}
+                      requestId={requestId}
+                      baseRevision={baseRevision}
+                      references={context.references}
+                      fields={{ title, markdown }}
+                      inputs={{
+                        "new-doc-title": "title",
+                        "new-doc-markdown": "markdown",
+                      }}
+                      disabled={drafting || create.isPending}
+                      apply={(field, value, source) => {
+                        markEdited();
+                        setAssistance(source);
+                        if (field === "title") setTitle(value);
+                        else setMarkdown(value);
+                      }}
+                    />
                   </div>
                 )}
                 <div className="grid gap-4 lg:grid-cols-2">

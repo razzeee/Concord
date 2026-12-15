@@ -7,6 +7,7 @@ import type {
 } from "@concord/contracts";
 import { postApiWorkspacesWorkspaceIdChangesAuthoringContext as loadContext } from "@/api/generated/concord";
 import { ApiError } from "@/lib/api-client";
+import { createUuid } from "@/lib/uuid";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -15,6 +16,31 @@ type Context = Awaited<ReturnType<typeof loadContext>>;
 
 function revealMatches(node: HTMLParagraphElement | null) {
   node?.scrollIntoView({ block: "center" });
+}
+
+function SuggestMatch({
+  workspaceSlug,
+  path,
+  revision,
+}: {
+  workspaceSlug: string;
+  path: string;
+  revision: string;
+}) {
+  const [editId, setEditId] = useState(createUuid);
+  return (
+    <Link
+      target="_blank"
+      rel="noopener"
+      className="font-medium underline"
+      to="/$workspaceSlug/changes/$editId"
+      params={{ workspaceSlug, editId }}
+      search={{ path, revision }}
+      onClick={() => setEditId(createUuid())}
+    >
+      Suggest changes
+    </Link>
+  );
 }
 
 export function useAuthoringContext(
@@ -181,6 +207,26 @@ export function useAuthoringContext(
                     search={{}}
                   >
                     {title || path}
+                  </Link>
+                )}
+                {number === null ? (
+                  <SuggestMatch
+                    workspaceSlug={workspaceSlug}
+                    path={path}
+                    revision={baseRevision}
+                  />
+                ) : (
+                  <Link
+                    target="_blank"
+                    rel="noopener"
+                    className="font-medium underline"
+                    to="/$workspaceSlug/drafts/$draftNumber"
+                    params={{ workspaceSlug, draftNumber: String(number) }}
+                    search={{}}
+                  >
+                    {kind === "draft"
+                      ? "Suggest changes"
+                      : "Open review to suggest changes"}
                   </Link>
                 )}
               </div>

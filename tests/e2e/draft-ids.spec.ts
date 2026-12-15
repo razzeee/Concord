@@ -85,6 +85,154 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const kind of ["story", "document"]) {
+  test(`reviews proposed edits to a published ${kind}`, async ({
+    page,
+  }, info) => {
+    const story = kind === "story";
+    const path = `context/product/${story ? "stories" : "features"}/refunds.md`;
+    const revision = "a".repeat(40);
+    const body = "See refunds. Keep this line. See receipts.";
+    const markdown = story
+      ? `## Description\n\n${body}\n\n## Acceptance criteria\n\nShow the amount.\n`
+      : body;
+    await page.route(`**${base}/artifact?*`, (route) =>
+      route.fulfill({
+        json: {
+          artifact: {
+            id: "refunds",
+            path,
+            type: story ? "story" : "feature",
+            title: "Refund history",
+            status: "approved",
+            owners: [],
+            capabilities: ["product"],
+            relationships: [],
+            properties: {},
+            markdown,
+          },
+          indexedRevision: revision,
+        },
+      }),
+    );
+    const field = story ? "description" : "markdown";
+    const requests: object[] = [];
+    const late = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && !r.url().endsWith("/suggest"))
+        writes.push(r.url());
+    });
+    await page.route(`${base}/changes/suggest`, async (route) => {
+      const { fields } = route.request().postDataJSON();
+      requests.push(fields);
+      if (requests.length === 3) await late.promise;
+      return route.fulfill({
+        json: {
+          edits: [
+            { field, before: "See refunds", after: "View past refunds" },
+            { field, before: "See receipts", after: "Open receipts" },
+          ].filter((edit) => fields[field].includes(edit.before)),
+          assistance: {
+            revision,
+            runId: draftId,
+            sources: [],
+            signature: "b".repeat(64),
+          },
+          citations: [],
+        },
+      });
+    });
+    await page.goto(
+      `/product-workspace/changes/${draftId}?path=${path}&revision=${revision}`,
+    );
+    const editor = page.getByLabel(story ? "Description" : "Markdown body", {
+      exact: true,
+    });
+    await expect(editor).toHaveValue(body);
+    const capture = async (state: string) => {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await page.screenshot({
+          path: info.outputPath(`${kind}-${state}-${colorScheme}.png`),
+        });
+      }
+    };
+    await capture("editor");
+    const suggest = page.getByRole("button", {
+      name: "Suggest changes",
+      exact: true,
+    });
+    await suggest.click();
+    const accept = page.getByRole("button", { name: "Accept", exact: true });
+    const reject = page.getByRole("button", { name: "Reject", exact: true });
+    await expect(accept).toHaveCount(2);
+    expect(requests[0]).toMatchObject({
+      title: "Refund history",
+      [field]: body,
+    });
+    await expect(editor).toHaveValue(body);
+    await capture("review");
+    await accept.first().click();
+    await reject.last().click();
+    await expect(editor).toHaveValue(
+      "View past refunds. Keep this line. See receipts.",
+    );
+    await capture("decisions");
+    const undo = page.getByRole("button", { name: "Undo decision" });
+    await undo.last().click();
+    await accept.click();
+    await expect(editor).toHaveValue(
+      "View past refunds. Keep this line. Open receipts.",
+    );
+    await undo.first().click();
+    await expect(editor).toHaveValue(
+      "See refunds. Keep this line. Open receipts.",
+    );
+    await undo.click();
+    await expect(editor).toHaveValue(body);
+    await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await expect(accept).toHaveCount(0);
+    await editor.fill("See receipts. See receipts.");
+    await editor.focus();
+    await editor.evaluate((e: HTMLTextAreaElement) =>
+      e.setSelectionRange(14, 26),
+    );
+    const selection = page.getByRole("button", {
+      name: "Suggest changes to selection",
+    });
+    await expect(selection).toBeVisible();
+    await selection.evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await capture("selection");
+    await selection.click();
+    await expect(accept).toHaveCount(1);
+    expect(requests[1]).toEqual({ [field]: "See receipts" });
+    await accept.click();
+    await expect(editor).toHaveValue("See receipts. Open receipts.");
+    await editor.fill(body);
+    await suggest.click();
+    await expect(
+      page.getByRole("button", { name: "Cancel suggestions" }),
+    ).toBeVisible();
+    await editor.fill("Keep my new wording.");
+    late.resolve();
+    await expect(accept).toHaveCount(2);
+    await expect(
+      page.getByRole("alert").filter({ hasText: /changed/ }),
+    ).toBeVisible();
+    await expect(accept.first()).toBeDisabled();
+    await expect(editor).toHaveValue("Keep my new wording.");
+    await accept.first().evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await capture("conflict");
+    expect(writes).toEqual([]);
+    const saved = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().endsWith("/drafts"),
+    );
+    await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    expect((await saved).postDataJSON().artifact.markdown).toBe(
+      markdown.replace(body, "Keep my new wording."),
+    );
+  });
+
   test(`chooses sources and rechecks related work for a ${kind}`, async ({
     page,
   }, info) => {
@@ -174,6 +322,53 @@ for (const kind of ["story", "document"]) {
     await expect(
       page.getByRole("link", { name: /Refund ledger/ }),
     ).toHaveAttribute("href", `/product-workspace/artifacts/${path}`);
+    await page.context().route(`**${base}/artifact?*`, (route) =>
+      route.fulfill({
+        json: {
+          artifact: {
+            id: "ledger",
+            path,
+            type: "feature",
+            title: "Refund ledger",
+            status: "approved",
+            owners: [],
+            capabilities: ["product"],
+            relationships: [],
+            properties: {},
+            markdown: "Record the amount.",
+          },
+          indexedRevision: revision,
+        },
+      }),
+    );
+    const popup = page.waitForEvent("popup");
+    await page.getByRole("link", { name: "Suggest changes" }).click();
+    const match = await popup;
+    await expect(match.getByLabel("Markdown body")).toHaveValue(
+      "Record the amount.",
+    );
+    await match.route(`${base}/changes/suggest`, (route) =>
+      route.fulfill({
+        json: {
+          edits: [
+            {
+              field: "title",
+              before: "Refund ledger",
+              after: "Refund amounts",
+            },
+          ],
+          assistance,
+          citations: [],
+        },
+      }),
+    );
+    await match.getByRole("button", { name: "Suggest changes" }).click();
+    await match.getByRole("button", { name: "Accept", exact: true }).click();
+    const matchedTitle = match.getByLabel("Title", { exact: true });
+    await expect(matchedTitle).toHaveValue("Refund amounts");
+    await match.getByRole("button", { name: "Undo decision" }).click();
+    await expect(matchedTitle).toHaveValue("Refund ledger");
+    await match.close();
     const save = page.getByRole("button", { name: "Save draft", exact: true });
     await expect(save).toBeDisabled();
     const proceed = page.getByRole("checkbox", {

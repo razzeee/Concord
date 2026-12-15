@@ -1781,6 +1781,27 @@ export const documentNotesSchema = storyNotesSchema
 export const draftDocumentResponseSchema = draftStoryResponseSchema
   .omit({ description: true, acceptanceCriteria: true })
   .extend({ markdown: z.string().max(64000) });
+const editableTextSchema = storyNotesSchema
+  .pick({ title: true, description: true, acceptanceCriteria: true })
+  .extend({ markdown: documentNotesSchema.shape.markdown })
+  .partial();
+export const suggestChangesSchema = storyNotesSchema
+  .pick({ requestId: true, baseRevision: true, references: true })
+  .extend({ type: artifactTypeSchema, fields: editableTextSchema });
+export const proposedChangesSchema = storySuggestionSchema
+  .pick({ citations: true })
+  .extend({
+    edits: z
+      .array(
+        z.strictObject({
+          field: editableTextSchema.keyof(),
+          before: z.string().min(1).max(4000),
+          after: z.string().max(4000),
+        }),
+      )
+      .max(30),
+    assistance: storyAssistanceSchema,
+  });
 export const authoringContextInputSchema = documentNotesSchema
   .pick({ baseRevision: true })
   .extend({

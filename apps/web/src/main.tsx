@@ -193,6 +193,7 @@ import {
   type ProductNavigationContext,
 } from "@/lib/artifact-navigation";
 import { createUuid } from "@/lib/uuid";
+import { ProposedEdits } from "@/proposed-edits";
 import {
   isAgentsTab,
   type AgentsTab,
@@ -6657,6 +6658,9 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
                   key={editId}
                   workspaceId={workspaceId}
                   draft={change}
+                  suggestId={
+                    workspace?.aiValidationEnabled ? editId : undefined
+                  }
                   authoring={
                     !change.existing &&
                     !change.savedDraft &&
@@ -6681,6 +6685,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
               ) : (
                 <LocalDocumentForm
                   key={editId}
+                  suggestEnabled={workspace?.aiValidationEnabled === true}
                   workspaceId={workspaceId}
                   change={change}
                   onChange={cache}
@@ -6702,6 +6707,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
 }
 
 function LocalDocumentForm({
+  suggestEnabled,
   workspaceId,
   change,
   onChange,
@@ -6710,6 +6716,7 @@ function LocalDocumentForm({
   saveLabel,
   submitAction,
 }: {
+  suggestEnabled: boolean;
   workspaceId: string;
   change: LocalContextEdit;
   onChange: (artifact: DraftArtifactInput) => void;
@@ -6719,12 +6726,14 @@ function LocalDocumentForm({
   submitAction: (artifact: DraftArtifactInput) => React.ReactNode;
 }) {
   const [artifact, setArtifact] = useState(change.artifact);
+  const form = useRef<HTMLFormElement>(null);
   const update = (next: DraftArtifactInput) => {
     setArtifact(next);
     onChange(next);
   };
   return (
     <form
+      ref={form}
       noValidate
       onChange={(event) =>
         update(artifactInput(new FormData(event.currentTarget)))
@@ -6734,6 +6743,17 @@ function LocalDocumentForm({
         onSave(artifact);
       }}
     >
+      {suggestEnabled && (
+        <DocumentEdits
+          form={form}
+          artifact={artifact}
+          workspaceId={workspaceId}
+          requestId={change.requestId}
+          baseRevision={change.baseRevision}
+          disabled={saving}
+          onEdit={() => update(artifactInput(new FormData(form.current!)))}
+        />
+      )}
       <ArtifactFields
         workspaceId={workspaceId}
         artifact={artifact}
@@ -6760,6 +6780,42 @@ function formatRelationships(
   return relationships
     .map(({ type, target }) => `${type}: ${target}`)
     .join("\n");
+}
+
+function DocumentEdits({
+  form,
+  artifact,
+  onEdit,
+  ...props
+}: Omit<
+  React.ComponentProps<typeof ProposedEdits>,
+  "type" | "fields" | "apply" | "inputs"
+> & {
+  form: React.RefObject<HTMLFormElement | null>;
+  artifact: DraftArtifactInput;
+  onEdit: () => void;
+}) {
+  return (
+    <div className="mb-4">
+      <ProposedEdits
+        {...props}
+        inputs={{ "draft-title": "title", "draft-markdown": "markdown" }}
+        key={artifact.type}
+        type={artifact.type}
+        fields={{ title: artifact.title, markdown: artifact.markdown }}
+        apply={(field, value) => {
+          const input = form.current?.elements.namedItem(field);
+          if (
+            input instanceof HTMLInputElement ||
+            input instanceof HTMLTextAreaElement
+          ) {
+            input.value = value;
+            onEdit();
+          }
+        }}
+      />
+    </div>
+  );
 }
 
 function ArtifactFields({
@@ -7593,6 +7649,9 @@ function DraftPage() {
                 saveDisabled={savedDraftChanged}
                 workspaceId={workspaceId}
                 draft={current}
+                suggestId={
+                  workspace?.aiValidationEnabled ? current.id : undefined
+                }
                 publicationMode={workspace?.contextPublicationMode}
                 provider={reviewProvider}
                 features={features.data}
@@ -7922,6 +7981,7 @@ function DraftPage() {
             ) : (
               <fieldset disabled={savedDraftChanged} className="min-w-0">
                 <ArtifactDraftEditor
+                  suggestEnabled={workspace?.aiValidationEnabled === true}
                   key={current.updatedAt}
                   draft={current}
                   mode={workspace?.contextPublicationMode}
@@ -7978,6 +8038,7 @@ function SavedImplementationPlan({ draft }: { draft: ContextDraft }) {
 }
 
 function ArtifactDraftEditor({
+  suggestEnabled,
   draft,
   mode,
   provider,
@@ -7990,6 +8051,7 @@ function ArtifactDraftEditor({
   onAbandon,
   onChange,
 }: {
+  suggestEnabled: boolean;
   draft: ContextDraft;
   mode: Workspace["contextPublicationMode"] | undefined;
   provider?: string | null | undefined;
@@ -8074,6 +8136,17 @@ function ArtifactDraftEditor({
           onSave(artifactInput(new FormData(event.currentTarget)));
         }}
       >
+        {suggestEnabled && (
+          <DocumentEdits
+            form={form}
+            artifact={live}
+            workspaceId={draft.workspaceId}
+            requestId={draft.id}
+            baseRevision={draft.baseRevision}
+            disabled={saving}
+            onEdit={() => markEdited()}
+          />
+        )}
         <ArtifactFields
           workspaceId={draft.workspaceId}
           artifact={draft.artifact}

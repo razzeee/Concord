@@ -11984,6 +11984,32 @@ integration("walking-skeleton API", () => {
         payload: { allowedCapabilities: ["core", "product"] },
       });
       expect(enabled.statusCode, enabled.body).toBe(200);
+      const suggest = () =>
+        app.inject({
+          method: "POST",
+          url: `${base}/changes/suggest`,
+          headers,
+          payload: {
+            type: "story",
+            requestId,
+            baseRevision: pinnedRevision,
+            fields: { description: "See refunds. See receipts." },
+          },
+        });
+      const edit = {
+        field: "description",
+        before: "See refunds",
+        after: "View refunds",
+      };
+      response = { edits: [edit], citations: [path] };
+      const edits = await suggest();
+      expect(edits.statusCode, edits.body).toBe(200);
+      expect(edits.json()).toMatchObject(response);
+      for (const before of ["See", "missing", "refunds. See"]) {
+        response = { edits: [edit, { ...edit, before }], citations: [] };
+        expect((await suggest()).statusCode).toBe(502);
+      }
+      response = suggestion;
       const choices = await app.inject({
         method: "POST",
         url: `${base}/changes/authoring-context`,
