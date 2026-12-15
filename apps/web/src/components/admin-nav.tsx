@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  FlagIcon,
   SettingsIcon,
   ShieldCheckIcon,
   UsersIcon,
@@ -25,6 +26,12 @@ export function AdminNav({
           <ShieldCheckIcon className="size-3.5" />
           Authentication
         </Link>
+        {showSystemSettings ? (
+          <Link to="/admin/reports" className={adminLinkClass}>
+            <FlagIcon className="size-3.5" />
+            Reports
+          </Link>
+        ) : null}
         {showSystemSettings ? (
           <Link to="/admin/settings" className={adminLinkClass}>
             <SettingsIcon className="size-3.5" />

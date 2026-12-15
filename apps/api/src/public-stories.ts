@@ -1,8 +1,13 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { idSchema, publicStoryQuerySchema } from "@concord/contracts";
+import {
+  idSchema,
+  publicStoryQuerySchema,
+  submitReportSchema,
+} from "@concord/contracts";
 import {
   type createDatabase,
+  abuseReports,
   publicStoryRevisions as revisions,
   users,
   publicStoryVisible,
@@ -46,7 +51,14 @@ function article(row: Revision) {
     (person) =>
       `<span>${person.avatarUrl ? `<img width="32" height="32" alt="" src="${escape(person.avatarUrl)}">` : ""}${escape(person.name)}</span>`,
   );
-  return `<article>Story · ${escape(doc.status)}<h1>${escape(doc.title)}</h1>${people.join(" ")}<p>${escape(doc.text)}</p>${files.join("")}</article>`;
+  const report = `/report/${row.id}`;
+  const accounts = doc.contributors.map((person, index) =>
+    doc.contributorIds[index]
+      ? `<li><a href="${report}/${index}">Report account: ${escape(person.name)}</a></li>`
+      : "",
+  );
+  return `<article>Story · ${escape(doc.status)}<h1>${escape(doc.title)}</h1>${people.join(" ")}<p>${escape(doc.text)}</p>${files.join("")}
+  <details><summary>Report abuse</summary><ul><li><a href="${report}/contribution">Report this revision</a></li><li><a href="${report}/workspace">Report this workspace</a></li>${accounts.join("")}</ul></details></article>`;
 }
 
 function page(
@@ -87,6 +99,36 @@ export function registerPublicStories(
   function visible(storyId: string) {
     return and(eq(revisions.storyId, storyId), publicStoryVisible());
   }
+  app.post("/api/reports", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { revision, target, reason, contributor } = submitReportSchema.parse(
+      request.body,
+    );
+    const [row] = await db
+      .select({
+        workspaceId: revisions.workspaceId,
+        document: revisions.document,
+      })
+      .from(revisions)
+      .where(and(eq(revisions.id, revision), publicStoryVisible()));
+    if (!row) return reply.code(404).send();
+    let targetId = target === "workspace" ? row.workspaceId : revision;
+    if (target === "account") {
+      const id = row.document.contributorIds[contributor ?? -1];
+      if (!id) return reply.code(404).send();
+      const [person] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, id), isNull(users.deletedAt)));
+      if (!person) return reply.code(404).send();
+      targetId = id;
+    }
+    await db
+      .insert(abuseReports)
+      .values({ reporterId: user.id, revision, target, targetId, reason });
+    return reply.code(204).send();
+  });
   app.get("/api/account/story-notifications", async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
@@ -180,11 +222,11 @@ export function registerPublicStories(
         .where(and(inArray(users.id, ids), isNull(users.deletedAt)));
       const active = new Set(people.map((person) => person.id));
       for (const { document } of rows) {
-        document.contributors = document.contributors.map((person, index) =>
-          active.has(document.contributorIds[index]!)
-            ? person
-            : { name: "Ghost", avatarUrl: null },
-        );
+        document.contributors = document.contributors.map((person, index) => {
+          if (active.has(document.contributorIds[index]!)) return person;
+          document.contributorIds[index] = "";
+          return { name: "Ghost", avatarUrl: null };
+        });
       }
     }
     return reply

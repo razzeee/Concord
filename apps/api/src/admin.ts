@@ -27,6 +27,7 @@ import {
   normalizeThemeConfig,
   requestSignupSchema,
   registrationPolicySchema,
+  reportDecisionSchema,
   saveRegistrationPolicySchema,
   saveAdminOidcProviderSchema,
   sessionSchema,
@@ -35,6 +36,9 @@ import {
   updateAdminUserSchema,
 } from "@concord/contracts";
 import {
+  abuseReports,
+  publicStoryRevisions,
+  publicStoryVisible,
   oidcIdentities,
   accountInvitations,
   invitationPolicy,
@@ -47,7 +51,7 @@ import {
 } from "@concord/database";
 import { encryptRepositoryCredential } from "@concord/git";
 import { decideSystemAction } from "@concord/policy";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isOidcHttpsReady, oidcCallbackUrl, type OidcOptions } from "./oidc.js";
 
@@ -727,6 +731,53 @@ export function registerAdminRoutes(
       }
     });
     return reply.code(204).send();
+  });
+
+  app.get("/api/admin/reports", async (request, reply) => {
+    if (!(await requireAdministrator(request, reply))) return;
+    reply.header("Cache-Control", "private, no-store");
+    const reports = await db
+      .select({ report: abuseReports, storyId: publicStoryRevisions.storyId })
+      .from(abuseReports)
+      .leftJoin(
+        publicStoryRevisions,
+        and(
+          eq(publicStoryRevisions.id, abuseReports.revision),
+          publicStoryVisible(),
+        ),
+      )
+      .orderBy(
+        desc(isNull(abuseReports.decision)),
+        desc(abuseReports.createdAt),
+      );
+    return reports.map(({ report, storyId }) => ({
+      ...report,
+      createdAt: report.createdAt.toISOString(),
+      publicUrl: storyId
+        ? `/api/public/stories/${storyId}?revision=${report.revision}`
+        : null,
+    }));
+  });
+
+  app.post("/api/admin/reports/:reportId/decision", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const reportId = idSchema.parse(
+      (request.params as { reportId: string }).reportId,
+    );
+    const decision = reportDecisionSchema.parse(request.body);
+    const [closed] = await db
+      .update(abuseReports)
+      .set({
+        decision: {
+          ...decision,
+          actorId: actor.id,
+          decidedAt: new Date().toISOString(),
+        },
+      })
+      .where(and(eq(abuseReports.id, reportId), isNull(abuseReports.decision)))
+      .returning({ id: abuseReports.id });
+    return reply.code(closed ? 204 : 409).send();
   });
 
   app.get("/api/admin/users", async (request, reply) => {

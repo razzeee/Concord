@@ -6775,6 +6775,172 @@ integration("walking-skeleton API", () => {
     expect((await app.inject(url)).statusCode).toBe(404);
   });
 
+  test("private abuse reports throttle only the reporter for one minute", async () => {
+    const { preview, publish, story, headers } = await publicationFixture();
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    const { revision, url } = (
+      await publish({ selection, approval, confirm: true })
+    ).json();
+    const visitor = await signIn("visitor@example.test");
+    const limited = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin: origin,
+      cookieSecure: false,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      logger: false,
+    });
+    const submit = (cookie: string) =>
+      limited.inject({
+        method: "POST",
+        url: "/api/reports",
+        headers: { origin, cookie },
+        payload: {
+          target: "account",
+          revision,
+          contributor: 0,
+          reason: "Private concern",
+        },
+      });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (let i = 0; i < 10; i++)
+        expect((await submit(visitor)).statusCode).toBe(204);
+      expect((await submit(visitor)).statusCode).toBe(429);
+      expect((await submit(headers.cookie)).statusCode).toBe(204);
+      expect((await limited.inject(url)).body).toContain("Ada");
+      vi.setSystemTime(Date.now() + 61000);
+      expect((await submit(visitor)).statusCode).toBe(204);
+    } finally {
+      vi.useRealTimers();
+      await limited.close();
+    }
+  });
+
+  test("private abuse reports identify public targets only for system administrators", async () => {
+    const { preview, publish, story, headers, workspaceId, base } =
+      await publicationFixture();
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    const { revision, url, id } = (
+      await publish({ selection, approval, confirm: true })
+    ).json();
+    const page = await app.inject(url);
+    for (const target of ["workspace", "contribution", "0"])
+      expect(page.body).toContain(`/report/${revision}/${target}`);
+    const cookie = await signIn("visitor@example.test");
+    const [visitor] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "visitor@example.test"))
+      .returning();
+    const queue = "/api/admin/reports";
+    const outsider = await signIn("outsider@example.test");
+    const [other] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "outsider@example.test"))
+      .returning();
+    const report = (
+      target: string,
+      reason = "Private concern",
+      contributor?: number,
+    ) =>
+      app.inject({
+        method: "POST",
+        url: "/api/reports",
+        headers: { origin, cookie },
+        payload: { revision, target, reason, contributor },
+      });
+    expect((await report("workspace")).statusCode).toBe(204);
+    expect((await report("account", "Private concern", 0)).statusCode).toBe(
+      204,
+    );
+    expect((await report("contribution")).statusCode).toBe(204);
+    expect((await report("contribution", "  ")).statusCode).toBe(400);
+    expect((await report("account", "Private concern", 20)).statusCode).toBe(
+      404,
+    );
+    expect((await app.inject(queue)).statusCode).toBe(401);
+    const readQueue = () =>
+      app.inject({ url: queue, headers: { cookie: outsider } });
+    expect((await readQueue()).statusCode).toBe(403);
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId,
+      userId: other!.id,
+      roles: ["admin"],
+    });
+    expect((await readQueue()).statusCode).toBe(403);
+    expect(
+      (await app.inject({ url: queue, headers: { cookie } })).statusCode,
+    ).toBe(403);
+    const response = await app.inject({ url: queue, headers });
+    expect(response.headers["cache-control"]).toContain("no-store");
+    const admin = (await app.inject({ url: "/api/session", headers })).json()
+      .user;
+    expect(response.json()).toEqual(
+      expect.arrayContaining(
+        [
+          ["workspace", workspaceId],
+          ["account", admin.id],
+          ["contribution", revision],
+        ].map(([target, targetId]) =>
+          expect.objectContaining({
+            target,
+            targetId,
+            reporterId: visitor!.id,
+            reason: "Private concern",
+            createdAt: expect.any(String),
+            decision: null,
+            publicUrl: `${url}?revision=${revision}`,
+          }),
+        ),
+      ),
+    );
+    const publicPage = await app.inject(url);
+    expect(publicPage.body).not.toContain("Private concern");
+    expect(publicPage.body).not.toContain(visitor!.id);
+    const reportId = response.json()[0].id;
+    const decide = (session: string, reason: string) =>
+      app.inject({
+        method: "POST",
+        url: `${queue}/${reportId}/decision`,
+        headers: { cookie: session, origin },
+        payload: { outcome: "dismissed", reason },
+      });
+    expect((await decide(outsider, "Unrelated")).statusCode).toBe(403);
+    expect((await decide(cookie, "Reporter")).statusCode).toBe(403);
+    expect((await decide(headers.cookie, " ")).statusCode).toBe(400);
+    const decisions = await Promise.all(
+      ["Reviewed", "Duplicate"].map((reason) => decide(headers.cookie, reason)),
+    );
+    expect(decisions.map((d) => d.statusCode).sort()).toEqual([204, 409]);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${id}/${revision}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await report("workspace")).statusCode).toBe(404);
+    const closed = (await app.inject({ url: queue, headers }))
+      .json<{ id: string }[]>()
+      .find((row) => row.id === reportId);
+    expect(closed).toMatchObject({
+      id: reportId,
+      publicUrl: null,
+      reason: "Private concern",
+      decision: {
+        actorId: admin.id,
+        reason: decisions[0]!.statusCode === 204 ? "Reviewed" : "Duplicate",
+        outcome: "dismissed",
+        decidedAt: expect.any(String),
+      },
+    });
+  });
+
   test("anonymous publication serves only the reviewed Story and its attachment without a session", async () => {
     const { preview, publish, story, base, headers } =
       await publicationFixture();

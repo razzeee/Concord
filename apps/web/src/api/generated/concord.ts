@@ -49,6 +49,7 @@ import type {
   GetApiAdminAuthRegistration200,
   GetApiAdminAuthSignup200,
   GetApiAdminInvitations200,
+  GetApiAdminReports200Item,
   GetApiAdminUsers200,
   GetApiAgentsviewAccess200,
   GetApiAuthOidcStartParams,
@@ -205,6 +206,7 @@ import type {
   PostApiAccountRunnersRunnerIdLimitsBody,
   PostApiAccountRunnersRunnerIdWorkspacesBody,
   PostApiAdminInvitationsBody,
+  PostApiAdminReportsReportIdDecisionBody,
   PostApiAdminUsers201,
   PostApiAdminUsersBody,
   PostApiAdminUsersUserIdImpersonate200,
@@ -239,6 +241,7 @@ import type {
   PostApiInternalWorkbenchWatchesCheck403,
   PostApiOrganizations201,
   PostApiOrganizationsBody,
+  PostApiReportsBody,
   PostApiRunnerDevicesConnect200,
   PostApiRunnerDevicesConnectBody,
   PostApiRunnerDevicesPair200,
@@ -17686,6 +17689,169 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getDeleteApiAdminAuthOidcMutationOptions(options), queryClient);
     }
 
+export const getGetApiAdminReportsUrl = () => {
+
+
+
+
+  return `/api/admin/reports`
+}
+
+export const getApiAdminReports = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAdminReports200Item[]> => {
+
+  return concordFetch<GetApiAdminReports200Item[]>(getGetApiAdminReportsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAdminReportsQueryKey = () => {
+    return [
+    'api','admin','reports'
+    ] as const;
+    }
+
+
+export const getGetApiAdminReportsQueryOptions = <TData = Awaited<ReturnType<typeof getApiAdminReports>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminReports>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAdminReportsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAdminReports>>> = ({ signal }) => getApiAdminReports({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAdminReports>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAdminReportsQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAdminReports>>>
+export type GetApiAdminReportsQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAdminReports<TData = Awaited<ReturnType<typeof getApiAdminReports>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminReports>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminReports>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminReports>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminReports<TData = Awaited<ReturnType<typeof getApiAdminReports>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminReports>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminReports>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminReports>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminReports<TData = Awaited<ReturnType<typeof getApiAdminReports>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminReports>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminReports<TData = Awaited<ReturnType<typeof getApiAdminReports>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminReports>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAdminReportsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiAdminReportsReportIdDecisionUrl = (reportId: string,) => {
+
+
+
+
+  return `/api/admin/reports/${reportId}/decision`
+}
+
+export const postApiAdminReportsReportIdDecision = async (reportId: string,
+    postApiAdminReportsReportIdDecisionBody: PostApiAdminReportsReportIdDecisionBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAdminReportsReportIdDecisionUrl(reportId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAdminReportsReportIdDecisionBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAdminReportsReportIdDecisionMutationKey = () => ['postApiAdminReportsReportIdDecision'] as const;
+
+export const getPostApiAdminReportsReportIdDecisionMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAdminReportsReportIdDecision>>, TError,PostApiAdminReportsReportIdDecisionMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAdminReportsReportIdDecision>>, TError,PostApiAdminReportsReportIdDecisionMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAdminReportsReportIdDecisionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAdminReportsReportIdDecision>>, PostApiAdminReportsReportIdDecisionMutationVariables> = (props) => {
+          const {reportId,data} = props ?? {};
+
+          return  postApiAdminReportsReportIdDecision(reportId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAdminReportsReportIdDecisionMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAdminReportsReportIdDecision>>>
+    export type PostApiAdminReportsReportIdDecisionMutationBody = PostApiAdminReportsReportIdDecisionBody
+    export type PostApiAdminReportsReportIdDecisionMutationError = ErrorType<ApiError>
+    export type PostApiAdminReportsReportIdDecisionMutationVariables = {reportId: string;data: PostApiAdminReportsReportIdDecisionBody}
+
+    export const usePostApiAdminReportsReportIdDecision = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAdminReportsReportIdDecision>>, TError,PostApiAdminReportsReportIdDecisionMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAdminReportsReportIdDecision>>,
+        TError,
+        PostApiAdminReportsReportIdDecisionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAdminReportsReportIdDecisionMutationOptions(options), queryClient);
+    }
+
 export const getGetApiAdminUsersUrl = () => {
 
 
@@ -20806,6 +20972,74 @@ export function useGetApiWorkspacesWorkspaceIdCodeFile<TData = Awaited<ReturnTyp
 
 
 
+
+export const getPostApiReportsUrl = () => {
+
+
+
+
+  return `/api/reports`
+}
+
+export const postApiReports = async (postApiReportsBody: PostApiReportsBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiReportsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiReportsBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiReportsMutationKey = () => ['postApiReports'] as const;
+
+export const getPostApiReportsMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiReports>>, TError,PostApiReportsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiReports>>, TError,PostApiReportsMutationVariables, TContext> => {
+
+const mutationKey = getPostApiReportsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiReports>>, PostApiReportsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiReports(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiReportsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiReports>>>
+    export type PostApiReportsMutationBody = PostApiReportsBody
+    export type PostApiReportsMutationError = ErrorType<ApiError>
+    export type PostApiReportsMutationVariables = {data: PostApiReportsBody}
+
+    export const usePostApiReports = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiReports>>, TError,PostApiReportsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiReports>>,
+        TError,
+        PostApiReportsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiReportsMutationOptions(options), queryClient);
+    }
 
 export const getGetApiAccountStoryNotificationsUrl = () => {
 

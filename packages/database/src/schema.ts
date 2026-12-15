@@ -7,6 +7,7 @@ import {
 import type {
   GapScanSelection,
   ProductIdea,
+  AbuseReport,
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
@@ -542,6 +543,21 @@ export const publicStoryRevisions = pgTable(
     index("public_story_history_idx").on(t.storyId, t.sequence),
   ],
 );
+
+export const abuseReports = pgTable("abuse_reports", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  reporterId: uuid("reporter_id")
+    .notNull()
+    .references(() => users.id),
+  target: text("target").$type<AbuseReport["target"]>().notNull(),
+  targetId: uuid("target_id").notNull(),
+  revision: uuid("revision").notNull(),
+  reason: text("reason").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  decision: jsonb("decision").$type<AbuseReport["decision"]>(),
+});
 
 export const publicStoryFollows = pgTable(
   "public_story_follows",

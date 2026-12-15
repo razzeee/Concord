@@ -378,6 +378,12 @@ const UnifiedDiffViewer = lazy(
 const LoginPageView = lazy(() =>
   import("@/pages/login-page").then((m) => ({ default: m.LoginPage })),
 );
+const ReportPage = lazy(() =>
+  import("@/pages/reports").then((m) => ({ default: m.ReportPage })),
+);
+const ReportsPage = lazy(() =>
+  import("@/pages/reports").then((m) => ({ default: m.ReportsPage })),
+);
 const AdminUsersPageView = lazy(() =>
   import("@/pages/admin-users-page").then((m) => ({
     default: m.AdminUsersPage,
@@ -584,6 +590,31 @@ function AccountSettings() {
     <PageSkeleton />
   );
 }
+const reportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/report/$revision/$target",
+  component: function Report() {
+    const { revision, target } = reportRoute.useParams();
+    return (
+      <Suspense fallback={<PageSkeleton />}>
+        <ReportPage
+          key={`${revision}/${target}`}
+          revision={revision}
+          target={target}
+        />
+      </Suspense>
+    );
+  },
+});
+const reportsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/admin/reports",
+  component: () => (
+    <Suspense fallback={<PageSkeleton />}>
+      <ReportsPage />
+    </Suspense>
+  ),
+});
 const adminUsersRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/admin/users",
@@ -1176,10 +1207,12 @@ const routeTree = rootRoute.addChildren([
     component: RouteNotFound,
   }),
   loginRoute,
+  reportRoute,
   appRoute.addChildren([
     workspacesRoute,
     accountSettingsRoute,
     adminUsersRoute,
+    reportsRoute,
     adminAuthRoute,
     adminSettingsRoute,
     workspaceLayoutRoute.addChildren([
