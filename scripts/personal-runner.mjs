@@ -1,6 +1,22 @@
 import { spawnSync } from "node:child_process";
-import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  sign,
+  verify,
+} from "node:crypto";
+import { lstatSync } from "node:fs";
+import {
+  mkdir,
+  readFile,
+  realpath,
+  writeFile,
+  open,
+  rename,
+  unlink,
+  stat,
+} from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,6 +27,74 @@ import {
   runnerLeaseSchema,
   runnerPairingSchema,
 } from "../packages/contracts/dist/index.js";
+
+const version = 1;
+const protocol = 1;
+const release = {
+  name: "concord-personal-runner",
+  platform: "linux",
+  protocol,
+  version,
+};
+
+function inspectRelease(path) {
+  const result = spawnSync(process.execPath, [path, "--version"], {
+    encoding: "utf8",
+    timeout: 15000,
+    killSignal: "SIGKILL",
+  });
+  if (result.status !== 0)
+    throw new Error("Cannot start the Personal runner release");
+  const info = JSON.parse(result.stdout);
+  if (
+    info.name !== release.name ||
+    info.platform !== release.platform ||
+    info.protocol !== protocol ||
+    !Number.isSafeInteger(info.version)
+  )
+    throw new Error("Incompatible Personal runner release");
+  return info.version;
+}
+
+async function upgrade(path) {
+  const key = createPublicKey(
+    await readFile(new URL("./personal-runner.pub", import.meta.url)),
+  );
+  const bytes = await readFile(path);
+  if (
+    key.asymmetricKeyType !== "ed25519" ||
+    !verify(null, bytes, key, await readFile(`${path}.sig`))
+  )
+    throw new Error("Invalid release signature");
+  const staged = join(import.meta.dirname, ".personal-runner-next.mjs");
+  const file = await open(
+    staged,
+    "wx",
+    (await stat(import.meta.filename)).mode & 0o777,
+  );
+  try {
+    try {
+      await file.writeFile(bytes);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    const target = inspectRelease(staged);
+    if (target <= inspectRelease(import.meta.filename))
+      throw new Error("Choose a newer Personal runner release");
+    const pin = new URL("./personal-runner.pin", import.meta.url);
+    if (
+      lstatSync(pin, { throwIfNoEntry: false }) &&
+      (await readFile(pin, "utf8")).trim() !== String(target)
+    )
+      throw new Error("Release does not match personal-runner.pin");
+    await rename(staged, import.meta.filename);
+    return target;
+  } catch (error) {
+    await unlink(staged);
+    throw error;
+  }
+}
 
 const directory = join(
   process.env.XDG_STATE_HOME || join(homedir(), ".local/state"),
@@ -251,6 +335,22 @@ async function poll(device) {
 
 async function run() {
   const [action, value, name] = process.argv.slice(2);
+  if (action === "--version") {
+    console.log(JSON.stringify(release));
+    return 0;
+  }
+  if (process.platform === "linux" && action === "upgrade" && value && !name) {
+    try {
+      const target = await upgrade(value);
+      console.log(
+        `Installed Personal runner ${target}. Reconnect with the same Runner ID.`,
+      );
+      return 0;
+    } catch (error) {
+      console.error("Upgrade failed:", error.message);
+      return 1;
+    }
+  }
   if (
     process.platform === "linux" &&
     action === "prepare" &&
@@ -274,7 +374,7 @@ async function run() {
     !["pair", "connect"].includes(action)
   ) {
     console.error(
-      "Linux: node scripts/personal-runner.mjs pair HTTPS_ORIGIN [NAME] | connect RUNNER_ID | prepare RUNNER_ID THREAD_ID PATH",
+      "Linux: node scripts/personal-runner.mjs pair HTTPS_ORIGIN [NAME] | connect RUNNER_ID | prepare RUNNER_ID THREAD_ID PATH | --version | upgrade RELEASE",
     );
     return;
   }
