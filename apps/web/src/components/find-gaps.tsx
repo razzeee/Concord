@@ -90,6 +90,17 @@ function ScanHistory({
                     {scan.storyCount === 1 ? "story" : "stories"}
                   </p>
                 )}
+                {scan.comparison && (
+                  <p className="text-xs text-muted-foreground">
+                    {scan.comparison.baselineId
+                      ? "Changes since the last matching scan"
+                      : "Full scan"}
+                    {" · "}
+                    {scan.comparison.checked}{" "}
+                    {scan.comparison.checked === 1 ? "document" : "documents"}{" "}
+                    checked
+                  </p>
+                )}
                 {scan.errorCode && <p>{coverage[scan.errorCode]}</p>}
               </div>
               {scan.status === "completed" && scan.includeIdeas && (
@@ -235,6 +246,7 @@ function Scope({
   refresh: () => void;
 }) {
   const [input, setInput] = useState({
+    fullScan: false,
     ...(label !== undefined && { documentIds: initial.documentIds }),
     focus: "",
     ...(initial.includeDelivery && { includeDelivery: true }),
@@ -268,6 +280,22 @@ function Scope({
     <>
       <fieldset disabled={start.isPending} className="grid min-w-0 gap-4">
         <p className="font-medium wrap-anywhere">{label ?? "Workspace"}</p>
+        <div className="grid gap-1">
+          <label className="flex items-center gap-2">
+            <Checkbox
+              checked={input.fullScan}
+              onCheckedChange={(checked) =>
+                setInput({ ...input, fullScan: checked === true })
+              }
+            />
+            Full scan
+          </label>
+          <p className="text-xs text-muted-foreground">
+            {input.fullScan
+              ? "Check every selected document."
+              : "Check changes since the last matching scan. If none matches, run a full scan."}
+          </p>
+        </div>
         <label className="grid gap-1.5">
           Focus (optional)
           <Input

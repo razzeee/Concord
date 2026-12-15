@@ -4,12 +4,14 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdGapScans202Comparison } from './postApiWorkspacesWorkspaceIdGapScans202Comparison';
 import type { PostApiWorkspacesWorkspaceIdGapScans202IdeasItem } from './postApiWorkspacesWorkspaceIdGapScans202IdeasItem';
 import type { PostApiWorkspacesWorkspaceIdGapScans202Scope } from './postApiWorkspacesWorkspaceIdGapScans202Scope';
 import type { PostApiWorkspacesWorkspaceIdGapScans202Selection } from './postApiWorkspacesWorkspaceIdGapScans202Selection';
 import type { PostApiWorkspacesWorkspaceIdGapScans202Status } from './postApiWorkspacesWorkspaceIdGapScans202Status';
 
 export type PostApiWorkspacesWorkspaceIdGapScans202 = {
+  comparison?: PostApiWorkspacesWorkspaceIdGapScans202Comparison;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   scope: PostApiWorkspacesWorkspaceIdGapScans202Scope;

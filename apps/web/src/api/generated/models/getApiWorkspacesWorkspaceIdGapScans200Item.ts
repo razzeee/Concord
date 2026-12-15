@@ -4,10 +4,12 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdGapScans200ItemComparison } from './getApiWorkspacesWorkspaceIdGapScans200ItemComparison';
 import type { GetApiWorkspacesWorkspaceIdGapScans200ItemScope } from './getApiWorkspacesWorkspaceIdGapScans200ItemScope';
 import type { GetApiWorkspacesWorkspaceIdGapScans200ItemStatus } from './getApiWorkspacesWorkspaceIdGapScans200ItemStatus';
 
 export type GetApiWorkspacesWorkspaceIdGapScans200Item = {
+  comparison?: GetApiWorkspacesWorkspaceIdGapScans200ItemComparison;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   scope: GetApiWorkspacesWorkspaceIdGapScans200ItemScope;

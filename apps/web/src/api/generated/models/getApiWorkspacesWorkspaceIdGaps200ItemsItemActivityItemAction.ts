@@ -48,6 +48,9 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItemAction = {
      */
   draftNumber?: number;
 } | {
+  type: 'evidence_changed';
+  reason: string;
+} | {
   type: 'report';
 } | {
   type: 'assign';
