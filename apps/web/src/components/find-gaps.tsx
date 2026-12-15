@@ -20,16 +20,111 @@ type Props = {
   title?: string;
 };
 
+type Scan = concord.GetApiWorkspacesWorkspaceIdGapScansQueryResult[number];
+const labels = {
+  queued: "Scan queued",
+  running: "Scanning",
+  completed: "Scan complete",
+  failed: "Scan failed",
+  partial: "Partial results",
+  cancelled: "Scan cancelled",
+};
+const coverage: Record<string, string> = {
+  design_unavailable: "Designs unavailable",
+  repository_unavailable: "Repositories unavailable",
+  sources_unavailable: "Repositories and designs unavailable",
+  incomplete_coverage: "Some published stories were unavailable.",
+  source_changed: "Published context changed. Preview a new scan.",
+  access_denied: "Scan access changed.",
+  scan_failed: "The scan stopped before it finished.",
+};
+function active(scan: Scan) {
+  return scan.status === "queued" || scan.status === "running";
+}
+
+function ScanHistory({
+  workspaceId,
+  scans,
+  refresh,
+}: {
+  workspaceId: string;
+  scans: Scan[];
+  refresh: () => void;
+}) {
+  const cancel = concord.usePostApiWorkspacesWorkspaceIdGapScansScanIdCancel();
+  const retry = concord.usePostApiWorkspacesWorkspaceIdGapScansScanIdRetry();
+  const error = cancel.error ?? retry.error;
+  return (
+    <section className="grid gap-2 border-b pb-3">
+      <h3 className="font-medium">Your scan history</h3>
+      <ul className="max-h-44 divide-y overflow-y-auto">
+        {scans.map((scan) => {
+          const action = active(scan) ? cancel : retry;
+          return (
+            <li
+              key={scan.id}
+              className="flex items-center justify-between gap-2 py-2"
+            >
+              <div className="grid gap-0.5">
+                <p className="font-medium">{labels[scan.status]}</p>
+                <p className="text-xs text-muted-foreground">
+                  {new Date(scan.createdAt).toLocaleString(undefined, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}{" "}
+                  · {scan.revision.slice(0, 7)}
+                </p>
+                {scan.storyCount !== null && (
+                  <p>
+                    Checked {scan.storyCount} published{" "}
+                    {scan.storyCount === 1 ? "story" : "stories"}
+                  </p>
+                )}
+                {scan.errorCode && <p>{coverage[scan.errorCode]}</p>}
+              </div>
+              {scan.status !== "completed" && !scan.retryId && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={cancel.isPending || retry.isPending}
+                  onClick={() => {
+                    cancel.reset();
+                    retry.reset();
+                    action.mutate(
+                      { workspaceId, scanId: scan.id },
+                      { onSettled: refresh },
+                    );
+                  }}
+                >
+                  {active(scan) ? "Cancel scan" : "Retry scan"}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {error && <ErrorAlert message={error.message} />}
+    </section>
+  );
+}
+
 export function FindGaps({ workspaceId, documents, title }: Props) {
   const { data: workspace } = useWorkspace(workspaceId);
   const [open, setOpen] = useState(false);
   const initial = concord.usePostApiWorkspacesWorkspaceIdGapScansPreview();
-  if (
-    !workspace?.aiValidationEnabled ||
-    workspace.archivedAt ||
-    !workspace.actions.includes("product.use")
-  )
-    return null;
+  const enabled =
+    !!workspace?.aiValidationEnabled &&
+    !workspace.archivedAt &&
+    workspace.actions.includes("product.use");
+  const history = concord.useGetApiWorkspacesWorkspaceIdGapScans(workspaceId, {
+    query: {
+      enabled,
+      refetchInterval: (query) =>
+        query.state.data?.some(active) ? 2000 : false,
+    },
+  });
+  const scans = history.isError ? [] : (history.data ?? []);
+  if (!enabled) return null;
   return (
     <Dialog
       open={open}
@@ -49,8 +144,22 @@ export function FindGaps({ workspaceId, documents, title }: Props) {
         else initial.reset();
       }}
     >
-      <DialogTrigger render={<Button size="sm" variant="ghost" />}>
+      <DialogTrigger
+        render={
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-auto flex-col gap-0.5"
+          />
+        }
+      >
         Find gaps
+        <span
+          role="status"
+          className="text-xs text-muted-foreground empty:hidden"
+        >
+          {scans[0] && labels[scans[0].status]}
+        </span>
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
@@ -62,12 +171,21 @@ export function FindGaps({ workspaceId, documents, title }: Props) {
             compare them yet.
           </DialogDescription>
         </DialogHeader>
+        {history.error && <ErrorAlert message={history.error.message} />}
+        {scans.length > 0 && (
+          <ScanHistory
+            workspaceId={workspaceId}
+            scans={scans}
+            refresh={history.refetch}
+          />
+        )}
         {initial.isPending && <p role="status">Checking sources...</p>}
         {initial.error && <ErrorAlert message={initial.error.message} />}
         {initial.data && (
           <Scope
             workspaceId={workspaceId}
             initial={initial.data}
+            refresh={history.refetch}
             label={documents ? (title ?? "Current list") : undefined}
             close={() => setOpen(false)}
           />
@@ -82,11 +200,13 @@ function Scope({
   initial,
   label,
   close,
+  refresh,
 }: {
   workspaceId: string;
   initial: concord.PostApiWorkspacesWorkspaceIdGapScansPreviewMutationResult;
   label: string | undefined;
   close: () => void;
+  refresh: () => void;
 }) {
   const [input, setInput] = useState({
     ...(label !== undefined && { documentIds: initial.documentIds }),
@@ -108,7 +228,9 @@ function Scope({
   if (start.isSuccess)
     return (
       <>
-        <p role="status">Scan queued</p>
+        <p role="status">
+          You can close this window and return to Find gaps to check progress.
+        </p>
         <DialogFooter>
           <Button onClick={close}>Done</Button>
         </DialogFooter>
@@ -197,10 +319,13 @@ function Scope({
           disabled={!preview?.documentCount || start.isPending}
           onClick={() =>
             preview &&
-            start.mutate({
-              workspaceId,
-              data: { ...input, previewId: preview.previewId },
-            })
+            start.mutate(
+              {
+                workspaceId,
+                data: { ...input, previewId: preview.previewId },
+              },
+              { onSuccess: refresh },
+            )
           }
         >
           Start scan

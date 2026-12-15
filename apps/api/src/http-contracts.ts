@@ -760,6 +760,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.publicationPreviewInputSchema,
   ),
   "POST /gap-scans": response(202, c.gapScanSchema, c.startGapScanSchema),
+  "GET /gap-scans": read(c.gapScanHistorySchema),
+  "POST /gap-scans/:scanId/cancel": response(200, c.gapScanSchema),
+  "POST /gap-scans/:scanId/retry": response(202, c.gapScanSchema),
   "POST /gap-scans/preview": response(
     200,
     c.gapScanSelectionSchema,
