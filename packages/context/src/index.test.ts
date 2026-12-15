@@ -198,6 +198,21 @@ describe("parseContextSnapshot", () => {
       ],
       markdown: updated,
     };
+    const parentFirst = relatedBase.replace(
+      "relationships:\n",
+      "relationships:\n  - type: part-of\n    target: feature-parent\n",
+    );
+    const statusChange = renderContextArtifact(parentFirst, {
+      ...relatedInput,
+      status: "approved",
+      relationships: [
+        ...relatedInput.relationships,
+        { type: "part-of", target: "feature-parent" },
+      ],
+    });
+    expect(statusChange).toContain(
+      "relationships:\n  - type: part-of\n    target: feature-parent\n  - type: depends-on # relationship comment",
+    );
     for (const relationships of [
       relatedInput.relationships,
       [

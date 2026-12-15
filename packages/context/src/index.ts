@@ -160,7 +160,7 @@ export function renderContextArtifact(
       const sequence = document.get(field, true);
       if (isSeq(sequence)) {
         const remaining = [...sequence.items];
-        sequence.items = input.relationships.map((relationship) => {
+        const items = input.relationships.map((relationship) => {
           const index = remaining.findIndex(
             (node) =>
               isMap(node) &&
@@ -171,6 +171,8 @@ export function renderContextArtifact(
             ? document.createNode(relationship)
             : remaining.splice(index, 1)[0];
         });
+        if (remaining.length || items.length !== sequence.items.length)
+          sequence.items = items;
         continue;
       }
     }

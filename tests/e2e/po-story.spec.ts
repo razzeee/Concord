@@ -96,15 +96,18 @@ test.describe("retained Product story authoring", () => {
       expect(response.ok()).toBe(true);
       return response.json();
     }
-    async function publish(expectedMarkdown: string) {
+    async function publish(expectedMarkdown: string, existingPath?: string) {
       const draftURL = page.url();
       const id = new URL(draftURL).pathname.split("/").at(-1)!;
       await page
         .getByRole("dialog")
         .getByRole("button", { name: "Publish story", exact: true })
         .click();
+      const confirmed = existingPath
+        ? page.getByRole("button", { name: "Edit story", exact: true })
+        : page.getByText("Changes published", { exact: true });
       await expect(
-        page.getByText("Changes published", { exact: true }).or(
+        confirmed.or(
           page.getByRole("button", {
             name: "Update draft to latest version",
             exact: true,
@@ -140,9 +143,13 @@ test.describe("retained Product story authoring", () => {
           .getByRole("button", { name: "Publish story", exact: true })
           .click();
       }
-      await expect(
-        page.getByText("Changes published", { exact: true }),
-      ).toBeVisible({ timeout: 45_000 });
+      await expect(confirmed).toBeVisible({ timeout: 45_000 });
+      if (existingPath) {
+        expect(new URL(page.url()).pathname).toContain(
+          `/artifacts/${existingPath}`,
+        );
+        await page.goto(draftURL);
+      }
       await page.reload();
       await expect(
         page.getByText("Changes published", { exact: true }),
@@ -355,7 +362,7 @@ test.describe("retained Product story authoring", () => {
         expect(revised.markdown).toContain(preamble);
         expect(revised.markdown).toContain(notes);
         expect(revised.markdown).toContain(criteria);
-        const receipt = await publish(revised.markdown);
+        const receipt = await publish(revised.markdown, initial.path);
         expect(receipt.artifact.id).toBe(initial.artifact.id);
         expect(receipt.path).toBe(initial.path);
         expect(receipt.publishedRevision).not.toBe(published.publishedRevision);

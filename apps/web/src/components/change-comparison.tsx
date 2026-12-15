@@ -28,6 +28,17 @@ const previewComponents: Components = {
   img: ({ alt }) => (alt ? <span>{alt}</span> : null),
 };
 
+function comparisonValue(
+  artifact: DraftArtifactInput,
+  field: keyof typeof fields,
+) {
+  if (field === "relationships")
+    return artifact.relationships
+      .map(({ type, target }) => JSON.stringify([type, target]))
+      .sort();
+  return artifact[field] ?? null;
+}
+
 function display(value: unknown): string {
   if (Array.isArray(value))
     return (
@@ -105,8 +116,8 @@ export function ChangeComparison({
     for (const [key, label] of Object.entries(fields)) {
       const field = key as keyof typeof fields;
       if (
-        JSON.stringify(before[field] ?? null) !==
-        JSON.stringify(after[field] ?? null)
+        JSON.stringify(comparisonValue(before, field)) !==
+        JSON.stringify(comparisonValue(after, field))
       )
         changes.push({
           label,

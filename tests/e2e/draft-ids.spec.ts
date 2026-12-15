@@ -270,6 +270,99 @@ test("recovers an unsaved story on this device and confirms publication without 
   ).toHaveCount(0);
 });
 
+test("publishing a status change ignores relationship order and returns to the story", async ({
+  page,
+}, testInfo) => {
+  const path = "context/product/stories/story-receipt.md";
+  const revision = "b".repeat(40);
+  const artifact = {
+    id: "story-receipt",
+    type: "story",
+    title: "Find a refund receipt",
+    status: "proposed",
+    owners: ["author@example.com"],
+    capabilities: ["product"],
+    relationships: [
+      { type: "part-of", target: "feature-orders" },
+      { type: "implements", target: "requirement-receipt" },
+    ],
+    markdown:
+      "## Description\n\nFind refunds.\n\n## Acceptance criteria\n\nShow the receipt.",
+  };
+  await page.route(`**${base}/artifact?*`, (route) => {
+    const published =
+      new URL(route.request().url()).searchParams.get("revision") === revision;
+    const indexedRevision = published ? revision : "a".repeat(40);
+    return route.fulfill({
+      json: {
+        artifact: {
+          ...artifact,
+          path,
+          status: published ? "approved" : "proposed",
+          relationships: [...artifact.relationships].reverse(),
+          authoritative: true,
+          properties: {},
+          links: [],
+          errors: [],
+        },
+        indexStatus: "current",
+        sourceStatus: "current",
+        indexedRevision,
+        sourceRevision: indexedRevision,
+        incomingRelationships: [],
+        outgoingRelationships: [],
+        backlinks: [],
+      },
+    });
+  });
+  await page.route(`**${base}/changes/preview`, (route) =>
+    route.fulfill({
+      json: {
+        previousArtifact: artifact,
+        errors: [],
+        contentHash: "a".repeat(64),
+        diff: "-status: proposed\n+status: approved",
+        markdown: artifact.markdown,
+      },
+    }),
+  );
+  const published = {
+    id: draftId,
+    number: draftNumber,
+    path,
+    status: "published",
+    artifact: { ...artifact, status: "approved" },
+    publishedRevision: revision,
+  };
+  await page.route(`**${base}/changes/submit`, (route) =>
+    route.fulfill({
+      json: { ...published, status: "publishing", publishedRevision: null },
+    }),
+  );
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({ json: published }),
+  );
+  await page.goto(`/product-workspace/artifacts/${path}`);
+  await page.getByRole("button", { name: "Edit story", exact: true }).click();
+  await page
+    .getByLabel("Artifact status", { exact: true })
+    .selectOption("approved");
+  await page.getByRole("button", { name: "Publish story" }).click();
+  const dialog = page.getByRole("dialog", { name: "Check changes" });
+  await expect(dialog.getByText("approved", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Relationships", { exact: true })).toHaveCount(
+    0,
+  );
+  await dialog.screenshot({ path: testInfo.outputPath("status.png") });
+  await dialog.getByRole("button", { name: "Publish story" }).click();
+  await expect(page).toHaveURL(
+    new RegExp(`/artifacts/${path}\\?.*rev=${revision}`),
+  );
+  await expect(
+    page.getByRole("button", { name: "Edit story", exact: true }),
+  ).toBeVisible();
+});
+
 test("shows the patch when a published story has no field-level changes", async ({
   page,
 }, testInfo) => {
