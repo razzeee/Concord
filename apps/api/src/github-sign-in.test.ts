@@ -8,15 +8,17 @@ import {
   createDatabase,
   migrateDatabase,
   personalGitAccounts,
+  sessions,
   users,
   githubSignInIdentities,
   githubSignInAttempts,
   oidcIdentities,
 } from "@concord/database";
 import { createGitForgeProvider } from "@concord/git";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
+import { expireDuringWrite } from "./expire-callback.test-support.js";
 
 test("disabled GitHub sign-in redacts callback secrets and offers no login", async () => {
   const logs: string[] = [];
@@ -185,6 +187,46 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("GitHub sign-in", () => {
       .delete(githubSignInIdentities)
       .where(eq(githubSignInIdentities.userId, userId));
   });
+  test.each([true, false])(
+    "rejects an expired GitHub write (linking: %s)",
+    async (linking) => {
+      const sessionIds = () =>
+        database.db
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(eq(sessions.userId, userId))
+          .orderBy(sessions.id);
+      const before = await sessionIds();
+      if (!linking)
+        await database.db
+          .insert(githubSignInIdentities)
+          .values({ subject: String(subject), userId });
+      try {
+        const attempt = await begin(linking);
+        const response = await expireDuringWrite(
+          database.db,
+          linking ? sql`github_sign_in_identities` : sql`sessions`,
+          async () => app.inject(attempt),
+        );
+        expect(response.headers.location).toBe(
+          linking ? "/?github=failed" : "/login?github=failed",
+        );
+        expect(response.cookies.some((c) => c.name === sessionCookieName)).toBe(
+          false,
+        );
+        const identities = await database.db
+          .select()
+          .from(githubSignInIdentities)
+          .where(eq(githubSignInIdentities.userId, userId));
+        expect(identities).toHaveLength(linking ? 0 : 1);
+        expect(await sessionIds()).toEqual(before);
+      } finally {
+        await database.db
+          .delete(githubSignInIdentities)
+          .where(eq(githubSignInIdentities.userId, userId));
+      }
+    },
+  );
   test("rejects broader GitHub scopes without using the token", async () => {
     provider
       .mockClear()

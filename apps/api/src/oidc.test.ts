@@ -9,7 +9,7 @@ import {
   users,
 } from "@concord/database";
 import { createGitForgeProvider } from "@concord/git";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -20,6 +20,7 @@ import {
   vi,
 } from "vitest";
 import { createApp } from "./app.js";
+import { expireDuringWrite } from "./expire-callback.test-support.js";
 import { readOidcOptions, readOperatorLinks } from "./oidc.js";
 
 const issuer = "https://id.example.test/tenant";
@@ -574,6 +575,27 @@ describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
       } finally {
         await app.inject({ method: "DELETE", url, headers });
         await database.db.delete(users).where(eq(users.email, email));
+      }
+    });
+
+    test("rolls back signup if the OIDC attempt expires while saving the identity", async () => {
+      expect((await saveProvider()).statusCode).toBe(200);
+      try {
+        const { version } = (await app.inject("/api/auth/signup")).json();
+        const result = await expireDuringWrite(
+          database.db,
+          sql`oidc_identities`,
+          () => runOidcFlow({}, { version }),
+        );
+        expect(result.headers.location).toBe("/login?oidc=failed");
+        expect(
+          await database.db
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.email, jitUserEmail)),
+        ).toEqual([]);
+      } finally {
+        await database.db.delete(oidcProviders);
       }
     });
 
