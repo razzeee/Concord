@@ -272,6 +272,9 @@ test("keeps Workbench tool details stable through live updates", async ({
   await expect(pastedLink).toHaveAttribute("href", pastedUrl);
   await pastedLink.click({ trial: true });
 
+  const activity = page.getByRole("button", { name: "grep · running" });
+  await expect(activity).toHaveAttribute("aria-expanded", "false");
+  await activity.click();
   const parentTool = page.getByTestId("active-tool-call_codemode_1");
   await expect(parentTool).toBeVisible();
   await expect(parentTool).toContainText("Running codemode");
@@ -336,6 +339,9 @@ test("keeps Workbench tool details stable through live updates", async ({
     ],
   });
   await expect(parentTool).toContainText("4 nested");
+  await expect(
+    page.getByRole("button", { name: "find · running" }),
+  ).toHaveAttribute("aria-expanded", "true");
   await expect(nestedGrep).toHaveAttribute("aria-expanded", "false");
 
   const thinkingView = { activeTools: [], nestedTools: [], retry: undefined };
@@ -345,6 +351,8 @@ test("keeps Workbench tool details stable through live updates", async ({
     items: [prompt, ...calls.slice(0, 2)],
   });
   const firstTool = page.getByRole("button", { name: "Read one.ts" });
+  await expect(firstTool).toBeHidden();
+  await page.getByRole("button", { name: "Read 2 files" }).click();
   await firstTool.click();
   await expect(firstTool).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByText("Thinking…", { exact: true })).toBeVisible();
@@ -353,7 +361,9 @@ test("keeps Workbench tool details stable through live updates", async ({
     ...thinkingView,
     items: [prompt, ...calls],
   });
-  await expect(page.getByRole("button", { name: "3 steps" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Read 3 files" }),
+  ).toBeVisible();
   await expect(firstTool).toHaveAttribute("aria-expanded", "true");
   await expect(firstTool).toBeFocused();
 
@@ -381,4 +391,37 @@ test("keeps Workbench tool details stable through live updates", async ({
   await firstTool.click();
   await firstTool.click();
   await expect(page.getByRole("dialog", { name: "Read one.ts" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await publishView({
+    items: [
+      prompt,
+      ...calls,
+      longResult,
+      {
+        id: "thought",
+        kind: "thinking",
+        text: "Check the changes.",
+        timestamp: thread.updatedAt,
+      },
+      ...["edit", "write"].map((toolName) => ({
+        ...calls[0]!,
+        id: toolName,
+        toolName,
+        toolCallId: toolName,
+      })),
+    ],
+  });
+  const summary = page.getByRole("button", {
+    name: "Read 3 files and changed 1 file",
+  });
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await summary.click();
+  await expect(firstTool).toBeHidden();
+  await summary.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Edited one.ts" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Thought process/ }),
+  ).toBeVisible();
 });
