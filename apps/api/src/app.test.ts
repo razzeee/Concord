@@ -7028,6 +7028,8 @@ integration("walking-skeleton API", () => {
       headers,
       visitor,
       load,
+      url,
+      workspaceId,
       story,
       preview: publicPreview,
     } = await reviewFixture();
@@ -7037,7 +7039,18 @@ integration("walking-skeleton API", () => {
     expect(
       (await decide({ ...accept, baseRevision: "c".repeat(40) })).statusCode,
     ).toBe(409);
+    const invalid = await decide({
+      ...accept,
+      markdown: markdown.replace("- Paid", ""),
+    });
+    expect(invalid.statusCode, invalid.body).toBe(422);
+    expect(invalid.json().error.message).toMatch(/acceptance criteria/i);
+    expect((await load()).json().proposal.status).toBe("submitted");
+    expect((await app.inject(url)).body).not.toContain(item.text);
     expect((await decide(accept)).statusCode).toBe(204);
+    const publicStory = await app.inject(url);
+    expect(publicStory.body).toContain(item.text);
+    expect(publicStory.body).toContain("Pay now.");
     const [accepted] = (await list()).json();
     expect(accepted).toMatchObject({
       status: "accepted",
@@ -7140,7 +7153,61 @@ integration("walking-skeleton API", () => {
       status: "accepted",
       publication: "pending",
     });
+    const retryRequestId = crypto.randomUUID();
+    await database.db.transaction(async (tx) => {
+      await tx
+        .update(contextDrafts)
+        .set({ status: "draft" })
+        .where(eq(contextDrafts.id, change.requestId));
+      await tx.insert(sessionEvents).values([
+        {
+          workspaceId,
+          type: "context_draft.publication_denied",
+          operationKey: `context-draft-publish:${change.requestId}`,
+          payload: { draftId: change.requestId, retryRequestId },
+        },
+        {
+          workspaceId,
+          type: "suggestion.publication_retry_available",
+          operationKey: `suggestion-publication-retry:${retryRequestId}`,
+          payload: { draftId: change.requestId, suggestionId: item.pin.id },
+        },
+      ]);
+    });
+    const [failed] = (await list()).json();
+    expect(failed.change.requestId).toBe(retryRequestId);
+    const retryInput = {
+      ...input,
+      ...failed.change,
+      contentHash: (await post("changes/preview", failed.change)).json()
+        .contentHash,
+    };
+    expect(
+      (await post("changes/submit", { ...retryInput, suggestionId: undefined }))
+        .statusCode,
+    ).toBe(409);
+    expect((await post("changes/submit", input)).json().status).toBe("draft");
+    const attempts = await Promise.all([
+      post("changes/submit", retryInput),
+      post("changes/submit", retryInput),
+    ]);
+    expect(attempts.map((attempt) => attempt.statusCode)).toEqual([202, 202]);
+    expect(attempts.map((attempt) => attempt.json().id)).toEqual([
+      change.requestId,
+      change.requestId,
+    ]);
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.id, retryRequestId)),
+    ).toHaveLength(1);
+    expect((await load()).json().proposal.publication).toBe("pending");
     const publishedRevision = "d".repeat(40);
+    const [publishedDraft] = await database.db
+      .select({ markdown: contextDrafts.renderedMarkdown })
+      .from(contextDrafts)
+      .where(eq(contextDrafts.id, change.requestId));
     await database.db
       .update(contextDrafts)
       .set({ status: "published", publishedRevision })
@@ -7164,6 +7231,19 @@ integration("walking-skeleton API", () => {
     expect(exposed.json().documents[0].contributors).toMatchObject([
       { name: "Sam" },
     ]);
+    await database.db
+      .update(contextDrafts)
+      .set({ renderedMarkdown: "Independently edited text." })
+      .where(eq(contextDrafts.id, change.requestId));
+    expect((await load()).json().proposal.publication).toBeNull();
+    const edited = await publicPreview({ selection: [story.id] });
+    expect(edited.json().documents[0].contributors).toMatchObject([
+      { name: receipt.publisher },
+    ]);
+    await database.db
+      .update(contextDrafts)
+      .set({ renderedMarkdown: publishedDraft!.markdown })
+      .where(eq(contextDrafts.id, change.requestId));
     expect(
       (await deleteAccount(visitor.cookie, "visitor@example.test")).statusCode,
     ).toBe(204);
@@ -7175,6 +7255,49 @@ integration("walking-skeleton API", () => {
         publication: "published",
       },
     ]);
+  });
+
+  test("document suggestions require a new decision when the context source generation changes at the same commit", async () => {
+    const { workspaceId, list, decide, base, headers } = await reviewFixture();
+    const [item] = (await list()).json();
+    const accept = {
+      ...item.pin,
+      decision: "accepted",
+      markdown: item.current.replace("Private update", item.text),
+    };
+    expect((await decide(accept)).statusCode).toBe(204);
+    const [accepted] = (await list()).json();
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: item.pin.source.generation + 1 })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const post = (path: string, payload: object) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/changes/${path}`,
+        headers,
+        payload,
+      });
+    const preview = await post("preview", accepted.change);
+    expect(preview.statusCode, preview.body).toBe(200);
+    const submitted = await post("submit", {
+      ...accepted.change,
+      suggestionId: item.pin.id,
+      publicationMode: "direct",
+      contentHash: preview.json().contentHash,
+    });
+    expect(submitted.statusCode, submitted.body).toBe(409);
+    const [stale] = (await list()).json();
+    expect(stale).toMatchObject({
+      pin: { baseRevision: item.pin.baseRevision, latest: item.pin.latest },
+      stale: true,
+      change: null,
+    });
+    expect((await decide(accept)).statusCode).toBe(409);
+    expect((await decide({ ...accept, ...stale.pin })).statusCode).toBe(204);
+    expect((await list()).json()[0].change.requestId).not.toBe(
+      accepted.change.requestId,
+    );
   });
 
   test("document suggestions compare intervening public revisions and reject a superseded acceptance", async () => {

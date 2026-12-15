@@ -1,53 +1,125 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { GetApiWorkspacesWorkspaceIdSuggestions200Item as ReviewSuggestion } from "@/api/generated/models";
 import * as concord from "@/api/generated/concord";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  pagePad,
+  pageTitle,
+  sessionOptions,
+  useDocumentTitle,
+} from "@/lib/page-primitives";
 
-export function SuggestionReviews({ workspaceId }: { workspaceId: string }) {
+export function SuggestedChangesPage({ workspaceId }: { workspaceId: string }) {
+  useDocumentTitle("Suggested changes");
+  return (
+    <div
+      className={`flex max-w-4xl flex-col items-start gap-4 wrap-anywhere ${pagePad}`}
+    >
+      <h1 className={pageTitle}>Suggested changes</h1>
+      <p className="text-sm text-muted-foreground">
+        Review contributions to public stories.
+      </p>
+      <SuggestionReviews workspaceId={workspaceId} expanded />
+    </div>
+  );
+}
+
+export function SuggestionReviews({
+  workspaceId,
+  expanded = false,
+}: {
+  workspaceId: string;
+  expanded?: boolean;
+}) {
+  const session = concord.useGetApiSession(sessionOptions);
+  const reviewerId = session.data?.user.id;
+  if (!reviewerId || session.isError || session.data?.impersonation)
+    return null;
+  return (
+    <ReviewList
+      key={`${workspaceId}:${reviewerId}`}
+      workspaceId={workspaceId}
+      reviewerId={reviewerId}
+      expanded={expanded}
+    />
+  );
+}
+
+function ReviewList({
+  workspaceId,
+  reviewerId,
+  expanded,
+}: {
+  workspaceId: string;
+  reviewerId: string;
+  expanded: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const visible = expanded || open;
   const query = concord.useGetApiWorkspacesWorkspaceIdSuggestions(workspaceId, {
     query: {
-      enabled: open,
+      queryKey: [
+        ...concord.getGetApiWorkspacesWorkspaceIdSuggestionsQueryKey(
+          workspaceId,
+        ),
+        reviewerId,
+      ],
+      enabled: visible,
       gcTime: 0,
       staleTime: 0,
       retry: false,
-      refetchInterval: open ? 15000 : false,
+      refetchInterval: visible ? 15000 : false,
     },
   });
   return (
     <>
-      <Button
-        variant="outline"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {open ? "Hide suggestions" : "Review suggestions"}
-      </Button>
-      {open &&
+      {!expanded ? (
+        <Button
+          variant="outline"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Hide suggestions" : "Review suggestions"}
+        </Button>
+      ) : null}
+      {visible &&
         (query.isError ? (
-          <p role="alert">
-            Could not load suggestions. Check your access and the context
-            repository.
-          </p>
-        ) : query.data?.length === 0 ? (
-          <p>No suggestions to review.</p>
-        ) : (
-          query.data?.map((item) => (
-            <Review
-              key={[
-                item.pin.id,
-                item.pin.baseRevision,
-                item.pin.latest,
-                item.status,
-                item.publication,
-                item.publicationMode,
-              ].join(":")}
-              item={item}
-              workspaceId={workspaceId}
-              refresh={() => query.refetch()}
-            />
-          ))
+          <Alert variant="destructive">
+            <AlertDescription>
+              Could not load suggestions. Check your access and the context
+              repository.
+            </AlertDescription>
+          </Alert>
+        ) : query.isFetchedAfterMount && query.data?.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyTitle>No suggestions to review.</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
+        ) : null)}
+      {visible &&
+        query.data?.map((item) => (
+          <Review
+            key={[
+              item.pin.id,
+              item.pin.baseRevision,
+              item.pin.latest,
+              item.pin.source.connectionId,
+              item.pin.source.generation,
+              item.status,
+              item.publication,
+              item.publicationMode,
+              item.change?.requestId,
+            ].join(":")}
+            item={item}
+            workspaceId={workspaceId}
+            refresh={() => query.refetch()}
+            unavailable={query.isError || !query.isFetchedAfterMount}
+          />
         ))}
     </>
   );
@@ -57,11 +129,14 @@ function Review({
   workspaceId,
   item,
   refresh,
+  unavailable,
 }: {
   workspaceId: string;
   item: ReviewSuggestion;
   refresh: () => void;
+  unavailable: boolean;
 }) {
+  const fieldId = useId();
   const [feedback, setFeedback] = useState("");
   const [markdown, setMarkdown] = useState(
     item.current === item.original ? item.text : (item.current ?? ""),
@@ -75,6 +150,7 @@ function Review({
   const { pin, change } = item;
   const check = preview.data;
   const busy = decide.isPending || submit.isPending || preview.isPending;
+  if (unavailable) return null;
   return (
     <section className="flex w-full min-w-0 flex-col gap-3 border-t pt-4 motion-safe:animate-in motion-safe:fade-in">
       <h3 className="font-medium">
@@ -113,9 +189,12 @@ function Review({
             ? "Publication in progress"
             : item.publication === "published"
               ? "Published"
-              : `Publication status: ${item.publication}`}
+              : change
+                ? "Publication stopped before writing to Git. Check the change to try again."
+                : `Publication status: ${item.publication}`}
         </p>
-      ) : item.status === "submitted" || item.stale ? (
+      ) : null}
+      {item.status === "submitted" || item.stale ? (
         <>
           {item.stale ? (
             <p>The story changed. Review the suggestion again.</p>
@@ -128,14 +207,19 @@ function Review({
                 <summary>Current source</summary>
                 <pre className="whitespace-pre-wrap">{item.current}</pre>
               </details>
-              <label>
-                Reviewed Markdown
-                <Textarea
-                  rows={6}
-                  value={markdown}
-                  onChange={(e) => setMarkdown(e.target.value)}
-                />
-              </label>
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor={`${fieldId}-markdown`}>
+                    Reviewed Markdown
+                  </FieldLabel>
+                  <Textarea
+                    id={`${fieldId}-markdown`}
+                    rows={6}
+                    value={markdown}
+                    onChange={(e) => setMarkdown(e.target.value)}
+                  />
+                </Field>
+              </FieldGroup>
               <p>
                 Include the suggested text in the current source. Acceptance
                 makes the suggestion public. Publish the story separately.
@@ -160,14 +244,19 @@ function Review({
           ) : (
             <p>The story is no longer available.</p>
           )}
-          <label>
-            Feedback for the contributor
-            <Textarea
-              maxLength={1000}
-              value={feedback}
-              onChange={(e) => setFeedback(e.target.value)}
-            />
-          </label>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor={`${fieldId}-feedback`}>
+                Feedback for the contributor
+              </FieldLabel>
+              <Textarea
+                id={`${fieldId}-feedback`}
+                maxLength={1000}
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+              />
+            </Field>
+          </FieldGroup>
           <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
@@ -239,7 +328,9 @@ function Review({
       ) : null}
       {decide.error || preview.error || submit.error ? (
         <p role="alert">
-          Could not confirm the change. Reload to check its status.
+          {decide.error?.code === "validation_failed"
+            ? decide.error.message
+            : "Could not confirm the change. Reload to check its status."}
         </p>
       ) : null}
     </section>

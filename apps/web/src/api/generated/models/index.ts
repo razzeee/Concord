@@ -694,6 +694,7 @@ export * from './getApiWorkspacesWorkspaceIdSuggestions200ItemChangeArtifactType
 export * from './getApiWorkspacesWorkspaceIdSuggestions200ItemChangeReviewUpdate';
 export * from './getApiWorkspacesWorkspaceIdSuggestions200ItemChangeSavedDraft';
 export * from './getApiWorkspacesWorkspaceIdSuggestions200ItemPin';
+export * from './getApiWorkspacesWorkspaceIdSuggestions200ItemPinSource';
 export * from './getApiWorkspacesWorkspaceIdSuggestions200ItemPublication';
 export * from './getApiWorkspacesWorkspaceIdSuggestions200ItemPublicationMode';
 export * from './getApiWorkspacesWorkspaceIdSuggestions200ItemStatus';

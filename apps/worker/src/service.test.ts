@@ -9178,7 +9178,14 @@ integration("workspace worker durability", () => {
     ).toMatchObject([{ type: "context_draft.stale" }]);
   });
 
-  test.each(["role", "mode", "source", "capabilities"])(
+  test.each([
+    "role",
+    "mode",
+    "source",
+    "capabilities",
+    "mode before preparation",
+    "mode after a lost write response",
+  ])(
     "draft publication reloads authorization immediately before writing to Git: %s",
     async (change) => {
       await database.db
@@ -9253,37 +9260,68 @@ integration("workspace worker durability", () => {
         };
       });
       const publisher = vi.fn<RepositoryDraftPublisher>();
+      const job = {
+        workspaceId,
+        draftId: draft!.id,
+        suggestionId: crypto.randomUUID(),
+        operationId,
+        requestedByUserId: userId,
+        publicationMode: "direct" as const,
+        action: "product.use" as const,
+      };
+      const process = () =>
+        processContextDraftPublication(
+          database.db,
+          job,
+          "authorization-changed",
+          reader,
+          publisher,
+          encryptionKey,
+        );
+      const lostResponse = change === "mode after a lost write response";
+      if (lostResponse) {
+        publisher.mockRejectedValueOnce(new Error("Lost write response"));
+        await expect(process()).rejects.toThrow("Lost write response");
+      }
+      if (change.startsWith("mode "))
+        await database.db
+          .update(workspaces)
+          .set({ contextPublicationMode: "forge_review" })
+          .where(eq(workspaces.id, workspaceId));
+      await process();
 
-      await processContextDraftPublication(
-        database.db,
-        {
-          workspaceId,
-          draftId: draft!.id,
-          operationId,
-          requestedByUserId: userId,
-          action: "product.use",
-        },
-        "authorization-changed",
-        reader,
-        publisher,
-        encryptionKey,
-      );
-
-      expect(publisher).not.toHaveBeenCalled();
+      expect(publisher).toHaveBeenCalledTimes(lostResponse ? 1 : 0);
       expect(await database.db.select().from(contextDrafts)).toMatchObject([
         { status: "draft" },
       ]);
-      expect(
-        await database.db
+      const [denial] = await database.db
+        .select()
+        .from(sessionEvents)
+        .where(
+          eq(
+            sessionEvents.operationKey,
+            `context-draft-publish:${operationId}`,
+          ),
+        );
+      expect(denial?.type).toBe("context_draft.publication_denied");
+      if (!lostResponse) {
+        expect(denial?.payload).toMatchObject({
+          retryRequestId: expect.any(String),
+        });
+        const [reservation] = await database.db
           .select()
           .from(sessionEvents)
           .where(
             eq(
               sessionEvents.operationKey,
-              `context-draft-publish:${operationId}`,
+              `suggestion-publication-retry:${denial?.payload.retryRequestId}`,
             ),
-          ),
-      ).toMatchObject([{ type: "context_draft.publication_denied" }]);
+          );
+        expect(reservation?.payload).toMatchObject({
+          suggestionId: job.suggestionId,
+          draftId: job.draftId,
+        });
+      } else expect(denial?.payload).not.toHaveProperty("retryRequestId");
     },
   );
 

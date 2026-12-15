@@ -24,6 +24,7 @@ import {
   indexedContextRelationships as relationships,
   users,
 } from "@concord/database";
+import { reviewedSuggestionDraft } from "./suggestion-publication.js";
 
 export function containsSecret(value: string) {
   return (
@@ -198,14 +199,7 @@ export async function publicationPreview(
       avatarUrl: users.avatarDataUrl,
     })
     .from(contextDrafts)
-    .leftJoin(
-      documentSuggestions,
-      and(
-        sql`${documentSuggestions.acceptedChange}->>'requestId' = ${contextDrafts.id}::text`,
-        eq(contextDrafts.publicationOperationId, contextDrafts.id),
-        eq(documentSuggestions.publisherId, contextDrafts.createdByUserId),
-      ),
-    )
+    .leftJoin(documentSuggestions, reviewedSuggestionDraft)
     .innerJoin(
       users,
       eq(
