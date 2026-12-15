@@ -27,4 +27,6 @@ Run `pnpm db:migrate` before starting the API and worker. Migration `0079_sugges
 
 On disposable PostgreSQL 17, a fresh setup and an upgrade from `0078_scope_suspension` reached timestamp `1797349333232`. Repeating the upgrade preserved all three accounts, ownership, membership, posting policy, the Public revision and all five suggestion versions. The contributor remained a nonmember.
 
-After a lost response, reopen **Review suggestions** and check publication status. Recover the existing operation with its draft, submission receipt, outbox and Git refs. Do not start a new publication to resolve an uncertain write. Keep the new columns on rollback. Stop if review access, proposal text or publication history differs after restore.
+After a lost response, reopen **Suggested changes** and check publication status. Recover the existing operation with its draft, submission receipt, outbox and Git refs. Start another attempt only when Concord confirms the previous attempt stopped before writing to Git.
+
+Once someone records a review decision, roll back only to a release whose API and response schema can read `accepted`, `changes_requested` and `declined` proposals. The rollback worker must also understand any queued suggestion publication jobs. Rehearse on a copy with pre-migration rows and proposals in each reviewed state. Check that reviewers and contributors can reopen them with the same access, text and publication history before restoring traffic.

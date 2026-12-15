@@ -30,6 +30,12 @@ const destinations: Array<{
 }> = [
   { label: "Overview", path: "" },
   { label: "Stories", path: "/product", capability: "product" },
+  {
+    label: "Suggested changes",
+    path: "/suggestions",
+    capability: "product",
+    actions: ["product.use"],
+  },
   { label: "Design", path: "/design", capability: "design" },
   { label: "Documents", path: "/artifacts" },
   { label: "Gaps", path: "/gaps", capability: "product" },
@@ -375,6 +381,7 @@ export function CommandPalette({
                     ({ capability, actions, path }) =>
                       (!workspace.inheritedOnly ||
                         ["", "/members", "/settings"].includes(path)) &&
+                      (path !== "/suggestions" || !workspace.archivedAt) &&
                       (!capability ||
                         workspace.capabilities.includes(capability)) &&
                       (!actions ||

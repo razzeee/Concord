@@ -311,6 +311,7 @@ import {
   GitPullRequestIcon,
   LayoutGridIcon,
   LogOutIcon,
+  MessageSquareTextIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   PenToolIcon,
@@ -410,6 +411,11 @@ const RepositoriesPageView = lazy(() =>
 const WorkspaceSettingsPageView = lazy(() =>
   import("@/pages/workspace-settings-page").then((m) => ({
     default: m.WorkspaceSettingsPage,
+  })),
+);
+const SuggestedChangesPageView = lazy(() =>
+  import("@/pages/suggestion-reviews").then((m) => ({
+    default: m.SuggestedChangesPage,
   })),
 );
 const CodePageView = lazy(() =>
@@ -752,6 +758,11 @@ const settingsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/settings",
   component: WorkspaceSettingsPage,
+});
+const suggestionsRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/suggestions",
+  component: SuggestedChangesPage,
 });
 const repositoriesRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
@@ -1251,6 +1262,7 @@ const routeTree = rootRoute.addChildren([
       deliveryModuleRoute,
       membersRoute,
       settingsRoute,
+      suggestionsRoute,
       repositoriesRoute,
       importRoute,
       legacyImportRoute,
@@ -3416,7 +3428,7 @@ function activeWorkspaceTab(
   if (section === "repositories") return "repositories";
   if (section === "agents") return "agents";
   if (section === "members") return "members";
-  if (section === "settings") return "settings";
+  if (section === "settings" || section === "suggestions") return section;
   return "activity";
 }
 
@@ -3465,6 +3477,7 @@ function WorkspaceLayout() {
       agents: "Agents & skills",
       members: "Members",
       settings: "Settings",
+      suggestions: "Suggested changes",
     } as Record<string, string>
   )[active];
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -3660,6 +3673,19 @@ function WorkspaceLayout() {
                             >
                               <BookOpenIcon className="size-4 shrink-0" />
                               {!collapsed ? "Stories" : null}
+                            </Link>
+                          ) : null}
+                          {hasProduct &&
+                          !workspace.archivedAt &&
+                          workspace.actions.includes("product.use") ? (
+                            <Link
+                              to="/$workspaceSlug/suggestions"
+                              params={{ workspaceSlug }}
+                              title="Suggested changes"
+                              className={navLink("suggestions")}
+                            >
+                              <MessageSquareTextIcon className="size-4 shrink-0" />
+                              {!collapsed ? "Suggested changes" : null}
                             </Link>
                           ) : null}
                           {hasDesign ? (
@@ -4057,6 +4083,22 @@ function WorkspaceSettingsPage() {
   return (
     <WorkspaceSettingsPageView key={workspaceId} workspaceId={workspaceId} />
   );
+}
+
+function SuggestedChangesPage() {
+  const { workspaceId } = useWorkspaceRoute();
+  const query = useAuthoringWorkspace(workspaceId);
+  const workspace = query.data;
+  if (query.isPending) return null;
+  if (
+    query.isError ||
+    !workspace ||
+    workspace.archivedAt ||
+    !workspace.capabilities.includes("product") ||
+    !workspace.actions.includes("product.use")
+  )
+    return <RouteNotFound />;
+  return <SuggestedChangesPageView workspaceId={workspaceId} />;
 }
 
 function CodePage() {
