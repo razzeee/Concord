@@ -735,6 +735,8 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         headers: { cookie },
         payload: { action, version },
       });
+    const nowMs = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(nowMs);
     try {
       expect((await change("rotate", 0, adminCookie)).statusCode).toBe(403);
       const issued = await change("rotate", 0);
@@ -778,7 +780,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         null,
         2,
       );
-      const now = Math.floor(Date.now() / 1000);
+      const now = Math.floor(nowMs / 1000);
       const endpoint = `/api/webhooks/schedules/${workspaceId}/${id}/preview`;
       const origin = await app.listen({ host: "127.0.0.1", port: 0 });
       const send = (
@@ -874,6 +876,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       });
       expect((await send(rotated.json().signingKey)).statusCode).toBe(401);
     } finally {
+      clock.mockRestore();
       await app.inject({ method: "DELETE", url: schedule, headers });
     }
   });
