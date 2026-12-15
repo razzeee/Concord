@@ -1517,75 +1517,200 @@ integration("walking-skeleton API", () => {
     }
   });
 
-  test("workspace deletion stops queued work and recovery does not reactivate a member token", async () => {
-    const headers = { cookie: await signIn(), origin };
-    const email = "manager@example.com";
-    const member = { cookie: await signIn(email), origin };
-    const organizationId = await createOrganization(headers.cookie);
-    await setRole(headers.cookie, organizationId, email, "admin");
-    const created = await app.inject({
-      method: "POST",
-      url: "/api/workspaces",
-      headers,
-      payload: {
-        organizationId,
-        name: "Garden",
-        slug: "garden",
-        capabilities: ["core"],
-      },
-    });
-    const url = `/api/workspaces/${created.json().id}`;
-    await app.inject({
-      method: "POST",
-      url: `${url}/members`,
-      headers,
-      payload: { email, roles: ["engineer"] },
-    });
-    const token = await app.inject({
-      method: "POST",
-      url: `${url}/access-tokens`,
-      headers: member,
-      payload: { name: "Editor", scopes: ["workbench:read"] },
-    });
-    expect(token.statusCode).toBe(201);
-    const queued = await app.inject({
-      method: "POST",
-      url: `${url}/analysis-sessions`,
-      headers: member,
-      payload: {
-        origin: { kind: "task", taskId: "access" },
-        instruction: "Review project",
-        capabilities: ["core"],
-      },
-    });
-    expect(queued.statusCode).toBe(202);
+  test("organization suspension respects independent workspace restrictions and current grants", async () => {
+    const cookie = await signIn();
+    const headers = { cookie, origin };
+    const email = "author@example.com";
+    const author = { cookie: await signIn(email), origin };
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, email));
+    const organization = await createOrganization(cookie);
+    const other = await createOrganization(cookie);
+    for (const id of [organization, other])
+      expect((await setRole(cookie, id, email, "admin")).statusCode).toBe(200);
+    const create = (organizationId: string, slug: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: author,
+        payload: { name: slug, slug, organizationId, capabilities: ["core"] },
+      });
+    const first = (await create(organization, "first")).json().id;
+    const second = (await create(organization, "second")).json().id;
+    const unrelated = (await create(other, "unrelated")).json().id;
+    const read = (id: string, as = author) =>
+      app.inject({ url: `/api/workspaces/${id}/activity`, headers: as });
+    const original = (await read(first)).json()[0];
+    expect(original.actor.name).toBeTruthy();
+    const url = "/api/admin/suspensions";
+    const change = (
+      scope: string,
+      id: string,
+      suspended: boolean,
+      as = headers,
+    ) =>
+      app.inject({
+        method: "POST",
+        url,
+        headers: as,
+        payload: { scope, id, suspended, reason: "Abuse review" },
+      });
+    expect((await app.inject({ url, headers: author })).statusCode).toBe(403);
     expect(
-      (await app.inject({ method: "DELETE", url, headers: member })).statusCode,
-    ).toBe(404);
-    expect(
-      (await app.inject({ method: "DELETE", url, headers })).statusCode,
-    ).toBe(200);
-    expect(
-      (await app.inject({ url: "/api/workspaces", headers: member })).json(),
-    ).toEqual([]);
-    expect(
-      (await app.inject({ method: "POST", url: `${url}/recover`, headers }))
-        .statusCode,
-    ).toBe(200);
-    const job = await app.inject({
-      url: `${url}/analysis-sessions/${queued.json().session.id}`,
-      headers: member,
-    });
-    expect(job.json().session.status).toBe("cancelled");
+      (await change("organization", organization, true, author)).statusCode,
+    ).toBe(403);
+    expect((await change("workspace", second, true)).statusCode).toBe(204);
+    expect((await read(first)).statusCode).toBe(200);
+    expect((await read(second)).statusCode).toBe(404);
+    expect((await change("organization", organization, true)).statusCode).toBe(
+      204,
+    );
+    const list = await app.inject({ url, headers });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: organization, suspended: true }),
+        expect.objectContaining({
+          id: first,
+          organizationId: organization,
+          suspended: false,
+        }),
+        expect.objectContaining({
+          id: second,
+          organizationId: organization,
+          suspended: true,
+        }),
+      ]),
+    );
     expect(
       (
         await app.inject({
-          url: `${url}/workbench/threads`,
-          headers: { authorization: `Bearer ${token.json().secret}` },
+          method: "PATCH",
+          url: `/api/workspaces/${first}`,
+          headers: author,
+          payload: { name: "Changed" },
         })
       ).statusCode,
-    ).toBe(401);
+    ).toBe(404);
+    expect((await read(first)).statusCode).toBe(404);
+    expect((await create(organization, "blocked")).statusCode).toBe(404);
+    expect(
+      (await setRole(cookie, organization, email, "owner", "admin")).statusCode,
+    ).toBe(404);
+    expect((await read(unrelated)).statusCode).toBe(200);
+    expect((await create(other, "allowed")).statusCode).toBe(201);
+    expect((await change("organization", organization, false)).statusCode).toBe(
+      204,
+    );
+    expect((await read(second)).statusCode).toBe(404);
+    expect((await read(first)).json()).toContainEqual(original);
+    expect(
+      (await setRole(cookie, organization, email, null, "admin")).statusCode,
+    ).toBe(200);
+    expect((await change("workspace", second, false)).statusCode).toBe(204);
+    expect((await read(second)).statusCode).toBe(404);
+    expect((await read(second, headers)).statusCode).toBe(200);
+    expect((await read(unrelated)).statusCode).toBe(200);
   });
+
+  test.each(["deletion", "suspension"])(
+    "workspace %s stops queued work and recovery does not reactivate a member token",
+    async (operation) => {
+      const headers = { cookie: await signIn(), origin };
+      const email = "manager@example.com";
+      const member = { cookie: await signIn(email), origin };
+      const organizationId = await createOrganization(headers.cookie);
+      await setRole(headers.cookie, organizationId, email, "admin");
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          organizationId,
+          name: "Garden",
+          slug: "garden",
+          capabilities: ["core"],
+        },
+      });
+      const url = `/api/workspaces/${created.json().id}`;
+      await app.inject({
+        method: "POST",
+        url: `${url}/members`,
+        headers,
+        payload: { email, roles: ["engineer"] },
+      });
+      const token = await app.inject({
+        method: "POST",
+        url: `${url}/access-tokens`,
+        headers: member,
+        payload: { name: "Editor", scopes: ["workbench:read"] },
+      });
+      expect(token.statusCode).toBe(201);
+      const queued = await app.inject({
+        method: "POST",
+        url: `${url}/analysis-sessions`,
+        headers: member,
+        payload: {
+          origin: { kind: "task", taskId: "access" },
+          instruction: "Review project",
+          capabilities: ["core"],
+        },
+      });
+      expect(queued.statusCode).toBe(202);
+      expect(
+        (await app.inject({ method: "DELETE", url, headers: member }))
+          .statusCode,
+      ).toBe(404);
+      const change = (suspended: boolean, reason = "Spam review") =>
+        app.inject({
+          method: "POST",
+          url: "/api/admin/suspensions",
+          headers,
+          payload: {
+            scope: "workspace",
+            id: created.json().id,
+            suspended,
+            reason,
+          },
+        });
+      if (operation === "suspension") {
+        expect((await change(true, " ")).statusCode).toBe(400);
+        expect((await change(true)).statusCode).toBe(204);
+        expect(
+          (await app.inject({ method: "DELETE", url, headers })).statusCode,
+        ).toBe(404);
+      } else {
+        expect(
+          (await app.inject({ method: "DELETE", url, headers })).statusCode,
+        ).toBe(200);
+      }
+      expect(
+        (await app.inject({ url: "/api/workspaces", headers: member })).json(),
+      ).toEqual([]);
+      if (operation === "suspension")
+        expect((await change(false)).statusCode).toBe(204);
+      else
+        expect(
+          (await app.inject({ method: "POST", url: `${url}/recover`, headers }))
+            .statusCode,
+        ).toBe(200);
+      const job = await app.inject({
+        url: `${url}/analysis-sessions/${queued.json().session.id}`,
+        headers: member,
+      });
+      expect(job.json().session.status).toBe("cancelled");
+      expect(
+        (
+          await app.inject({
+            url: `${url}/workbench/threads`,
+            headers: { authorization: `Bearer ${token.json().secret}` },
+          })
+        ).statusCode,
+      ).toBe(401);
+    },
+  );
 
   test("expiry removes only explicitly deleted workspaces and replay blocks an older backup", async () => {
     const headers = { cookie: await signIn(), origin };
@@ -6798,7 +6923,7 @@ integration("walking-skeleton API", () => {
   });
 
   async function suggestionFixture() {
-    const { preview, publish, story, headers, base } =
+    const { preview, publish, story, headers, base, workspaceId } =
       await publicationFixture();
     const selection = [story.id];
     const approval = (await preview({ selection })).json().fingerprint;
@@ -6823,6 +6948,8 @@ integration("walking-skeleton API", () => {
     const load = (session = visitor) =>
       app.inject({ url: endpoint, headers: session });
     return {
+      preview,
+      workspaceId,
       policy,
       edit,
       load,
@@ -7554,6 +7681,80 @@ integration("walking-skeleton API", () => {
     expect(
       (await app.inject({ url: `${base}/public-stories`, headers })).json(),
     ).toEqual([]);
+  });
+
+  test("workspace suspension withdraws Story attachments and project progress permanently", async () => {
+    const {
+      preview,
+      story,
+      workspaceId,
+      headers,
+      base,
+      url,
+      revision,
+      policy,
+      edit,
+      load,
+    } = await suggestionFixture();
+    const selection = [story.id];
+    await policy("immediate");
+    const text = "Send a receipt.";
+    expect((await edit({ action: "save", version: 0, text })).statusCode).toBe(
+      200,
+    );
+    const submit = { action: "submit", version: 1, mode: "immediate", text };
+    const project = { delivery: "In progress" };
+    const result = await app.inject({
+      method: "POST",
+      url: `${base}/public-project`,
+      headers,
+      payload: {
+        project,
+        selection: [],
+        approval: (await preview({ project, selection: [] })).json()
+          .fingerprint,
+        confirm: true,
+      },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    const pages = [url, `${url}/${revision}/attachments/0`, result.json().url];
+    for (const page of pages)
+      expect((await app.inject(page)).statusCode).toBe(200);
+    for (const suspended of [true, false]) {
+      const change = await app.inject({
+        method: "POST",
+        url: "/api/admin/suspensions",
+        headers,
+        payload: {
+          scope: "workspace",
+          id: workspaceId,
+          suspended,
+          reason: suspended ? "Spam" : "Appeal",
+        },
+      });
+      expect(change.statusCode, change.body).toBe(204);
+      expect((await load()).statusCode).toBe(404);
+      expect((await edit(submit)).statusCode).toBe(404);
+      for (const page of pages)
+        expect((await app.inject(page)).statusCode).toBe(404);
+    }
+    const events = await database.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.targetId, workspaceId));
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "admin.workspace_suspended",
+          metadata: { reason: "Spam", workspaceCount: 1 },
+        }),
+        expect.objectContaining({
+          action: "admin.workspace_restored",
+          metadata: { reason: "Appeal", workspaceCount: 1 },
+        }),
+      ]),
+    );
+    expect((await preview({ selection })).statusCode).toBe(200);
   });
 
   test("anonymous publication rejects stale confirmations, concurrent duplicates and unauthorized publication", async () => {

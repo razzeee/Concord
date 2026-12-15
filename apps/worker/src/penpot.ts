@@ -14,6 +14,7 @@ import {
   penpotSources,
   penpotWebhookDeliveries,
   workspaces,
+  workspaceAvailable,
 } from "@concord/database";
 import type { PgBoss } from "pg-boss";
 import { decryptRepositoryCredential } from "@concord/git";
@@ -60,7 +61,16 @@ export async function reconcilePenpotSources(db: Database) {
   const due = await db
     .select({ id: penpotSources.id, connectionId: penpotSources.connectionId })
     .from(penpotSources)
-    .where(lte(penpotSources.nextPollAt, new Date()))
+    .innerJoin(
+      penpotConnections,
+      eq(penpotConnections.id, penpotSources.connectionId),
+    )
+    .where(
+      and(
+        lte(penpotSources.nextPollAt, new Date()),
+        workspaceAvailable(penpotConnections.workspaceId),
+      ),
+    )
     .orderBy(asc(penpotSources.nextPollAt))
     .limit(100);
   for (const item of due)
@@ -74,8 +84,14 @@ export async function reconcilePenpotSources(db: Database) {
       const [workspace] = await tx
         .select({ archivedAt: workspaces.archivedAt })
         .from(workspaces)
-        .where(eq(workspaces.id, connection.workspaceId))
+        .where(
+          and(
+            eq(workspaces.id, connection.workspaceId),
+            workspaceAvailable(workspaces.id),
+          ),
+        )
         .limit(1);
+      if (!workspace) return;
       const [source] = await tx
         .select()
         .from(penpotSources)
@@ -91,7 +107,7 @@ export async function reconcilePenpotSources(db: Database) {
         .update(penpotSources)
         .set({ nextPollAt: new Date(Date.now() + 300_000) })
         .where(eq(penpotSources.id, source.id));
-      if (workspace?.archivedAt) return;
+      if (workspace.archivedAt) return;
       if (source.leaseExpiresAt && source.leaseExpiresAt.getTime() > Date.now())
         return;
       const startNewGeneration =
@@ -156,12 +172,18 @@ export async function processPenpotWebhookDelivery(
     const [workspace] = await tx
       .select({ archivedAt: workspaces.archivedAt })
       .from(workspaces)
-      .where(eq(workspaces.id, connection.workspaceId))
+      .where(
+        and(
+          eq(workspaces.id, connection.workspaceId),
+          workspaceAvailable(workspaces.id),
+        ),
+      )
       .limit(1);
     const event = parsePenpotWebhookEvent(delivery.rawBody);
     let queued = false;
     if (
-      !workspace?.archivedAt &&
+      workspace &&
+      !workspace.archivedAt &&
       connection.generation === delivery.connectionGeneration &&
       event?.name === "update-file" &&
       idSchema.safeParse(event.props?.id).success
@@ -321,9 +343,14 @@ export async function processPenpotSynchronization(
     const [workspace] = await tx
       .select({ archivedAt: workspaces.archivedAt })
       .from(workspaces)
-      .where(eq(workspaces.id, connection.workspaceId))
+      .where(
+        and(
+          eq(workspaces.id, connection.workspaceId),
+          workspaceAvailable(workspaces.id),
+        ),
+      )
       .limit(1);
-    if (workspace?.archivedAt) return null;
+    if (!workspace || workspace.archivedAt) return null;
     if (source.leaseExpiresAt && source.leaseExpiresAt.getTime() > Date.now())
       return null;
     const attempt = source.attempts + 1;

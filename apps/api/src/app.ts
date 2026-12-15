@@ -321,6 +321,7 @@ import {
   workspaceProvisioning,
   workspaces,
   loadEnabledAgentProfiles,
+  workspaceAvailable,
 } from "@concord/database";
 import {
   createGitForgeProvider,
@@ -464,7 +465,12 @@ function sameRoles(left: WorkspaceRole[], right: WorkspaceRole[]) {
 }
 
 function serializeWorkspace(
-  row: typeof workspaces.$inferSelect,
+  {
+    suspended: _suspended,
+    ...row
+  }: Omit<typeof workspaces.$inferSelect, "suspended"> & {
+    suspended?: boolean;
+  },
   roles: WorkspaceRole[],
   organizationRole: OrganizationRole | null = null,
 ) {
@@ -820,7 +826,8 @@ export async function createApp(options: AppOptions) {
         request.routeOptions.url === "/api/reports" ||
         request.routeOptions.url?.startsWith("/api/discussions/") ||
         request.routeOptions.url?.startsWith("/api/account/suggestions/") ||
-        request.routeOptions.url?.startsWith("/api/admin/reports");
+        request.routeOptions.url?.startsWith("/api/admin/reports") ||
+        request.routeOptions.url === "/api/admin/suspensions";
       const remoteCatalog =
         request.routeOptions.url?.endsWith("/disclosures") ||
         request.routeOptions.url?.endsWith("/schedules/:scheduleId/webhook") ||
@@ -3073,7 +3080,12 @@ export async function createApp(options: AppOptions) {
       const [connection] = await db
         .select()
         .from(gitForgeConnections)
-        .where(eq(gitForgeConnections.webhookId, webhookId))
+        .where(
+          and(
+            eq(gitForgeConnections.webhookId, webhookId),
+            workspaceAvailable(gitForgeConnections.workspaceId),
+          ),
+        )
         .limit(1);
       if (!connection)
         throw new HttpError(
@@ -4001,7 +4013,12 @@ export async function createApp(options: AppOptions) {
           organizationMemberships,
           eq(organizationMemberships.organizationId, organizations.id),
         )
-        .where(eq(organizationMemberships.userId, user.id))
+        .where(
+          and(
+            eq(organizationMemberships.userId, user.id),
+            eq(organizations.suspended, false),
+          ),
+        )
         .orderBy(asc(organizations.name));
       const members = await db
         .select({
@@ -4014,7 +4031,7 @@ export async function createApp(options: AppOptions) {
             from workspace_owners o join workspaces w on w.id=o.workspace_id
             join workspace_memberships m on m.workspace_id=w.id
             where o.organization_id=${organizationMemberships.organizationId} and m.user_id=${users.id}
-              and not exists (select 1 from workspace_deletions where workspace_id=w.id)
+              and not exists (select 1 from blocked_workspaces where workspace_id=w.id)
           ),'[]')`,
         })
         .from(organizationMemberships)
@@ -4070,7 +4087,7 @@ export async function createApp(options: AppOptions) {
         const [created] = await tx
           .insert(organizations)
           .values(input)
-          .returning();
+          .returning({ id: organizations.id, name: organizations.name });
         await tx.insert(organizationMemberships).values({
           organizationId: created!.id,
           userId: user.id,
@@ -4118,11 +4135,13 @@ export async function createApp(options: AppOptions) {
             "role_forbidden",
             "Only Owners can delete organizations",
           );
-        await tx
+        const [organization] = await tx
           .select()
           .from(organizations)
           .where(eq(organizations.id, organizationId))
           .for("update");
+        if (!organization || organization.suspended)
+          throw new HttpError(404, "not_found", "Organization not found");
         const [owned] = await tx
           .select()
           .from(workspaceOwners)
@@ -4177,9 +4196,14 @@ export async function createApp(options: AppOptions) {
           const [actor] = await tx
             .select({ role: organizationMemberships.role })
             .from(organizationMemberships)
+            .innerJoin(
+              organizations,
+              eq(organizations.id, organizationMemberships.organizationId),
+            )
             .innerJoin(users, eq(users.id, organizationMemberships.userId))
             .where(
               and(
+                eq(organizations.suspended, false),
                 eq(organizationMemberships.organizationId, organizationId),
                 eq(users.id, user.id),
                 isNull(users.deactivatedAt),
@@ -4339,7 +4363,8 @@ export async function createApp(options: AppOptions) {
       left join workspace_deletions d on d.workspace_id=w.id
       left join lateral (select role from organization_memberships
         where organization_id=o.organization_id and user_id=${userId} for share) m on true
-      where (o.user_id=${userId} or m.role is not null)`;
+      where (o.user_id=${userId} or m.role is not null) and not w.suspended
+        and not exists (select from organizations where id=o.organization_id and suspended)`;
     type Owned = {
       id: string;
       name: string;
@@ -4472,6 +4497,28 @@ export async function createApp(options: AppOptions) {
       });
     }
 
+    async function stopWorkspaceThreads(
+      workspaceIds: string[],
+      actorId: string,
+    ) {
+      const threads = await db
+        .select({ id: interactiveThreads.id })
+        .from(interactiveThreads)
+        .where(
+          and(
+            inArray(interactiveThreads.workspaceId, workspaceIds),
+            inArray(interactiveThreads.id, getManagedWorkbenchThreadIds()),
+          ),
+        );
+      await Promise.all(
+        threads.map(({ id }) =>
+          abortAndCloseInteractiveSession(id, actorId).catch((error) =>
+            reportException(error),
+          ),
+        ),
+      );
+    }
+
     app.get("/api/workspaces", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -4518,7 +4565,7 @@ export async function createApp(options: AppOptions) {
         )
         .where(
           sql`(${workspaceMemberships.userId} is not null or ${organizationMemberships.userId} is not null)
-            and not exists (select 1 from workspace_deletions where workspace_id=${workspaces.id})`,
+            and ${workspaceAvailable(workspaces.id)}`,
         )
         .orderBy(asc(workspaces.name));
       return rows.map(
@@ -4555,11 +4602,13 @@ export async function createApp(options: AppOptions) {
           await lockAccount(tx, request, user.id);
           let organizationRole: OrganizationRole | null = null;
           if (input.organizationId) {
-            await tx
+            const [organization] = await tx
               .select()
               .from(organizations)
               .where(eq(organizations.id, input.organizationId))
               .for("share");
+            if (!organization || organization.suspended)
+              throw new HttpError(404, "not_found", "Organization not found");
             const [membership] = await tx
               .select()
               .from(organizationMemberships)
@@ -4625,7 +4674,10 @@ export async function createApp(options: AppOptions) {
         );
     });
 
-    registerAdminRoutes(app, db, options);
+    registerAdminRoutes(app, db, options, {
+      withdraw: withdrawStories,
+      stop: stopWorkspaceThreads,
+    });
 
     app.post(
       "/api/system/workspaces/:workspaceId/worktrees/cleanup",

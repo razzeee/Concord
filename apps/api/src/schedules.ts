@@ -24,6 +24,7 @@ import {
   workspaceSchedules,
   auditEvents,
   workspaces,
+  workspaceAvailable,
 } from "@concord/database";
 import { loadWorkspaceAccess } from "@concord/auth";
 import {
@@ -1004,7 +1005,12 @@ export function registerScheduleRoutes(
     const [workspace] = await db
       .select()
       .from(workspaces)
-      .where(eq(workspaces.id, schedule.workspaceId))
+      .where(
+        and(
+          eq(workspaces.id, schedule.workspaceId),
+          workspaceAvailable(workspaces.id),
+        ),
+      )
       .limit(1);
     if (!workspace || workspace.archivedAt !== null) {
       await failUnclaimed("Workspace is archived.");

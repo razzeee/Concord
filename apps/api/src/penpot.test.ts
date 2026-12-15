@@ -474,6 +474,22 @@ describe.skipIf(!url)("Penpot API", () => {
     expect(
       (await database.db.select().from(penpotConnections))[0]!.generation,
     ).toBe(2);
+    await database.db
+      .update(workspaces)
+      .set({ suspended: true })
+      .where(eq(workspaces.id, workspaceId));
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: replacementCallback,
+          payload: { ...payload, change: 3 },
+        })
+      ).statusCode,
+    ).toBe(401);
+    expect(
+      await database.db.select().from(penpotWebhookDeliveries),
+    ).toHaveLength(2);
   });
 
   test("callback credentials are absent from request and parser-error logs", async () => {

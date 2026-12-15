@@ -58,7 +58,12 @@ async function managedOrganizations(tx: Transaction, userId: string) {
       organizations,
       eq(organizations.id, organizationMemberships.organizationId),
     )
-    .where(eq(organizationMemberships.userId, userId))
+    .where(
+      and(
+        eq(organizationMemberships.userId, userId),
+        eq(organizations.suspended, false),
+      ),
+    )
     .for("share");
   return rows.filter((row) => canManageOrganization(row.role));
 }
@@ -170,6 +175,7 @@ export async function changeOrganizationRunnerAccess(
         and(
           eq(runners.id, runnerId),
           eq(workspaces.id, workspaceId),
+          eq(workspaces.suspended, false),
           isNull(runners.revokedAt),
           grantId ? undefined : isNull(workspaces.archivedAt),
           inArray(
@@ -380,6 +386,7 @@ export async function listPersonalRunners(db: Database, userId: string) {
             managed.map((o) => o.id),
           ),
           isNull(runners.revokedAt),
+          eq(workspaces.suspended, false),
           or(isNull(workspaces.archivedAt), isNotNull(grants.id)),
         ),
       )

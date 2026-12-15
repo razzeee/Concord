@@ -467,6 +467,67 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     }
   });
 
+  test.each(["queued", "running", "waiting_for_attention"] as const)(
+    "workspace suspension cancels a %s Run through restoration",
+    async (status) => {
+      const [schedule] = await database.db
+        .insert(workspaceSchedules)
+        .values({
+          workspaceId,
+          name: "Review",
+          prompt: "Review",
+          triggerKind: "once",
+          timezone: "UTC",
+          runAt: new Date(),
+          createdByUserId: poUserId,
+          updatedByUserId: poUserId,
+          agentProfileId: botProfileId,
+        })
+        .returning();
+      try {
+        const [run] = await database.db
+          .insert(workspaceScheduleRuns)
+          .values({
+            workspaceId,
+            scheduleId: schedule!.id,
+            triggerSource: "manual",
+            triggeredByUserId: poUserId,
+            scheduledFor: new Date(),
+            status,
+          })
+          .returning();
+        for (const suspended of [true, false]) {
+          const response = await app.inject({
+            method: "POST",
+            url: "/api/admin/suspensions",
+            headers: { cookie: adminCookie, origin: "http://localhost:4180" },
+            payload: {
+              scope: "workspace",
+              id: workspaceId,
+              suspended,
+              reason: "Workspace review",
+            },
+          });
+          expect(response.statusCode, response.body).toBe(204);
+        }
+        const dispatch = await app.inject({
+          method: "POST",
+          url: `/api/internal/schedules/runs/${run!.id}/execute`,
+          headers: { authorization: `Bearer ${internalToken}` },
+          payload: {},
+        });
+        expect(dispatch.json().run, dispatch.body).toMatchObject({
+          status: "cancelled",
+          threadId: null,
+        });
+      } finally {
+        await database.db
+          .delete(workspaceSchedules)
+          .where(eq(workspaceSchedules.id, schedule!.id));
+      }
+    },
+  );
+
   test("signed webhook retries reserve one Run and skipped events stay skipped", async () => {
     const server = await startApi();
     const origin = await server.listen({ host: "127.0.0.1", port: 0 });

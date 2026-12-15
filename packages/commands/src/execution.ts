@@ -27,6 +27,7 @@ import {
   repositoryConnections,
   workspaceMemberships,
   workspaces,
+  workspaceAvailable,
 } from "@concord/database";
 import {
   commandExecutionRequestSchema,
@@ -145,7 +146,12 @@ async function authority(
   const workspaceQuery = tx
     .select()
     .from(workspaces)
-    .where(eq(workspaces.id, session.workspaceId));
+    .where(
+      and(
+        eq(workspaces.id, session.workspaceId),
+        checkAccess ? workspaceAvailable(workspaces.id) : undefined,
+      ),
+    );
   const requesterQuery = tx
     .select()
     .from(workspaceMemberships)

@@ -2,6 +2,18 @@ import { z } from "zod";
 
 const uuidSchema = z.string().uuid();
 
+export const moderationScopeSchema = z.object({
+  scope: z.enum(["workspace", "organization"]),
+  id: uuidSchema,
+  name: z.string(),
+  organizationId: uuidSchema.nullable(),
+  suspended: z.boolean(),
+});
+export const changeSuspensionSchema = moderationScopeSchema
+  .omit({ name: true, organizationId: true })
+  .extend({ reason: z.string().trim().min(1).max(500) })
+  .strict();
+
 const reportReason = z.string().trim().min(1).max(2000);
 const target = z.enum(["account", "workspace", "contribution"]);
 export const submitReportSchema = z.strictObject({

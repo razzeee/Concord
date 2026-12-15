@@ -51,6 +51,7 @@ import type {
   GetApiAdminAuthSignup200,
   GetApiAdminInvitations200,
   GetApiAdminReports200Item,
+  GetApiAdminSuspensions200Item,
   GetApiAdminUsers200,
   GetApiAgentsviewAccess200,
   GetApiAuthOidcStartParams,
@@ -213,6 +214,7 @@ import type {
   PostApiAccountSuggestionsRevisionBody,
   PostApiAdminInvitationsBody,
   PostApiAdminReportsReportIdDecisionBody,
+  PostApiAdminSuspensionsBody,
   PostApiAdminUsers201,
   PostApiAdminUsersBody,
   PostApiAdminUsersUserIdImpersonate200,
@@ -17702,6 +17704,168 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getDeleteApiAdminAuthOidcMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAdminSuspensionsUrl = () => {
+
+
+
+
+  return `/api/admin/suspensions`
+}
+
+export const getApiAdminSuspensions = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAdminSuspensions200Item[]> => {
+
+  return concordFetch<GetApiAdminSuspensions200Item[]>(getGetApiAdminSuspensionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAdminSuspensionsQueryKey = () => {
+    return [
+    'api','admin','suspensions'
+    ] as const;
+    }
+
+
+export const getGetApiAdminSuspensionsQueryOptions = <TData = Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAdminSuspensionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAdminSuspensions>>> = ({ signal }) => getApiAdminSuspensions({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAdminSuspensionsQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAdminSuspensions>>>
+export type GetApiAdminSuspensionsQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAdminSuspensions<TData = Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminSuspensions>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminSuspensions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminSuspensions<TData = Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAdminSuspensions>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAdminSuspensions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminSuspensions<TData = Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAdminSuspensions<TData = Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAdminSuspensions>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAdminSuspensionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiAdminSuspensionsUrl = () => {
+
+
+
+
+  return `/api/admin/suspensions`
+}
+
+export const postApiAdminSuspensions = async (postApiAdminSuspensionsBody: PostApiAdminSuspensionsBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAdminSuspensionsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAdminSuspensionsBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAdminSuspensionsMutationKey = () => ['postApiAdminSuspensions'] as const;
+
+export const getPostApiAdminSuspensionsMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAdminSuspensions>>, TError,PostApiAdminSuspensionsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAdminSuspensions>>, TError,PostApiAdminSuspensionsMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAdminSuspensionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAdminSuspensions>>, PostApiAdminSuspensionsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAdminSuspensions(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAdminSuspensionsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAdminSuspensions>>>
+    export type PostApiAdminSuspensionsMutationBody = PostApiAdminSuspensionsBody
+    export type PostApiAdminSuspensionsMutationError = ErrorType<ApiError>
+    export type PostApiAdminSuspensionsMutationVariables = {data: PostApiAdminSuspensionsBody}
+
+    export const usePostApiAdminSuspensions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAdminSuspensions>>, TError,PostApiAdminSuspensionsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAdminSuspensions>>,
+        TError,
+        PostApiAdminSuspensionsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAdminSuspensionsMutationOptions(options), queryClient);
     }
 
 export const getGetApiAdminReportsUrl = () => {

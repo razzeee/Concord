@@ -505,6 +505,12 @@ export const publicContracts: Record<string, HttpContract> = {
   ),
   "POST /api/reports": response(204, z.null(), c.submitReportSchema),
   "GET /api/admin/reports": read(z.array(c.abuseReportSchema)),
+  "GET /api/admin/suspensions": read(z.array(c.moderationScopeSchema)),
+  "POST /api/admin/suspensions": response(
+    204,
+    z.null(),
+    c.changeSuspensionSchema,
+  ),
   "POST /api/admin/reports/:reportId/decision": response(
     204,
     z.null(),

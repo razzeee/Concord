@@ -468,6 +468,7 @@ export const workspaces = pgTable(
       .notNull()
       .default("supervised"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    suspended: boolean("suspended").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -670,6 +671,7 @@ export const publicStoryNotifications = pgTable(
 
 export const organizations = pgTable("organizations", {
   id: uuid("id").primaryKey().defaultRandom(),
+  suspended: boolean("suspended").notNull().default(false),
   name: text("name").notNull(),
 });
 

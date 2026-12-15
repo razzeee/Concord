@@ -29,6 +29,7 @@ import {
   workbenchCommandGrants,
   workspaceMemberships,
   workspaces,
+  workspaceAvailable,
 } from "@concord/database";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
 import {
@@ -221,7 +222,12 @@ export async function recordCommandRequest(
     const [workspace] = await tx
       .select()
       .from(workspaces)
-      .where(eq(workspaces.id, session.workspaceId))
+      .where(
+        and(
+          eq(workspaces.id, session.workspaceId),
+          workspaceAvailable(workspaces.id),
+        ),
+      )
       .for("share");
     const [membership] = await tx
       .select()
@@ -234,11 +240,12 @@ export async function recordCommandRequest(
       )
       .for("share");
     if (
+      !workspace ||
       decideWorkspaceAction(
         membership?.roles ?? null,
-        workspace!.capabilities as Capability[],
+        workspace.capabilities as Capability[],
         "engineering.use",
-        workspace!.archivedAt !== null,
+        workspace.archivedAt !== null,
       ).outcome !== "allow"
     )
       throw new CommandConflict("command_forbidden");
@@ -522,7 +529,12 @@ export async function reviewCommand(
     const [workspace] = await tx
       .select()
       .from(workspaces)
-      .where(eq(workspaces.id, input.workspaceId))
+      .where(
+        and(
+          eq(workspaces.id, input.workspaceId),
+          workspaceAvailable(workspaces.id),
+        ),
+      )
       .for("share");
     const [membership] = await tx
       .select()

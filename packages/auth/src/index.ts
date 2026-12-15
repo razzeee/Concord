@@ -13,6 +13,7 @@ import {
   sessions,
   users,
   workspaceMemberships,
+  workspaceAvailable,
   workspaces,
   type createDatabase,
 } from "@concord/database";
@@ -257,7 +258,7 @@ export async function loadWorkspaceMembership(
       ${organization} as "organizationRole"
     from ${workspaces}
     where ${workspaces.id} = ${workspaceId}
-      and not exists (select 1 from workspace_deletions where workspace_id=${workspaces.id})
+      and ${workspaceAvailable(workspaces.id)}
       and exists (select 1 from ${users} where ${users.id}=${userId} and not ${users.suspended}${options.forUpdate || options.forShare ? sql` for share` : sql``})
     limit 1${lock}
   `);
