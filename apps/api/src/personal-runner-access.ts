@@ -223,7 +223,7 @@ export async function claimWorktree(
     id,
     threadId,
     signature,
-    tracked,
+    attemptId,
   }: z.infer<typeof claimRunnerWorktreeSchema>,
   requestId: string,
   authorize: (actorId: string, workspaceId: string) => Promise<unknown>,
@@ -247,7 +247,9 @@ export async function claimWorktree(
     !pending ||
     !authentic(
       pending.key,
-      [tracked ? "reserve" : "worktree", id, threadId],
+      attemptId
+        ? ["reserve", id, threadId, attemptId]
+        : ["worktree", id, threadId],
       signature,
     )
   )
@@ -268,7 +270,10 @@ export async function claimWorktree(
   if (!claimed || !(await canPrepare(tx, workspaceId, actorId, id)))
     return false;
   if (
-    !(await reserve(tx, id, threadId, { kind: "worktree", tracked: !!tracked }))
+    !(await reserve(tx, id, `${threadId}:${attemptId}`, {
+      kind: "worktree",
+      tracked: !!attemptId,
+    }))
   )
     return false;
   await recordAudit(tx, {
@@ -279,7 +284,7 @@ export async function claimWorktree(
     targetId: id,
     action: "runner.worktree_claimed",
     outcome: "succeeded",
-    metadata: { threadId },
+    metadata: { threadId, attemptId },
   });
   return true;
 }
@@ -289,6 +294,7 @@ export async function finishWorktree(
   {
     id,
     threadId,
+    attemptId,
     success,
     signature,
   }: z.infer<typeof finishRunnerWorktreeSchema>,
@@ -299,10 +305,21 @@ export async function finishWorktree(
     .where(and(eq(runners.id, id), isNull(runners.revokedAt)));
   if (
     !runner ||
-    !authentic(runner.key, ["finish", id, threadId, success], signature)
+    !authentic(
+      runner.key,
+      ["finish", id, threadId, attemptId, success],
+      signature,
+    )
   )
     return false;
-  await release(tx, id, threadId, "worktree", success);
+  if (!success)
+    await tx
+      .update(preferences)
+      .set({ threadId: null, expiresAt: null })
+      .where(
+        and(eq(preferences.runnerId, id), eq(preferences.threadId, threadId)),
+      );
+  await release(tx, id, `${threadId}:${attemptId}`, "worktree", success);
   return true;
 }
 

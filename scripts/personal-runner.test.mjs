@@ -3,34 +3,52 @@ import { execFile } from "node:child_process";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-test("a failed checkout releases its slot without exposing local diagnostics", async (t) => {
+test("checkout failures and lost claim responses retry only signed results", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "runner-checkout-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const cli = fileURLToPath(new URL("./personal-runner.mjs", import.meta.url));
   const options = { env: { XDG_STATE_HOME: root, HOME: root }, timeout: 40000 };
   const calls = [];
+  const id = randomUUID();
+  const threadId = randomUUID();
+  const lost = randomUUID();
+  const noMarker = randomUUID();
+  const state = join(root, "concord", "runners");
+  let reconnecting = false;
+  let retries = 0;
   const server = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url === "/api/runner-devices/connect")
       return res.writeHead(403).end();
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    calls.push(JSON.parse(raw));
-    res.writeHead(calls.length === 2 ? 503 : 204).end();
+    const body = JSON.parse(raw);
+    calls.push(body);
+    if (req.url === "/api/runner-devices/worktrees") {
+      if (body.threadId === lost) return res.destroy();
+      if (body.threadId === noMarker)
+        mkdirSync(join(state, `${id}.${noMarker}.${body.attemptId}.failed`));
+      return res.writeHead(204).end();
+    }
+    if (reconnecting) return res.writeHead(++retries === 1 ? 503 : 204).end();
+    res.writeHead(body.threadId === noMarker ? 204 : 503).end();
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
-  const id = randomUUID(),
-    threadId = randomUUID();
   const { privateKey } = generateKeyPairSync("ed25519");
-  const state = join(root, "concord", "runners");
   mkdirSync(state, { recursive: true });
   writeFileSync(
     join(state, id),
@@ -39,29 +57,41 @@ test("a failed checkout releases its slot without exposing local diagnostics", a
       localKey: privateKey.export({ type: "pkcs8", format: "pem" }),
     }),
   );
-  await assert.rejects(
-    promisify(execFile)(
-      process.execPath,
-      [cli, "prepare", id, threadId, cli],
-      options,
-    ),
-  );
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0].tracked, true);
-  assert.deepEqual(calls[1], {
-    id,
-    threadId,
-    success: false,
-    signature: sign(
-      null,
-      Buffer.from(JSON.stringify(["finish", id, threadId, false])),
-      privateKey,
-    ).toString("base64url"),
+  for (const ticket of [threadId, lost, noMarker]) {
+    const start = calls.length;
+    await assert.rejects(
+      promisify(execFile)(
+        process.execPath,
+        [cli, "prepare", id, ticket, cli],
+        options,
+      ),
+    );
+    const { attemptId } = calls[start];
+    assert.ok(attemptId);
+    assert.deepEqual(calls.slice(start + 1), [
+      {
+        id,
+        threadId: ticket,
+        attemptId,
+        success: false,
+        signature: sign(
+          null,
+          Buffer.from(JSON.stringify(["finish", id, ticket, attemptId, false])),
+          privateKey,
+        ).toString("base64url"),
+      },
+    ]);
+  }
+  assert.equal(existsSync(join(state, "worktrees", id, lost)), false);
+  rmSync(join(state, `${id}.${noMarker}.${calls[4].attemptId}.failed`), {
+    recursive: true,
   });
+  reconnecting = true;
   await assert.rejects(
     promisify(execFile)(process.execPath, [cli, "connect", id], options),
   );
-  assert.deepEqual(calls.slice(2), [calls[1]]);
+  assert.deepEqual(new Set(calls.slice(6)), new Set([calls[1], calls[3]]));
+  assert.equal(retries, 2);
 });
 
 for (const key of ["", "provider-fixture-secret"]) {

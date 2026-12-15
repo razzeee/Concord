@@ -4,6 +4,7 @@ import {
   createHash,
   createPublicKey,
   generateKeyPairSync,
+  randomUUID,
   sign,
   verify,
 } from "node:crypto";
@@ -504,34 +505,46 @@ function pulse(device, transport, connectionId, worktree, state) {
 async function reportCheckout(
   { id, privateKey, origin },
   threadId,
+  attemptId,
   success,
   marker,
 ) {
   const receipt = await post(origin, "worktrees/finish", {
     id,
     threadId,
+    attemptId,
     success,
-    signature: signature(privateKey, ["finish", id, threadId, success]),
+    signature: signature(privateKey, [
+      "finish",
+      id,
+      threadId,
+      attemptId,
+      success,
+    ]),
   });
-  if (!receipt.ok) throw new Error("Could not confirm worktree completion");
-  await unlink(marker);
+  if (receipt.status !== 204)
+    throw new Error("Could not confirm worktree completion");
+  if (marker) await unlink(marker);
 }
 
 async function resendCheckouts(device) {
   for (const name of await readdir(directory)) {
-    const [id, threadId, status] = name.split(".");
+    const [id, threadId, attemptId, status, extra] = name.split(".");
     if (
       id !== device.id ||
+      extra !== undefined ||
       !idSchema.safeParse(threadId).success ||
+      !idSchema.safeParse(attemptId).success ||
       !["finished", "failed"].includes(status)
     )
       continue;
     await reportCheckout(
       device,
       threadId,
+      attemptId,
       status === "finished",
       join(directory, name),
-    );
+    ).catch(() => console.error("A worktree result is still pending."));
   }
 }
 
@@ -543,27 +556,42 @@ async function prepare(device, threadId, repository) {
   const path = join(root, threadId);
   if (path.startsWith(`${source}/`))
     throw new Error("Choose a separate worktree root");
-  const response = await post(origin, "worktrees", {
-    id,
-    threadId,
-    tracked: true,
-    signature: signature(privateKey, ["reserve", id, threadId]),
-  });
-  if (response.status !== 204) throw new Error("Worktree request denied");
+  const attemptId = randomUUID();
+  let denied = false;
   let success = false;
   try {
+    const response = await post(origin, "worktrees", {
+      id,
+      threadId,
+      attemptId,
+      signature: signature(privateKey, ["reserve", id, threadId, attemptId]),
+    });
+    if (response.status !== 204) {
+      denied = [400, 403, 409].includes(response.status);
+      throw new Error("Worktree request denied");
+    }
     await checkResources("worktree");
     await checkout(root, path, source);
     success = true;
   } finally {
-    const marker = join(
-      directory,
-      `${id}.${threadId}.${success ? "finished" : "failed"}`,
-    );
-    await writeFile(marker, "", { mode: 0o600, flag: "wx" });
-    await reportCheckout(device, threadId, success, marker).catch(() => {
-      console.error("Reconnect this runner to confirm worktree completion.");
-    });
+    if (!denied) {
+      const marker = join(
+        directory,
+        `${id}.${threadId}.${attemptId}.${success ? "finished" : "failed"}`,
+      );
+      const saved = await writeFile(marker, "", { mode: 0o600, flag: "wx" })
+        .then(() => marker)
+        .catch(() => null);
+      await reportCheckout(device, threadId, attemptId, success, saved).catch(
+        () => {
+          console.error(
+            saved
+              ? "Reconnect this runner to confirm worktree completion."
+              : "Could not save or send the worktree result. Check the original work before retiring this runner.",
+          );
+        },
+      );
+    }
   }
   console.log(path);
 }

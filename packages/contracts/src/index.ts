@@ -240,13 +240,13 @@ export const requestRunnerWorktreeSchema = z.strictObject({
 export const runnerWorktreeSchema = z.strictObject({ threadId: idSchema });
 export const claimRunnerWorktreeSchema = runnerWorktreeSchema.extend({
   id: idSchema,
-  tracked: z.literal(true).optional(),
+  attemptId: idSchema.optional(),
   signature: pairRunnerSchema.shape.signature,
 });
-export const finishRunnerWorktreeSchema = claimRunnerWorktreeSchema
-  .omit({ tracked: true })
-  .extend({ success: z.boolean() })
-  .strict();
+export const finishRunnerWorktreeSchema = claimRunnerWorktreeSchema.extend({
+  attemptId: idSchema,
+  success: z.boolean(),
+});
 export const personalRunnerPreferenceSchema = z.strictObject({
   runnerId: idSchema.nullable(),
 });

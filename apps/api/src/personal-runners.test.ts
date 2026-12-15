@@ -572,28 +572,44 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
           .statusCode,
       ).toBe(204);
     };
-    const reserve = (threadId: string) =>
-      post("/api/runner-devices/worktrees", {
+    const attempts = new Map<string, string>();
+    const reserve = (threadId: string) => {
+      const attemptId = crypto.randomUUID();
+      attempts.set(threadId, attemptId);
+      return post("/api/runner-devices/worktrees", {
         id,
         threadId,
-        tracked: true,
+        attemptId,
         signature: sign(
           null,
-          Buffer.from(JSON.stringify(["reserve", id, threadId])),
+          Buffer.from(JSON.stringify(["reserve", id, threadId, attemptId])),
           privateKey,
         ).toString("base64url"),
       });
-    const finish = (threadId: string, success: boolean) =>
+    };
+    const finish = (
+      threadId: string,
+      success: boolean,
+      attemptId = attempts.get(threadId),
+    ) =>
       post("/api/runner-devices/worktrees/finish", {
         id,
         threadId,
+        attemptId,
         success,
         signature: sign(
           null,
-          Buffer.from(JSON.stringify(["finish", id, threadId, success])),
+          Buffer.from(
+            JSON.stringify(["finish", id, threadId, attemptId, success]),
+          ),
           privateKey,
         ).toString("base64url"),
       });
+    const cancelled = await ticket(first);
+    expect(
+      (await finish(cancelled, false, crypto.randomUUID())).statusCode,
+    ).toBe(204);
+    expect((await reserve(cancelled)).statusCode).toBe(403);
     const a = await ticket(first);
     const b = await ticket(second);
     for (const [change, reason] of [
@@ -615,6 +631,9 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
     const claims = await Promise.all([reserve(a), reserve(b)]);
     expect(claims.map((c) => c.statusCode).sort()).toEqual([204, 409]);
     const [running, waiting] = claims[0]!.statusCode === 204 ? [a, b] : [b, a];
+    const winner = attempts.get(running)!;
+    expect((await reserve(running)).statusCode).toBe(403);
+    expect((await finish(running, false)).statusCode).toBe(204);
     expect(await saved()).toMatchObject({
       blocked: "cpu",
       active: ["worktree"],
@@ -623,7 +642,7 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
     expect((await saved()).blocked).toBe("concurrency");
     await set({ paused: true });
     expect((await reserve(waiting)).statusCode).toBe(409);
-    expect((await finish(running, true)).statusCode).toBe(204);
+    expect((await finish(running, true, winner)).statusCode).toBe(204);
     expect((await reserve(waiting)).statusCode).toBe(409);
     await set({});
     expect((await reserve(waiting)).statusCode).toBe(204);
