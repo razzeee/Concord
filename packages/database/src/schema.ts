@@ -6,6 +6,7 @@ import {
 } from "@concord/contracts";
 import type {
   GapScanSelection,
+  GapComparison,
   ProductIdea,
   AbuseReport,
   SuggestionPolicy,
@@ -1671,7 +1672,16 @@ export const gapScans = pgTable("gap_scans", {
   sourceGeneration: integer("source_generation").notNull(),
   capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
   scope: text("scope").notNull().default("published"),
-  selection: jsonb("selection").$type<GapScanSelection>(),
+  selection: jsonb("selection").$type<
+    GapScanSelection & {
+      analysis?: {
+        scopeKey: string;
+        inputs: Record<string, string>;
+        findingCount: number;
+        comparison: GapComparison;
+      };
+    }
+  >(),
   retryId: uuid("retry_id"),
   ideaResult: jsonb("idea_result").$type<{ ideas: ProductIdea[] | null }>(),
   status: text("status").notNull().default("queued"),

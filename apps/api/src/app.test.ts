@@ -10922,8 +10922,14 @@ integration("walking-skeleton API", () => {
     expect((await get("gaps")).json().items).toMatchObject([
       { deliveryEvidence: [{ repository: "store/web" }] },
     ]);
+    const baseline = await finish(await queue(scope));
+    expect(baseline).toMatchObject({
+      status: "completed",
+      comparison: { baselineId: null },
+    });
     expect(await finish(await queue(scope))).toMatchObject({
       status: "completed",
+      comparison: { baselineId: baseline.id, checked: 0 },
     });
     const gaps = (await get("gaps")).json();
     expect(gaps).toMatchObject({
@@ -11391,6 +11397,22 @@ integration("walking-skeleton API", () => {
     }
     const completed = await scan({ ...narrow, previewId: selected.previewId });
     expect(completed.selection).toEqual(selected);
+    expect(completed.comparison).toEqual({ checked: 2, baselineId: null });
+    const repeated = await scan({ ...narrow, previewId: selected.previewId });
+    expect(repeated.comparison).toEqual({
+      checked: 0,
+      baselineId: completed.id,
+    });
+    const full = { ...narrow, fullScan: true };
+    expect(
+      (await start(owner, { ...full, previewId: selected.previewId }))
+        .statusCode,
+    ).toBe(409);
+    const forced = await scan({
+      ...full,
+      previewId: (await preview(full)).json().previewId,
+    });
+    expect(forced.comparison).toEqual({ checked: 2, baselineId: null });
     expect(
       (await get(`gap-scans/${completed.id}`, viewer)).json().selection,
     ).toBeNull();
@@ -11685,6 +11707,7 @@ integration("walking-skeleton API", () => {
     expect(await processScan(retry)).toMatchObject({
       status: "completed",
       selection: selected,
+      comparison: { baselineId: forced.id, checked: 0 },
     });
     expect((await act(retry, "cancel")).statusCode).toBe(409);
     const running = (await start(owner)).json().id;
@@ -12618,15 +12641,156 @@ export const requestRefundsAfterDays = 7;`,
       .update(repositoryRevisions)
       .set({ sourceGeneration: 2 })
       .where(eq(repositoryRevisions.connectionId, connection!.id));
-    await scan({
+    const reset = await scan({
       ...replacement,
       previewId: (await preview(replacement)).json().previewId,
     });
+    expect(reset.comparison.baselineId).toBeNull();
     expect(await gap(receipt.id)).toMatchObject({
       status: "open",
       activity: [{ action: { type: "found" } }],
     });
-    const revision = "c".repeat(40);
+    expect((await decide(await gap(conflict.id), dismissal)).statusCode).toBe(
+      200,
+    );
+    const interrupted = (await start(owner)).json().id;
+    await database.db
+      .update(repositoryConnections)
+      .set({ pendingUrl: "https://git.example/replacement.git" })
+      .where(eq(repositoryConnections.id, repositories[0]!.id));
+    expect(await processScan(interrupted)).toMatchObject({
+      status: "partial",
+      errorCode: "repository_unavailable",
+    });
+    expect((await gap(conflict.id)).status).toBe("dismissed");
+    await database.db
+      .update(repositoryConnections)
+      .set({ pendingUrl: null })
+      .where(eq(repositoryConnections.id, repositories[0]!.id));
+    const originals = await database.db
+      .select()
+      .from(indexedContextArtifacts)
+      .where(eq(indexedContextArtifacts.runId, run!.id));
+    const revise = async (
+      revision: string,
+      days: number,
+      linkReceipt: boolean,
+    ) => {
+      await database.db
+        .update(contextIndexRuns)
+        .set({ current: false })
+        .where(eq(contextIndexRuns.connectionId, connection!.id));
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: revision })
+        .where(eq(repositoryConnections.id, connection!.id));
+      await database.db.insert(repositoryRevisions).values({
+        connectionId: connection!.id,
+        sourceGeneration: 2,
+        operationId: crypto.randomUUID(),
+        revision,
+        url: connection!.url!,
+        ref: "main",
+        sourceTimestamp: new Date(),
+      });
+      const [next] = await database.db
+        .insert(contextIndexRuns)
+        .values({
+          connectionId: connection!.id,
+          workspaceId,
+          revision,
+          jobId: revision,
+          status: "completed",
+          current: true,
+          artifactCount: originals.length,
+        })
+        .returning();
+      const rows = await database.db
+        .insert(indexedContextArtifacts)
+        .values(
+          originals.map((a) => ({
+            ...a,
+            id: crypto.randomUUID(),
+            runId: next!.id,
+            markdown:
+              a.id === request!.id
+                ? a.markdown.replace(
+                    criterion,
+                    `\n\n${criterion.replace("60", String(days))}`,
+                  )
+                : a.markdown,
+          })),
+        )
+        .returning();
+      const byId = (id: string) => rows.find((a) => a.stableId === id)!;
+      for (const id of linkReceipt
+        ? ["requirement-refund", "requirement-receipt"]
+        : ["requirement-refund"]) {
+        await database.db.insert(indexedContextRelationships).values({
+          runId: next!.id,
+          sourceArtifactId: byId("story-request").id,
+          resolvedTargetArtifactId: byId(id).id,
+          key: id,
+          type: "implements",
+          target: id,
+          targetPath: byId(id).path,
+        });
+      }
+      const nextScan = await start(owner, {
+        ...replacement,
+        previewId: (await preview(replacement)).json().previewId,
+      });
+      return processScan(nextScan.json().id);
+    };
+    const shifted = await revise("b".repeat(40), 60, false);
+    expect(shifted.comparison.baselineId).toBe(reset.id);
+    expect((await get("gaps")).json().items).toContainEqual(
+      expect.objectContaining({
+        evidence: expect.objectContaining({ revision: "b".repeat(40) }),
+        relatedEvidence: expect.objectContaining({
+          revision: mobileRevision,
+          code: { line: 1, generation: 2 },
+        }),
+      }),
+    );
+    expect((await gap(conflict.id)).status).toBe("dismissed");
+    const linkedScan = await revise("c".repeat(40), 60, true);
+    expect(linkedScan.comparison).toEqual({
+      baselineId: shifted.id,
+      checked: 2,
+    });
+    expect(await gap(conflict.id)).toMatchObject({
+      status: "dismissed",
+      relatedEvidence: { revision: "c".repeat(40), quote: criterion },
+    });
+    expect((await get("gaps")).json().items).toContainEqual(
+      expect.objectContaining({
+        kind: "incomplete",
+        evidence: expect.objectContaining({
+          stableId: "requirement-receipt",
+          revision: "c".repeat(40),
+        }),
+      }),
+    );
+    const changedScan = await revise("d".repeat(40), 90, true);
+    expect(changedScan.comparison.baselineId).toBe(linkedScan.id);
+    const reconsidered = await gap(conflict.id);
+    expect(reconsidered.status).toBe("open");
+    expect(reconsidered.activity.at(-1).action).toMatchObject({
+      type: "evidence_changed",
+      reason: expect.stringMatching(/60 days.*90 days/),
+    });
+    const incremental = (await get("gaps")).json();
+    const force = { ...replacement, fullScan: true };
+    const rescan = await start(owner, {
+      ...force,
+      previewId: (await preview(force)).json().previewId,
+    });
+    expect(
+      (await processScan(rescan.json().id)).comparison.baselineId,
+    ).toBeNull();
+    expect((await get("gaps")).json()).toEqual(incremental);
+    const revision = "e".repeat(40);
     await database.db
       .update(repositoryConnections)
       .set({ currentRevision: revision })
@@ -12643,7 +12807,7 @@ export const requestRefundsAfterDays = 7;`,
     await database.db
       .update(contextIndexRuns)
       .set({ current: false })
-      .where(eq(contextIndexRuns.id, run!.id));
+      .where(eq(contextIndexRuns.connectionId, connection!.id));
     const [published] = await database.db
       .insert(contextIndexRuns)
       .values({
@@ -12691,7 +12855,13 @@ export const requestRefundsAfterDays = 7;`,
       200,
     );
     expect((await current()).status).toBe("open");
-  }, 240000);
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core", "product"] })
+      .where(eq(workspaces.id, workspaceId));
+    const restricted = await processScan((await start(owner)).json().id);
+    expect(restricted.comparison.baselineId).toBeNull();
+  }, 330000);
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
     const ownerCookie = await signIn();

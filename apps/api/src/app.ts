@@ -233,6 +233,8 @@ import {
   projectScopeSchema,
   idSchema,
   startGapScanSchema,
+  gapScanSelectionSchema,
+  type GapComparison,
   reportGapSchema,
   gapActionSchema,
   type GapActivity,
@@ -8353,6 +8355,7 @@ export async function createApp(options: AppOptions) {
             createdAt: gapScans.createdAt,
             completedAt: gapScans.completedAt,
             retryId: gapScans.retryId,
+            comparison: sql<GapComparison | null>`${gapScans.selection}->'analysis'->'comparison'`,
             includeIdeas: sql<boolean>`coalesce(${gapScans.selection}->>'includeIdeas' = 'true', false)`,
           })
           .from(gapScans)
@@ -8492,7 +8495,10 @@ export async function createApp(options: AppOptions) {
             "scope_changed",
             "Sources changed. Preview a new scan.",
           );
-        const selection = { ...scan.selection, includeIdeas: false };
+        const selection = {
+          ...gapScanSelectionSchema.parse(scan.selection),
+          includeIdeas: false,
+        };
         const retry = await db.transaction(async (tx) => {
           const id = randomUUID();
           const [claimed] = await tx
@@ -8620,6 +8626,7 @@ export async function createApp(options: AppOptions) {
           "Delivery history is unavailable.",
         );
       const sources = {
+        ...(input.fullScan && { fullScan: true }),
         documentIds,
         ...(delivery && {
           includeDelivery:
@@ -8731,6 +8738,8 @@ export async function createApp(options: AppOptions) {
         if (!row) throw new HttpError(404, "not_found", "Scan was not found");
         const { requestedBy, ideaResult, runId, ...scan } = row;
         if (scan.selection) {
+          const comparison = scan.selection.analysis?.comparison;
+          scan.selection = gapScanSelectionSchema.parse(scan.selection);
           const access =
             requestedBy === user.id &&
             !context.access.inheritedOnly &&
@@ -8760,8 +8769,18 @@ export async function createApp(options: AppOptions) {
                 access.archived,
               ).outcome === "allow";
             const ideas = available ? ideaResult?.ideas : null;
-            return { ...scan, ideas: ideas ?? [], ideasUnavailable: !ideas };
+            return {
+              ...scan,
+              comparison,
+              ideas: ideas ?? [],
+              ideasUnavailable: !ideas,
+            };
           }
+          return {
+            ...scan,
+            comparison: scan.selection ? comparison : undefined,
+            ideas: [],
+          };
         }
         return { ...scan, ideas: [] };
       },
@@ -9315,7 +9334,9 @@ export async function createApp(options: AppOptions) {
             (entry) => entry.action.type === "impact",
           )?.action;
           const lastDecision = activity.findLast(({ action }) =>
-            ["dismiss", "resolve", "reopen"].includes(action.type),
+            ["dismiss", "resolve", "reopen", "evidence_changed"].includes(
+              action.type,
+            ),
           )?.action.type;
           const decisionStatus =
             lastDecision === "dismiss"
@@ -9377,7 +9398,8 @@ export async function createApp(options: AppOptions) {
                 missingId: discrepancy.slice(8),
               }),
               status:
-                verification?.confirmed && !lastDecision
+                verification?.confirmed &&
+                (!lastDecision || lastDecision === "evidence_changed")
                   ? "resolved"
                   : proposal && decisionStatus === "open"
                     ? "in_progress"

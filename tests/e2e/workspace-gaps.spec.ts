@@ -39,6 +39,16 @@ async function workspaceGaps(page: Page) {
     actions: ["Edit the requirement", "Draft a corrective story"],
     activity: [
       { action: { type: "found" }, actor: sam, at: "2026-03-16T10:00:00Z" },
+      { action: { type: "dismiss" }, actor: sam, at: "2026-03-16T10:01:00Z" },
+      {
+        action: {
+          type: "evidence_changed",
+          reason:
+            "The deadline in story-refund changed from 45 days to 60 days.",
+        },
+        actor: alex,
+        at: "2026-03-16T10:02:00Z",
+      },
     ],
   };
   const receipt = {
@@ -407,6 +417,8 @@ test("browse consolidated gaps and return to the selected finding", async ({
   await expect(detail).toContainText("Sam Lee");
   await expect(detail).toContainText("Draft a corrective story");
   await expect(detail).toContainText("Edit the requirement");
+  await expect(detail).toContainText("Alex Bell found changed evidence");
+  await expect(detail).toContainText("45 days to 60 days");
   await detail
     .getByRole("button", { name: isMobile ? "Back to gaps" : "Close" })
     .click();
