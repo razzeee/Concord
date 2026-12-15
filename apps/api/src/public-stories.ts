@@ -132,6 +132,10 @@ export function registerPublicStories(
           .where(eq(revisions.id, revision))
           .for("update", { of: workspaces });
       }
+      const visibleRevision = and(
+        eq(revisions.id, revision),
+        publicStoryVisible(),
+      );
       const [base] = await tx
         .select({
           workspaceId: revisions.workspaceId,
@@ -144,7 +148,7 @@ export function registerPublicStories(
           suggestionPolicies,
           eq(suggestionPolicies.workspaceId, revisions.workspaceId),
         )
-        .where(and(eq(revisions.id, revision), publicStoryVisible()));
+        .where(visibleRevision);
       if (!base) return 404;
       const mode = base.mode ?? "disabled";
       const [approved] =
@@ -242,6 +246,13 @@ export function registerPublicStories(
           .limit(1);
         if (withdrawal && withdrawal.version > lastSubmission.version)
           lastSubmission.posted = false;
+      }
+      if (!change) {
+        const [visible] = await tx
+          .select({ id: revisions.id })
+          .from(revisions)
+          .where(visibleRevision);
+        if (!visible) return 404;
       }
       return {
         revision,
