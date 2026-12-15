@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { containsSecret } from "./publication-preview.js";
 import { visibleComments } from "./discussions.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -348,29 +348,37 @@ export function registerPublicStories(
     const { storyId } = request.params as { storyId: string };
     if (!idSchema.safeParse(storyId).success) return reply.code(404).send();
     const query = publicStoryQuerySchema.parse(request.query);
-    const history = await db
-      .select({ id: revisions.id, publishedAt: revisions.publishedAt })
-      .from(revisions)
-      .where(visible(storyId))
-      .orderBy(desc(revisions.sequence));
-    const current = query.revision ?? history[0]?.id;
     if (
-      !current ||
-      !history.some((r) => r.id === current) ||
+      (query.revision !== undefined &&
+        !idSchema.safeParse(query.revision).success) ||
       (query.compare !== undefined &&
-        !history.some((r) => r.id === query.compare))
+        !idSchema.safeParse(query.compare).success)
     )
       return reply.code(404).send();
+    const current =
+      query.revision ??
+      db
+        .select({ id: revisions.id })
+        .from(revisions)
+        .where(visible(storyId))
+        .orderBy(desc(revisions.sequence))
+        .limit(1);
     const rows = await db
       .select()
       .from(revisions)
       .where(
         and(
           visible(storyId),
-          sql`${revisions.id} in (${current},${query.compare ?? current})`,
+          or(
+            eq(revisions.id, current),
+            query.compare ? eq(revisions.id, query.compare) : undefined,
+          ),
         ),
-      );
-    const row = rows.find((item) => item.id === current);
+      )
+      .orderBy(desc(revisions.sequence));
+    const row = query.revision
+      ? rows.find((item) => item.id === query.revision)
+      : rows[0];
     const comparison = rows.find((item) => item.id === query.compare);
     if (!row || (query.compare && !comparison)) return reply.code(404).send();
     const ids = rows.flatMap((item) => item.document.contributorIds);
@@ -413,6 +421,14 @@ export function registerPublicStories(
       .innerJoin(users, eq(users.id, latest.contributorId))
       .where(eq(latest.posted, true))
       .orderBy(desc(latest.createdAt), latest.id);
+    const comments = await visibleComments(db, storyId);
+    const history = await db
+      .select({ id: revisions.id, publishedAt: revisions.publishedAt })
+      .from(revisions)
+      .where(visible(storyId))
+      .orderBy(desc(revisions.sequence));
+    if (!rows.every((item) => history.some((entry) => entry.id === item.id)))
+      return reply.code(404).send();
     return reply.type("text/html; charset=utf-8").send(
       page(
         row,
@@ -427,7 +443,7 @@ export function registerPublicStories(
               : name,
           text,
         })),
-        await visibleComments(db, storyId),
+        comments,
       ),
     );
   });
