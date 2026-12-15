@@ -320,6 +320,7 @@ export const publicContracts: Record<string, HttpContract> = {
     object({ name: string }),
     c.updateAccountProfileSchema,
   ),
+  "POST /api/account/delete": { ...noContent, body: c.deleteAccountSchema },
   "POST /api/account/password": {
     ...noContent,
     body: c.changeAccountPasswordSchema,

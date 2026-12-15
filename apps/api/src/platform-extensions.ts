@@ -101,6 +101,8 @@ import {
   unresolvedWork,
 } from "./workbench-tasks.js";
 import {
+  attributeTranscript,
+  ghost,
   legacyWorkbenchQuestionAttribution,
   searchWorkbench,
   startWorkbenchSearchIndex,
@@ -9115,6 +9117,7 @@ export function registerPlatformExtensionRoutes(
               cursorTime: sql<string>`to_char(${interactiveThreads.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
               creatorName: users.name,
               creatorEmail: users.email,
+              creatorDeleted: users.deletedAt,
               profileProvider: workspaceAgentProfiles.provider,
               profileModel: workspaceAgentProfiles.model,
               profile: {
@@ -9200,6 +9203,7 @@ export function registerPlatformExtensionRoutes(
           thread: r,
           creatorName,
           creatorEmail,
+          creatorDeleted,
           profileProvider,
           profileModel,
           profile,
@@ -9241,11 +9245,13 @@ export function registerPlatformExtensionRoutes(
           pendingQuestionCount:
             liveStatusByThread.get(r.id)?.pendingQuestionCount ?? 0,
           pendingApprovalCount: pendingApprovalsByThread.get(r.id) ?? 0,
-          createdBy: {
-            id: r.createdByUserId,
-            name: creatorName ?? "Member",
-            email: creatorEmail ?? "",
-          },
+          createdBy: creatorDeleted
+            ? ghost
+            : {
+                id: r.createdByUserId,
+                name: creatorName ?? "Member",
+                email: creatorEmail ?? "",
+              },
           createdAt: r.createdAt.toISOString(),
           updatedAt: r.updatedAt.toISOString(),
         }),
@@ -9359,6 +9365,7 @@ export function registerPlatformExtensionRoutes(
         actorId: auditEvents.actorId,
         actorName: users.name,
         actorEmail: users.email,
+        actorDeleted: users.deletedAt,
       })
       .from(auditEvents)
       .leftJoin(users, eq(auditEvents.actorId, users.id))
@@ -9389,13 +9396,15 @@ export function registerPlatformExtensionRoutes(
       outcome: row.outcome,
       metadata: inheritedOnly ? {} : row.metadata,
       createdAt: row.createdAt.toISOString(),
-      actor: row.actorId
-        ? {
-            id: row.actorId,
-            name: row.actorName ?? "Workspace member",
-            email: inheritedOnly ? "" : (row.actorEmail ?? ""),
-          }
-        : { id: "system", name: "Concord", email: "" },
+      actor: row.actorDeleted
+        ? ghost
+        : row.actorId
+          ? {
+              id: row.actorId,
+              name: row.actorName ?? "Workspace member",
+              email: inheritedOnly ? "" : (row.actorEmail ?? ""),
+            }
+          : { id: "system", name: "Concord", email: "" },
     }));
   });
 
@@ -9960,6 +9969,7 @@ export function registerPlatformExtensionRoutes(
           .select({
             name: users.name,
             email: users.email,
+            deletedAt: users.deletedAt,
           })
           .from(users)
           .where(eq(users.id, openingThread.createdByUserId))
@@ -10121,15 +10131,17 @@ export function registerPlatformExtensionRoutes(
           busy: view.busy,
           pendingQuestionCount: view.pendingQuestions.length,
           pendingApprovalCount: pendingApprovalsByThread.get(thread.id) ?? 0,
-          createdBy: {
-            id: thread.createdByUserId,
-            name: creatorRow?.name ?? "Member",
-            email: creatorRow?.email ?? "",
-          },
+          createdBy: creatorRow?.deletedAt
+            ? ghost
+            : {
+                id: thread.createdByUserId,
+                name: creatorRow?.name ?? "Member",
+                email: creatorRow?.email ?? "",
+              },
           createdAt: thread.createdAt.toISOString(),
           updatedAt: thread.updatedAt.toISOString(),
         },
-        view,
+        view: await attributeTranscript(db, view),
         diff,
         commands,
         viewers: getThreadViewers(thread.id),
@@ -10990,7 +11002,7 @@ export function registerPlatformExtensionRoutes(
         cleanup();
         if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.end();
       };
-      let pending: string[] = [];
+      const pending: (string | InteractiveThreadView)[] = [];
       let writing = false;
       let ending = false;
       const flush = async () => {
@@ -11017,8 +11029,15 @@ export function registerPlatformExtensionRoutes(
               await requireCurrentJournalAccess(tx, ctx, thread.id);
               if (closed || reply.raw.destroyed || reply.raw.writableEnded)
                 return finish();
-              reply.raw.write(pending.join(""));
-              pending = [];
+              const batch = pending.splice(0);
+              const events = await Promise.all(
+                batch.map(async (event) =>
+                  typeof event === "string"
+                    ? event
+                    : `event: update\ndata: ${JSON.stringify(await attributeTranscript(tx, event))}\n\n`,
+                ),
+              );
+              if (!closed) reply.raw.write(events.join(""));
             });
           }
           if (ending) finish();
@@ -11058,7 +11077,10 @@ export function registerPlatformExtensionRoutes(
                 "Thread profile changed; reconnecting...",
                 true,
               );
-            } else sendEvent("update", view);
+            } else if (!closed && !ending) {
+              pending.push(view);
+              void flush();
+            }
           },
           {
             onError: (error) => {
@@ -11721,9 +11743,10 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         params.threadId,
       );
-      return readThreadSession(ctx, thread, (handle) =>
+      const page = await readThreadSession(ctx, thread, (handle) =>
         handle.entries(omitUndefined(parsedQuery.data)),
       );
+      return attributeTranscript(db, page);
     },
   );
 
@@ -11776,7 +11799,7 @@ export function registerPlatformExtensionRoutes(
           );
       });
       reply.header("Cache-Control", "private, no-store");
-      return page;
+      return attributeTranscript(db, page);
     },
   );
 

@@ -204,12 +204,12 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
                 ...message,
               })),
               data: {
-                ...data,
                 author: {
                   id: ownerId,
                   name: "Mira",
                   email: "mira@example.test",
                 },
+                ...data,
               },
             }),
           );
@@ -492,6 +492,54 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       headers: { cookie },
       query: { q, offset: String(offset), limit: String(limit) },
     });
+
+  test("account deletion preserves a shared message link and hides its author in search and context", async () => {
+    const [writer] = await database.db
+      .insert(users)
+      .values({ name: "Robin", email: `${randomUUID()}@example.test` })
+      .returning();
+    const author = { id: writer!.id, email: writer!.email, name: writer!.name };
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: author.id, roles: ["engineer"] });
+    const cookie = `${sessionCookieName}=${(await createSession(database.db, author.id)).token}`;
+    const shared = await createThread();
+    shared.append(
+      2,
+      "pi.user",
+      [{ content: [{ type: "text", text: "Inspect the windmill" }] }],
+      undefined,
+      { author },
+    );
+    const results = async () =>
+      (await search(readerCookie, "windmill")).json().items;
+    await expect
+      .poll(results, { timeout: 10000 })
+      .toMatchObject([{ speaker: "Robin" }]);
+    const [item] = await results();
+    const deleted = await app.inject({
+      method: "POST",
+      url: "/api/account/delete",
+      headers: { cookie, origin: "http://web.test" },
+      payload: { email: author.email },
+    });
+    expect(deleted.statusCode, deleted.body).toBe(204);
+    expect(await results()).toEqual([{ ...item, speaker: "Ghost" }]);
+    const opened = await app.inject({
+      url: `/api/workspaces/${workspaceId}/workbench/threads/${shared.id}/entries/${item.linkId}`,
+      headers: { cookie: readerCookie },
+    });
+    expect(opened.json()).toMatchObject({
+      items: [
+        {
+          text: "Inspect the windmill",
+          author: { id: "ghost", name: "Ghost", email: "" },
+        },
+      ],
+    });
+    expect(opened.body).not.toContain(author.id);
+    await database.db.delete(users).where(eq(users.id, author.id));
+  }, 15000);
 
   test(
     "finds separate readable exchanges and checks permissions again when opening one",

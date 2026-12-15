@@ -3,9 +3,11 @@ import {
   readInteractiveSearchBatch,
   workbenchSearchEntry,
 } from "@concord/agents/interactive";
-import type {
-  WorkbenchSearchPage,
-  WorkbenchSearchQuery,
+import {
+  idSchema,
+  type Actor,
+  type WorkbenchSearchPage,
+  type WorkbenchSearchQuery,
 } from "@concord/contracts";
 import {
   auditEvents,
@@ -17,7 +19,17 @@ import {
   workspaceAgentProfiles,
 } from "@concord/database";
 import { workbenchProfileRestriction } from "@concord/policy";
-import { and, asc, count, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  sql,
+} from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { caseFold } from "unicode-case-folding";
 import {
@@ -76,6 +88,37 @@ function excerpt(text: string, terms: string[], phrase: RegExp) {
   const start = Math.max(0, (firstTerm?.index ?? phraseIndex) - 65);
   const passage = text.slice(start, start + 320);
   return `${start ? "…" : ""}${passage}${start + passage.length < text.length ? "…" : ""}`;
+}
+
+export const ghost = { id: "ghost", name: "Ghost", email: "" };
+
+export async function attributeTranscript<
+  T extends { items: { author?: Actor | undefined }[] },
+>(db: Pick<Database, "select">, page: T): Promise<T> {
+  const ids = [
+    ...new Set(
+      page.items.flatMap((item) =>
+        item.author && idSchema.safeParse(item.author.id).success
+          ? [item.author.id]
+          : [],
+      ),
+    ),
+  ];
+  if (!ids.length) return page;
+  const rows = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(isNotNull(users.deletedAt), inArray(users.id, ids)));
+  if (!rows.length) return page;
+  const deleted = new Set(rows.map((row) => row.id));
+  return {
+    ...page,
+    items: page.items.map((item) =>
+      item.author && deleted.has(item.author.id)
+        ? { ...item, author: ghost }
+        : item,
+    ),
+  };
 }
 
 export function legacyWorkbenchQuestionAttribution(
@@ -167,6 +210,7 @@ async function indexJournal(db: Database, thread: ThreadJournal) {
       const { text, prompt } = entry;
       entries.push({
         ...entry,
+        authorId: idSchema.safeParse(item.author?.id).data,
         threadId: thread.id,
         foldedText: foldSearchText(text),
         foldedPrompt: prompt ? foldSearchText(prompt) : undefined,
@@ -369,6 +413,7 @@ export async function searchWorkbench(
       const rows = await tx
         .select({
           entry: workbenchSearchEntries,
+          deletedAt: users.deletedAt,
           thread: {
             id: interactiveThreads.id,
             number: interactiveThreads.number,
@@ -378,6 +423,7 @@ export async function searchWorkbench(
           },
         })
         .from(workbenchSearchEntries)
+        .leftJoin(users, eq(users.id, workbenchSearchEntries.authorId))
         .innerJoin(
           interactiveThreads,
           eq(workbenchSearchEntries.threadId, interactiveThreads.id),
@@ -392,11 +438,11 @@ export async function searchWorkbench(
         .limit(limit)
         .offset(offset);
       return {
-        items: rows.map(({ entry, thread }) => ({
+        items: rows.map(({ entry, thread, deletedAt }) => ({
           entryId: String(entry.entryId),
           linkId: entry.linkId,
           kind: entry.kind,
-          speaker: entry.speaker,
+          speaker: deletedAt ? ghost.name : entry.speaker,
           passage: excerpt(entry.text, terms, excerptPhrase),
           ...(entry.prompt
             ? { prompt: excerpt(entry.prompt, terms, excerptPhrase) }

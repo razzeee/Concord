@@ -155,6 +155,7 @@ import {
   cancelAnalysisSessionRequestSchema,
   capabilitySchema,
   changeAccountPasswordSchema,
+  deleteAccountSchema,
   codeMentionCollectionSchema,
   updateAccountProfileSchema,
   updateWorkspaceMemberSchema,
@@ -3527,6 +3528,130 @@ export async function createApp(options: AppOptions) {
       return updated;
     });
 
+    async function lockAccount(
+      tx: Transaction,
+      request: FastifyRequest,
+      userId: string,
+    ) {
+      const session = await getSessionContext(
+        tx,
+        request.cookies[sessionCookieName],
+        { forShare: true },
+      );
+      if (session?.user.id !== userId)
+        throw new HttpError(401, "unauthorized", "Sign in to continue");
+      return session.user;
+    }
+
+    app.post("/api/account/delete", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = deleteAccountSchema.parse(request.body);
+      await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
+        );
+        await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.id, user.id))
+          .for("update");
+        const account = await lockAccount(tx, request, user.id);
+        if (account.email !== input.email)
+          throw new HttpError(
+            409,
+            "account_changed",
+            "Check your email address and sign in again.",
+          );
+        if (account.isAdministrator) {
+          const otherAdmins = await tx.execute(sql`
+            select 1 from users where is_administrator and deactivated_at is null and id<>${user.id} limit 1`);
+          if (!otherAdmins.rows.length)
+            throw new HttpError(
+              409,
+              "last_administrator",
+              "Make another active user an instance administrator first.",
+            );
+        }
+        if (await isLastOrganizationOwner(tx, user.id))
+          throw new HttpError(
+            409,
+            "last_organization_owner",
+            "In Organizations, make another active member an Owner of each organization you own alone.",
+          );
+        const personal = await tx.execute(sql`
+          select 1 from workspace_owners o where o.user_id=${user.id}
+          and not exists (select 1 from workspace_deletions d where d.workspace_id=o.workspace_id) limit 1`);
+        if (personal.rows.length)
+          throw new HttpError(
+            409,
+            "personal_workspace",
+            "Open Settings in each personal workspace and select Delete workspace under Workspace lifecycle. Include archived workspaces.",
+          );
+        await revokeUserSessions(tx, user.id);
+        await revokeWorkspaceAccess(tx, null, user.id, user.id);
+        await tx.execute(
+          sql`delete from workspace_invitations where invited_by=${user.id} or user_id=${user.id}`,
+        );
+        await tx.execute(
+          sql`delete from account_invitations where invited_by=${user.id}`,
+        );
+        await tx.execute(
+          sql`delete from organization_memberships where user_id=${user.id}`,
+        );
+        await tx.execute(
+          sql`delete from workspace_memberships where user_id=${user.id}`,
+        );
+        await tx.execute(
+          sql`delete from oidc_identities where user_id=${user.id}`,
+        );
+        await tx.execute(
+          sql`delete from user_penpot_accounts where user_id=${user.id}`,
+        );
+        await tx.execute(
+          sql`delete from personal_runner_preferences where user_id=${user.id}`,
+        );
+        await tx.execute(
+          sql`delete from personal_runners where owner_id=${user.id}`,
+        );
+        await tx.execute(
+          sql`update workspace_agent_profiles set enabled=false, encrypted_credential=null where owner_user_id=${user.id}`,
+        );
+        await tx.execute(sql`
+          update code_review_findings set decision_history=(
+            select jsonb_agg(case when event->>'actorId'=${user.id}
+              then event || '{"actorId":null,"actorName":"Ghost"}'::jsonb else event end order by position)
+            from jsonb_array_elements(decision_history) with ordinality as history(event,position)
+          ) where decision_history @> ${JSON.stringify([{ actorId: user.id }])}::jsonb`);
+        const now = new Date();
+        await tx
+          .update(users)
+          .set({
+            deletedAt: now,
+            deactivatedAt: now,
+            isAdministrator: false,
+            name: "Ghost",
+            email: `${randomUUID()}@deleted.invalid`,
+            passwordHash: null,
+            avatarDataUrl: null,
+            themeConfig: sql`default`,
+            themePreference: "system",
+          })
+          .where(eq(users.id, user.id));
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: user.id,
+          action: "account.deleted",
+          targetType: "user",
+          targetId: user.id,
+          requestId: request.id,
+          outcome: "succeeded",
+        });
+      });
+      reply.clearCookie(sessionCookieName, { path: "/" });
+      return reply.code(204).send();
+    });
+
     app.post("/api/account/password", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -4000,6 +4125,7 @@ export async function createApp(options: AppOptions) {
             .parse((request.params as { workspaceId: string }).workspaceId)
             .toLowerCase();
           const result = await db.transaction(async (tx) => {
+            if (recover) await lockAccount(tx, request, user.id);
             await tx.execute(
               sql`select pg_advisory_xact_lock(hashtext(${`workspace:${workspaceId}`}))`,
             );
@@ -4167,6 +4293,7 @@ export async function createApp(options: AppOptions) {
         );
       const { workspace, organizationRole } = await db.transaction(
         async (tx) => {
+          await lockAccount(tx, request, user.id);
           let organizationRole: OrganizationRole | null = null;
           if (input.organizationId) {
             await tx

@@ -47,7 +47,7 @@ import {
 } from "@concord/database";
 import { encryptRepositoryCredential } from "@concord/git";
 import { decideSystemAction } from "@concord/policy";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isOidcHttpsReady, oidcCallbackUrl, type OidcOptions } from "./oidc.js";
 
@@ -745,6 +745,7 @@ export function registerAdminRoutes(
           createdAt: users.createdAt,
         })
         .from(users)
+        .where(isNull(users.deletedAt))
         .orderBy(asc(users.name), asc(users.email)),
       db
         .select({
@@ -894,7 +895,7 @@ export function registerAdminRoutes(
             createdAt: users.createdAt,
           })
           .from(users)
-          .where(eq(users.id, userId))
+          .where(and(eq(users.id, userId), isNull(users.deletedAt)))
           .limit(1);
         if (!target)
           throw new AdminHttpError(404, "user_not_found", "User was not found");

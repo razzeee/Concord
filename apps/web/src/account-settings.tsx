@@ -36,6 +36,15 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
@@ -106,6 +115,89 @@ function downloadThemeJson(theme: CustomTheme) {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+function DeleteAccount({ email }: { email: string }) {
+  const [confirming, setConfirming] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
+  const deletion = concord.usePostApiAccountDelete({
+    mutation: { onSuccess: () => window.location.replace("/") },
+  });
+  function changeConfirmation(open: boolean) {
+    if (deletion.isPending) return;
+    setConfirming(open);
+    setConfirmation("");
+    deletion.reset();
+  }
+  return (
+    <section
+      className="flex flex-col items-start gap-3"
+      aria-labelledby="delete-account-heading"
+    >
+      <h3 id="delete-account-heading" className="text-sm font-semibold">
+        Delete account
+      </h3>
+      <p className="text-sm text-muted-foreground">
+        Your messages, answers and workspace activity will stay visible to the
+        same people under the name Ghost. Your profile and sign-in methods will
+        be removed.
+      </p>
+      <Button
+        type="button"
+        variant="destructive"
+        size="sm"
+        onClick={() => changeConfirmation(true)}
+      >
+        Delete account
+      </Button>
+      <Dialog open={confirming} onOpenChange={changeConfirmation}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete your account?</DialogTitle>
+            <DialogDescription>
+              Your messages, answers and workspace activity will remain under
+              Ghost. Git commits keep their original authors. You will lose
+              access to all workspaces, including recovery of deleted personal
+              workspaces. You cannot undo this.
+            </DialogDescription>
+          </DialogHeader>
+          <Label htmlFor="delete-account-email">
+            Confirm your email address
+          </Label>
+          <Input
+            id="delete-account-email"
+            type="email"
+            placeholder={email}
+            value={confirmation}
+            onChange={(event) => setConfirmation(event.target.value)}
+          />
+          {deletion.error && (
+            <Alert variant="destructive">
+              <AlertDescription>{deletion.error.message}</AlertDescription>
+            </Alert>
+          )}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deletion.isPending}
+              onClick={() => changeConfirmation(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletion.isPending || confirmation !== email}
+              onClick={() => deletion.mutate({ data: { email: confirmation } })}
+            >
+              Permanently delete account
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
 }
 
 const sections = [
@@ -445,6 +537,13 @@ export function AccountSettingsPage({
                     </div>
                   )}
                 </section>
+
+                {!isImpersonating && (
+                  <>
+                    <Separator />
+                    <DeleteAccount email={user.email} />
+                  </>
+                )}
               </>
             )}
             {section === "appearance" && (

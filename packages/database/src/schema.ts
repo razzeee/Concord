@@ -190,6 +190,7 @@ export const users = pgTable(
       .default(DEFAULT_THEME_CONFIG),
     avatarDataUrl: text("avatar_data_url"),
     deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     suspended: boolean("suspended").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -197,6 +198,10 @@ export const users = pgTable(
   },
   (table) => [
     uniqueIndex("users_email_unique").on(sql`lower(${table.email})`),
+    check(
+      "deleted_user_inactive",
+      sql`${table.deletedAt} is null or (${table.deactivatedAt} is not null and ${table.name} = 'Ghost' and ${table.avatarDataUrl} is null and ${table.passwordHash} is null and not ${table.isAdministrator})`,
+    ),
     check(
       "suspended_user_inactive",
       sql`not ${table.suspended} or ${table.deactivatedAt} is not null`,
@@ -3311,6 +3316,7 @@ export const workbenchSearchEntries = pgTable(
     linkId: text("link_id").notNull(),
     terms: text("terms").array().notNull(),
     speaker: text("speaker").notNull(),
+    authorId: uuid("author_id"),
     timestamp: timestamp("timestamp", { withTimezone: true }).notNull(),
   },
   (table) => [

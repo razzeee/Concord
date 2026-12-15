@@ -393,6 +393,13 @@
       "when": 1797047175446,
       "tag": "0055_personal_runner_access",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797047175447,
+      "tag": "0056_account_deletion",
+      "breakpoints": true
     }
   ]
 }
