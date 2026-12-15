@@ -30,7 +30,11 @@ import {
   interactiveThreads,
   proposalReviewInputs,
 } from "@concord/database";
-import { removeExpiredWorktrees } from "./interactive-workbench.js";
+import {
+  abortAndCloseInteractiveSession,
+  getManagedWorkbenchThreadIds,
+  removeExpiredWorktrees,
+} from "./interactive-workbench.js";
 import {
   omitUndefined,
   commandAccessPolicySchema,
@@ -273,6 +277,7 @@ import {
   decideWorkspaceAction,
   canChangeOrganizationRole,
   canManageOrganization,
+  canDeleteWorkspace,
   canCreateWorkspaceOrOrganization,
   getWorkspaceActions,
 } from "@concord/policy";
@@ -3530,6 +3535,7 @@ export async function createApp(options: AppOptions) {
             from workspace_owners o join workspaces w on w.id=o.workspace_id
             join workspace_memberships m on m.workspace_id=w.id
             where o.organization_id=${organizationMemberships.organizationId} and m.user_id=${users.id}
+              and not exists (select 1 from workspace_deletions where workspace_id=w.id)
           ),'[]')`,
         })
         .from(organizationMemberships)
@@ -3848,6 +3854,143 @@ export async function createApp(options: AppOptions) {
       },
     );
 
+    const ownedWorkspaces = (userId: string) => sql`
+      select w.id,w.name,w.slug,d.deleted_at,d.archived_at,o.user_id,m.role
+      from workspaces w join workspace_owners o on o.workspace_id=w.id
+      left join workspace_deletions d on d.workspace_id=w.id
+      left join lateral (select role from organization_memberships
+        where organization_id=o.organization_id and user_id=${userId} for share) m on true
+      where (o.user_id=${userId} or m.role is not null)`;
+    type Owned = {
+      id: string;
+      name: string;
+      slug: string;
+      user_id: string | null;
+      role: OrganizationRole | null;
+      deleted_at: Date | string | null;
+      archived_at: string | null;
+    };
+    const expiresAt = (deletedAt: Date | string) =>
+      new Date(deletedAt).getTime() + 30 * 86400000;
+    const ownedSummary = ({ id, name, slug, deleted_at }: Owned) => ({
+      id,
+      name,
+      slug,
+      expiresAt: deleted_at
+        ? new Date(expiresAt(deleted_at)).toISOString()
+        : null,
+    });
+    app.get("/api/owned-workspaces", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const result = await db.execute<Owned>(
+        sql`${ownedWorkspaces(user.id)} order by w.name`,
+      );
+      return result.rows
+        .filter((row) => canDeleteWorkspace(row.user_id === user.id, row.role))
+        .map(ownedSummary)
+        .filter(
+          (row) => !row.expiresAt || Date.parse(row.expiresAt) > Date.now(),
+        );
+    });
+    for (const recover of [false, true]) {
+      app.route({
+        method: recover ? "POST" : "DELETE",
+        url: `/api/workspaces/:workspaceId${recover ? "/recover" : ""}`,
+        handler: async (request, reply) => {
+          const user = await requireUser(request, reply);
+          if (!user) return;
+          const workspaceId = idSchema
+            .parse((request.params as { workspaceId: string }).workspaceId)
+            .toLowerCase();
+          const result = await db.transaction(async (tx) => {
+            await tx.execute(
+              sql`select pg_advisory_xact_lock(hashtext(${`workspace:${workspaceId}`}))`,
+            );
+            const [row] = (
+              await tx.execute<Owned>(
+                sql`${ownedWorkspaces(user.id)} and w.id=${workspaceId} for update of w,o`,
+              )
+            ).rows;
+            const now = new Date(Date.now());
+            if (
+              !row ||
+              !canDeleteWorkspace(row.user_id === user.id, row.role) ||
+              Boolean(row.deleted_at) !== recover ||
+              (row.deleted_at && expiresAt(row.deleted_at) <= now.getTime())
+            )
+              throw new HttpError(404, "not_found", "Workspace was not found");
+            await revokeWorkspaceAccess(tx, workspaceId, null, user.id);
+            if (recover) {
+              await tx.execute(
+                sql`delete from workspace_deletions where workspace_id=${workspaceId}`,
+              );
+              await tx
+                .update(workspaces)
+                .set({
+                  archivedAt: row.archived_at
+                    ? new Date(row.archived_at)
+                    : null,
+                })
+                .where(eq(workspaces.id, workspaceId));
+            } else {
+              await tx.execute(sql`
+                delete from job_outbox where queue='context-draft-publish'
+                  and lower(payload->>'workspaceId')=${workspaceId} and dispatched_at is null`);
+              await tx.execute(sql`
+                update context_drafts set status='draft', publication_operation_id=null,
+                  publish_requested_at=null, updated_at=now()
+                where workspace_id=${workspaceId} and status='publishing'`);
+              await tx.execute(sql`insert into workspace_deletions (workspace_id,deleted_at,archived_at)
+                select id,${now},archived_at from workspaces where id=${workspaceId}`);
+              await tx
+                .update(workspaces)
+                .set({ archivedAt: now })
+                .where(eq(workspaces.id, workspaceId));
+            }
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: recover ? "workspace.recovered" : "workspace.deleted",
+              targetType: "workspace",
+              targetId: workspaceId,
+              requestId: request.id,
+              outcome: "succeeded",
+            });
+            const threads = recover
+              ? []
+              : await tx
+                  .select({ id: interactiveThreads.id })
+                  .from(interactiveThreads)
+                  .where(
+                    and(
+                      eq(interactiveThreads.workspaceId, workspaceId),
+                      inArray(
+                        interactiveThreads.id,
+                        getManagedWorkbenchThreadIds(),
+                      ),
+                    ),
+                  );
+            return {
+              threads,
+              summary: ownedSummary({
+                ...row,
+                deleted_at: recover ? null : now,
+              }),
+            };
+          });
+          await Promise.all(
+            result.threads.map(({ id }) =>
+              abortAndCloseInteractiveSession(id, user.id).catch((error) =>
+                reportException(error, { requestId: request.id }),
+              ),
+            ),
+          );
+          return result.summary;
+        },
+      });
+    }
+
     app.get("/api/workspaces", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -3893,7 +4036,8 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .where(
-          sql`${workspaceMemberships.userId} is not null or ${organizationMemberships.userId} is not null`,
+          sql`(${workspaceMemberships.userId} is not null or ${organizationMemberships.userId} is not null)
+            and not exists (select 1 from workspace_deletions where workspace_id=${workspaces.id})`,
         )
         .orderBy(asc(workspaces.name));
       return rows.map(

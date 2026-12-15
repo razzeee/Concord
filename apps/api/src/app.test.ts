@@ -1287,6 +1287,169 @@ integration("walking-skeleton API", () => {
     expect((await rename(cookie)).statusCode).toBe(200);
   });
 
+  test("only the owner can delete and recover a workspace during its 30-day window", async () => {
+    const cookie = await signIn();
+    const outsider = await signIn("outsider@example.com");
+    const headers = { cookie, origin };
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers,
+      payload: {
+        name: "Acceptance",
+        slug: "acceptance",
+        capabilities: ["core"],
+      },
+    });
+    const url = `/api/workspaces/${created.json().id}`;
+    const change = (cookie: string, method: "DELETE" | "POST") =>
+      app.inject({
+        method,
+        url: method === "DELETE" ? url : `${url}/recover`,
+        headers: { cookie, origin },
+      });
+    const list = async () =>
+      (await app.inject({ url: "/api/workspaces", headers })).json();
+    expect((await change(outsider, "DELETE")).statusCode).toBe(404);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const deadline = now + 30 * 86400000;
+      const deleted = await change(cookie, "DELETE");
+      expect(deleted.statusCode).toBe(200);
+      expect(deleted.json().expiresAt).toBe(new Date(deadline).toISOString());
+      expect(await list()).toEqual([]);
+      expect(
+        (await app.inject({ url: `${url}/members`, headers })).statusCode,
+      ).toBe(404);
+      expect((await change(outsider, "POST")).statusCode).toBe(404);
+      clock.mockReturnValue(deadline - 1);
+      expect((await change(cookie, "POST")).statusCode).toBe(200);
+      clock.mockReturnValue(deadline + 86400000);
+      expect(await list()).toMatchObject([
+        { name: "Acceptance", archivedAt: null },
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("workspace deletion stops queued work and recovery does not reactivate a member token", async () => {
+    const headers = { cookie: await signIn(), origin };
+    const email = "manager@example.com";
+    const member = { cookie: await signIn(email), origin };
+    const organizationId = await createOrganization(headers.cookie);
+    await setRole(headers.cookie, organizationId, email, "admin");
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers,
+      payload: {
+        organizationId,
+        name: "Garden",
+        slug: "garden",
+        capabilities: ["core"],
+      },
+    });
+    const url = `/api/workspaces/${created.json().id}`;
+    await app.inject({
+      method: "POST",
+      url: `${url}/members`,
+      headers,
+      payload: { email, roles: ["engineer"] },
+    });
+    const token = await app.inject({
+      method: "POST",
+      url: `${url}/access-tokens`,
+      headers: member,
+      payload: { name: "Editor", scopes: ["workbench:read"] },
+    });
+    expect(token.statusCode).toBe(201);
+    const queued = await app.inject({
+      method: "POST",
+      url: `${url}/analysis-sessions`,
+      headers: member,
+      payload: {
+        origin: { kind: "task", taskId: "access" },
+        instruction: "Review project",
+        capabilities: ["core"],
+      },
+    });
+    expect(queued.statusCode).toBe(202);
+    expect(
+      (await app.inject({ method: "DELETE", url, headers: member })).statusCode,
+    ).toBe(404);
+    expect(
+      (await app.inject({ method: "DELETE", url, headers })).statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ url: "/api/workspaces", headers: member })).json(),
+    ).toEqual([]);
+    expect(
+      (await app.inject({ method: "POST", url: `${url}/recover`, headers }))
+        .statusCode,
+    ).toBe(200);
+    const job = await app.inject({
+      url: `${url}/analysis-sessions/${queued.json().session.id}`,
+      headers: member,
+    });
+    expect(job.json().session.status).toBe("cancelled");
+    expect(
+      (
+        await app.inject({
+          url: `${url}/workbench/threads`,
+          headers: { authorization: `Bearer ${token.json().secret}` },
+        })
+      ).statusCode,
+    ).toBe(401);
+  });
+
+  test("expiry removes only explicitly deleted workspaces and replay blocks an older backup", async () => {
+    const headers = { cookie: await signIn(), origin };
+    const create = (slug: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: { name: slug, slug, capabilities: ["core"] },
+      });
+    const id = (await create("garden")).json().id;
+    await create("idle");
+    const url = `/api/workspaces/${id}`;
+    const deleted = await app.inject({ method: "DELETE", url, headers });
+    const deadline = deleted.json().expiresAt;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(deadline));
+    try {
+      expect(
+        (await app.inject({ method: "POST", url: `${url}/recover`, headers }))
+          .statusCode,
+      ).toBe(404);
+      expect(
+        (await app.inject({ url: "/api/owned-workspaces", headers })).json(),
+      ).toMatchObject([{ slug: "idle" }]);
+    } finally {
+      clock.mockRestore();
+    }
+    const sweep = () =>
+      database.db.execute(sql`select purge_deleted_workspaces(${deadline})`);
+    await sweep();
+    expect((await create("garden")).statusCode).toBe(201);
+    await database.db.execute(
+      sql`insert into workspaces(id,name,slug,capabilities) values (${id},'Backup','backup',array['core'])`,
+    );
+    await database.db.execute(
+      sql`insert into workspace_owners(workspace_id,user_id) select ${id},id from users where email='admin@example.com'`,
+    );
+    await sweep();
+    expect(
+      (await app.inject({ method: "POST", url: `${url}/recover`, headers }))
+        .statusCode,
+    ).toBe(404);
+    expect(
+      (await app.inject({ url: "/api/owned-workspaces", headers })).json(),
+    ).toMatchObject([{ slug: "garden" }, { slug: "idle" }]);
+  });
+
   test("legacy ownership preserves access and survives a repeated backfill", async () => {
     const admin = await signIn();
     const viewer = await signIn("viewer@example.com");
@@ -11001,6 +11164,35 @@ integration("walking-skeleton API", () => {
       operationId: outbox!.id,
       action: "product.use",
     });
+    const url = `/api/workspaces/${workspaceId.toUpperCase()}`;
+    const headers = { cookie, origin };
+    expect(
+      (await app.inject({ method: "DELETE", url, headers })).statusCode,
+    ).toBe(200);
+    const recovered = await app.inject({
+      method: "POST",
+      url: `${url}/recover`,
+      headers,
+    });
+    expect(recovered.statusCode).toBe(200);
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.id, outbox!.id)),
+    ).toEqual([]);
+    expect(
+      await database.db
+        .select()
+        .from(contextDrafts)
+        .where(eq(contextDrafts.id, draftId)),
+    ).toMatchObject([
+      {
+        status: "draft",
+        publicationOperationId: null,
+        publishRequestedAt: null,
+      },
+    ]);
   });
 
   test("saving an update keeps the existing review and requires reconfirmation against that head", async () => {

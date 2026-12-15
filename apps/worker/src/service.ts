@@ -3,7 +3,7 @@ import {
   scheduleDispatchToken,
   workbenchNotificationToken,
 } from "@concord/commands/protocol";
-import { work, workWithMetadata } from "./work.js";
+import { cleanupQueues, work, workWithMetadata } from "./work.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
@@ -6798,6 +6798,7 @@ async function admitBackground(tx: Transaction, lane: string[]) {
       from job_outbox p
       left join workspace_owners o on o.workspace_id::text = p.payload->>'workspaceId'
       where p.dispatched_at is null and p.available_at <= now() and p.queue in (${queues})
+        and not exists (select 1 from workspace_deletions d where d.workspace_id::text=p.payload->>'workspaceId')
         and (p.queue <> 'workspace-import' or p.id::text = p.payload->>'importId')
       order by 1, p.created_at, p.id
     )
@@ -6824,6 +6825,11 @@ export async function dispatchOutbox(
       .where(
         and(
           isNull(jobOutbox.dispatchedAt),
+          or(
+            inArray(jobOutbox.queue, cleanupQueues),
+            sql`not exists (
+              select 1 from workspace_deletions d where d.workspace_id::text=lower(${jobOutbox.payload}->>'workspaceId'))`,
+          ),
           fairDispatch
             ? or(
                 notInArray(jobOutbox.queue, [
@@ -6993,6 +6999,7 @@ export async function startWorker(
     });
     await boss.schedule("analysis-dispatch-cleanup", "0 * * * *");
     await work(boss, "workspace-event-cleanup", async () => {
+      await db.execute(sql`select purge_deleted_workspaces()`);
       // The workspace feed is separate from analysis_session_events (session
       // replay). Keyed feed entries are durable worker idempotency receipts.
       await db.execute(sql`

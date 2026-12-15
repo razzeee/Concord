@@ -26,6 +26,13 @@ export function canManageOrganization(role: OrganizationRole | null) {
   return role === "owner" || role === "admin";
 }
 
+export function canDeleteWorkspace(
+  personalOwner: boolean,
+  role: OrganizationRole | null,
+) {
+  return personalOwner || role === "owner";
+}
+
 export function canChangeOrganizationRole(
   actor: OrganizationRole,
   current: OrganizationRole | null,

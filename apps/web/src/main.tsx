@@ -1590,6 +1590,17 @@ function WorkspaceList({
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const session = concord.useGetApiSession(sessionOptions);
+  const owned = concord.useGetApiOwnedWorkspaces({
+    query: { refetchInterval: 5000 },
+  });
+  const deleted = owned.data?.filter((item) => item.expiresAt) ?? [];
+  const recover = concord.usePostApiWorkspacesWorkspaceIdRecover({
+    mutation: {
+      onSettled: async () => {
+        await Promise.all([owned.refetch(), workspaces.refetch()]);
+      },
+    },
+  });
   const organizations = concord.useGetApiOrganizations();
   const invitations = concord.useGetApiWorkspaceInvitations({
     query: { refetchInterval: 15000 },
@@ -1711,8 +1722,10 @@ function WorkspaceList({
         {activeWorkspaces.map((workspace) => (
           <WorkspaceCard key={workspace.id} workspace={workspace} />
         ))}
-        {workspaces.data &&
+        {workspaces.isSuccess &&
+        owned.isSuccess &&
         activeWorkspaces.length === 0 &&
+        deleted.length === 0 &&
         archivedWorkspaces.length === 0 ? (
           <Empty variant="outline" className="col-span-full">
             <EmptyHeader>
@@ -1753,6 +1766,49 @@ function WorkspaceList({
           </div>
         </section>
       ) : null}
+      {owned.isPending && (
+        <p role="status" className="mt-6 text-sm text-muted-foreground">
+          Checking for deleted workspaces...
+        </p>
+      )}
+      {owned.error && (
+        <div className="mt-6">
+          <ErrorAlert
+            title="Could not load deleted workspaces"
+            message="Try again to see which workspaces you can recover."
+            onRetry={() => void owned.refetch()}
+          />
+        </div>
+      )}
+      {recover.error && <ErrorAlert message={recover.error.message} />}
+      {deleted.length > 0 && (
+        <section className="mt-6 grid gap-3">
+          <h2 className="text-sm font-medium text-muted-foreground">
+            Deleted workspaces
+          </h2>
+          {deleted.map((item) => (
+            <Card key={item.id}>
+              <CardHeader>
+                <CardTitle>{item.name}</CardTitle>
+                <CardDescription>
+                  Concord will permanently delete /{item.slug} on{" "}
+                  {new Date(item.expiresAt!).toLocaleString()}.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Button
+                  variant="outline"
+                  aria-label={`Recover ${item.name}`}
+                  disabled={recover.isPending}
+                  onClick={() => recover.mutate({ workspaceId: item.id })}
+                >
+                  Recover workspace
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </section>
+      )}
     </main>
   );
 }

@@ -4,13 +4,14 @@ import {
 } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
+  Trash2Icon,
 } from "lucide-react";
 import type {
   Capability,
@@ -248,6 +249,102 @@ function WebSearchSettings({ workspaceId }: { workspaceId: string }) {
         </form>
       ) : null}
     </SettingsSection>
+  );
+}
+
+function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const owned = concord.useGetApiOwnedWorkspaces({
+    query: { refetchInterval: 5000 },
+  });
+  const remove = concord.useDeleteApiWorkspacesWorkspaceId({
+    mutation: {
+      onSuccess: async () => {
+        await navigate({ to: "/", replace: true });
+        await Promise.all([
+          client.invalidateQueries({
+            queryKey: concord.getGetApiWorkspacesQueryKey(),
+          }),
+          client.invalidateQueries({
+            queryKey: concord.getGetApiOwnedWorkspacesQueryKey(),
+          }),
+        ]);
+      },
+    },
+  });
+  if (!owned.data?.some((item) => item.id === workspace.id && !item.expiresAt))
+    return null;
+
+  return (
+    <div className="mt-5 flex flex-col gap-4 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <h3 className="text-sm font-semibold">Delete workspace</h3>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          Everyone loses access immediately. Owners have 30 days to recover the
+          workspace before Concord permanently deletes it.
+        </p>
+      </div>
+      <Dialog
+        onOpenChange={(open) => {
+          if (open) remove.reset();
+        }}
+      >
+        <DialogTrigger
+          render={
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              className="shrink-0"
+              disabled={remove.isPending}
+            />
+          }
+        >
+          <Trash2Icon data-icon="inline-start" />
+          Delete workspace
+        </DialogTrigger>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="wrap-anywhere">
+              Delete {workspace.name}?
+            </DialogTitle>
+            <DialogDescription className="wrap-anywhere">
+              Everyone will lose access to /{workspace.slug}. Concord will stop
+              work, pause schedules and revoke access tokens.
+            </DialogDescription>
+          </DialogHeader>
+          <p className="text-sm leading-6">
+            You can recover this workspace from the Workspaces page for 30 days.
+            Recovery won’t restore revoked tokens or resume schedules.
+          </p>
+          {remove.isError && <RequestErrorAlert error={remove.error} />}
+          <DialogFooter>
+            <DialogClose
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={remove.isPending}
+                />
+              }
+            >
+              Cancel
+            </DialogClose>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate({ workspaceId: workspace.id })}
+            >
+              {remove.isPending ? "Deleting..." : "Delete workspace"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }
 
@@ -676,7 +773,7 @@ export function WorkspaceSettingsPage({
 
         <SettingsSection
           title="Workspace lifecycle"
-          description="Archive a workspace to freeze all changes while preserving history, or restore it to resume work."
+          description="Control whether people can still view or change this workspace."
         >
           <div className="rounded-lg border border-border bg-card p-5">
             {canSetup ? (
@@ -722,9 +819,8 @@ export function WorkspaceSettingsPage({
                       Archive workspace
                     </h3>
                     <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                      Makes this workspace read-only. Existing stories, threads,
-                      and audit history remain viewable and can be restored
-                      anytime.
+                      Members can still read stories, threads and audit history.
+                      You can restore editing at any time.
                     </p>
                   </div>
                   <Dialog open={archiveOpen} onOpenChange={setArchiveOpen}>
@@ -733,7 +829,7 @@ export function WorkspaceSettingsPage({
                         <Button
                           type="button"
                           size="sm"
-                          variant="destructive"
+                          variant="outline"
                           className="shrink-0"
                         />
                       }
@@ -795,6 +891,7 @@ export function WorkspaceSettingsPage({
                 <RequestErrorAlert error={lifecycleMutation.error} />
               </div>
             ) : null}
+            {workspace && <DeleteWorkspace workspace={workspace} />}
           </div>
         </SettingsSection>
       </section>

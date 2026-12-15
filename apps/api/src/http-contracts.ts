@@ -374,6 +374,7 @@ export const publicContracts: Record<string, HttpContract> = {
   ),
   "GET /api/workspace-invitations": read(z.array(c.workspaceInvitationSchema)),
   "GET /api/workspaces": read(z.array(c.workspaceSchema)),
+  "GET /api/owned-workspaces": read(z.array(c.ownedWorkspaceSchema)),
   "POST /api/workspaces": response(
     201,
     c.workspaceSchema,
@@ -499,6 +500,8 @@ export const publicContracts: Record<string, HttpContract> = {
 
 export const workspaceContracts: Record<string, HttpContract> = {
   "PATCH /": response(200, c.workspaceSchema, c.updateWorkspaceSchema),
+  "DELETE /": response(200, c.ownedWorkspaceSchema),
+  "POST /recover": response(200, c.ownedWorkspaceSchema),
   "GET /members": read(z.array(c.workspaceMemberSchema)),
   "POST /member-options": response(
     200,

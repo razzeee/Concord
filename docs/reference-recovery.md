@@ -18,6 +18,39 @@ Record the release commit, Compose project, image digests, profiles, and volume 
 
 Keep two independent copies and offline recovery keys. A suggested retention period is seven daily and four weekly bundles, plus the last verified pre-upgrade bundle. Verify a replacement before expiring a whole bundle.
 
+## Workspace deletion records
+
+Keep a current, independently protected copy of the deletion records outside the
+backup set. Refresh it after every deletion and recovery. Keep expired IDs for
+as long as any older backup exists.
+
+```sh
+psql "$DATABASE_URL" -X -c '\copy workspace_deletions to stdout csv header' > deletions.csv
+```
+
+Before reopening a restore, start only PostgreSQL, apply migration 0054 and
+verify that the export covers the last accepted deletion and recovery. Stop if the export
+is missing or stale. With the API and workers stopped, run:
+
+```sh
+psql "$DATABASE_URL" -X -f scripts/apply-workspace-deletions.sql < deletions.csv
+```
+
+Replay rolls back if the backup contains a deletion missing from the export
+or newer than its entry. Check the export and audit history. For each confirmed
+recovery, restore `workspaces.archived_at` from `workspace_deletions.archived_at`
+and remove that workspace's deletion record in the same transaction. Stop if
+you cannot verify the recovery. Rerun replay until it succeeds.
+
+Verify ownership and the reconciled records before you purge expired workspaces:
+
+```sh
+psql "$DATABASE_URL" -X -c 'SELECT purge_deleted_workspaces()'
+```
+
+Keep the API and workers stopped until then. Check pending jobs, external writes and command
+journals separately. Never start an older reader that ignores deletion records.
+
 ## Backup
 
 Drain jobs, resolve in-flight commands, stop incoming traffic, and disable

@@ -22,6 +22,7 @@ import {
   commandRequests,
   createDatabase,
   interactiveThreads,
+  jobOutbox,
   migrateDatabase,
   users,
   workspaceAgentProfiles,
@@ -34,6 +35,7 @@ import { bootstrapAdministrator } from "@concord/auth";
 import { encryptRepositoryCredential } from "@concord/git";
 import { commandLimits } from "@concord/contracts";
 import { createApp } from "./app.js";
+import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import * as workbench from "./interactive-workbench.js";
 import {
   loadWorkbenchCommandResult,
@@ -221,8 +223,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
     verifyRestart,
   );
 
-  async function verifyRestart(state: "completed" | "running" | "unrecorded") {
-    const terminalAtRestart = state === "completed";
+  async function createCommand() {
     const [thread] = await database.db
       .insert(interactiveThreads)
       .values({
@@ -384,6 +385,36 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       completedAt: now,
     });
 
+    return { thread, commandId, now, sessionId: sessionRow!.id };
+  }
+
+  test("workspace deletion cancels a running command once after member revocation", async () => {
+    const { commandId, sessionId } = await createCommand();
+    await database.db.transaction(async (tx) => {
+      await tx
+        .update(analysisSessions)
+        .set({ status: "running" })
+        .where(eq(analysisSessions.id, sessionId));
+      await tx
+        .update(commandExecutions)
+        .set({ state: "running", completedAt: null, result: null })
+        .where(eq(commandExecutions.commandId, commandId));
+      await revokeWorkspaceAccess(tx, workspaceId, ownerId, ownerId);
+      await revokeWorkspaceAccess(tx, workspaceId, null, ownerId);
+      await revokeWorkspaceAccess(tx, workspaceId, null, ownerId);
+      const jobs = await tx
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "command-cancel"));
+      expect(
+        jobs.filter((job) => job.payload.commandId === commandId),
+      ).toHaveLength(1);
+    });
+  });
+
+  async function verifyRestart(state: "completed" | "running" | "unrecorded") {
+    const terminalAtRestart = state === "completed";
+    const { thread, commandId, now } = await createCommand();
     const loaded = await loadWorkbenchCommandResult(database.db, commandId);
     expect(loaded).toEqual({
       commandId,

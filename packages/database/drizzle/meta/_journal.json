@@ -379,6 +379,13 @@
       "when": 1797047175444,
       "tag": "0053_public_signup",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797047175445,
+      "tag": "0054_workspace_deletions",
+      "breakpoints": true
     }
   ]
 }

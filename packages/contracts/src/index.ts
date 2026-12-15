@@ -526,6 +526,13 @@ export const workspaceStorageSchema = z.object({
   warning: z.enum(["near", "reached"]).nullable(),
 });
 
+export const ownedWorkspaceSchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  slug: z.string(),
+  expiresAt: z.string().datetime().nullable(),
+});
+
 export const workspaceSchema = z.object({
   id: idSchema,
   organizationName: z.string().optional(),

@@ -17,6 +17,7 @@ vi.mock("@concord/agents/interactive", () => ({
 }));
 
 import {
+  abortAndCloseInteractiveSession,
   closeInteractiveSession,
   createInteractiveReportLogger,
   evictIdleInteractiveSessions,
@@ -120,6 +121,21 @@ describe("interactive session handle lifecycle and idle eviction", () => {
     }
     openInteractivePiSessionMock.mockReset();
     readInteractivePendingQuestionsMock.mockResolvedValue([]);
+  });
+
+  test("workspace deletion retries a failed abort and closes even if the retry fails", async () => {
+    const threadId = crypto.randomUUID();
+    openedIds.push(threadId);
+    const fake = createFakeHandle();
+    vi.mocked(fake.handle.abort).mockRejectedValue(new Error("abort failed"));
+    openInteractivePiSessionMock.mockResolvedValue(fake.handle);
+    await getOrOpenInteractiveSession(threadId, testLoader);
+    await expect(
+      abortAndCloseInteractiveSession(threadId, crypto.randomUUID()),
+    ).rejects.toThrow("abort failed");
+    expect(fake.handle.abort).toHaveBeenCalledTimes(2);
+    expect(fake.close).toHaveBeenCalledOnce();
+    expect(getActiveInteractiveSessionCount()).toBe(0);
   });
 
   test("evicts idle handles only when inactive, unsubscribed, and free of parked questions or queued work", async () => {
