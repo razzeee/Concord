@@ -1802,10 +1802,21 @@ const editableTextSchema = storyNotesSchema
   .partial();
 export const suggestChangesSchema = storyNotesSchema
   .pick({ requestId: true, baseRevision: true, references: true })
-  .extend({ type: artifactTypeSchema, fields: editableTextSchema });
+  .extend({
+    type: artifactTypeSchema,
+    fields: editableTextSchema,
+    refinement: z
+      .strictObject({
+        instruction: z.string().trim().min(1).max(2000),
+        questions: storySuggestionSchema.shape.questions,
+        current: editableTextSchema,
+      })
+      .optional(),
+  });
 export const proposedChangesSchema = storySuggestionSchema
   .pick({ citations: true })
   .extend({
+    questions: storySuggestionSchema.shape.questions.optional(),
     edits: z
       .array(
         z.strictObject({

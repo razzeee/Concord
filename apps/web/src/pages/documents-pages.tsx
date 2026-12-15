@@ -1,5 +1,6 @@
 import * as concord from "@/api/generated/concord";
-import { ConsultedSources, useAuthoringContext } from "@/authoring-context";
+import { useAuthoringContext } from "@/authoring-context";
+import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -1313,20 +1314,28 @@ export function NewDocumentDraftPage({
                       </span>
                     </div>
                     {suggestion && (
-                      <div className="rounded-md border bg-muted/30 p-3 wrap-anywhere motion-safe:animate-in motion-safe:fade-in">
-                        {suggestion.result.questions.length > 0 && (
-                          <>
-                            <p className="font-medium">Open questions</p>
-                            <ul className="list-disc ps-5">
-                              {suggestion.result.questions.map(
-                                (question, i) => (
-                                  <li key={i}>{question}</li>
-                                ),
-                              )}
-                            </ul>
-                          </>
-                        )}
-                        <ConsultedSources result={suggestion.result} />
+                      <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3 wrap-anywhere motion-safe:animate-in motion-safe:fade-in">
+                        <RefineDraft
+                          key={suggestion.result.assistance.runId}
+                          artifact={artifact}
+                          workspaceId={workspaceId}
+                          result={suggestion.result}
+                          assistance={assistance}
+                          request={{
+                            requestId,
+                            type: docType,
+                            baseRevision,
+                            references: context.references,
+                            fields: { title, markdown },
+                          }}
+                          disabled={drafting || create.isPending}
+                          apply={(field, value, source) => {
+                            markEdited();
+                            setAssistance(source);
+                            if (field === "title") setTitle(value);
+                            else setMarkdown(value);
+                          }}
+                        />
                       </div>
                     )}
                     {context.panel}

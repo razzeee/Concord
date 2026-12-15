@@ -10,6 +10,12 @@ import type { PostApiWorkspacesWorkspaceIdChangesSuggest200EditsItem } from './p
 export type PostApiWorkspacesWorkspaceIdChangesSuggest200 = {
   /** @maxItems 16 */
   citations: string[];
+  /**
+     * @maxItems 10
+     * @items.minLength 1
+     * @items.maxLength 500
+     */
+  questions?: string[];
   /** @maxItems 30 */
   edits: PostApiWorkspacesWorkspaceIdChangesSuggest200EditsItem[];
   assistance: PostApiWorkspacesWorkspaceIdChangesSuggest200Assistance;

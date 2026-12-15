@@ -17,17 +17,22 @@ type Review = {
   captured: Fields;
   edits: Edit[];
 };
-function editedText({ captured, edits }: Review, field: Field) {
-  let text = captured[field]!;
-  for (const edit of edits
-    .filter((item) => item.field === field && item.decision === "Accepted")
-    .sort((a, b) => b.start - a.start)) {
+export function applyEdits(text: string, edits: Edit[]) {
+  for (const edit of edits.toSorted((a, b) => b.start - a.start)) {
     text =
       text.slice(0, edit.start) +
       edit.after +
       text.slice(edit.start + edit.before.length);
   }
   return text;
+}
+function editedText({ captured, edits }: Review, field: Field) {
+  return applyEdits(
+    captured[field]!,
+    edits.filter(
+      (item) => item.field === field && item.decision === "Accepted",
+    ),
+  );
 }
 const labels = {
   title: "Title",

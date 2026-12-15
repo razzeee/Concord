@@ -73581,6 +73581,53 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "refinement": {
+                    "type": "object",
+                    "properties": {
+                      "instruction": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "questions": {
+                        "maxItems": 10,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        }
+                      },
+                      "current": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "maxLength": 1000
+                          },
+                          "description": {
+                            "type": "string",
+                            "maxLength": 32000
+                          },
+                          "acceptanceCriteria": {
+                            "type": "string",
+                            "maxLength": 32000
+                          },
+                          "markdown": {
+                            "type": "string",
+                            "maxLength": 64000
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "instruction",
+                      "questions",
+                      "current"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -73622,6 +73669,15 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "questions": {
+                      "maxItems": 10,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
                       }
                     },
                     "edits": {
