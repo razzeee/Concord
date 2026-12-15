@@ -57,6 +57,23 @@ export const confirmRunnerSchema = z
   .strict();
 export const runnerPairingSchema = confirmRunnerSchema.extend({ id: idSchema });
 const runnerModelSchema = z.string().min(1).max(160);
+export function sanitizeRunnerText(text: string) {
+  return text
+    .replace(
+      /\b(?:Basic|Bearer)\s+\S+|\b(?:sk-|concord_pat_|concord_mcp_|ghp_|github_pat_|glpat-)[\w.~-]+/gi,
+      "[redacted]",
+    )
+    .replace(
+      /\b(?:[\w-]*token|password|secret|[\w-]*api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      "[redacted]",
+    )
+    .replace(/:\/\/[^/\s@]+@/g, "://[redacted]@")
+    .replace(
+      /(?:file:\/\/)?(?:\/(?:home|root|tmp|var|Users|mnt|opt|srv|run)\/|~\/|[A-Za-z]:\\)[^\s"'`]+/g,
+      "[local path]",
+    )
+    .slice(0, 64000);
+}
 export const runnerTurnSchema = z.object({
   id: idSchema,
   threadId: idSchema,
@@ -92,6 +109,8 @@ export const runnerLeaseSchema = z.union([
     connectionId: idSchema,
     acceptsWorktree: z.boolean().optional(),
     acceptsTurns: z.boolean().optional(),
+    acknowledged: idSchema.optional(),
+    rejected: idSchema.optional(),
     turn: runnerTurnSchema.optional(),
   }),
 ]);

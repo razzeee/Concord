@@ -19,6 +19,7 @@ import {
 } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import {
@@ -26,6 +27,7 @@ import {
   pairRunnerSchema,
   runnerLeaseSchema,
   runnerPairingSchema,
+  sanitizeRunnerText,
 } from "../packages/contracts/dist/index.js";
 
 const version = 1;
@@ -210,29 +212,62 @@ async function infer(device, turn) {
     text.length > 64000
   )
     return null;
-  return key ? text.replaceAll(key, "[redacted]") : text;
+  return sanitizeRunnerText(key ? text.replaceAll(key, "[redacted]") : text);
 }
 
 function acceptTurn(device, lease, state) {
   if (!device.model || !lease.acceptsTurns) return;
   state.model = device.model;
+  const db = device.outbox;
+  if (lease.acknowledged && lease.acknowledged === state.sent)
+    db.prepare(
+      "UPDATE results SET acknowledged=1, text=NULL WHERE id=? AND ready=1",
+    ).run(state.sent);
+  if (lease.rejected && lease.rejected === state.sent) {
+    db.prepare("UPDATE results SET ready=0 WHERE id=? AND acknowledged=0").run(
+      state.sent,
+    );
+    console.error(
+      "Concord refused a result. The work remains unsynchronized on this Runner.",
+    );
+  }
   const turn = lease.turn;
-  if (!turn || turn.model !== state.model || state.busy) return;
-  state.busy = true;
+  if (!turn || turn.model !== state.model) return;
+  if (
+    !db
+      .prepare("INSERT OR IGNORE INTO results (id, model) VALUES (?, ?)")
+      .run(turn.id, turn.model).changes
+  )
+    return;
   void infer(device, turn)
     .catch(() => null)
     .then((text) => {
-      state.result = { id: turn.id, text };
-      state.busy = false;
+      db.prepare("UPDATE results SET ready=1, text=? WHERE id=?").run(
+        text,
+        turn.id,
+      );
     });
 }
 
 let lastPulseAt = 0;
-function pulse({ id, privateKey }, transport, connectionId, worktree, state) {
+function pulse(
+  { id, privateKey, outbox },
+  transport,
+  connectionId,
+  worktree,
+  state,
+) {
   const at = Math.max(Date.now(), lastPulseAt + 1);
   lastPulseAt = at;
-  const { model, result } = state;
-  state.result = undefined;
+  const { model } = state;
+  const result =
+    model &&
+    outbox
+      .prepare(
+        "SELECT id, text FROM results WHERE model=? AND ready=1 AND acknowledged=0 ORDER BY rowid LIMIT 1",
+      )
+      .get(model);
+  state.sent = result?.id;
   return {
     id,
     connectionId,
@@ -456,6 +491,19 @@ async function run() {
     url.pathname = `${url.pathname.replace(/\/$/, "")}/chat/completions`;
     device.endpoint = url;
     device.model = process.env.CONCORD_RUNNER_MODEL;
+    const path = join(directory, `${device.id}.sqlite`);
+    await (await open(path, "a", 0o600)).close();
+    device.outbox = new DatabaseSync(path);
+    device.outbox.exec(`CREATE TABLE IF NOT EXISTS results (
+      id TEXT PRIMARY KEY, model TEXT NOT NULL, text TEXT,
+      ready INTEGER NOT NULL DEFAULT 0, acknowledged INTEGER NOT NULL DEFAULT 0
+    )`);
+    if (
+      device.outbox.prepare("SELECT 1 FROM results WHERE acknowledged=0").get()
+    )
+      console.error(
+        "This Runner has unsynchronized work. Check the original thread before continuing.",
+      );
   }
   console.log(
     `Reconnect with node scripts/personal-runner.mjs connect ${device.id}`,

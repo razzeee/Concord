@@ -1,11 +1,13 @@
 import { execFile, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -34,6 +36,7 @@ import { recordCommandRequest } from "@concord/commands";
 import {
   commandLimits,
   commandRequestSchema,
+  runnerTurnSchema,
   workbenchReportPageSchema,
 } from "@concord/contracts";
 import {
@@ -2018,6 +2021,47 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       expect(
         (await app.inject({ url: `${path}/journal`, headers })).statusCode,
       ).toBe(404);
+      cli.kill();
+      await once(cli, "exit");
+      let at = Date.now();
+      const pulse = async (
+        connectionId: string | null,
+        result?: { id: string; text: string },
+      ) => {
+        const model = "gpt-4o-mini";
+        at = Math.max(at + 1, Date.now());
+        const signature = sign(
+          null,
+          Buffer.from(
+            JSON.stringify([
+              "https",
+              runnerId,
+              connectionId,
+              at,
+              "worktree",
+              model,
+              result ?? null,
+            ]),
+          ),
+          privateKey,
+        ).toString("base64url");
+        const response = await app.inject({
+          method: "POST",
+          url: "/api/runner-devices/connect",
+          payload: {
+            id: runnerId,
+            connectionId,
+            model,
+            at,
+            worktree: true,
+            result,
+            signature,
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response.json();
+      };
+      const connected = await pulse(null);
       const followup = await app.inject({
         method: "POST",
         url: `${path}/messages`,
@@ -2029,8 +2073,36 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         },
       });
       expect(followup.statusCode, followup.body).toBe(202);
-      await expect.poll(() => calls.length, { timeout: 5000 }).toBe(2);
-      expect(calls[1]).toContain("Read-only answer");
+      let turn: z.infer<typeof runnerTurnSchema> | undefined;
+      await expect
+        .poll(async () => {
+          turn = (await pulse(connected.connectionId)).turn;
+          return turn;
+        })
+        .toBeDefined();
+      expect(JSON.stringify(turn)).toContain("Read-only answer");
+      const result = {
+        id: turn!.id,
+        text: "Second reply /home/device/private",
+      };
+      await database.db
+        .update(personalRunners)
+        .set({ expiresAt: new Date(0) })
+        .where(eq(personalRunners.id, runnerId));
+      const offline = await app.inject({ url: path, headers });
+      expect(offline.body).toContain("Read-only answer");
+      expect(offline.json().view.runFailure?.detail).toContain(
+        "unsynchronized",
+      );
+      const reconnect = await pulse(null);
+      expect(reconnect.turn).toBeUndefined();
+      expect((await pulse(reconnect.connectionId, result)).acknowledged).toBe(
+        result.id,
+      );
+      expect((await pulse(null, result)).acknowledged).toBe(result.id);
+      expect(
+        (await pulse(null, { ...result, text: "changed" })).acknowledged,
+      ).toBeUndefined();
       await expect
         .poll(
           async () =>
@@ -2038,9 +2110,52 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
           { timeout: 5000 },
         )
         .toBe(false);
+      await closeInteractiveSession(id);
+      expect(
+        (await app.inject({ url: path, headers })).json().view.runFailure,
+      ).toBeFalsy();
+      const another = await app.inject({
+        method: "POST",
+        url: `${path}/messages`,
+        headers,
+        payload: { content: "Last request" },
+      });
+      expect(another.statusCode, another.body).toBe(202);
+      let stale: z.infer<typeof runnerTurnSchema> | undefined;
+      await expect
+        .poll(async () => {
+          stale = (await pulse(null)).turn;
+          return stale;
+        })
+        .toBeDefined();
+      expect((await pulse(null, result)).acknowledged).toBe(result.id);
       await database.db
         .delete(personalRunnerGrants)
         .where(eq(personalRunnerGrants.runnerId, runnerId));
+      const refused = await pulse(null, { id: stale!.id, text: "Stale reply" });
+      expect(refused.acknowledged).toBeUndefined();
+      expect(refused.rejected).toBe(stale!.id);
+      await closeInteractiveSession(id);
+      const [row] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, id));
+      await rename(row!.storagePath, `${row!.storagePath}.lost`);
+      const history = await app.inject({ url: path, headers });
+      expect(history.statusCode, history.body).toBe(200);
+      expect(
+        history.json().view.items.map((item: { text: string }) => item.text),
+      ).toEqual([
+        "Explain @README.md",
+        "Read-only answer",
+        "Continue",
+        "Second reply [local path]",
+        "Last request",
+      ]);
+      expect(history.json().view.runFailure.detail).toMatch(
+        /journal.*unsynchronized/i,
+      );
+      expect(history.body).not.toMatch(/Stale reply|private/);
       expect(
         (
           await app.inject({
@@ -2120,19 +2235,51 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         .poll(async () => (await snapshot())?.pendingQuestions.length)
         .toBe(1);
       const taskId = (await snapshot())!.pendingQuestions[0]!.taskId;
+      expect(
+        (await app.inject({ url: thread, headers })).json().view
+          .pendingQuestions,
+      ).toHaveLength(1);
       await closeInteractiveSession(createdId);
       expect(await getCachedInteractiveSession(createdId)).toBeUndefined();
 
-      const response = await app.inject({
-        method: "POST",
-        url: `${thread}/questions/${taskId}/respond`,
-        headers,
-        payload: {
-          kind: "answered",
-          answers: [{ id: "framework", values: ["vitest"] }],
-        },
-      });
+      const answer = () =>
+        app.inject({
+          method: "POST",
+          url: `${thread}/questions/${taskId}/respond`,
+          headers,
+          payload: {
+            kind: "answered",
+            answers: [{ id: "framework", values: ["vitest"] }],
+          },
+        });
+      const [row] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, createdId));
+      const storage = row!.storagePath;
+      await rename(storage, `${storage}.parked`);
+      const history = await app.inject({ url: thread, headers });
+      expect(history.statusCode, history.body).toBe(200);
+      expect(history.body).toContain("Ask me which test runner to use");
+      expect(history.json().view.runFailure.detail).toContain("journal");
+      expect(history.json().view.pendingQuestions).toEqual([]);
+      expect((await answer()).statusCode).toBe(409);
+      const [other] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, threadId));
+      await cp(other!.storagePath, storage, { recursive: true });
+      expect((await answer()).statusCode).toBe(409);
+      expect(
+        (await app.inject({ url: thread, headers })).json().view.runFailure
+          .reason,
+      ).toBe("history_only");
+      await rm(storage, { recursive: true });
+      await rename(`${storage}.parked`, storage);
+      await cp(storage, `${storage}.backup`, { recursive: true });
+      const response = await answer();
       expect(response.statusCode, response.body).toBe(200);
+      expect([404, 409]).toContain((await answer()).statusCode);
       await expect
         .poll(async () => (await snapshot())?.items)
         .toEqual(
@@ -2143,6 +2290,10 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
             }),
           ]),
         );
+      await closeInteractiveSession(createdId);
+      await rename(storage, `${storage}.answered`);
+      await rename(`${storage}.backup`, storage);
+      expect((await answer()).statusCode).toBe(409);
     } finally {
       await closeInteractiveSession(createdId);
       llmMode = "fast";

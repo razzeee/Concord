@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   OrganizationRole,
+  InteractiveTranscriptItem,
   CodeReviewFinding,
   PrGuide,
   RemoteConnection,
@@ -544,6 +545,33 @@ export const workspaceInvitations = pgTable(
       table.workspaceId,
     ),
   ],
+);
+
+export const workbenchQuestionHistory = pgTable("workbench_question_history", {
+  threadId: uuid("thread_id")
+    .primaryKey()
+    .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+  entryId: integer("entry_id").notNull(),
+  journalIdentity: text("journal_identity").notNull(),
+  items: jsonb("items").$type<InteractiveTranscriptItem[]>().notNull(),
+});
+
+export const runnerEvents = pgTable(
+  "runner_events",
+  {
+    id: uuid("id").primaryKey(),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+    entryId: integer("entry_id").notNull(),
+    runnerId: uuid("runner_id").notNull(),
+    model: text("model").notNull(),
+    journalIdentity: text("journal_identity").notNull(),
+    prompt: jsonb("prompt").$type<InteractiveTranscriptItem>().notNull(),
+    accepted: boolean("accepted").notNull().default(false),
+    result: text("result"),
+  },
+  (t) => [unique().on(t.threadId, t.entryId)],
 );
 
 export const personalRunnerGrants = pgTable(

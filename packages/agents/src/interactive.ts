@@ -1760,6 +1760,19 @@ async function withReadableInteractiveJournal<T>(
   }
 }
 
+export function readWorkbenchCheckpoint(storageDir: string, entryId: number) {
+  return withReadableInteractiveJournal(storageDir, async (db) => {
+    const row = await db.get<JournalRow>(
+      "SELECT id, record FROM entries WHERE conversation_id = ? AND id = ?",
+      ROOT_CONVERSATION_ID,
+      entryId,
+    );
+    return row?.record
+      ? createHash("sha256").update(row.record).digest("hex")
+      : null;
+  });
+}
+
 export function readInteractiveJournalIdentity(
   storageDir: string,
   lastEntryId: number,
