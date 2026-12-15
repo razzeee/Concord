@@ -70,16 +70,18 @@ export function documentAuthoring(notes: Notes) {
           questions.push(missingEvidence(notes.type, heading));
         return [`## ${heading}`, ...quotes].join("\n\n");
       });
-      return draftDocumentResponseSchema.omit({ assistance: true }).parse({
-        title: lines.some((line) =>
-          line.toLowerCase().includes(title.toLowerCase()),
-        )
-          ? title
-          : lines[0]?.slice(0, 250),
-        markdown: `${body.join("\n\n")}\n`,
-        questions,
-        citations: [...citations],
-      });
+      return draftDocumentResponseSchema
+        .omit({ assistance: true, related: true })
+        .parse({
+          title: lines.some((line) =>
+            line.toLowerCase().includes(title.toLowerCase()),
+          )
+            ? title
+            : lines[0]?.slice(0, 250),
+          markdown: `${body.join("\n\n")}\n`,
+          questions,
+          citations: [...citations],
+        });
     },
   };
 }

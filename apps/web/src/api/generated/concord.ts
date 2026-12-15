@@ -280,6 +280,8 @@ import type {
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetryBody,
   PostApiWorkspacesWorkspaceIdChangesAiReviewInput201,
   PostApiWorkspacesWorkspaceIdChangesAiReviewInputBody,
+  PostApiWorkspacesWorkspaceIdChangesAuthoringContext200,
+  PostApiWorkspacesWorkspaceIdChangesAuthoringContextBody,
   PostApiWorkspacesWorkspaceIdChangesDraftDocument200,
   PostApiWorkspacesWorkspaceIdChangesDraftDocumentBody,
   PostApiWorkspacesWorkspaceIdChangesDraftStory200,
@@ -22787,6 +22789,75 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdChangesPreviewMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdChangesAuthoringContextUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/changes/authoring-context`
+}
+
+export const postApiWorkspacesWorkspaceIdChangesAuthoringContext = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdChangesAuthoringContextBody: PostApiWorkspacesWorkspaceIdChangesAuthoringContextBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdChangesAuthoringContext200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdChangesAuthoringContext200>(getPostApiWorkspacesWorkspaceIdChangesAuthoringContextUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdChangesAuthoringContextBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationKey = () => ['postApiWorkspacesWorkspaceIdChangesAuthoringContext'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdChangesAuthoringContext>>, TError,PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdChangesAuthoringContext>>, TError,PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdChangesAuthoringContext>>, PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdChangesAuthoringContext(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdChangesAuthoringContext>>>
+    export type PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationBody = PostApiWorkspacesWorkspaceIdChangesAuthoringContextBody
+    export type PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdChangesAuthoringContextBody}
+
+    export const usePostApiWorkspacesWorkspaceIdChangesAuthoringContext = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdChangesAuthoringContext>>, TError,PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdChangesAuthoringContext>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdChangesAuthoringContextMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdChangesDraftStoryUrl = (workspaceId: string,) => {

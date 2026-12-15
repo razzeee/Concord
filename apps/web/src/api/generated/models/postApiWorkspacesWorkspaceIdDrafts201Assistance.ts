@@ -11,7 +11,7 @@ export type PostApiWorkspacesWorkspaceIdDrafts201Assistance = {
   /** @pattern ^[0-9a-f]{40,64}$ */
   revision: string;
   /**
-     * @maxItems 8
+     * @maxItems 16
      * @items.maxLength 1024
      */
   sources: string[];

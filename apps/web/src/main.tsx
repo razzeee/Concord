@@ -6478,7 +6478,9 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const title = `${path ? "Edit" : "New"} ${story ? "story" : "document"}`;
   const error =
     saveExisting.error ??
-    saveDocument.error ??
+    (saveDocument.error?.code === "related_work_changed"
+      ? null
+      : saveDocument.error) ??
     latest.error ??
     (!recovered ? source.error : null);
   const done = (number: number, submitted = true) => {
@@ -6496,6 +6498,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   async function save(
     artifact: DraftArtifactInput,
     assistance?: LocalContextEdit["assistance"],
+    confirmedRelated?: string,
   ) {
     if (!change || saveBlocked) return;
     const saved =
@@ -6517,6 +6520,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
               path: change.path,
               requestId: editId,
               ...(assistance && { assistance }),
+              ...(confirmedRelated && { confirmedRelated }),
               baseRevision: change.baseRevision,
               ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
               ...omitUndefined({ reviewUpdate: change.reviewUpdate }),

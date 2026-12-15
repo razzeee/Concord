@@ -1,4 +1,5 @@
 import * as concord from "@/api/generated/concord";
+import { ConsultedSources, useAuthoringContext } from "@/authoring-context";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -922,6 +923,7 @@ export function NewDocumentDraftPage({
     "";
   const [touched, setTouched] = useState(false);
   const [assistance, setAssistance] = useState(initial?.assistance);
+  const context = useAuthoringContext(workspaceId, docType, baseRevision);
   const [suggestion, setSuggestion] = useState<{
     result: Awaited<
       ReturnType<
@@ -946,6 +948,7 @@ export function NewDocumentDraftPage({
     if (type === docType) return;
     markEdited();
     setDocType(type);
+    context.reset();
     setAssistance(undefined);
     setSuggestion(undefined);
     setNotice("");
@@ -968,7 +971,14 @@ export function NewDocumentDraftPage({
       const result =
         await concord.postApiWorkspacesWorkspaceIdChangesDraftDocument(
           workspaceId,
-          { requestId, baseRevision, type: docType, title, markdown },
+          {
+            requestId,
+            baseRevision,
+            type: docType,
+            title,
+            markdown,
+            references: context.references,
+          },
           { signal: controller.signal },
         );
       if (controller.signal.aborted) return;
@@ -976,6 +986,7 @@ export function NewDocumentDraftPage({
       markEdited();
       setSuggestion({ result, title, editedMarkdown, previous: assistance });
       setAssistance(result.assistance);
+      context.showMatches(result.related);
       setTitle(result.title);
       setMarkdown(result.markdown);
     } catch {
@@ -1022,6 +1033,7 @@ export function NewDocumentDraftPage({
   const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       onError: (error) => {
+        context.onSaveError(error, artifact);
         if (isAuthoringReadinessError(error)) {
           toast({ title: error.message });
           retry();
@@ -1172,7 +1184,13 @@ export function NewDocumentDraftPage({
               className={`flex flex-col gap-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!validPath || !canCreateDraft || create.isPending) return;
+                if (
+                  !validPath ||
+                  !canCreateDraft ||
+                  create.isPending ||
+                  context.blocked
+                )
+                  return;
                 cancelDrafting();
                 create.mutate({
                   workspaceId,
@@ -1181,6 +1199,9 @@ export function NewDocumentDraftPage({
                     baseRevision,
                     requestId,
                     ...(assistance && { assistance }),
+                    ...(context.confirmedRelated && {
+                      confirmedRelated: context.confirmedRelated,
+                    }),
                     artifact,
                   },
                 });
@@ -1261,6 +1282,7 @@ export function NewDocumentDraftPage({
                       >
                         {drafting ? "Cancel drafting" : "Draft with AI"}
                       </Button>
+                      {context.picker(drafting)}
                       {suggestion &&
                         !drafting &&
                         title === suggestion.result.title &&
@@ -1273,6 +1295,7 @@ export function NewDocumentDraftPage({
                               setTitle(suggestion.title);
                               setMarkdown(suggestion.editedMarkdown);
                               setAssistance(suggestion.previous);
+                              context.showMatches();
                               setSuggestion(undefined);
                               setNotice("Notes restored.");
                             }}
@@ -1302,13 +1325,10 @@ export function NewDocumentDraftPage({
                             </ul>
                           </>
                         )}
-                        <p className="text-xs text-muted-foreground">
-                          {suggestion.result.citations.length
-                            ? `Sources at ${baseRevision.slice(0, 8)}: ${suggestion.result.citations.join(", ")}`
-                            : "Based on your notes."}
-                        </p>
+                        <ConsultedSources result={suggestion.result} />
                       </div>
                     )}
+                    {context.panel}
                   </div>
                 )}
                 <div className="grid gap-4 lg:grid-cols-2">
@@ -1407,7 +1427,9 @@ export function NewDocumentDraftPage({
                   </AlertDescription>
                 </Alert>
               )}
-              {create.isError && !isAuthoringReadinessError(create.error) ? (
+              {create.isError &&
+              create.error.code !== "related_work_changed" &&
+              !isAuthoringReadinessError(create.error) ? (
                 <ErrorAlert message={create.error.message} />
               ) : null}
               <div className="flex items-center gap-3">
@@ -1437,7 +1459,12 @@ export function NewDocumentDraftPage({
                 )}
                 <Button
                   type="submit"
-                  disabled={!validPath || !canCreateDraft || create.isPending}
+                  disabled={
+                    !validPath ||
+                    !canCreateDraft ||
+                    create.isPending ||
+                    context.blocked
+                  }
                 >
                   {create.isPending ? "Saving..." : "Save draft"}
                 </Button>

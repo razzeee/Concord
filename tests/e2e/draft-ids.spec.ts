@@ -84,6 +84,124 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
+for (const kind of ["story", "document"]) {
+  test(`chooses sources and rechecks related work for a ${kind}`, async ({
+    page,
+  }, info) => {
+    const path = "context/product/features/ledger.md";
+    const revision = "a".repeat(40);
+    const assistance = {
+      runId: draftId,
+      sources: [path],
+      revision,
+      signature: "b".repeat(64),
+    };
+    const related = {
+      version: "c".repeat(64),
+      matches: [
+        { kind: "published", path, title: "Refund ledger", number: null },
+      ],
+    };
+    const updated = {
+      version: "d".repeat(64),
+      matches: [{ kind: "review", number: 42, path, title: "Refund amount" }],
+    };
+    await page.route(`${base}/changes/authoring-context`, (route) =>
+      route.fulfill({
+        json: {
+          references: [{ title: "Ledger", path }],
+          related: route.request().postDataJSON().outcome ? updated : related,
+        },
+      }),
+    );
+    await page.route(`${base}/changes/draft-${kind}`, (route) =>
+      route.fulfill({
+        json: {
+          title: "Refund receipt",
+          questions: [],
+          citations: [],
+          assistance,
+          related,
+          ...(kind === "story"
+            ? {
+                description: "Show the amount.",
+                acceptanceCriteria: "The receipt shows tax.",
+              }
+            : { markdown: "## Overview\n\nShow the amount." }),
+        },
+      }),
+    );
+    const confirmations: string[] = [];
+    await page.route(`${base}/drafts`, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      confirmations.push(route.request().postDataJSON().confirmedRelated);
+      if (confirmations.length === 1)
+        return route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: "related_work_changed",
+              message: "Check related work.",
+            },
+          },
+        });
+      return route.fallback();
+    });
+    await page.goto(
+      `/product-workspace/${kind === "story" ? "product" : "drafts/new"}`,
+    );
+    if (kind === "story") await page.locator("#start-story").click();
+    await page.getByLabel("Title", { exact: true }).fill("Receipt");
+    await page.getByRole("button", { name: "Choose sources" }).click();
+    const ledger = page.getByRole("checkbox", { name: /Ledger/ });
+    await ledger.check();
+    await ledger.uncheck();
+    await ledger.check();
+    const capture = async (state: string) => {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await page.screenshot({
+          path: info.outputPath(`${kind}-${state}-${colorScheme}.png`),
+        });
+      }
+    };
+    await ledger.evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await capture("sources");
+    const generated = page.waitForRequest(`**${base}/changes/draft-${kind}`);
+    await page.getByRole("button", { name: "Draft with AI" }).click();
+    expect((await generated).postDataJSON().references).toEqual([path]);
+    await expect(page.getByText(revision, { exact: false })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Refund ledger/ }),
+    ).toHaveAttribute("href", `/product-workspace/artifacts/${path}`);
+    const save = page.getByRole("button", { name: "Save draft", exact: true });
+    await expect(save).toBeDisabled();
+    const proceed = page.getByRole("checkbox", {
+      name: "Save as a separate draft",
+    });
+    await proceed.evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await capture("published");
+    await proceed.check();
+    await expect(save).toBeEnabled();
+    await proceed.uncheck();
+    await expect(save).toBeDisabled();
+    await proceed.check();
+    await save.click();
+    await expect(
+      page.getByRole("link", { name: /Refund amount/ }),
+    ).toHaveAttribute("href", "/product-workspace/drafts/42");
+    await expect(page.getByText(/Related work changed/)).toBeVisible();
+    await expect(proceed).not.toBeChecked();
+    await proceed.evaluate((e) => e.scrollIntoView({ block: "center" }));
+    await capture("review");
+    await proceed.check();
+    await save.click();
+    await expect
+      .poll(() => confirmations)
+      .toEqual([related.version, updated.version]);
+  });
+}
+
 test("drafts a story without losing notes or intervening edits", async ({
   page,
 }, info) => {

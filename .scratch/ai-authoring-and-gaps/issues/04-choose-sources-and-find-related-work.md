@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Let authors include additional accessible references and inspect which revisions informed a result. Exclude revoked sources from suggestions and summaries.
-- [ ] Check published work, shared drafts and pending reviews for similar outcomes. Offer to inspect a match or proceed separately and recheck before saving.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Let authors include additional accessible references and inspect which revisions informed a result. Exclude revoked sources from suggestions and summaries.
+- [x] Check published work, shared drafts and pending reviews for similar outcomes. Offer to inspect a match or proceed separately and recheck before saving.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

@@ -1,4 +1,5 @@
 import * as concord from "@/api/generated/concord";
+import { ConsultedSources, useAuthoringContext } from "@/authoring-context";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import { replaceEqualDeep } from "@tanstack/react-query";
@@ -172,6 +173,7 @@ export function StoryForm({
   onSave?: (
     artifact: DraftArtifactInput,
     assistance?: StoryAssistance,
+    confirmedRelated?: string,
   ) => Promise<unknown>;
   saveLabel?: string;
   saveDisabled?: boolean;
@@ -214,6 +216,7 @@ export function StoryForm({
   const [dirty, setDirty] = useState(initialDirty);
   const editVersion = useRef(0);
   const assistance = useRef(authoring?.assistance);
+  const context = useAuthoringContext(workspaceId, "story", draft.baseRevision);
   const activeRequest = useRef<AbortController | null>(null);
   useEffect(() => () => activeRequest.current?.abort(), []);
   const [drafting, setDrafting] = useState(false);
@@ -429,6 +432,7 @@ export function StoryForm({
           workspaceId,
           {
             requestId: authoring.requestId,
+            references: context.references,
             baseRevision: draft.baseRevision,
             title: artifact.title,
             description: bodyFields.description,
@@ -450,6 +454,7 @@ export function StoryForm({
         version: version + 1,
       });
       assistance.current = result.assistance;
+      context.showMatches(result.related);
       setBodyFields(projectStoryMarkdown(markdown));
       change({ title: result.title, markdown });
     } catch (error) {
@@ -504,14 +509,18 @@ export function StoryForm({
             resolveMode.onSubmit(artifact);
             return;
           }
-          if (!onSave) return;
+          if (!onSave || context.blocked) return;
           const savingVersion = editVersion.current;
           try {
             cancelDrafting();
-            await onSave(artifact, assistance.current);
+            await onSave(
+              artifact,
+              assistance.current,
+              context.confirmedRelated,
+            );
             if (savingVersion === editVersion.current) setDirty(false);
-          } catch {
-            return;
+          } catch (error) {
+            context.onSaveError(error, artifact);
           }
         }}
       >
@@ -565,6 +574,7 @@ export function StoryForm({
               >
                 {drafting ? "Cancel drafting" : "Draft with AI"}
               </Button>
+              {context.picker(drafting)}
               {suggestion &&
                 !drafting &&
                 suggestion.version === editVersion.current && (
@@ -574,6 +584,7 @@ export function StoryForm({
                     variant="ghost"
                     onClick={() => {
                       assistance.current = suggestion.previous;
+                      context.showMatches();
                       change(suggestion.before);
                       setBodyFields(
                         projectStoryMarkdown(suggestion.before.markdown),
@@ -606,23 +617,10 @@ export function StoryForm({
                     </ul>
                   </div>
                 )}
-                <div className="text-xs text-muted-foreground">
-                  {suggestion.result.citations.length ? (
-                    <>
-                      <p>
-                        Sources at{" "}
-                        {suggestion.result.assistance.revision.slice(0, 8)}
-                      </p>
-                      {suggestion.result.citations.map((path) => (
-                        <p key={path}>{path}</p>
-                      ))}
-                    </>
-                  ) : (
-                    "Based on your notes."
-                  )}
-                </div>
+                <ConsultedSources result={suggestion.result} />
               </div>
             )}
+            {context.panel}
           </div>
         )}
         <FieldSet disabled={pending}>
@@ -998,7 +996,12 @@ export function StoryForm({
               <Button
                 type="submit"
                 variant={dirty || !ready ? "default" : "outline"}
-                disabled={pending || saveDisabled || Boolean(localError)}
+                disabled={
+                  pending ||
+                  saveDisabled ||
+                  context.blocked ||
+                  Boolean(localError)
+                }
               >
                 {pending ? "Saving..." : saveLabel}
               </Button>
