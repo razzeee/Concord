@@ -90,6 +90,7 @@ export type RunnerQuestion = z.infer<typeof runnerQuestionSchema>;
 export const runnerTurnSchema = z
   .object({
     id: idSchema,
+    workspaceId: idSchema.optional(),
     threadId: idSchema,
     model: runnerModelSchema,
     actorId: idSchema.optional(),
@@ -110,6 +111,18 @@ export const runnerTurnSchema = z
       ? !!turn.actorId && !turn.messages.length
       : turn.messages.length > 0,
   );
+const tokenCount = z.number().int().nonnegative().nullable();
+const runnerUsageSchema = z
+  .object({
+    workspaceId: idSchema,
+    revision: z.number().int().positive().max(2147483647),
+    inputTokens: tokenCount,
+    outputTokens: tokenCount,
+    cacheReadTokens: tokenCount,
+    cacheWriteTokens: tokenCount,
+    costUsd: z.number().nonnegative().nullable(),
+  })
+  .strict();
 export const runnerPulseSchema = z
   .object({
     id: idSchema,
@@ -122,6 +135,7 @@ export const runnerPulseSchema = z
         id: idSchema,
         text: z.string().min(1).max(64000).nullable(),
         parked: runnerQuestionSchema.optional(),
+        usage: runnerUsageSchema.optional(),
       })
       .strict()
       .optional(),
@@ -2633,6 +2647,10 @@ export const aiUsageQuerySchema = z.object({
 });
 const aiUsageTotalsSchema = z.object({
   calls: z.number().int(),
+  cacheReadTokens: z.number().int().nullable(),
+  cacheWriteTokens: z.number().int().nullable(),
+  missingCacheRead: z.number().int(),
+  missingCacheWrite: z.number().int(),
   inputTokens: z.number().int().nullable(),
   outputTokens: z.number().int().nullable(),
   costUsd: z.number().nullable(),
@@ -2656,6 +2674,9 @@ export type AiUsageResponse = z.infer<typeof aiUsageResponseSchema>;
 export type AiUsageKind = z.infer<typeof aiUsageKindSchema>;
 export type ProviderUsageReport = {
   callId: string;
+  revision: number;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
   provider: string;
   model: string;
   inputTokens: number | null;

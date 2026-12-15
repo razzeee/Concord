@@ -2543,9 +2543,30 @@ StatementSync.prototype.run = function (...args) {
       expect((await pulse(connected.connectionId)).turn).toBeUndefined();
       expect((await capacity()).active).toEqual(["turn"]);
       await pause(true);
+      const usageTotals = async () =>
+        (
+          await app.inject({
+            url: `/api/workspaces/${workspaceId}/ai-usage?scope=workspace_bot&runId=${id}`,
+            headers: { cookie: ownerCookie },
+          })
+        ).json().totals;
+      expect(await usageTotals()).toMatchObject({
+        calls: 2,
+        inputTokens: null,
+        missingInput: 2,
+      });
       const result = {
         id: turn.id,
         text: "Second reply /home/device/private",
+        usage: {
+          workspaceId,
+          revision: 1,
+          inputTokens: 7,
+          outputTokens: 2,
+          cacheReadTokens: 2,
+          cacheWriteTokens: null,
+          costUsd: 0,
+        },
       };
       await database.db
         .update(personalRunners)
@@ -2562,10 +2583,86 @@ StatementSync.prototype.run = function (...args) {
         active: ["turn"],
         blocked: "paused",
       });
+      const foreign = {
+        ...result,
+        usage: { ...result.usage, workspaceId: randomUUID() },
+      };
+      expect((await pulse(reconnect.connectionId, foreign)).rejected).toBe(
+        result.id,
+      );
       expect((await pulse(reconnect.connectionId, result)).acknowledged).toBe(
         result.id,
       );
       expect((await pulse(null, result)).acknowledged).toBe(result.id);
+      const updated = {
+        ...result,
+        usage: {
+          ...result.usage,
+          revision: 3,
+          inputTokens: 11,
+          outputTokens: 4,
+          costUsd: 0.25,
+        },
+      };
+      expect((await pulse(null, updated)).acknowledged).toBe(result.id);
+      expect((await pulse(null, result)).acknowledged).toBe(result.id);
+      expect((await pulse(null, foreign)).rejected).toBe(result.id);
+      expect(await usageTotals()).toMatchObject({
+        calls: 2,
+        inputTokens: 11,
+        outputTokens: 4,
+        cacheReadTokens: 2,
+        cacheWriteTokens: null,
+        costUsd: 0.25,
+      });
+      const archive = join(tempDir, runnerId);
+      const file = join(
+        archive,
+        "scoped-agentsview",
+        workspaceId,
+        `${id}.jsonl`,
+      );
+      await prepareAgentsViewArchive(url!, archive, workspaceId);
+      const exported = await readFile(file, "utf8");
+      expect(exported).not.toContain("/home/device/private");
+      expect(
+        exported
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+          .filter((entry) => entry.message?.usage),
+      ).toMatchObject([
+        {
+          message: {
+            usage: {
+              input: null,
+              output: null,
+              cacheRead: null,
+              cost: { total: null },
+            },
+          },
+        },
+        {
+          id: result.id,
+          actorId: ownerUserId,
+          runnerId,
+          workspaceId,
+          message: {
+            provider: "openai-completions",
+            model: "gpt-4o-mini",
+            usage: {
+              input: 9,
+              output: 4,
+              cacheRead: 2,
+              cacheWrite: null,
+              cost: { total: 0.25 },
+            },
+          },
+        },
+      ]);
+      await rm(file);
+      await prepareAgentsViewArchive(url!, archive, workspaceId);
+      expect(await readFile(file, "utf8")).toBe(exported);
       expect(
         (await pulse(null, { ...result, text: "changed" })).acknowledged,
       ).toBeUndefined();
@@ -2628,6 +2725,13 @@ StatementSync.prototype.run = function (...args) {
       expect(JSON.stringify(await capacity())).not.toMatch(
         /Stale reply|private|\/home\//,
       );
+      const revoked = { ...result, usage: { ...result.usage, revision: 4 } };
+      expect((await pulse(null, revoked)).rejected).toBe(result.id);
+      expect(await usageTotals()).toMatchObject({
+        calls: 3,
+        inputTokens: 11,
+        costUsd: 0.25,
+      });
       if (organizationId)
         await database.db
           .delete(personalRunnerGrants)

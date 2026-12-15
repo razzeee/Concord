@@ -140,6 +140,7 @@ import {
 } from "./implementation-mismatches.js";
 import {
   agentsViewArchiveRoot,
+  syncRunnerTranscripts,
   syncReviewTranscripts,
 } from "./agentsview-archive.js";
 import {
@@ -4049,14 +4050,15 @@ export function registerPlatformExtensionRoutes(
           profile,
           "code_review",
           reviewId,
+          ctx.user.id,
         );
         const models = await createConfiguredModels({
           provider: profile.provider,
           model: effectiveModel,
           baseUrl: profile.baseUrl,
           async recordUsage(report) {
-            transcript.usage(report);
             await saveUsage(report);
+            transcript.usage(report);
           },
           apiKey,
         });
@@ -8363,7 +8365,6 @@ export function registerPlatformExtensionRoutes(
       const model = thread.modelOverride ?? profile.model;
       return {
         catalogRevision: catalogRevision(await enabledReads(db, workspaceId)),
-        threadExport: threadExportContext(thread),
         storageDir: thread.storagePath,
         env: createWorktreeExecutionEnv(thread.worktreePath),
         openForAbort: purpose === "abort",
@@ -8406,6 +8407,7 @@ export function registerPlatformExtensionRoutes(
             db,
             runnerId,
             lease.grantId,
+            { profile, actorId: actor.userId },
             thread.storagePath,
             {
               threadId: thread.id,
@@ -13997,6 +13999,11 @@ export function registerPlatformExtensionRoutes(
       return {
         synced:
           sessions.length +
+          (await syncRunnerTranscripts(
+            db,
+            agentsViewArchiveRoot(),
+            ctx.workspaceId,
+          )) +
           syncReviewTranscripts(agentsViewArchiveRoot(), ctx.workspaceId),
       };
     },
@@ -14223,7 +14230,13 @@ export function registerPlatformExtensionRoutes(
         model: activeModel.model,
         baseUrl: profile.baseUrl,
         apiKey: agentProfileApiKey(profile),
-        recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
+        recordUsage: recordProfileUsage(
+          db,
+          profile,
+          "workbench",
+          thread.id,
+          ctx.user.id,
+        ),
         signal: AbortSignal.timeout(45_000),
         prompt: [
           instructions,

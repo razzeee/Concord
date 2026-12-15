@@ -17,6 +17,7 @@ import type { reviewRunRequestSchema } from "./http-contracts.js";
 import { z } from "zod";
 import {
   agentsViewArchiveRoot,
+  piUsage,
   publishReviewTranscript,
   reviewArchiveDirectory,
 } from "./agentsview-archive.js";
@@ -75,7 +76,10 @@ export function reviewTranscript(
   let publish: (() => void) | undefined;
   let parentId: string | null = null;
   let pass = "Preparation";
-  const usage = new Map<string, ProviderUsageReport>();
+  const usage = new Map<
+    string,
+    { pass: string; report: ProviderUsageReport }
+  >();
   let receivedReply = false;
   function record(role: string, message: string, report?: ProviderUsageReport) {
     if (!path) return;
@@ -93,11 +97,7 @@ export function reviewTranscript(
         role,
         provider: report?.provider ?? input.provider,
         model: report?.model ?? input.model,
-        usage: report && {
-          input: report.inputTokens,
-          output: report.outputTokens,
-          cost: { total: report.costUsd },
-        },
+        usage: report && piUsage(report),
         content: [{ type: "text", text }],
       },
     };
@@ -105,20 +105,23 @@ export function reviewTranscript(
     parentId = id;
     publish?.();
   }
-  function passStatus() {
+  function passStatus(final = false) {
     let available = false;
-    for (const report of usage.values()) {
-      available ||=
-        report.inputTokens !== null ||
-        report.outputTokens !== null ||
-        report.costUsd !== null;
-      record(
-        "assistant",
-        `${pass} usage (null = unavailable): ${JSON.stringify(report)}`,
-        report,
-      );
+    for (const { pass: source, report } of usage.values()) {
+      if (source === pass)
+        available ||=
+          report.inputTokens !== null ||
+          report.outputTokens !== null ||
+          report.cacheReadTokens !== null ||
+          report.cacheWriteTokens !== null ||
+          report.costUsd !== null;
+      if (final)
+        record(
+          "assistant",
+          `${source} usage (null = unavailable): ${JSON.stringify(report)}`,
+          report,
+        );
     }
-    usage.clear();
     return `${pass}: ${receivedReply ? "response captured" : "assistant transcript unavailable"}; ${available ? "usage reported" : "usage unavailable"}`;
   }
   return {
@@ -164,14 +167,14 @@ export function reviewTranscript(
         const reason = reviewFailure(error);
         record(
           "assistant",
-          `${passStatus()}\nOutcome: failed\n${reason.slice(0, 1000)}`,
+          `${passStatus(true)}\nOutcome: failed\n${reason.slice(0, 1000)}`,
         );
         throw error;
       }
       const publishFinal = publish;
       publish = undefined;
       try {
-        record("assistant", `${passStatus()}\nOutcome: completed`);
+        record("assistant", `${passStatus(true)}\nOutcome: completed`);
         publishFinal?.();
       } catch {
         console.error(
@@ -202,7 +205,9 @@ export function reviewTranscript(
     },
     usage(report: ProviderUsageReport) {
       if (!path) return;
-      usage.set(report.callId, report);
+      const previous = usage.get(report.callId);
+      if (previous && previous.report.revision >= report.revision) return;
+      usage.set(report.callId, { pass: previous?.pass ?? pass, report });
       record(
         "assistant",
         `${pass} usage checkpoint (null = unavailable): ${JSON.stringify(report)}`,

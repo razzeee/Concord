@@ -3170,7 +3170,7 @@ export async function openInteractivePiSession(
     if (runnerTurn)
       throw new Error("Personal runner threads cannot switch models");
     registeredProfileId = undefined;
-    await registerConfiguredModel(models, credentials, next);
+    await registerConfiguredModel(models, credentials, attributed(next));
     registeredProfileId = next.agentProfileId;
   };
 
@@ -3213,6 +3213,19 @@ export async function openInteractivePiSession(
     const [patId] = sources;
     return { kind: "user", userId: only, ...(patId ? { patId } : {}) };
   };
+  function attributed(model: InteractiveModel): ConfiguredModel {
+    const save = model.recordUsage;
+    if (!save) return model;
+    return {
+      ...model,
+      async recordUsage(report) {
+        await save(
+          report,
+          report.revision === 0 ? await resolveActiveUserId() : undefined,
+        );
+      },
+    };
+  }
   const { models, credentials } = await createConfiguredModelsWithStore(
     runnerTurn
       ? {
@@ -3220,7 +3233,7 @@ export async function openInteractivePiSession(
           runnerCompletion: async (...args) =>
             runnerTurn(await resolveActiveActor(), ...args),
         }
-      : config,
+      : attributed(config),
   );
   const resolveActiveUserId = async () => {
     const actor = await resolveActiveActor();

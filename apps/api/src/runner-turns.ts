@@ -10,13 +10,22 @@ import {
   redactToolSecrets,
 } from "@concord/agents/interactive";
 import {
+  aiUsageCalls as calls,
+  type workspaceAgentProfiles,
   runnerEvents,
   personalRunnerGrants,
   personalRunners,
   interactiveThreads,
   type createDatabase,
 } from "@concord/database";
-import { and, desc, eq, exists, gt, isNull } from "drizzle-orm";
+import { and, desc, eq, exists, gt, isNull, lt } from "drizzle-orm";
+import { loadWorkspaceAccess } from "@concord/auth";
+import { decideWorkspaceAction } from "@concord/policy";
+import { runnerConnection } from "./personal-runner-access.js";
+import {
+  agentsViewArchiveRoot,
+  syncRunnerTranscripts,
+} from "./agentsview-archive.js";
 import { isDeepStrictEqual } from "node:util";
 import { EventEmitter, once } from "node:events";
 import { getCachedInteractiveSession } from "./interactive-workbench.js";
@@ -30,12 +39,25 @@ type Pending = {
   runnerId: string;
   turn: Turn;
   grantId: string;
+  attempt: typeof calls.$inferInsert;
   claimed: boolean;
   authorize: (connectionId: string) => Promise<boolean>;
   finish: (text: string | null, parked?: RunnerQuestion) => void;
 };
 const pending = new Map<string, Pending>();
 const pulses = new EventEmitter();
+
+async function publish(db: Database, workspaceId: string, threadId: string) {
+  if (workspaceId !== process.env.AGENTSVIEW_WORKSPACE_ID) return;
+  await syncRunnerTranscripts(
+    db,
+    agentsViewArchiveRoot(),
+    workspaceId,
+    threadId,
+  ).catch(() => {
+    console.error(`Could not export Runner thread ${threadId} to AgentsView`);
+  });
+}
 
 export async function confirmRunnerJournal(runnerId: string, digest: string) {
   return once(pulses, runnerId, { signal: AbortSignal.timeout(3500) }).then(
@@ -62,6 +84,10 @@ export async function dispatchRunnerTurn(
   db: Database,
   runnerId: string,
   grantId: string,
+  {
+    profile,
+    actorId,
+  }: { profile: typeof workspaceAgentProfiles.$inferSelect; actorId: string },
   storagePath: string,
   input: Omit<Turn, "id">,
   signal: AbortSignal,
@@ -85,7 +111,11 @@ export async function dispatchRunnerTurn(
     };
     input.messages = [];
   }
-  const turn = runnerTurnSchema.parse({ ...input, id: crypto.randomUUID() });
+  const turn = runnerTurnSchema.parse({
+    ...input,
+    workspaceId: profile.workspaceId,
+    id: crypto.randomUUID(),
+  });
   if (signal.aborted) throw new Error("Personal runner unavailable");
   const view = await (
     await getCachedInteractiveSession(turn.threadId)
@@ -133,6 +163,19 @@ export async function dispatchRunnerTurn(
       runnerId,
       turn,
       grantId,
+      attempt: {
+        callId: turn.id,
+        workspaceId: profile.workspaceId,
+        runId: turn.threadId,
+        kind: "workbench",
+        profileId: profile.id,
+        ownerUserId: profile.ownerUserId,
+        provider: profile.provider,
+        model: turn.model,
+        actorId,
+        runnerId,
+        runnerGrantId: grantId,
+      },
       claimed: false,
       authorize: async (connectionId) =>
         (await readWorkbenchCheckpoint(storagePath, entryId)) ===
@@ -158,6 +201,39 @@ export async function exchangeRunnerTurn(
     : Array.from(pending.values()).find(
         (p) => p.runnerId === id && p.turn.model === model && !p.claimed,
       );
+  const authorized = (threadId: string, grantId: string) =>
+    exists(
+      db
+        .select({ id: personalRunners.id })
+        .from(personalRunners)
+        .innerJoin(
+          personalRunnerGrants,
+          eq(personalRunnerGrants.runnerId, personalRunners.id),
+        )
+        .innerJoin(
+          interactiveThreads,
+          and(
+            eq(interactiveThreads.id, threadId),
+            eq(
+              interactiveThreads.workspaceId,
+              personalRunnerGrants.workspaceId,
+            ),
+          ),
+        )
+        .where(
+          and(
+            eq(personalRunners.id, id),
+            eq(personalRunnerGrants.id, grantId),
+            eq(personalRunners.connectionId, connectionId),
+            isNull(personalRunners.revokedAt),
+            gt(personalRunners.expiresAt, new Date()),
+            eq(personalRunners.model, model),
+            eq(interactiveThreads.personalRunnerId, id),
+            eq(interactiveThreads.status, "active"),
+          ),
+        ),
+    );
+  const usage = result?.usage;
   if (result && entry?.runnerId !== id) {
     const [receipt] = await db
       .select({ result: runnerEvents.result, parked: runnerEvents.parked })
@@ -177,13 +253,71 @@ export async function exchangeRunnerTurn(
         receipt.parked ? runnerQuestionSchema.parse(receipt.parked) : undefined,
         result.parked,
       )
-    )
+    ) {
+      if (usage) {
+        const [attempt] = await db
+          .select()
+          .from(calls)
+          .where(
+            and(
+              eq(calls.callId, result.id),
+              eq(calls.runnerId, id),
+              eq(calls.workspaceId, usage.workspaceId),
+              eq(calls.model, model),
+            ),
+          );
+        if (!attempt?.actorId) return { rejected: result.id };
+        if (usage.revision > attempt.revision) {
+          const access = await loadWorkspaceAccess(
+            db,
+            attempt.actorId,
+            usage.workspaceId,
+          );
+          const lease = await runnerConnection(
+            db,
+            usage.workspaceId,
+            attempt.actorId,
+            id,
+            model,
+            true,
+          );
+          if (
+            !access ||
+            access.archived ||
+            decideWorkspaceAction(
+              access.roles,
+              access.capabilities,
+              "engineering.use",
+              access.archived,
+            ).outcome !== "allow" ||
+            lease?.connectionId !== connectionId ||
+            lease.grantId !== attempt.runnerGrantId
+          )
+            return { rejected: result.id };
+          const [updated] = await db
+            .update(calls)
+            .set({ ...usage, reportedAt: new Date() })
+            .where(
+              and(
+                eq(calls.callId, result.id),
+                lt(calls.revision, usage.revision),
+                authorized(attempt.runId, lease.grantId),
+              ),
+            )
+            .returning({ id: calls.callId });
+          if (!updated) return { rejected: result.id };
+          await publish(db, usage.workspaceId, attempt.runId);
+        }
+      }
       return { acknowledged: result.id };
+    }
     await db.transaction((tx) => release(tx, id, result.id, "turn", false));
     return { rejected: result.id };
   }
   if (!entry || entry.turn.model !== model || (result && !entry.claimed))
     return;
+  if (result && usage && usage.workspaceId !== entry.attempt.workspaceId)
+    return { rejected: result.id };
   if (!(await entry.authorize(connectionId).catch(() => false))) {
     if (result)
       await db.transaction((tx) => release(tx, id, result.id, "turn", false));
@@ -197,13 +331,15 @@ export async function exchangeRunnerTurn(
       return;
     }
     try {
-      const admitted = await db.transaction((tx) =>
-        reserve(tx, id, entry.turn.id, {
+      const admitted = await db.transaction(async (tx) => {
+        const reserved = await reserve(tx, id, entry.turn.id, {
           kind: "turn",
           connectionId,
           grantId: entry.grantId,
-        }),
-      );
+        });
+        if (reserved) await tx.insert(calls).values(entry.attempt);
+        return reserved;
+      });
       if (!admitted) return;
     } catch (error) {
       if (!(error instanceof ExtensionHttpError)) throw error;
@@ -254,45 +390,28 @@ export async function exchangeRunnerTurn(
         and(
           eq(runnerEvents.id, result.id),
           eq(runnerEvents.accepted, false),
-          exists(
-            tx
-              .select({ id: personalRunners.id })
-              .from(personalRunners)
-              .innerJoin(
-                personalRunnerGrants,
-                eq(personalRunnerGrants.runnerId, personalRunners.id),
-              )
-              .innerJoin(
-                interactiveThreads,
-                and(
-                  eq(interactiveThreads.id, entry.turn.threadId),
-                  eq(
-                    interactiveThreads.workspaceId,
-                    personalRunnerGrants.workspaceId,
-                  ),
-                ),
-              )
-              .where(
-                and(
-                  eq(personalRunners.id, id),
-                  eq(personalRunnerGrants.id, entry.grantId),
-                  eq(personalRunners.connectionId, connectionId),
-                  isNull(personalRunners.revokedAt),
-                  gt(personalRunners.expiresAt, new Date()),
-                  eq(personalRunners.model, model),
-                  eq(interactiveThreads.personalRunnerId, id),
-                  eq(interactiveThreads.status, "active"),
-                ),
-              ),
-          ),
+          authorized(entry.turn.threadId, entry.grantId),
         ),
       )
       .returning({ id: runnerEvents.id });
+    if (saved && usage)
+      await tx
+        .update(calls)
+        .set({ ...usage, reportedAt: new Date() })
+        .where(
+          and(
+            eq(calls.callId, result.id),
+            eq(calls.workspaceId, usage.workspaceId),
+            eq(calls.runnerId, id),
+            lt(calls.revision, usage.revision),
+          ),
+        );
     if (saved) await release(tx, id, result.id, "turn", !!text || !!parked);
     return saved;
   });
   if (!accepted) return;
   entry.finish(text, parked);
+  await publish(db, entry.attempt.workspaceId, entry.turn.threadId);
   return { acknowledged: result.id };
 }
 

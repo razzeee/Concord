@@ -11,6 +11,18 @@ export type GetApiWorkspacesWorkspaceIdAiUsage200Totals = {
      * @maximum 9007199254740991
      */
   calls: number;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  missingCacheRead: number;
+  /**
+     * @minimum -9007199254740991
+     * @maximum 9007199254740991
+     */
+  missingCacheWrite: number;
   inputTokens: number | null;
   outputTokens: number | null;
   /** @nullable */

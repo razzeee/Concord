@@ -22,6 +22,14 @@ export async function readAiUsage(
   );
   const totals = {
     calls: sql`count(*)`.mapWith(Number),
+    cacheReadTokens: sql`sum(${calls.cacheReadTokens})`.mapWith(Number),
+    cacheWriteTokens: sql`sum(${calls.cacheWriteTokens})`.mapWith(Number),
+    missingCacheRead: sql`count(*) - count(${calls.cacheReadTokens})`.mapWith(
+      Number,
+    ),
+    missingCacheWrite: sql`count(*) - count(${calls.cacheWriteTokens})`.mapWith(
+      Number,
+    ),
     inputTokens: sql`sum(${calls.inputTokens})`.mapWith(Number),
     outputTokens: sql`sum(${calls.outputTokens})`.mapWith(Number),
     costUsd: sql`sum(${calls.costUsd})`.mapWith(Number),

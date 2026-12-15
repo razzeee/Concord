@@ -33,37 +33,43 @@ function reportedCost(usage: Record<string, unknown>, openRouter: boolean) {
   return input !== null && output !== null ? cost + input + output : null;
 }
 
-// Keep cumulative reports on one HTTP response. Reading a terminal checkpoint
-// doesn't open a stream; a real provider retry gets its own accounting row.
 export function withUsageAccounting(
   streams: ProviderStreams,
   save: UsageSink,
 ): ProviderStreams {
-  function observe(options: StreamOptions | undefined): StreamOptions {
+  function observe(
+    model: Parameters<ProviderStreams["stream"]>[0],
+    options: StreamOptions | undefined,
+  ): StreamOptions {
     let callId: string;
+    let revision = 0;
     let input: number | null = null;
     let output: number | null = null;
-    let cacheRead = 0;
-    let cacheWrite = 0;
+    let cacheRead: number | null = null;
+    let cacheWrite: number | null = null;
     let cost: number | null = null;
     return {
       ...options,
-      async onResponse(response, model) {
-        await options?.onResponse?.(response, model);
+      async fetch(request, init) {
         callId = randomUUID();
+        revision = 0;
         input = null;
         output = null;
         cost = null;
-        cacheRead = 0;
-        cacheWrite = 0;
+        cacheRead = null;
+        cacheWrite = null;
         await save({
           callId,
+          revision,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
           provider: model.provider,
           model: model.id,
           inputTokens: null,
           outputTokens: null,
           costUsd: null,
         });
+        return (options?.fetch ?? globalThis.fetch)(request, init);
       },
       async onProviderStreamEvent(data, model) {
         await options?.onProviderStreamEvent?.(data, model);
@@ -83,10 +89,14 @@ export function withUsageAccounting(
         output =
           tokens(anthropic ? usage.output_tokens : usage.completion_tokens) ??
           output;
-        if (anthropic) {
-          cacheRead = tokens(usage.cache_read_input_tokens) ?? cacheRead;
-          cacheWrite = tokens(usage.cache_creation_input_tokens) ?? cacheWrite;
-        }
+        const details = record(usage.prompt_tokens_details);
+        cacheRead =
+          tokens(usage.cache_read_input_tokens ?? details?.cached_tokens) ??
+          cacheRead;
+        cacheWrite =
+          tokens(
+            usage.cache_creation_input_tokens ?? details?.cache_write_tokens,
+          ) ?? cacheWrite;
         cost =
           reportedCost(
             usage,
@@ -95,9 +105,15 @@ export function withUsageAccounting(
           ) ?? cost;
         await save({
           callId,
+          revision: ++revision,
+          cacheReadTokens: cacheRead,
+          cacheWriteTokens: cacheWrite,
           provider: model.provider,
           model: model.id,
-          inputTokens: input === null ? null : input + cacheRead + cacheWrite,
+          inputTokens:
+            input === null || !anthropic
+              ? input
+              : input + (cacheRead ?? 0) + (cacheWrite ?? 0),
           outputTokens: output,
           costUsd: cost,
         });
@@ -106,8 +122,8 @@ export function withUsageAccounting(
   }
   return {
     stream: (model, context, options) =>
-      streams.stream(model, context, observe(options)),
+      streams.stream(model, context, observe(model, options)),
     streamSimple: (model, context, options) =>
-      streams.streamSimple(model, context, observe(options)),
+      streams.streamSimple(model, context, observe(model, options)),
   };
 }

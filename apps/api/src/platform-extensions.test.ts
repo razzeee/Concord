@@ -1587,6 +1587,9 @@ describe.skipIf(!url)(
       const save = recordProfileUsage(database.db, bot, "analysis", runId);
       const report = {
         callId: randomUUID(),
+        revision: 1,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
         provider: "local",
         model: "test",
         inputTokens: 5,
@@ -1594,7 +1597,23 @@ describe.skipIf(!url)(
         costUsd: 0,
       };
       await save(report);
-      await save({ ...report, inputTokens: 10 });
+      await save({
+        ...report,
+        revision: 3,
+        inputTokens: 10,
+        cacheReadTokens: 4,
+        cacheWriteTokens: 0,
+      });
+      await save({ ...report, revision: 3, inputTokens: 99 });
+      await save({ ...report, revision: 2, outputTokens: 99, costUsd: 99 });
+      await expect(
+        recordProfileUsage(
+          database.db,
+          { ...bot, workspaceId: otherWorkspaceId },
+          "analysis",
+          runId,
+        )({ ...report, revision: 4 }),
+      ).rejects.toThrow();
       await save({
         ...report,
         callId: randomUUID(),
@@ -1626,6 +1645,10 @@ describe.skipIf(!url)(
         totals: {
           calls: 2,
           inputTokens: 15,
+          cacheReadTokens: 4,
+          cacheWriteTokens: 0,
+          missingCacheRead: 1,
+          missingCacheWrite: 1,
           outputTokens: 0,
           missingOutput: 1,
           costUsd: 0,

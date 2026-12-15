@@ -99,6 +99,7 @@ export async function resolvePiDurableAdapter(
       profile,
       "analysis",
       job.analysisSessionId,
+      job.requestedByUserId,
     ),
     provider: profile.provider,
     model: effectiveModel,

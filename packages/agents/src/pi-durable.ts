@@ -52,7 +52,10 @@ export interface ConfiguredModel {
   cost?: Model<Api>["cost"];
   contextWindow?: number;
   maxTokens?: number;
-  recordUsage?: (report: ProviderUsageReport) => Promise<void>;
+  recordUsage?: (
+    report: ProviderUsageReport,
+    actorId?: string,
+  ) => Promise<void>;
 }
 
 export interface ResolvedConfiguredModelMetadata {
