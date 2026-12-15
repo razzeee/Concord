@@ -965,6 +965,91 @@ test.each(["early", "missed", "live"])(
   },
 );
 
+test("a draft save waits for the participant even with a schedule approval", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-draft-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  const name = "create_context_draft";
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("tool_search", { query: name }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage(fauxToolCall(name, {}), { stopReason: "toolUse" }),
+    fauxAssistantMessage("Finished"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const actor = {
+    id: crypto.randomUUID(),
+    name: "Alice",
+    email: "alice@example.com",
+  };
+  const callTool = vi
+    .fn()
+    .mockResolvedValue({ content: [{ type: "text", text: "Saved" }] });
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      mcp: {
+        tools: [
+          {
+            name,
+            description: "Save a draft",
+            inputSchema: { type: "object", properties: {} },
+            draftConfirmation: () => "Save the receipt Story?",
+          },
+        ],
+        scheduleApproval: async () => ({ owner: actor.id, digest: "template" }),
+        callTool,
+      },
+    });
+    await session.submit("Prepare a receipt Story", "follow-up", actor);
+    await vi.waitFor(async () =>
+      expect((await session!.snapshot()).pendingQuestions).toHaveLength(1),
+    );
+    const [pending] = (await session.snapshot()).pendingQuestions;
+    expect(pending!.questions[0]).toMatchObject({
+      question: "Save the receipt Story?",
+      options: [{ label: "Decline" }, { label: "Save draft" }],
+    });
+    expect(callTool).not.toHaveBeenCalled();
+    expect(
+      await session.respond(
+        pending!.taskId,
+        {
+          kind: "answered",
+          answers: [{ id: "disclosure", values: ["allow"] }],
+        },
+        actor,
+      ),
+    ).toBe("delivered");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    expect(callTool).toHaveBeenCalledWith(
+      name,
+      {},
+      { kind: "user", userId: actor.id },
+      actor.id,
+      undefined,
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
 test("a parked thread wait rechecks the child as the original participant", async () => {
   const dir = await mkdtemp(join(tmpdir(), "concord-child-wait-"));
   const name = "wait_for_workbench_thread";

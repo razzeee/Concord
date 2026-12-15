@@ -3,6 +3,8 @@ import { verifyPublishedGaps } from "./gap-verification.js";
 import { deliveryGapAccess } from "./delivery-gap-access.js";
 import {
   workbenchActor,
+  workbenchAuthority,
+  workbenchGapScope,
   requestUser,
   workbenchRequestThread,
 } from "./workbench-actions.js";
@@ -1712,6 +1714,7 @@ export async function createApp(options: AppOptions) {
       userId: string,
       workspaceId: string,
       revision?: unknown,
+      scope?: ReturnType<typeof workbenchGapScope>,
     ) {
       const access = await authorizeWorkspace(
         db,
@@ -1720,6 +1723,10 @@ export async function createApp(options: AppOptions) {
         "workspace.view",
         { indexedRead: true },
       );
+      if (scope)
+        access.capabilities = access.capabilities.filter((cap) =>
+          scope.capabilities.includes(cap),
+        );
       const [run] = await db
         .select()
         .from(contextIndexRuns)
@@ -8520,10 +8527,17 @@ export async function createApp(options: AppOptions) {
       workspaceId: string,
       body: unknown,
       action: "preview" | "start",
+      scope: ReturnType<typeof workbenchGapScope>,
     ) {
       const input = startGapScanSchema.parse(body);
       const access = await requireScanAccess(userId, workspaceId);
-      const context = await indexedContext(userId, workspaceId);
+      const context = await indexedContext(
+        userId,
+        workspaceId,
+        undefined,
+        scope,
+      );
+      if (scope) access.capabilities = context.access.capabilities;
       const { run, connection } = context;
       const [source] = await db
         .select({ id: repositoryRevisions.id })
@@ -8651,7 +8665,13 @@ export async function createApp(options: AppOptions) {
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
         return (
-          await prepareGapScan(user.id, workspaceId, request.body, "preview")
+          await prepareGapScan(
+            user.id,
+            workspaceId,
+            request.body,
+            "preview",
+            workbenchGapScope(request),
+          )
         ).selection;
       },
     );
@@ -8667,6 +8687,7 @@ export async function createApp(options: AppOptions) {
           workspaceId,
           request.body,
           "start",
+          workbenchGapScope(request),
         );
         const scan = await db.transaction((tx) =>
           enqueueGapScan(tx, {
@@ -8700,7 +8721,12 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           scanId: string;
         };
-        const context = await indexedContext(user.id, workspaceId);
+        const context = await indexedContext(
+          user.id,
+          workspaceId,
+          undefined,
+          workbenchGapScope(request),
+        );
         const visible = visibleGapScans(context);
         const [row] = await db
           .select({
@@ -9063,6 +9089,7 @@ export async function createApp(options: AppOptions) {
       context: GapContext,
       userId: string,
       gapId?: string,
+      scanId?: string,
     ) {
       const { workspaceId } = context.run;
       const visible = visibleGapScans(context);
@@ -9136,6 +9163,7 @@ export async function createApp(options: AppOptions) {
           and(
             visible,
             identity,
+            scanId ? eq(gapEvidence.scanId, scanId) : undefined,
             sql`(${gaps.discrepancy} not like 'code:%' or exists (
               select 1 from ${repositoryConnections}
               join ${applicationIndexRuns} on ${currentGapIndex(workspaceId)}
@@ -9149,6 +9177,7 @@ export async function createApp(options: AppOptions) {
         )
         .orderBy(gaps.id, desc(gapScans.createdAt), desc(gapScans.id));
       if (
+        !scanId &&
         context.currentOrigin &&
         !context.connection.pendingUrl &&
         context.access.capabilities.includes("product")
@@ -9532,8 +9561,20 @@ export async function createApp(options: AppOptions) {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
-      const context = await indexedContext(user.id, workspaceId);
-      const rows = await visibleGaps(db, context, user.id);
+      const scope = workbenchGapScope(request);
+      const context = await indexedContext(
+        user.id,
+        workspaceId,
+        undefined,
+        scope,
+      );
+      const rows = await visibleGaps(
+        db,
+        context,
+        user.id,
+        undefined,
+        scope?.scanId,
+      );
       const items = rows.map(({ item }) => item);
       return {
         items,
@@ -11061,6 +11102,7 @@ export async function createApp(options: AppOptions) {
           workspaceId,
           type,
           baseRevision,
+          workbenchAuthority(request)[0]?.profileId,
         );
         return {
           references: available.map(({ path, title }) => ({
@@ -11103,6 +11145,7 @@ export async function createApp(options: AppOptions) {
           workspaceId,
           type,
           baseRevision,
+          workbenchAuthority(request)[0]?.profileId,
         );
         const selected = new Set(references);
         function requireReferences(paths: string[], choices: typeof available) {
@@ -11663,7 +11706,7 @@ export async function createApp(options: AppOptions) {
           input.reviewUpdate ||
           input.findingSelection ||
           input.mergeReceiptId ||
-          input.assistance)
+          (input.assistance && !workbenchActor(request)))
       )
         throw new HttpError(
           400,
