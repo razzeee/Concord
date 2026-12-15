@@ -5,6 +5,14 @@ export const workbenchProfileRestrictionSchema = z.enum([
   "disabled",
 ]);
 
+export const workbenchThreadStatusSchema = z.enum([
+  "active",
+  "merged",
+  "archived",
+  "settled",
+]);
+export type WorkbenchThreadStatus = z.infer<typeof workbenchThreadStatusSchema>;
+
 export const connectedRepositoryKindSchema = z.enum([
   "context",
   "primary_application",
@@ -153,7 +161,7 @@ export const patchWorkbenchThreadSchema = z
       .min(1, "Thread title cannot be empty")
       .max(120)
       .optional(),
-    status: z.enum(["active", "archived"]).optional(),
+    status: workbenchThreadStatusSchema.exclude(["merged"]).optional(),
     permissionMode: workbenchPermissionModeSchema.optional(),
     agentProfileId: z.string().uuid().optional(),
   })
