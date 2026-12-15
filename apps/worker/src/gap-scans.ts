@@ -15,27 +15,32 @@ import {
   repositoryConnections,
 } from "@concord/database";
 import { decideWorkspaceAction } from "@concord/policy";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { currentDocument, documentGaps } from "./document-gaps.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
 export async function processGapScan(db: Database, input: unknown) {
   const { scanId } = gapScanJobSchema.parse(input);
-  const queued = and(eq(gapScans.id, scanId), eq(gapScans.status, "queued"));
+  const id = eq(gapScans.id, scanId);
+  const running = and(id, eq(gapScans.status, "running"));
+  await db
+    .update(gapScans)
+    .set({ status: "running" })
+    .where(and(id, eq(gapScans.status, "queued")));
+  const cancelled = new Error("Scan cancelled");
   try {
     await db.transaction(async (tx) => {
-      const [scan] = await tx
-        .select()
-        .from(gapScans)
-        .where(queued)
-        .for("update");
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${scanId}, 0))`,
+      );
+      const [scan] = await tx.select().from(gapScans).where(running);
       if (!scan) return;
       const fail = async (errorCode: string) => {
         await tx
           .update(gapScans)
           .set({ status: "failed", completedAt: new Date(), errorCode })
-          .where(queued);
+          .where(running);
       };
       const { workspaceId, runId } = scan;
       const access = await loadWorkspaceAccess(
@@ -79,18 +84,28 @@ export async function processGapScan(db: Database, input: unknown) {
         )
         .for("share");
       if (!source) return fail("source_changed");
-      if (
-        scan.selection &&
-        !hasGapSources(
-          await gapSources(
-            tx,
-            workspaceId,
-            access.capabilities.includes("design"),
-          ),
-          scan.selection,
-        )
-      )
-        return fail("source_changed");
+      let errorCode = null;
+      if (scan.selection) {
+        const current = await gapSources(
+          tx,
+          workspaceId,
+          access.capabilities.includes("design"),
+        );
+        const repositories = hasGapSources(current, {
+          ...scan.selection,
+          designs: [],
+        });
+        const designs = hasGapSources(current, {
+          ...scan.selection,
+          repositories: [],
+        });
+        if (!repositories || !designs)
+          errorCode = repositories
+            ? "design_unavailable"
+            : designs
+              ? "repository_unavailable"
+              : "sources_unavailable";
+      }
 
       const artifacts = await tx
         .select()
@@ -183,16 +198,20 @@ export async function processGapScan(db: Database, input: unknown) {
           ...evidence,
         });
       }
-      await tx
+      const [finished] = await tx
         .update(gapScans)
         .set({
-          status: "completed",
+          status: errorCode ? "partial" : "completed",
+          errorCode,
           storyCount: stories.length,
           completedAt: new Date(),
         })
-        .where(queued);
+        .where(running)
+        .returning({ id: gapScans.id });
+      if (!finished) throw cancelled;
     });
   } catch (error) {
+    if (error === cancelled) return;
     await db
       .update(gapScans)
       .set({
@@ -200,7 +219,7 @@ export async function processGapScan(db: Database, input: unknown) {
         completedAt: new Date(),
         errorCode: "scan_failed",
       })
-      .where(queued);
+      .where(running);
     throw error;
   }
 }

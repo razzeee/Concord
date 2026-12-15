@@ -1,5 +1,6 @@
 import { crc32 } from "node:zlib";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { createServer } from "node:http";
 import sharp from "sharp";
 import type { RepositorySnapshotReader } from "@concord/git";
@@ -46,6 +47,7 @@ import {
   contextDrafts,
   contextIndexRuns,
   contextReviews,
+  gapScans,
   gitForgeConnections,
   gitForgeWebhookDeliveries,
   jobOutbox,
@@ -9424,7 +9426,7 @@ integration("walking-skeleton API", () => {
     });
     expect(result.json()).not.toHaveProperty("cost");
     const processScan = async (id: string) => {
-      execFileSync(
+      await promisify(execFile)(
         process.execPath,
         [
           "--import",
@@ -9524,20 +9526,6 @@ integration("walking-skeleton API", () => {
     expect(all.designs).toEqual([
       { id: design!.id, name: "Checkout", snapshotId: snapshot!.id },
     ]);
-    const queued = await start(owner, { previewId: all.previewId });
-    expect(queued.statusCode, queued.body).toBe(202);
-    await database.db
-      .update(penpotSources)
-      .set({ status: "unavailable" })
-      .where(eq(penpotSources.id, design!.id));
-    expect(await processScan(queued.json().id)).toMatchObject({
-      status: "failed",
-      errorCode: "source_changed",
-      selection: null,
-    });
-    expect((await start(owner, { previewId: all.previewId })).statusCode).toBe(
-      409,
-    );
     const narrow = {
       repositoryIds: [repositories[0]!.id],
       designIds: [],
@@ -9570,6 +9558,38 @@ integration("walking-skeleton API", () => {
         { evidence: { stableId: "requirement-refund" } },
       ],
     });
+    const queued = await start(owner, { previewId: all.previewId });
+    expect(queued.statusCode, queued.body).toBe(202);
+    const history = async (cookie = owner) =>
+      (await get("gap-scans", cookie)).json();
+    expect((await history())[0]).toMatchObject({
+      id: queued.json().id,
+      status: "queued",
+    });
+    expect((await get("gap-scans", outsider)).statusCode).toBe(404);
+    expect((await get("gap-scans", viewer)).statusCode).toBe(403);
+    await database.db
+      .update(penpotSources)
+      .set({ status: "unavailable" })
+      .where(eq(penpotSources.id, design!.id));
+    const partial = await processScan(queued.json().id);
+    expect(partial).toMatchObject({
+      status: "partial",
+      errorCode: "design_unavailable",
+      selection: null,
+    });
+    expect(await processScan(partial.id)).toEqual(partial);
+    expect((await history(await signIn()))[0]).toMatchObject({
+      id: partial.id,
+      status: "partial",
+      completedAt: expect.any(String),
+      storyCount: 1,
+    });
+    expect(JSON.stringify(await history())).not.toContain("Checkout");
+    expect((await get("gaps")).json().openCount).toBe(5);
+    expect((await start(owner, { previewId: all.previewId })).statusCode).toBe(
+      409,
+    );
     await scan();
     const gaps = (await get("gaps")).json();
     expect(gaps).toMatchObject({
@@ -9655,6 +9675,71 @@ integration("walking-skeleton API", () => {
       ]),
     });
     expect((await get("gaps", viewer)).json()).toEqual(gaps);
+    const act = (id: string, action: "cancel" | "retry", cookie = owner) =>
+      start(cookie, {}, `gap-scans/${id}/${action}`);
+    const cancelled = (
+      await start(owner, { ...narrow, previewId: selected.previewId })
+    ).json().id;
+    expect((await act(cancelled, "cancel", viewer)).statusCode).toBe(403);
+    expect((await act(cancelled, "cancel")).statusCode).toBe(200);
+    expect((await processScan(cancelled)).status).toBe("cancelled");
+    const retries = await Promise.all([
+      act(cancelled, "retry"),
+      act(cancelled, "retry"),
+    ]);
+    expect(retries.map((r) => r.statusCode).sort()).toEqual([202, 409]);
+    const retry = retries.find((r) => r.statusCode === 202)!.json().id;
+    expect(retry).not.toBe(cancelled);
+    await database.db
+      .update(gapScans)
+      .set({ status: "running" })
+      .where(eq(gapScans.id, retry));
+    expect((await history())[0]).toMatchObject({
+      id: retry,
+      status: "running",
+    });
+    expect(await processScan(retry)).toMatchObject({
+      status: "completed",
+      selection: selected,
+    });
+    expect((await act(retry, "cancel")).statusCode).toBe(409);
+    const running = (await start(owner)).json().id;
+    let delivery: ReturnType<typeof processScan> | undefined;
+    await database.db.transaction(async (tx) => {
+      await tx
+        .select()
+        .from(contextIndexRuns)
+        .where(eq(contextIndexRuns.id, run!.id))
+        .for("update");
+      delivery = processScan(running);
+      await expect
+        .poll(async () => (await history())[0].status, {
+          timeout: 10000,
+          interval: 200,
+        })
+        .toBe("running");
+      expect((await act(running, "cancel")).statusCode).toBe(200);
+    });
+    expect(await delivery).toMatchObject({ status: "cancelled" });
+    expect((await get("gaps")).json()).toEqual(gaps);
+    const failed = (await start(owner)).json().id;
+    await database.db
+      .update(contextIndexRuns)
+      .set({ current: false })
+      .where(eq(contextIndexRuns.id, run!.id));
+    await processScan(failed);
+    await database.db
+      .update(contextIndexRuns)
+      .set({ current: true })
+      .where(eq(contextIndexRuns.id, run!.id));
+    expect((await get(`gap-scans/${failed}`)).json()).toMatchObject({
+      status: "failed",
+      errorCode: "source_changed",
+    });
+    expect((await get("gaps")).json()).toEqual(gaps);
+    const restarted = await act(failed, "retry");
+    expect(restarted.statusCode).toBe(202);
+    expect((await processScan(restarted.json().id)).status).toBe("completed");
     await scan();
     expect((await get("gaps")).json()).toEqual(gaps);
     expect(await sources()).toEqual(before);
@@ -9744,6 +9829,8 @@ integration("walking-skeleton API", () => {
           ),
         );
     await changeRole("product_owner");
+    expect(await history(viewer)).toEqual([]);
+    expect((await act(failed, "retry", viewer)).statusCode).toBe(404);
     const path = `drafts/${draft.number}`;
     expect((await get(path, viewer)).json()).toMatchObject({
       status: "reviewing",
@@ -9776,11 +9863,12 @@ integration("walking-skeleton API", () => {
       .update(repositoryConnections)
       .set({ sourceGeneration: 2 })
       .where(eq(repositoryConnections.id, connection!.id));
+    expect(await history()).toEqual([]);
     expect((await get("gaps", viewer)).json()).toEqual({
       items: [],
       openCount: 0,
     });
-  }, 30000);
+  }, 45000);
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
     const ownerCookie = await signIn();

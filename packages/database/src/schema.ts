@@ -1573,6 +1573,7 @@ export const gapScans = pgTable("gap_scans", {
   capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
   scope: text("scope").notNull().default("published"),
   selection: jsonb("selection").$type<GapScanSelection>(),
+  retryId: uuid("retry_id"),
   status: text("status").notNull().default("queued"),
   storyCount: integer("story_count"),
   errorCode: text("error_code"),

@@ -10,6 +10,9 @@ export type PostApiWorkspacesWorkspaceIdGapScans202Status = typeof PostApiWorksp
 
 export const PostApiWorkspacesWorkspaceIdGapScans202Status = {
   queued: 'queued',
+  running: 'running',
   completed: 'completed',
+  partial: 'partial',
   failed: 'failed',
+  cancelled: 'cancelled',
 } as const;

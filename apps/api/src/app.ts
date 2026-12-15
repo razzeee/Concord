@@ -7922,13 +7922,41 @@ export async function createApp(options: AppOptions) {
       );
     }
 
-    async function prepareGapScan(
-      userId: string,
-      workspaceId: string,
-      body: unknown,
-      action: "preview" | "start",
-    ) {
-      const input = startGapScanSchema.parse(body);
+    app.get(
+      "/api/workspaces/:workspaceId/gap-scans",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await requireScanAccess(user.id, workspaceId);
+        const visible = visibleGapScans(
+          await indexedContext(user.id, workspaceId),
+        );
+        const rows = await db
+          .select({
+            id: gapScans.id,
+            scope: gapScans.scope,
+            revision: contextIndexRuns.revision,
+            status: gapScans.status,
+            storyCount: gapScans.storyCount,
+            errorCode: gapScans.errorCode,
+            createdAt: gapScans.createdAt,
+            completedAt: gapScans.completedAt,
+            retryId: gapScans.retryId,
+          })
+          .from(gapScans)
+          .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
+          .where(and(visible, eq(gapScans.requestedByUserId, user.id)))
+          .orderBy(desc(gapScans.createdAt));
+        return rows.map((row) => ({
+          ...row,
+          createdAt: row.createdAt.toISOString(),
+          completedAt: row.completedAt?.toISOString() ?? null,
+        }));
+      },
+    );
+
+    async function requireScanAccess(userId: string, workspaceId: string) {
       const access = await authorizeWorkspace(
         db,
         userId,
@@ -7936,11 +7964,150 @@ export async function createApp(options: AppOptions) {
         "product.use",
       );
       if (!access.aiValidationEnabled)
-        throw new HttpError(
-          403,
-          "validation_disabled",
-          "You cannot start a scan.",
+        throw new HttpError(403, "validation_disabled", "Scans are disabled.");
+      return access;
+    }
+
+    async function ownGapScan(
+      userId: string,
+      workspaceId: string,
+      scanId: string,
+    ) {
+      await requireScanAccess(userId, workspaceId);
+      const context = await indexedContext(userId, workspaceId);
+      const visible = visibleGapScans(context);
+      const [row] = await db
+        .select({ scan: gapScans, revision: contextIndexRuns.revision })
+        .from(gapScans)
+        .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
+        .where(
+          and(
+            visible,
+            eq(gapScans.id, idSchema.parse(scanId)),
+            eq(gapScans.requestedByUserId, userId),
+          ),
         );
+      if (!row) throw new HttpError(404, "not_found", "Scan was not found");
+      return { ...row, context };
+    }
+
+    app.post(
+      "/api/workspaces/:workspaceId/gap-scans/:scanId/cancel",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, scanId } = request.params as {
+          workspaceId: string;
+          scanId: string;
+        };
+        const { revision } = await ownGapScan(user.id, workspaceId, scanId);
+        const [cancelled] = await db
+          .update(gapScans)
+          .set({ status: "cancelled", completedAt: new Date() })
+          .where(
+            and(
+              eq(gapScans.id, scanId),
+              inArray(gapScans.status, ["queued", "running"]),
+            ),
+          )
+          .returning();
+        if (!cancelled)
+          throw new HttpError(
+            409,
+            "scan_finished",
+            "This scan already finished.",
+          );
+        return { ...cancelled, revision, selection: null };
+      },
+    );
+
+    async function enqueueGapScan(
+      tx: Transaction,
+      values: typeof gapScans.$inferInsert,
+    ) {
+      const [created] = await tx.insert(gapScans).values(values).returning();
+      await tx.insert(jobOutbox).values({
+        id: created!.id,
+        queue: "gap-scan",
+        payload: { scanId: created!.id, workspaceId: values.workspaceId },
+      });
+      return created!;
+    }
+
+    app.post(
+      "/api/workspaces/:workspaceId/gap-scans/:scanId/retry",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, scanId } = request.params as {
+          workspaceId: string;
+          scanId: string;
+        };
+        const { scan, revision, context } = await ownGapScan(
+          user.id,
+          workspaceId,
+          scanId,
+        );
+        const { run, connection } = context;
+        if (
+          run.id !== scan.runId ||
+          connection.sourceGeneration !== scan.sourceGeneration ||
+          !scan.selection ||
+          !hasGapSources(
+            await gapSources(
+              db,
+              workspaceId,
+              scan.capabilities.includes("design"),
+            ),
+            scan.selection,
+          )
+        )
+          throw new HttpError(
+            409,
+            "scope_changed",
+            "Sources changed. Preview a new scan.",
+          );
+        const retry = await db.transaction(async (tx) => {
+          const id = randomUUID();
+          const [claimed] = await tx
+            .update(gapScans)
+            .set({ retryId: id })
+            .where(
+              and(
+                eq(gapScans.id, scanId),
+                isNull(gapScans.retryId),
+                inArray(gapScans.status, ["failed", "partial", "cancelled"]),
+              ),
+            )
+            .returning();
+          if (!claimed)
+            throw new HttpError(
+              409,
+              "scan_changed",
+              "This scan cannot be retried.",
+            );
+          return enqueueGapScan(tx, {
+            id,
+            workspaceId,
+            requestedByUserId: user.id,
+            runId: scan.runId,
+            sourceGeneration: scan.sourceGeneration,
+            capabilities: scan.capabilities,
+            selection: scan.selection,
+          });
+        });
+        return reply.code(202).send({ ...retry, revision });
+      },
+    );
+
+    async function prepareGapScan(
+      userId: string,
+      workspaceId: string,
+      body: unknown,
+      action: "preview" | "start",
+    ) {
+      const input = startGapScanSchema.parse(body);
+      const access = await requireScanAccess(userId, workspaceId);
       const context = await indexedContext(userId, workspaceId);
       const { run, connection } = context;
       const [source] = await db
@@ -8067,25 +8234,16 @@ export async function createApp(options: AppOptions) {
           request.body,
           "start",
         );
-        const scan = await db.transaction(async (tx) => {
-          const [created] = await tx
-            .insert(gapScans)
-            .values({
-              workspaceId,
-              requestedByUserId: user.id,
-              runId: run.id,
-              sourceGeneration: connection.sourceGeneration,
-              capabilities: access.capabilities,
-              selection,
-            })
-            .returning();
-          await tx.insert(jobOutbox).values({
-            id: created!.id,
-            queue: "gap-scan",
-            payload: { scanId: created!.id, workspaceId },
-          });
-          return created!;
-        });
+        const scan = await db.transaction((tx) =>
+          enqueueGapScan(tx, {
+            workspaceId,
+            requestedByUserId: user.id,
+            runId: run.id,
+            sourceGeneration: connection.sourceGeneration,
+            capabilities: access.capabilities,
+            selection,
+          }),
+        );
         return reply.code(202).send({
           id: scan.id,
           scope: scan.scope,
@@ -8269,7 +8427,7 @@ export async function createApp(options: AppOptions) {
             visible,
             eq(gaps.workspaceId, workspaceId),
             eq(gaps.status, "open"),
-            eq(gapScans.status, "completed"),
+            inArray(gapScans.status, ["completed", "partial"]),
           ),
         )
         .orderBy(gaps.id, desc(gapScans.createdAt));

@@ -10,6 +10,9 @@ export type GetApiWorkspacesWorkspaceIdGapScansScanId200Status = typeof GetApiWo
 
 export const GetApiWorkspacesWorkspaceIdGapScansScanId200Status = {
   queued: 'queued',
+  running: 'running',
   completed: 'completed',
+  partial: 'partial',
   failed: 'failed',
+  cancelled: 'cancelled',
 } as const;

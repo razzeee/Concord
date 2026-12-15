@@ -29,6 +29,20 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     generation: 1,
   }));
   const started: unknown[] = [];
+  let status = "queued";
+  let id = "11111111-2222-4333-8444-555555555557";
+  const scan = () => ({
+    id,
+    revision,
+    scope: "published",
+    status,
+    createdAt: "2026-07-14T12:00:00Z",
+    completedAt: status === "queued" ? null : "2026-07-14T12:01:00Z",
+    errorCode: status === "partial" ? "design_unavailable" : null,
+    storyCount: ["partial", "completed"].includes(status) ? 1 : null,
+    retryId: null as string | null,
+  });
+  const previous: ReturnType<typeof scan>[] = [];
   await page.route("/api/**", (route) => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
@@ -50,8 +64,25 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
       });
     }
     if (pathname === `${base}/gap-scans`) {
+      if (request.method() === "GET")
+        return route.fulfill({
+          json: started.length ? [scan(), ...previous] : [],
+        });
       started.push(request.postDataJSON());
-      return route.fulfill({ status: 202, json: { status: "queued" } });
+      return route.fulfill({ status: 202, json: scan() });
+    }
+    if (
+      pathname === `${base}/gap-scans/${id}/cancel` ||
+      pathname === `${base}/gap-scans/${id}/retry`
+    ) {
+      const cancel = pathname.endsWith("/cancel");
+      if (!cancel) {
+        const retryId = "11111111-2222-4333-8444-555555555558";
+        previous.push({ ...scan(), retryId });
+        id = retryId;
+      }
+      status = cancel ? "cancelled" : "queued";
+      return route.fulfill({ status: cancel ? 200 : 202, json: scan() });
     }
     const responses: Record<string, unknown> = {
       "/api/session": {
@@ -142,4 +173,26 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
       previewId: "b".repeat(64),
     },
   ]);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.goto("/atlas");
+  await find.click();
+  await dialog
+    .getByRole("button", { name: "Cancel scan" })
+    .click({ timeout: 4000 });
+  await expect(dialog).toContainText("Scan cancelled");
+  await dialog.getByRole("button", { name: "Retry scan" }).click();
+  await expect(dialog).toContainText("Scan queued");
+  await expect(dialog).toContainText("Scan cancelled");
+  await expect(dialog.getByRole("button", { name: "Retry scan" })).toHaveCount(
+    0,
+  );
+  status = "partial";
+  await page.keyboard.press("Escape");
+  await expect(find).toContainText("Partial results");
+  await find.click();
+  await expect(dialog).toContainText("Designs unavailable");
+  await expect(dialog).toContainText("1 published story");
+  status = "completed";
+  await page.reload();
+  await expect(find).toContainText("Scan complete");
 });

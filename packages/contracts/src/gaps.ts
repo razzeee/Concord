@@ -34,10 +34,25 @@ export const gapScanSchema = z.object({
   scope: z.literal("published"),
   selection: gapScanSelectionSchema.nullable(),
   revision: z.string(),
-  status: z.enum(["queued", "completed", "failed"]),
+  status: z.enum([
+    "queued",
+    "running",
+    "completed",
+    "partial",
+    "failed",
+    "cancelled",
+  ]),
   storyCount: z.number().int().nullable(),
   errorCode: z.string().nullable(),
 });
+export const gapScanHistorySchema = gapScanSchema
+  .omit({ selection: true })
+  .extend({
+    retryId: z.uuid().nullable(),
+    createdAt: z.iso.datetime(),
+    completedAt: z.iso.datetime().nullable(),
+  })
+  .array();
 
 const citationSchema = z.object({
   stableId: z.string(),
