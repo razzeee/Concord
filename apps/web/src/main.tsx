@@ -117,6 +117,7 @@ import {
 } from "@/lib/story-validation";
 import { useAnalysisContinuations } from "@/lib/analysis-continuations";
 import {
+  hasDocumentSource,
   useAuthoringWorkspace,
   useWorkbenchReadiness,
   WorkbenchRepositorySelect,
@@ -2485,10 +2486,13 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               Overview of stories, designs, coding threads, and pull requests.
             </p>
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {canProduct && repositoriesSummary.isSuccess && !contextReady ? (
-              <WorkspaceSetupHint workspaceId={workspaceId} missing="context" />
-            ) : canProduct && repositoriesSummary.isError ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {canEditDrafts && repositoriesSummary.isSuccess && !contextReady ? (
+              <WorkspaceSetupHint
+                workspaceId={workspaceId}
+                missing={canProduct ? "context" : "document-context"}
+              />
+            ) : canEditDrafts && repositoriesSummary.isError ? (
               <WorkspaceSetupHint
                 workspaceId={workspaceId}
                 missing="check-failed"
@@ -2512,6 +2516,19 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 {createStory.isPending ? "Creating..." : "New story"}
               </Button>
             ) : null}
+            {canEditDrafts &&
+              !workspace?.archivedAt &&
+              repositoriesSummary.isSuccess &&
+              repoList.some(hasDocumentSource) && (
+                <Link
+                  to="/$workspaceSlug/drafts/new"
+                  params={{ workspaceSlug }}
+                  className={buttonVariants({ size: "sm" })}
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  New document
+                </Link>
+              )}
             {canEngineer && workbenchReadiness.missing ? (
               <WorkspaceSetupHint
                 workspaceId={workspaceId}
@@ -9026,13 +9043,6 @@ function ProductStories({
         <h1 className={pageTitle}>Stories</h1>
         {canEdit && (
           <div className="flex items-center gap-2">
-            <Link
-              to="/$workspaceSlug/repositories/import"
-              params={{ workspaceSlug }}
-              className={buttonVariants({ size: "sm", variant: "ghost" })}
-            >
-              Import stories
-            </Link>
             <Button
               id="start-story"
               size="sm"
@@ -9051,6 +9061,33 @@ function ProductStories({
               )}
               New story
             </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="More story actions"
+                  />
+                }
+              >
+                <MoreHorizontalIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    render={
+                      <Link
+                        to="/$workspaceSlug/repositories/import"
+                        params={{ workspaceSlug }}
+                      />
+                    }
+                  >
+                    Import stories
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         )}
       </div>
@@ -9448,14 +9485,28 @@ function ProductStories({
                 </EmptyDescription>
               </EmptyHeader>
               {canEdit && !hasFilters && contextReady ? (
-                <Button
-                  size="sm"
-                  disabled={newStory.isPending || !session.data}
-                  onClick={newStory.create}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  New story
-                </Button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button
+                    size="sm"
+                    disabled={
+                      newStory.isPending || !session.data || drafts.isError
+                    }
+                    onClick={newStory.create}
+                  >
+                    <PlusIcon data-icon="inline-start" />
+                    New story
+                  </Button>
+                  <Link
+                    to="/$workspaceSlug/repositories/import"
+                    params={{ workspaceSlug }}
+                    className={buttonVariants({
+                      size: "sm",
+                      variant: "outline",
+                    })}
+                  >
+                    Import stories
+                  </Link>
+                </div>
               ) : null}
             </Empty>
           )}
