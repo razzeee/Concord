@@ -28,7 +28,7 @@ export function summary(
   };
 }
 
-function escape(value: string) {
+export function escape(value: string) {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -65,7 +65,7 @@ function page(
   <nav><h2>Public revisions</h2><a href="${url}">Latest revision</a><ul>${entries.join("")}</ul></nav></main></html>`;
 }
 
-function protect(reply: FastifyReply) {
+export function protect(reply: FastifyReply) {
   reply
     .header("Cache-Control", "private, no-store")
     .header(

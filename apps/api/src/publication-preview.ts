@@ -11,6 +11,7 @@ import {
   attachmentPathSchema,
   type SnapshotAttachment,
   type PublicationPreview,
+  type ProjectProgress,
 } from "@concord/contracts";
 import {
   type createDatabase,
@@ -102,6 +103,7 @@ export async function publicationPreview(
     visible: SQL | undefined;
   } | null>,
   selection?: string[],
+  project?: ProjectProgress,
 ): Promise<(PublicationPreview & { contributorIds: string[][] }) | null> {
   const isPublic = () =>
     verifyRepositoryAccess(db, undefined, run.workspaceId, {
@@ -126,6 +128,10 @@ export async function publicationPreview(
     (item) =>
       item.path.startsWith("context/product/") &&
       item.type &&
+      (!project ||
+        ["initiative", "feature", "requirement", "decision"].includes(
+          item.type,
+        )) &&
       item.status &&
       item.title,
   );
@@ -206,7 +212,7 @@ export async function publicationPreview(
   const documents: PublicationPreview["documents"] = included.map(
     (item, index) => {
       const body = publicationText(item.markdown);
-      for (const { target, label } of body.files) {
+      for (const { target, label } of project ? [] : body.files) {
         if (containsSecret(label)) warnings.add("secret");
         const path = `${posix.dirname(item.path)}/${target.replace(/^\.\//, "")}`;
         if (
@@ -232,7 +238,9 @@ export async function publicationPreview(
       )
         warnings.add("secret");
       if (body.omitted) warnings.add("references");
-      const authors = credits.filter((credit) => credit.path === item.path);
+      const authors = project
+        ? []
+        : credits.filter((credit) => credit.path === item.path);
       contributorIds.push(authors.map((author) => author.id));
       const contributors = authors.map(({ name, avatarUrl }) => {
         warnings.add("personal");
@@ -245,10 +253,12 @@ export async function publicationPreview(
         status: item.status!,
         text: clean(body.text),
         contributors,
-        attachments: body.attachments.map(({ label, text }) => ({
-          label: clean(label),
-          text: clean(text),
-        })),
+        attachments: project
+          ? []
+          : body.attachments.map(({ label, text }) => ({
+              label: clean(label),
+              text: clean(text),
+            })),
         relationships: edges.flatMap((edge) => {
           if (edge.sourceArtifactId !== item.id) return [];
           const title =
@@ -311,27 +321,28 @@ export async function publicationPreview(
   for (const embed of embeds) {
     const parent = byId.get(embed.parent);
     const target = embed.target && byId.get(embed.target);
-    if (parent && target)
+    if (!project && parent && target)
       parent.attachments.push({ label: target.title, text: target.text });
   }
-  const fingerprint = documents.length
-    ? createHash("sha256")
-        .update(
-          JSON.stringify([
-            userId,
-            run.workspaceId,
-            run.id,
-            run.revision,
-            digests,
-            connection.sourceGeneration,
-            publicContext,
-            choices,
-            contributorIds,
-            documents,
-          ]),
-        )
-        .digest("hex")
-    : null;
+  const fingerprint =
+    documents.length || project?.delivery
+      ? createHash("sha256")
+          .update(
+            JSON.stringify([
+              userId,
+              run.workspaceId,
+              run.id,
+              run.revision,
+              digests,
+              connection.sourceGeneration,
+              publicContext,
+              choices,
+              contributorIds,
+              documents,
+            ]),
+          )
+          .digest("hex")
+      : null;
   return {
     visibility: "private",
     publicContext,

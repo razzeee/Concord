@@ -113,6 +113,7 @@ import type {
   GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200,
   GetApiWorkspacesWorkspaceIdPersonalRunners200,
   GetApiWorkspacesWorkspaceIdPrompts200Item,
+  GetApiWorkspacesWorkspaceIdPublicProject200,
   GetApiWorkspacesWorkspaceIdPublicStories200Item,
   GetApiWorkspacesWorkspaceIdPullRequests200,
   GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200,
@@ -354,6 +355,8 @@ import type {
   PostApiWorkspacesWorkspaceIdPersonalRunnersPreferenceBody,
   PostApiWorkspacesWorkspaceIdPersonalRunnersWorktrees200,
   PostApiWorkspacesWorkspaceIdPersonalRunnersWorktreesBody,
+  PostApiWorkspacesWorkspaceIdPublicProject200,
+  PostApiWorkspacesWorkspaceIdPublicProjectBody,
   PostApiWorkspacesWorkspaceIdPublicStories200,
   PostApiWorkspacesWorkspaceIdPublicStoriesBody,
   PostApiWorkspacesWorkspaceIdPublicationPreview200,
@@ -21178,6 +21181,333 @@ export function useGetApiPublicStoriesStoryIdRevisionAttachmentsIndex<TData = Aw
 
 
 
+
+export const getGetApiPublicProjectsProjectIdUrl = (projectId: string,) => {
+
+
+
+
+  return `/api/public/projects/${projectId}`
+}
+
+export const getApiPublicProjectsProjectId = async (projectId: string, options?: Parameters<typeof concordFetch>[1]): Promise<string> => {
+
+  return concordFetch<string>(getGetApiPublicProjectsProjectIdUrl(projectId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiPublicProjectsProjectIdQueryKey = (projectId: string,) => {
+    return [
+    'api','public','projects',projectId
+    ] as const;
+    }
+
+
+export const getGetApiPublicProjectsProjectIdQueryOptions = <TData = Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError = ErrorType<ApiError | void>>(projectId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiPublicProjectsProjectIdQueryKey(projectId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>> = ({ signal }) => getApiPublicProjectsProjectId(projectId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: projectId !== null && projectId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiPublicProjectsProjectIdQueryResult = NonNullable<Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>>
+export type GetApiPublicProjectsProjectIdQueryError = ErrorType<ApiError | void>
+
+
+export function useGetApiPublicProjectsProjectId<TData = Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError = ErrorType<ApiError | void>>(
+ projectId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>,
+          TError,
+          Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiPublicProjectsProjectId<TData = Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError = ErrorType<ApiError | void>>(
+ projectId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>,
+          TError,
+          Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiPublicProjectsProjectId<TData = Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError = ErrorType<ApiError | void>>(
+ projectId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiPublicProjectsProjectId<TData = Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError = ErrorType<ApiError | void>>(
+ projectId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiPublicProjectsProjectId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiPublicProjectsProjectIdQueryOptions(projectId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdPublicProjectUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/public-project`
+}
+
+export const getApiWorkspacesWorkspaceIdPublicProject = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdPublicProject200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdPublicProject200>(getGetApiWorkspacesWorkspaceIdPublicProjectUrl(workspaceId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdPublicProjectQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'public-project'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdPublicProjectQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdPublicProjectQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>> = ({ signal }) => getApiWorkspacesWorkspaceIdPublicProject(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdPublicProjectQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>>
+export type GetApiWorkspacesWorkspaceIdPublicProjectQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdPublicProject<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPublicProject<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPublicProject<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPublicProject<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPublicProject>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdPublicProjectQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdPublicProjectUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/public-project`
+}
+
+export const postApiWorkspacesWorkspaceIdPublicProject = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdPublicProjectBody: PostApiWorkspacesWorkspaceIdPublicProjectBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdPublicProject200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdPublicProject200>(getPostApiWorkspacesWorkspaceIdPublicProjectUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdPublicProjectBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdPublicProjectMutationKey = () => ['postApiWorkspacesWorkspaceIdPublicProject'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdPublicProjectMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPublicProject>>, TError,PostApiWorkspacesWorkspaceIdPublicProjectMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPublicProject>>, TError,PostApiWorkspacesWorkspaceIdPublicProjectMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdPublicProjectMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPublicProject>>, PostApiWorkspacesWorkspaceIdPublicProjectMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdPublicProject(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdPublicProjectMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPublicProject>>>
+    export type PostApiWorkspacesWorkspaceIdPublicProjectMutationBody = PostApiWorkspacesWorkspaceIdPublicProjectBody
+    export type PostApiWorkspacesWorkspaceIdPublicProjectMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdPublicProjectMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdPublicProjectBody}
+
+    export const usePostApiWorkspacesWorkspaceIdPublicProject = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPublicProject>>, TError,PostApiWorkspacesWorkspaceIdPublicProjectMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdPublicProject>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdPublicProjectMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdPublicProjectMutationOptions(options), queryClient);
+    }
+
+export const getDeleteApiWorkspacesWorkspaceIdPublicProjectRevisionUrl = (workspaceId: string,
+    revision: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/public-project/${revision}`
+}
+
+export const deleteApiWorkspacesWorkspaceIdPublicProjectRevision = async (workspaceId: string,
+    revision: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdPublicProjectRevisionUrl(workspaceId,revision),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationKey = () => ['deleteApiWorkspacesWorkspaceIdPublicProjectRevision'] as const;
+
+export const getDeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPublicProjectRevision>>, TError,DeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPublicProjectRevision>>, TError,DeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPublicProjectRevision>>, DeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationVariables> = (props) => {
+          const {workspaceId,revision} = props ?? {};
+
+          return  deleteApiWorkspacesWorkspaceIdPublicProjectRevision(workspaceId,revision,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPublicProjectRevision>>>
+
+    export type DeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationError = ErrorType<ApiError>
+    export type DeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationVariables = {workspaceId: string;revision: string}
+
+    export const useDeleteApiWorkspacesWorkspaceIdPublicProjectRevision = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPublicProjectRevision>>, TError,DeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPublicProjectRevision>>,
+        TError,
+        DeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiWorkspacesWorkspaceIdPublicProjectRevisionMutationOptions(options), queryClient);
+    }
 
 export const getDeleteApiWorkspacesWorkspaceIdPublicStoriesStoryIdRevisionUrl = (workspaceId: string,
     storyId: string,

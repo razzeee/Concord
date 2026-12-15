@@ -155,7 +155,45 @@ async function verifiedRepositories(
         : type === "github" && repo.id === options.installationRepositoryId)
     );
   });
-  return { baseUrl, provider: type, repositories };
+  function visibility(source: Source) {
+    if (
+      source.provider !== type ||
+      source.baseUrl !== baseUrl ||
+      !validClone(baseUrl, source.url)
+    )
+      return null;
+    return (
+      shared.find(
+        (repo) =>
+          repo.id === source.externalRepositoryId &&
+          repo.cloneUrl === source.url,
+      )?.public ?? null
+    );
+  }
+  return { baseUrl, provider: type, repositories, visibility };
+}
+
+export async function contextVisibility(
+  db: Executor,
+  workspaceId: string,
+  url: string,
+) {
+  const { rows: sources } = await db.execute<Source>(sql`
+    select workspace_id as "workspaceId", url, provider, base_url as "baseUrl",
+           external_repository_id::float8 as "externalRepositoryId"
+    from repository_access_sources where workspace_id = ${workspaceId} and url = ${url}
+  `);
+  if (!sources.length) return false;
+  if (sources.length !== 1) return null;
+  const source = sources[0]!;
+  try {
+    const verified = await verifiedRepositories(db, undefined, workspaceId, {
+      sources,
+    });
+    return verified?.visibility(source) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function visibleRepositories(

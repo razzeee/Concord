@@ -6599,6 +6599,180 @@ integration("walking-skeleton API", () => {
     };
   }
 
+  test("public project progress requires explicit private selection and publishes only reviewed product activity", async () => {
+    const { preview, feature, base, headers, workspaceId } =
+      await publicationFixture();
+    const project = { delivery: "In progress" };
+    const initial = await preview({ project });
+    expect(initial.statusCode, initial.body).toBe(200);
+    expect(initial.json().documents).toEqual([]);
+    const selection = [feature.id];
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    const payload = { project, selection, approval, confirm: true };
+    const url = `${base}/public-project`;
+    const publish = (body: object, cookie = headers.cookie) =>
+      app.inject({
+        method: "POST",
+        url,
+        headers: { ...headers, cookie },
+        payload: body,
+      });
+    const visitor = await signIn("visitor@example.test");
+    const [user] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "visitor@example.test"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: user!.id, roles: ["viewer"] });
+    expect((await publish(payload, visitor)).statusCode).toBe(403);
+    expect(
+      (await publish({ ...payload, project: { delivery: "Delivered" } }))
+        .statusCode,
+    ).toBe(409);
+    const result = await publish(payload);
+    expect(result.statusCode, result.body).toBe(200);
+    expect((await publish(payload)).statusCode).toBe(409);
+    const page = await app.inject(result.json().url);
+    expect(page.statusCode).toBe(200);
+    expect(page.headers["cache-control"]).toContain("no-store");
+    expect(page.headers["set-cookie"]).toBeUndefined();
+    expect(page.body).toContain("Billing");
+    expect(page.body).toContain("Invoices");
+    expect(page.body).toContain("In progress");
+    expect(page.body).toContain("Public activity");
+    expect(
+      (await app.inject({ url, headers: { ...headers, cookie: visitor } }))
+        .statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${url}/${result.json().revision}`,
+          headers: { ...headers, cookie: visitor },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(page.body).not.toMatch(
+      /internal-|private|Checkout|Invalid|example|\.md|permission|audit|repository|commit|script/i,
+    );
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${url}/${result.json().revision}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await app.inject(result.json().url)).statusCode).toBe(404);
+  });
+
+  test("public project progress excludes unselected context and withdraws permanently on a source visibility change", async () => {
+    const { preview, feature, base, headers } = await publicationFixture();
+    forgejoRepositories[0]!.public = true;
+    forgejoRepositories[1]!.public = false;
+    await database.db.insert(indexedContextArtifacts).values(
+      (["initiative", "decision", "requirement"] as const).map((type) => ({
+        runId: feature.runId,
+        type,
+        title: `Published ${type}`,
+        stableId: `internal-${type}`,
+        path: `context/product/${type}s/current.md`,
+        status: "active" as const,
+        authoritative: true,
+        owners: [],
+        capabilities: ["product" as const],
+        searchDocument: "hidden",
+        markdown: "Reviewed result",
+      })),
+    );
+    const project = { delivery: null };
+    const defaults = (await preview({ project })).json();
+    expect(defaults.documents).toHaveLength(4);
+    const selection = defaults.choices
+      .filter((choice: { id: string }) => choice.id !== feature.id)
+      .map((choice: { id: string }) => choice.id);
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    const publish = () =>
+      app.inject({
+        method: "POST",
+        url: `${base}/public-project`,
+        headers,
+        payload: { project, selection, approval, confirm: true },
+      });
+    const result = await publish();
+    expect(result.statusCode, result.body).toBe(200);
+    const { url } = result.json();
+    const page = await app.inject(url);
+    expect(page.body).toContain("Roadmap");
+    expect(page.body).toContain("Published initiative");
+    expect(page.body).toContain("Published decision");
+    expect(page.body).toContain("Published requirement");
+    expect(page.body).not.toMatch(
+      /Billing|Delivery|private|internal-|Checkout|audit|\.git|admin|Invalid/i,
+    );
+    forgejoRepositories[0]!.public = false;
+    expect((await app.inject(url)).statusCode).toBe(404);
+    forgejoRepositories[0]!.public = true;
+    expect((await app.inject(url)).statusCode).toBe(404);
+    expect((await publish()).statusCode).toBe(409);
+    expect(
+      (await app.inject({ url: `${base}/public-project`, headers })).json(),
+    ).toBeNull();
+    const refreshed = (await preview({ project, selection })).json();
+    const restored = await app.inject({
+      method: "POST",
+      url: `${base}/public-project`,
+      headers,
+      payload: {
+        project,
+        selection,
+        approval: refreshed.fingerprint,
+        confirm: true,
+      },
+    });
+    expect(restored.json().url).toBe(url);
+    expect((await app.inject(url)).statusCode).toBe(200);
+    for (const archived of [true, false]) {
+      const response = await app.inject({
+        method: "PATCH",
+        url: base,
+        headers,
+        payload: { archived },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect((await app.inject(url)).statusCode).toBe(404);
+    }
+  });
+
+  test("public project progress can publish delivery alone and a visibility change observed in preview withdraws it", async () => {
+    const { preview, base, headers } = await publicationFixture();
+    forgejoRepositories[1]!.public = false;
+    const project = { delivery: "Delivered" };
+    const selection: string[] = [];
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    expect(approval).toBeTruthy();
+    const result = await app.inject({
+      method: "POST",
+      url: `${base}/public-project`,
+      headers,
+      payload: { project, selection, approval, confirm: true },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    const { url } = result.json();
+    const page = await app.inject(url);
+    expect(page.body).toContain("Delivered");
+    expect(page.body).not.toMatch(
+      /Billing|Checkout|Invalid|private|internal-|audit|\.git|admin|code|permissions/i,
+    );
+    forgejoRepositories[0]!.public = true;
+    expect((await preview({ project })).json().publicContext).toBe(true);
+    forgejoRepositories[0]!.public = false;
+    expect((await app.inject(url)).statusCode).toBe(404);
+  });
+
   test("anonymous publication serves only the reviewed Story and its attachment without a session", async () => {
     const { preview, publish, story, base, headers } =
       await publicationFixture();
@@ -9089,7 +9263,7 @@ integration("walking-skeleton API", () => {
     });
   });
 
-  test("published gap scans share a cited missing story without editing context", async () => {
+  test("published gap scans share cited discrepancies without editing context", async () => {
     const owner = await signIn();
     const viewer = await signIn("viewer@example.com");
     const outsider = await signIn("outsider@example.com");
@@ -9140,43 +9314,76 @@ integration("walking-skeleton API", () => {
         jobId: "published",
         status: "completed",
         current: true,
-        artifactCount: 3,
+        artifactCount: 6,
       })
       .returning();
     const quote = "Customers must be able to download receipts.";
-    const [requirement] = await database.db
+    const reference = "See decision-retention for the retention period.";
+    const mention = "See decision-access for access rules.";
+    const deadline = "Customers must request refunds within 30 days.";
+    const confirmation = "Customers must receive a confirmation email.";
+    const criterion = "Customers must request refunds within 60 days.";
+    const [requirement, , , refund, request] = await database.db
       .insert(indexedContextArtifacts)
       .values(
         (
           [
             ["requirement", "receipt", "Download receipts", quote],
             [
+              "decision",
+              "access",
+              "Access rules",
+              "Only customers can download receipts.",
+            ],
+            [
+              "feature",
+              "receipts",
+              "Receipts",
+              `${reference}\n${mention}\nSee plan-private for details.\n\n~~~\nSee decision-example for details.\n~~~`,
+            ],
+            [
               "requirement",
               "refund",
               "Request refunds",
-              "Customers may request refunds.",
+              `## Rule\n\n${deadline}\n${confirmation}`,
             ],
             [
               "story",
               "request",
               "Request refunds",
-              "As a customer I can request refunds.",
+              `## Description\n\nAs a customer I can request refunds.\n\n## Acceptance criteria\n\n- ${criterion}`,
+            ],
+            [
+              "requirement",
+              "rewards",
+              "Rewards",
+              "Maybe add a rewards program.",
             ],
           ] as const
         ).map(([type, id, title, markdown]) => ({
           runId: run!.id,
-          path: `context/product/${type}s/${id}.md`,
+          path: `context/product/${type === "story" ? "stories" : `${type}s`}/${id}.md`,
           stableId: `${type}-${id}`,
           type,
           title,
           markdown,
           searchDocument: markdown,
           authoritative: true,
-          status: "approved" as const,
+          status:
+            id === "rewards" ? ("proposed" as const) : ("approved" as const),
           capabilities: ["product" as const],
         })),
       )
       .returning();
+    await database.db.insert(indexedContextRelationships).values({
+      runId: run!.id,
+      sourceArtifactId: request!.id,
+      resolvedTargetArtifactId: refund!.id,
+      key: "refund-coverage",
+      type: "implements",
+      target: "requirement-refund",
+      targetPath: refund!.path,
+    });
     const url = `/api/workspaces/${workspaceId}`;
     const get = (path: string, cookie = owner) =>
       app.inject({ method: "GET", url: `${url}/${path}`, headers: { cookie } });
@@ -9312,7 +9519,7 @@ integration("walking-skeleton API", () => {
       )
       .returning();
     const all = (await preview()).json();
-    expect(all.documentCount).toBe(3);
+    expect(all.documentCount).toBe(6);
     expect(all.repositories).toHaveLength(2);
     expect(all.designs).toEqual([
       { id: design!.id, name: "Checkout", snapshotId: snapshot!.id },
@@ -9356,27 +9563,96 @@ integration("walking-skeleton API", () => {
     expect(
       (await get(`gap-scans/${completed.id}`, viewer)).json().selection,
     ).toBeNull();
-    expect((await get("gaps")).json().openCount).toBe(0);
+    expect((await get("gaps")).json()).toMatchObject({
+      openCount: 2,
+      items: [
+        { evidence: { stableId: "requirement-refund" } },
+        { evidence: { stableId: "requirement-refund" } },
+      ],
+    });
     await scan();
     const gaps = (await get("gaps")).json();
     expect(gaps).toMatchObject({
-      openCount: 1,
-      items: [
-        {
+      openCount: 5,
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          kind: "incomplete",
+          reason: expect.stringMatching(/acceptance criteria/i),
+          impact: "Medium",
+          impactReason: expect.stringMatching(/verify/i),
+          uncertainty: expect.stringMatching(/other words/i),
+          evidence: expect.objectContaining({
+            stableId: "requirement-refund",
+            quote: confirmation,
+            revision: pinnedRevision,
+          }),
+          relatedEvidence: expect.objectContaining({
+            stableId: "story-request",
+            quote: `- ${criterion}`,
+            revision: pinnedRevision,
+          }),
+        }),
+        expect.objectContaining({
+          kind: "inconsistent",
+          impact: "High",
+          impactReason: expect.stringMatching(/different/i),
+          uncertainty: expect.stringMatching(/which rule/i),
+          actions: ["Edit the requirement", "Draft a corrective story"],
+          evidence: expect.objectContaining({
+            stableId: "requirement-refund",
+            quote: deadline,
+            revision: pinnedRevision,
+          }),
+          relatedEvidence: expect.objectContaining({
+            stableId: "story-request",
+            quote: criterion,
+            revision: pinnedRevision,
+          }),
+        }),
+        expect.objectContaining({
+          kind: "missing",
+          reason: expect.stringMatching(
+            /decision-retention.*published.*decisions/i,
+          ),
+          evidence: expect.objectContaining({
+            stableId: "feature-receipts",
+            quote: reference,
+            revision: pinnedRevision,
+          }),
+        }),
+        expect.objectContaining({
+          kind: "unlinked",
+          impact: "Low",
+          impactReason: expect.stringMatching(/find/i),
+          uncertainty: expect.any(String),
+          evidence: expect.objectContaining({
+            stableId: "feature-receipts",
+            quote: mention,
+          }),
+          relatedEvidence: expect.objectContaining({
+            stableId: "decision-access",
+            path: "context/product/decisions/access.md",
+            revision: pinnedRevision,
+          }),
+        }),
+        expect.objectContaining({
           id: expect.any(String),
           kind: "missing",
           status: "open",
+          impact: "Medium",
+          impactReason: expect.stringMatching(/delivery/i),
+          uncertainty: expect.stringMatching(/other words/i),
           reason: expect.stringMatching(/published stor/i),
-          evidence: {
+          evidence: expect.objectContaining({
             stableId: "requirement-receipt",
             path: requirement!.path,
             quote,
             revision: pinnedRevision,
-          },
+          }),
           scope: "published",
           storyCount: 1,
-        },
-      ],
+        }),
+      ]),
     });
     expect((await get("gaps", viewer)).json()).toEqual(gaps);
     await scan();
@@ -9396,7 +9672,8 @@ integration("walking-skeleton API", () => {
           status: "proposed",
           owners: ["po@example.com"],
           relationships: [],
-          markdown: "## Description\nI can download receipts for my orders.",
+          markdown:
+            "## Description\nI can download receipts and request refunds for my orders.",
         },
       },
     });
@@ -9404,23 +9681,25 @@ integration("walking-skeleton API", () => {
     const draft = saved.json();
     await scan();
     const progress = (await get("gaps")).json();
-    expect(progress).toMatchObject({
-      openCount: 0,
-      items: [
-        {
-          id: gaps.items[0].id,
-          status: "in_progress",
-          storyCount: 1,
-          evidence: { revision: pinnedRevision },
-          proposal: {
-            kind: "draft",
-            draftNumber: draft.number,
-            href: `/coverage/drafts/${draft.number}`,
-            revision: draft.updatedAt,
-          },
+    const receipt = gaps.items.find(
+      (item: { evidence: { stableId: string } }) =>
+        item.evidence.stableId === "requirement-receipt",
+    );
+    expect(progress.openCount).toBe(4);
+    expect(progress.items).toContainEqual(
+      expect.objectContaining({
+        id: receipt.id,
+        status: "in_progress",
+        storyCount: 1,
+        evidence: receipt.evidence,
+        proposal: {
+          kind: "draft",
+          draftNumber: draft.number,
+          href: `/coverage/drafts/${draft.number}`,
+          revision: draft.updatedAt,
         },
-      ],
-    });
+      }),
+    );
     expect((await get("gaps", viewer)).json()).toEqual(gaps);
     const [forge] = await database.db
       .insert(gitForgeConnections)
@@ -9470,21 +9749,21 @@ integration("walking-skeleton API", () => {
       status: "reviewing",
       review: { head: { revision: head } },
     });
-    expect((await get("gaps", viewer)).json()).toMatchObject({
-      openCount: 0,
-      items: [
-        {
-          id: gaps.items[0].id,
-          status: "in_progress",
-          evidence: { revision: pinnedRevision },
-          proposal: {
-            kind: "review",
-            revision: head,
-            href: `/coverage/${path}`,
-          },
+    const reviewing = (await get("gaps", viewer)).json();
+    expect(reviewing.openCount).toBe(4);
+    expect(reviewing.items).toContainEqual(
+      expect.objectContaining({
+        id: receipt.id,
+        status: "in_progress",
+        evidence: receipt.evidence,
+        proposal: {
+          kind: "review",
+          draftNumber: draft.number,
+          revision: head,
+          href: `/coverage/${path}`,
         },
-      ],
-    });
+      }),
+    );
     await changeRole("viewer");
     expect((await get(path, viewer)).statusCode).toBe(403);
     expect((await get("gaps", viewer)).json()).toEqual(gaps);

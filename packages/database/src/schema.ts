@@ -7,6 +7,8 @@ import {
 import type {
   GapScanSelection,
   PublicationPreview,
+  GapAssessment,
+  ProjectProgress,
   OrganizationRole,
   RunnerSettings,
   RunnerJob,
@@ -474,6 +476,37 @@ export const workspaces = pgTable(
       (case when 'delivery' = any(${table.capabilities}) then 1 else 0 end)
   `,
     ),
+  ],
+);
+
+export const publicProjectRevisions = pgTable(
+  "public_project_revisions",
+  {
+    sequence: bigint("sequence", { mode: "number" })
+      .primaryKey()
+      .generatedAlwaysAsIdentity(),
+    id: uuid("id").defaultRandom().notNull().unique(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").notNull().defaultRandom(),
+    connectionId: uuid("connection_id").notNull(),
+    sourceGeneration: integer("source_generation").notNull(),
+    publicContext: boolean("public_context").notNull(),
+    documents: jsonb("documents")
+      .$type<PublicationPreview["documents"]>()
+      .notNull(),
+    delivery: text("delivery").$type<ProjectProgress["delivery"]>(),
+    publishedAt: timestamp("published_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("public_project_workspace_idx").on(t.workspaceId, t.sequence),
+    uniqueIndex("public_project_active_idx")
+      .on(t.projectId)
+      .where(sql`${t.withdrawnAt} is null`),
   ],
 );
 
@@ -1583,6 +1616,7 @@ export const gapEvidence = pgTable(
       .references(() => indexedContextArtifacts.id, { onDelete: "cascade" }),
     quote: text("quote").notNull(),
     reason: text("reason").notNull(),
+    assessment: jsonb("assessment").$type<GapAssessment>(),
   },
   (table) => [primaryKey({ columns: [table.gapId, table.scanId] })],
 );

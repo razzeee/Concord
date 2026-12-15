@@ -1444,8 +1444,13 @@ export const artifactRelationshipTypeSchema = z.enum([
   "supersedes",
   "part-of",
 ]);
+export const projectProgressSchema = z.strictObject({
+  delivery: z.enum(["Planned", "In progress", "Delivered"]).nullable(),
+});
+export type ProjectProgress = z.infer<typeof projectProgressSchema>;
 export const publicationPreviewInputSchema = z
   .object({
+    project: projectProgressSchema.optional(),
     selection: z.array(idSchema).optional(),
     approval: z
       .string()
@@ -1485,11 +1490,21 @@ export const publicationPreviewSchema = z.object({
 });
 export type PublicationPreview = z.infer<typeof publicationPreviewSchema>;
 export const publishStorySchema = publicationPreviewInputSchema
+  .omit({ project: true })
   .required()
   .extend({
     selection: z.array(idSchema).length(1),
     confirm: z.literal(true),
   });
+export const publishProjectSchema = publicationPreviewInputSchema
+  .required()
+  .extend({
+    confirm: z.literal(true),
+  });
+export const publicProjectSchema = z.object({
+  revision: idSchema,
+  url: z.string(),
+});
 export const publicStorySchema = z.object({
   id: idSchema,
   revision: idSchema,
