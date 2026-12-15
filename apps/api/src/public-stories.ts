@@ -12,6 +12,7 @@ import {
   type createDatabase,
   abuseReports,
   documentSuggestions as suggestions,
+  contextDrafts,
   suggestionPolicies,
   workspaces,
   publicStoryRevisions as revisions,
@@ -169,15 +170,31 @@ export function registerPublicStories(
         status: suggestions.status,
         version: suggestions.version,
         posted: suggestions.posted,
+        feedback: suggestions.feedback,
       };
       const latest = (submitted = false) =>
         tx
-          .select(fields)
+          .select({
+            ...fields,
+            publication: sql<"pending" | "published" | null>`(
+            select case when ${contextDrafts.status}='published' then 'published'
+              when ${contextDrafts.status} in ('publishing','reviewing') then 'pending' end
+            from ${contextDrafts} where ${contextDrafts.id}=(${suggestions.acceptedChange}->>'requestId')::uuid
+            and ${contextDrafts.publicationOperationId}=${contextDrafts.id}
+          )`,
+          })
           .from(suggestions)
           .where(
             and(
               own,
-              submitted ? eq(suggestions.status, "submitted") : undefined,
+              submitted
+                ? inArray(suggestions.status, [
+                    "submitted",
+                    "changes_requested",
+                    "declined",
+                    "accepted",
+                  ])
+                : undefined,
             ),
           )
           .orderBy(desc(suggestions.version))
@@ -204,18 +221,16 @@ export function registerPublicStories(
             : change.action === "save"
               ? "draft"
               : "submitted";
-        [proposal] = await tx
-          .insert(suggestions)
-          .values({
-            contributorId: user.id,
-            revision,
-            version: change.version + 1,
-            status,
-            text: change.action === "withdraw" ? proposal!.text : change.text,
-            posted:
-              status === "submitted" && (mode === "immediate" || !!approved),
-          })
-          .returning(fields);
+        await tx.insert(suggestions).values({
+          contributorId: user.id,
+          revision,
+          version: change.version + 1,
+          status,
+          text: change.action === "withdraw" ? proposal!.text : change.text,
+          posted:
+            status === "submitted" && (mode === "immediate" || !!approved),
+        });
+        [proposal] = await latest();
       }
       const [lastSubmission] = await latest(true);
       if (lastSubmission?.posted && proposal?.status !== "submitted") {

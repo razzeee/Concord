@@ -12,4 +12,7 @@ export const GetApiAccountSuggestionsRevision200LastSubmissionStatus = {
   draft: 'draft',
   submitted: 'submitted',
   withdrawn: 'withdrawn',
+  changes_requested: 'changes_requested',
+  declined: 'declined',
+  accepted: 'accepted',
 } as const;

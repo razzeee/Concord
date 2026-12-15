@@ -779,6 +779,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /public-project/:revision": noContent,
   "GET /public-stories": read(z.array(c.publicStorySchema)),
   "GET /suggestion-policy": read(c.suggestionPolicySchema),
+  "GET /suggestions": read(c.reviewSuggestionSchema.array()),
+  "POST /suggestions": response(204, z.null(), c.decideSuggestionSchema),
   "PUT /suggestion-policy": response(
     200,
     c.suggestionPolicySchema,

@@ -5,6 +5,7 @@ import {
   workbenchPermissionModeSchema,
 } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
+import { SuggestionReviews } from "./suggestion-reviews";
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -727,6 +728,16 @@ export function WorkspaceSettingsPage({
           />
         ) : null}
 
+        {!isArchived && workspace?.actions.includes("product.use") ? (
+          <SettingsSection
+            title="Suggested changes"
+            description="Review contributions to public stories."
+          >
+            <div className="flex min-w-0 flex-col items-start gap-4 text-sm wrap-anywhere">
+              <SuggestionReviews key={workspaceId} workspaceId={workspaceId} />
+            </div>
+          </SettingsSection>
+        ) : null}
         <WorkbenchPermissionsSection
           workspaceId={workspaceId}
           workspace={workspace}

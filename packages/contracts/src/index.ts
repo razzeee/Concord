@@ -1548,7 +1548,16 @@ export const editSuggestionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("withdraw"), version: suggestionVersion }),
 ]);
 const proposalSchema = z.object({
-  status: z.enum(["draft", "submitted", "withdrawn"]),
+  publication: z.enum(["pending", "published"]).nullable(),
+  status: z.enum([
+    "draft",
+    "submitted",
+    "withdrawn",
+    "changes_requested",
+    "declined",
+    "accepted",
+  ]),
+  feedback: z.string().nullable(),
   version: suggestionVersion,
   text: z.string(),
   posted: z.boolean(),
@@ -2037,7 +2046,44 @@ export const contextChangeSchema = z
     reviewUpdate: reviewUpdateSchema.optional(),
   })
   .strict();
+const suggestionPin = z.object({
+  id: idSchema,
+  baseRevision: runnerCheckoutSchema.shape.revision,
+  latest: idSchema,
+});
+export const decideSuggestionSchema = z.discriminatedUnion("decision", [
+  suggestionPin
+    .extend({
+      decision: z.literal("accepted"),
+      markdown: draftArtifactInputSchema.shape.markdown,
+    })
+    .strict(),
+  suggestionPin
+    .extend({
+      decision: z.literal("changes_requested"),
+      feedback: suggestionText.pipe(z.string().max(1000)),
+    })
+    .strict(),
+  suggestionPin.extend({ decision: z.literal("declined") }).strict(),
+]);
+export const reviewSuggestionSchema = proposalSchema.extend({
+  pin: suggestionPin,
+  title: z.string(),
+  original: z.string(),
+  latest: z.string(),
+  contributor: z.string(),
+  reviewer: z.string().nullable(),
+  publisher: z.string().nullable(),
+  publication: draftStatusSchema.nullable(),
+  change: contextChangeSchema.nullable(),
+  stale: z.boolean(),
+  publicationMode: contextPublicationModeSchema,
+  disabled: z.boolean(),
+  current: z.string().nullable(),
+});
+export type ReviewSuggestion = z.infer<typeof reviewSuggestionSchema>;
 export const submitContextChangeSchema = contextChangeSchema.extend({
+  suggestionId: idSchema.optional(),
   contentHash: z.string().regex(/^[a-f0-9]{64}$/),
   publicationMode: contextPublicationModeSchema,
 });

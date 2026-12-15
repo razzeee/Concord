@@ -4,10 +4,14 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiAccountSuggestionsRevision200LastSubmissionPublication } from './postApiAccountSuggestionsRevision200LastSubmissionPublication';
 import type { PostApiAccountSuggestionsRevision200LastSubmissionStatus } from './postApiAccountSuggestionsRevision200LastSubmissionStatus';
 
 export type PostApiAccountSuggestionsRevision200LastSubmission = {
+  publication: PostApiAccountSuggestionsRevision200LastSubmissionPublication;
   status: PostApiAccountSuggestionsRevision200LastSubmissionStatus;
+  /** @nullable */
+  feedback: string | null;
   /**
      * @minimum 0
      * @maximum 9007199254740991

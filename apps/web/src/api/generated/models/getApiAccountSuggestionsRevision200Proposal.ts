@@ -4,10 +4,14 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiAccountSuggestionsRevision200ProposalPublication } from './getApiAccountSuggestionsRevision200ProposalPublication';
 import type { GetApiAccountSuggestionsRevision200ProposalStatus } from './getApiAccountSuggestionsRevision200ProposalStatus';
 
 export type GetApiAccountSuggestionsRevision200Proposal = {
+  publication: GetApiAccountSuggestionsRevision200ProposalPublication;
   status: GetApiAccountSuggestionsRevision200ProposalStatus;
+  /** @nullable */
+  feedback: string | null;
   /**
      * @minimum 0
      * @maximum 9007199254740991

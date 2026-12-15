@@ -93,6 +93,9 @@ function Editor({
     draft: "Draft",
     submitted: "Submitted",
     withdrawn: "Withdrawn",
+    changes_requested: "Changes requested",
+    accepted: "Accepted",
+    declined: "Declined",
   };
   const canWithdraw = proposal && proposal.status !== "withdrawn";
   return (
@@ -109,7 +112,27 @@ function Editor({
           key={version}
           className="motion-safe:animate-in motion-safe:fade-in"
         >
-          {labels[proposal.status]} by {name}
+          {labels[proposal.status]}{" "}
+          {proposal.status === "accepted" ||
+          proposal.status === "declined" ||
+          proposal.status === "changes_requested"
+            ? "· Contribution "
+            : ""}
+          by {name}
+          {proposal.feedback ? (
+            <span className="block whitespace-pre-wrap">
+              {proposal.feedback}
+            </span>
+          ) : null}
+          {proposal.status === "accepted" ? (
+            <span className="block">
+              {proposal.publication === "published"
+                ? "Published"
+                : proposal.publication === "pending"
+                  ? "Publication pending"
+                  : "Not published"}
+            </span>
+          ) : null}
         </p>
       ) : null}
       {disabled ? <p>This workspace has disabled suggested edits.</p> : null}
