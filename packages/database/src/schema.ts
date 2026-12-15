@@ -37,6 +37,7 @@ import type {
   ScheduleWebhookPreview,
   ScheduleWebhookReceipt,
   WorkbenchCapture,
+  WorkbenchThreadStatus,
   WorkbenchWatchTarget,
   ForgeReceipt,
   WorkbenchSearchPage,
@@ -3428,7 +3429,7 @@ export const interactiveThreads = pgTable(
     pullRequestClosed: boolean("pull_request_closed").notNull().default(false),
     reviewHandoff: boolean("review_handoff").notNull().default(false),
     status: text("status")
-      .$type<"active" | "merged" | "archived">()
+      .$type<WorkbenchThreadStatus>()
       .notNull()
       .default("active"),
     permissionMode: workbenchPermissionMode("permission_mode")

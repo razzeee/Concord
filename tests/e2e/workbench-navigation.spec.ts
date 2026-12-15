@@ -484,7 +484,7 @@ for (const theme of ["light", "dark"] as const)
     await expect(layout).toHaveAttribute("data-diff-type", "single");
   });
 
-test("workbench rail keeps active sessions open at the top and collapses settled sessions", async ({
+test("workbench rail groups merged and manually settled threads and can reopen a thread", async ({
   page,
 }) => {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
@@ -561,6 +561,16 @@ test("workbench rail keeps active sessions open at the top and collapses settled
             },
           },
         });
+      }
+      if (
+        path ===
+          `/api/workspaces/${workspaceId}/workbench/threads/${activeThread.id}` &&
+        route.request().method() === "PATCH"
+      ) {
+        const { status } = route.request().postDataJSON();
+        expect(["settled", "active"]).toContain(status);
+        activeThread.status = status;
+        return route.fulfill({ json: activeThread });
       }
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
@@ -737,13 +747,45 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   await expect(rail.getByText("show-rubix-v1")).toBeHidden();
   await expect(rail.getByText(/node --test/)).toHaveCount(0);
 
-  await rail.getByRole("button", { name: /Settled/ }).click();
+  const actions = page.getByRole("button", { name: "Thread actions" });
+  const composer = page.getByPlaceholder(/Ask a follow-up/);
+  const settledGroup = rail.getByRole("button", { name: /^Settled/ });
+  await expect(composer).toBeVisible();
+  await actions.click();
+  await page.getByRole("menuitem", { name: "Mark as settled" }).click();
+  await expect(
+    page.getByText("Thread settled.", { exact: true }),
+  ).toBeVisible();
+  await expect(composer).toBeHidden();
+  await expect(settledGroup).toHaveAccessibleName("Settled 2");
+  await expect(settledGroup).toHaveAttribute("aria-expanded", "true");
+
+  await actions.press("Enter");
+  await expect(
+    page.getByRole("menuitem", { name: "Rename thread" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    page.getByRole("menuitem", { name: "Reopen thread" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText("Thread reopened.", { exact: true }),
+  ).toBeVisible();
+  await expect(composer).toBeVisible();
+  await expect(settledGroup).toHaveAccessibleName("Settled 1");
+
   await expect(rail.getByText("show-rubix-v1")).toBeVisible();
   await expect(
     rail.getByText("Validate feasibility of cube story"),
   ).toHaveCount(0);
   await expect(rail.getByText(/node --test/)).toHaveCount(0);
   await rail.getByText("show-rubix-v1", { exact: true }).click();
+  await actions.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Reopen thread" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   const pinnedStory = page.getByRole("link", { name: "Story at aaaaaaa" });
   await expect(pinnedStory).toHaveAttribute(
     "href",

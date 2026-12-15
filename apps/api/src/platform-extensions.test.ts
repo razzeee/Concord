@@ -1167,7 +1167,7 @@ describe.skipIf(!url)(
       }
     });
 
-    test("renames, archives, restores, and deletes workbench threads", async () => {
+    test("renames, settles, reopens, archives, restores, and deletes workbench threads", async () => {
       const [owner] = await database.db
         .select()
         .from(users)
@@ -1223,7 +1223,7 @@ describe.skipIf(!url)(
               method: "PATCH",
               url,
               headers: { cookie: engineerCookie },
-              payload: { title: "Nope" },
+              payload: { status: "settled" },
             })
           ).statusCode,
         ).toBe(403);
@@ -1291,6 +1291,39 @@ describe.skipIf(!url)(
           permissionMode: "supervised",
         });
 
+        for (const status of ["settled", "active"] as const) {
+          const response = await app.inject({
+            method: "PATCH",
+            url,
+            headers: { cookie: ownerCookie },
+            payload: { status },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          expect(response.json()).toMatchObject({ id: thread!.id, status });
+        }
+        const statusChanges = await database.db
+          .select()
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.targetId, thread!.id),
+              eq(auditEvents.action, "workbench.thread_status_changed"),
+            ),
+          );
+        expect(statusChanges).toHaveLength(2);
+        expect(statusChanges).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              actorId: owner!.id,
+              metadata: { oldStatus: "active", newStatus: "settled" },
+            }),
+            expect.objectContaining({
+              actorId: owner!.id,
+              metadata: { oldStatus: "settled", newStatus: "active" },
+            }),
+          ]),
+        );
+
         const archived = await app.inject({
           method: "PATCH",
           url,
@@ -1348,16 +1381,18 @@ describe.skipIf(!url)(
           .update(interactiveThreads)
           .set({ status: "merged" })
           .where(eq(interactiveThreads.id, thread!.id));
-        expect(
-          (
-            await app.inject({
-              method: "PATCH",
-              url,
-              headers: { cookie: ownerCookie },
-              payload: { status: "archived" },
-            })
-          ).statusCode,
-        ).toBe(409);
+        for (const status of ["archived", "settled", "active"] as const) {
+          expect(
+            (
+              await app.inject({
+                method: "PATCH",
+                url,
+                headers: { cookie: ownerCookie },
+                payload: { status },
+              })
+            ).statusCode,
+          ).toBe(409);
+        }
 
         const deleted = await app.inject({
           method: "DELETE",

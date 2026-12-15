@@ -24898,7 +24898,8 @@
                     "type": "string",
                     "enum": [
                       "active",
-                      "archived"
+                      "archived",
+                      "settled"
                     ]
                   },
                   "permissionMode": {
