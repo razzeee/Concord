@@ -420,6 +420,34 @@ function parseMergeRequestCore(value: unknown): GitForgePullRequest {
   };
 }
 
+function mergeBlockReason(status: unknown) {
+  switch (status) {
+    case "not_approved":
+      return "GitLab requires approval before merging.";
+    case "draft_status":
+      return "Mark the merge request as ready in GitLab before merging.";
+    case "ci_still_running":
+      return "Wait for the GitLab pipeline to finish, then try again.";
+    case "ci_must_pass":
+      return "The GitLab pipeline must pass before merging.";
+    case "discussions_not_resolved":
+      return "Resolve the open discussions in GitLab before merging.";
+    case "conflict":
+      return "Resolve the merge conflicts before merging in GitLab.";
+    case "need_rebase":
+      return "Rebase the source branch, then review the new commit before merging.";
+    case "requested_changes":
+      return "A reviewer requested changes in GitLab.";
+    case "checking":
+    case "preparing":
+    case "approvals_syncing":
+    case "unchecked":
+      return "GitLab is still checking the merge request. Try again shortly.";
+    default:
+      return undefined;
+  }
+}
+
 function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
   if (!isRecord(value)) {
     throw new GitForgeRequestError(
@@ -437,8 +465,10 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
     );
   }
   const headRepositoryId = readPositiveInt(value.source_project_id);
+  const reason = mergeBlockReason(value.detailed_merge_status);
   return {
     number: fields.number,
+    ...(reason ? { mergeBlockReason: reason } : {}),
     title: fields.title,
     body: fields.body,
     state: fields.state,

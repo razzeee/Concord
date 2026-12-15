@@ -7548,6 +7548,17 @@ export function registerPlatformExtensionRoutes(
                 current.url === body.expectedPullRequestUrl
               )
                 return;
+              if (
+                provider.type === "gitlab" &&
+                error instanceof GitForgeRequestError &&
+                error.status === 405
+              )
+                throw new ExtensionHttpError(
+                  409,
+                  "git_forge_merge_failed",
+                  current?.mergeBlockReason ??
+                    "GitLab blocked the merge. Open the merge request in GitLab to check the merge requirements.",
+                );
               if (error instanceof GitForgeRequestError && error.status === 501)
                 throw new ExtensionHttpError(
                   409,

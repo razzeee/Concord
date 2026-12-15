@@ -612,6 +612,7 @@ describe.skipIf(!url)(
       let pushDuringMerge = false;
       let mergeOnHost = false;
       const mergeTargets: string[] = [];
+      let mergeStatus: string | undefined;
       let rejectMerge = true;
       let merged = false;
       let currentBlob = "changed";
@@ -622,6 +623,20 @@ describe.skipIf(!url)(
       const original = story;
       const forge = createServer(async (req, res) => {
         res.setHeader("content-type", "application/json");
+        if (req.url?.endsWith("/merge_requests/7/merge")) {
+          res.statusCode = 405;
+          return void res.end('{"message":"405 Method Not Allowed"}');
+        }
+        if (req.url?.endsWith("/merge_requests/7"))
+          return void res.end(
+            JSON.stringify({
+              iid: 7,
+              web_url: pullRequestUrl,
+              sha: head,
+              state: "opened",
+              detailed_merge_status: mergeStatus,
+            }),
+          );
         if (req.url === "/swagger.v1.json")
           return void res.end(
             JSON.stringify({
@@ -715,6 +730,7 @@ describe.skipIf(!url)(
           .insert(gitForgeConnections)
           .values({
             workspaceId,
+            provider: "gitlab",
             baseUrl: `http://127.0.0.1:${(forge.address() as { port: number }).port}`,
             accountId: 7,
             accountUsername: "test",
@@ -793,6 +809,17 @@ describe.skipIf(!url)(
           expect(response.statusCode, response.body).toBe(expectedStatus);
           return response.json();
         };
+        expect((await merge(409)).error.message).toMatch(
+          /open the merge request/i,
+        );
+        mergeStatus = "checking";
+        expect((await merge(409)).error.message).toMatch(/try again/i);
+        mergeStatus = "not_approved";
+        expect((await merge(409)).error.message).toMatch(/approval/i);
+        await database.db
+          .update(gitForgeConnections)
+          .set({ provider: "forgejo" })
+          .where(eq(gitForgeConnections.id, connection!.id));
         expect((await merge(409, true)).error.code).toBe(
           "pull_request_not_merged",
         );

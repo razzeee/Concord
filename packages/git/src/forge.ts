@@ -80,6 +80,7 @@ export interface GitForgePullRequest {
 
 export interface GitForgePullRequestDetail {
   number: number;
+  mergeBlockReason?: string;
   title: string;
   body: string;
   state: string;
