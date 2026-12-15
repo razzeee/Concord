@@ -221,6 +221,7 @@ import {
   projectScopeSchema,
   idSchema,
   startGapScanSchema,
+  type GapActivity,
   missingStoryAssessment,
   loginSchema,
   publishContextDraftSchema,
@@ -8165,6 +8166,7 @@ export async function createApp(options: AppOptions) {
       const rows = await db
         .selectDistinctOn([contextDrafts.id], {
           draft: contextDrafts,
+          author: users.name,
           slug: workspaces.slug,
           review: {
             state: contextReviews.state,
@@ -8175,6 +8177,7 @@ export async function createApp(options: AppOptions) {
         })
         .from(contextDrafts)
         .innerJoin(workspaces, eq(workspaces.id, contextDrafts.workspaceId))
+        .leftJoin(users, eq(users.id, contextDrafts.createdByUserId))
         .leftJoin(
           contextReviews,
           and(
@@ -8194,7 +8197,7 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .orderBy(contextDrafts.id, desc(contextReviews.generation));
-      return rows.flatMap(({ draft, slug, review }) => {
+      return rows.flatMap(({ draft, slug, review, author }) => {
         if (
           !draftSourceMatches(draft, connection) ||
           draft.baseRevision !== connection.currentRevision ||
@@ -8217,6 +8220,11 @@ export async function createApp(options: AppOptions) {
         return [
           {
             covers: storyCoverage([draft.artifact]),
+            created: {
+              kind: "draft_created",
+              actor: author ?? "A former member",
+              at: draft.createdAt.toISOString(),
+            } satisfies GapActivity,
             relationships: draft.artifact.relationships,
             proposal: {
               kind: draft.status === "reviewing" ? "review" : "draft",
@@ -8238,6 +8246,25 @@ export async function createApp(options: AppOptions) {
       const rows = await db
         .selectDistinctOn([gaps.id], {
           id: gaps.id,
+          documentType: indexedContextArtifacts.type,
+          feature: sql`(
+            select json_build_object('id', f.stable_id, 'title', f.title)
+            from ${indexedContextArtifacts} f
+            where f.run_id = ${gapScans.runId} and f.authoritative and f.type = 'feature'
+              and f.capabilities <@ ${sql.param(context.access.capabilities)}::text[]
+              and (f.id = ${gapEvidence.artifactId} or exists (
+                select 1 from ${indexedContextRelationships} edge
+                join ${indexedContextArtifacts} subject on subject.id = edge.source_artifact_id
+                where edge.run_id = f.run_id and subject.run_id = f.run_id
+                  and edge.resolved_target_artifact_id = f.id and edge.type = 'part-of'
+                  and (subject.id = ${gapEvidence.artifactId}
+                    or subject.stable_id = ${gapEvidence.assessment}->'relatedEvidence'->>'stableId')
+              ))
+            order by (f.id = ${gapEvidence.artifactId}) desc, f.stable_id limit 1
+          )`,
+          found: sql<GapActivity>`first_value(json_build_object(
+            'kind', 'found', 'actor', ${users.name}, 'at', ${gapScans.completedAt}
+          )) over (partition by ${gaps.id} order by ${gapScans.completedAt}, ${gapScans.id})`,
           assessment: gapEvidence.assessment,
           discrepancy: gaps.discrepancy,
           status: gaps.status,
@@ -8256,6 +8283,7 @@ export async function createApp(options: AppOptions) {
         .from(gaps)
         .innerJoin(gapEvidence, eq(gapEvidence.gapId, gaps.id))
         .innerJoin(gapScans, eq(gapScans.id, gapEvidence.scanId))
+        .innerJoin(users, eq(users.id, gapScans.requestedByUserId))
         .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
         .innerJoin(
           indexedContextArtifacts,
@@ -8272,13 +8300,18 @@ export async function createApp(options: AppOptions) {
             eq(gapScans.status, "completed"),
           ),
         )
-        .orderBy(gaps.id, desc(gapScans.createdAt));
+        .orderBy(gaps.id, desc(gapScans.createdAt), desc(gapScans.id));
       const proposals = rows.some((row) => row.discrepancy === "missing-story")
         ? await gapProposals(user.id, context.connection)
         : [];
       const items = rows.map(
-        ({ markdown, discrepancy, assessment, ...row }) => {
-          const item = { ...row, ...(assessment ?? missingStoryAssessment) };
+        ({ markdown, discrepancy, assessment, found, ...row }) => {
+          const item = {
+            ...row,
+            assignee: null,
+            activity: [found],
+            ...(assessment ?? missingStoryAssessment),
+          };
           if (discrepancy !== "missing-story") return item;
           const match = proposals.find(
             ({ covers, relationships }) =>
@@ -8287,7 +8320,14 @@ export async function createApp(options: AppOptions) {
               ) || covers({ ...item.evidence, markdown }),
           );
           return match
-            ? { ...item, status: "in_progress", proposal: match.proposal }
+            ? {
+                ...item,
+                status: "in_progress",
+                proposal: match.proposal,
+                activity: [found, match.created].sort(
+                  (a, b) => Date.parse(a.at) - Date.parse(b.at),
+                ),
+              }
             : item;
         },
       );

@@ -65,8 +65,19 @@ export const missingStoryAssessment: GapAssessment = {
   actions: ["Draft a story", "Link an existing story"],
 };
 
+const gapActivitySchema = z.object({
+  kind: z.enum(["found", "draft_created"]),
+  actor: z.string(),
+  at: z.string(),
+});
+export type GapActivity = z.infer<typeof gapActivitySchema>;
+
 export const gapSchema = gapAssessmentSchema.extend({
   id: z.uuid(),
+  documentType: z.string(),
+  feature: z.object({ id: z.string(), title: z.string() }).nullable(),
+  assignee: z.object({ id: z.uuid(), name: z.string() }).nullable(),
+  activity: z.array(gapActivitySchema),
   status: z.enum(["open", "in_progress"]),
   proposal: z
     .object({

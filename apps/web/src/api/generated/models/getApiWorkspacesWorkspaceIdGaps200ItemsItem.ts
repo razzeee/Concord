@@ -4,7 +4,10 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem';
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence';
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemFeature } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemFeature';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemImpact } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemImpact';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemKind';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemProposal } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemProposal';
@@ -21,6 +24,10 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItem = {
   actions: string[];
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
+  documentType: string;
+  feature: GetApiWorkspacesWorkspaceIdGaps200ItemsItemFeature;
+  assignee: GetApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee;
+  activity: GetApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem[];
   status: GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus;
   proposal?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemProposal;
   scope: GetApiWorkspacesWorkspaceIdGaps200ItemsItemScope;

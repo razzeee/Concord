@@ -9323,7 +9323,7 @@ integration("walking-skeleton API", () => {
     const deadline = "Customers must request refunds within 30 days.";
     const confirmation = "Customers must receive a confirmation email.";
     const criterion = "Customers must request refunds within 60 days.";
-    const [requirement, , , refund, request] = await database.db
+    const [requirement, , feature, refund, request] = await database.db
       .insert(indexedContextArtifacts)
       .values(
         (
@@ -9383,6 +9383,15 @@ integration("walking-skeleton API", () => {
       type: "implements",
       target: "requirement-refund",
       targetPath: refund!.path,
+    });
+    await database.db.insert(indexedContextRelationships).values({
+      runId: run!.id,
+      sourceArtifactId: request!.id,
+      resolvedTargetArtifactId: feature!.id,
+      key: "refund-feature",
+      type: "part-of",
+      target: "feature-receipts",
+      targetPath: feature!.path,
     });
     const url = `/api/workspaces/${workspaceId}`;
     const get = (path: string, cookie = owner) =>
@@ -9577,6 +9586,11 @@ integration("walking-skeleton API", () => {
       items: expect.arrayContaining([
         expect.objectContaining({
           kind: "incomplete",
+          documentType: "requirement",
+          feature: { id: "feature-receipts", title: "Receipts" },
+          activity: [
+            { kind: "found", actor: "Administrator", at: expect.any(String) },
+          ],
           reason: expect.stringMatching(/acceptance criteria/i),
           impact: "Medium",
           impactReason: expect.stringMatching(/verify/i),
@@ -9643,6 +9657,7 @@ integration("walking-skeleton API", () => {
           impactReason: expect.stringMatching(/delivery/i),
           uncertainty: expect.stringMatching(/other words/i),
           reason: expect.stringMatching(/published stor/i),
+          feature: null,
           evidence: expect.objectContaining({
             stableId: "requirement-receipt",
             path: requirement!.path,
@@ -9690,6 +9705,13 @@ integration("walking-skeleton API", () => {
       expect.objectContaining({
         id: receipt.id,
         status: "in_progress",
+        activity: expect.arrayContaining([
+          {
+            kind: "draft_created",
+            actor: "Administrator",
+            at: expect.any(String),
+          },
+        ]),
         storyCount: 1,
         evidence: receipt.evidence,
         proposal: {
