@@ -348,7 +348,19 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
     });
 
     expect(result.dispatched).toHaveLength(0);
-    expect(result.advancedOnly).toBe(1);
+    expect(result.missed).toBe(1);
+    const runs = await database.db
+      .select()
+      .from(workspaceScheduleRuns)
+      .where(eq(workspaceScheduleRuns.scheduleId, schedule!.id));
+    expect(runs).toMatchObject([
+      {
+        scheduledFor: schedule!.nextRunAt,
+        status: "missed",
+        threadId: null,
+        statusReason: expect.stringContaining("downtime"),
+      },
+    ]);
 
     const [updated] = await database.db
       .select()

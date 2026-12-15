@@ -100,6 +100,7 @@ export type ScheduleAttentionKind = z.infer<typeof scheduleAttentionKindSchema>;
 
 export const createScheduleInputSchema = z
   .object({
+    runnerId: z.uuid().optional(),
     name: z.string().trim().min(1).max(120),
     prompt: z.string().trim().min(1).max(32_000),
     triggerKind: scheduleTriggerKindSchema,

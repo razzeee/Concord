@@ -35,6 +35,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { recordCommandRequest } from "@concord/commands";
+import { scheduleDispatchToken } from "@concord/commands/protocol";
 import { readInteractivePendingQuestions } from "@concord/agents/interactive";
 import {
   commandLimits,
@@ -60,6 +61,7 @@ import {
   personalRunnerGrants,
   personalRunnerPreferences,
   personalRunners,
+  workspaceScheduleRuns,
   repositoryConnections,
   users,
   workspaceAgentProfiles,
@@ -1919,7 +1921,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       let raw = "";
       for await (const chunk of req) raw += chunk;
       calls.push(raw);
-      res.end(JSON.stringify({ choices: [{ message: reply(raw) }] }));
+      res.end(JSON.stringify({ choices: [{ message: await reply(raw) }] }));
     });
     model.listen(0, "127.0.0.1");
     await once(model, "listening");
@@ -1959,6 +1961,162 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       connect,
     };
   }
+
+  test("an unattended Run uses its original Runner grant once", async () => {
+    function gate() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    }
+    const finish = gate();
+    const { runnerId, grant, model, calls, connect } = await runnerFixture(
+      "Personal",
+      async () => {
+        await finish.promise;
+        return { content: "Review complete" };
+      },
+    );
+    const cli = connect();
+    const headers = { cookie: ownerCookie, origin: "http://web.test" };
+    const root = `/api/workspaces/${workspaceId}/schedules`;
+    let threadId = "";
+    try {
+      await expect
+        .poll(
+          async () => {
+            const response = await app.inject({
+              url: `/api/workspaces/${workspaceId}/personal-runners`,
+              headers,
+            });
+            return response
+              .json()
+              .available.some(
+                (r: { id: string; worktree: boolean }) =>
+                  r.id === runnerId && r.worktree,
+              );
+          },
+          { timeout: 5000 },
+        )
+        .toBe(true);
+      const created = await app.inject({
+        method: "POST",
+        url: root,
+        headers,
+        payload: {
+          name: "Review",
+          prompt: "Check dependencies",
+          triggerKind: "recurring",
+          cronExpression: "0 2 * * *",
+          timezone: "UTC",
+          agentProfileId: botProfileId,
+          runnerId,
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const scheduleId = created.json().id;
+      const queue = async () => {
+        const id = randomUUID();
+        await database.db.insert(workspaceScheduleRuns).values({
+          id,
+          workspaceId,
+          scheduleId,
+          triggerSource: "scheduled",
+          scheduledFor: new Date(),
+          status: "queued",
+        });
+        return () =>
+          app.inject({
+            method: "POST",
+            url: `/api/internal/schedules/runs/${id}/execute`,
+            headers: {
+              authorization: `Bearer ${scheduleDispatchToken(encryptionKey)}`,
+            },
+            payload: {},
+          });
+      };
+      const pause = async (paused: boolean) => {
+        const account = await app.inject({
+          url: "/api/account/runners",
+          headers,
+        });
+        const { limits, revision } = account
+          .json()
+          .find((r: { id: string }) => r.id === runnerId).capacity;
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/account/runners/${runnerId}/limits`,
+          headers,
+          payload: { limits: { ...limits, paused }, revision },
+        });
+        expect(response.statusCode, response.body).toBe(204);
+      };
+      const dispatch = await queue();
+      const latest = async () =>
+        (await app.inject({ url: `${root}/${scheduleId}`, headers })).json()
+          .runs[0];
+      const checking = gate();
+      const resume = gate();
+      const connectRunner = runnerAccess.runnerConnection;
+      const check = vi
+        .spyOn(runnerAccess, "runnerConnection")
+        .mockImplementationOnce(async (...args) => {
+          checking.resolve();
+          await resume.promise;
+          return connectRunner(...args);
+        });
+      try {
+        const duplicate = dispatch().then((response) => response);
+        await checking.promise;
+        const result = await dispatch();
+        expect(result.statusCode, result.body).toBe(200);
+        threadId = result.json().threadId;
+        await expect.poll(() => calls.length, { timeout: 10000 }).toBe(1);
+        await pause(true);
+        resume.resolve();
+        expect((await duplicate).json().error).toContain("paused");
+        expect(await latest()).toMatchObject({ status: "running", threadId });
+        await pause(false);
+      } finally {
+        check.mockRestore();
+        resume.resolve();
+        finish.resolve();
+      }
+      await expect
+        .poll(latest, { timeout: 10000 })
+        .toMatchObject({ status: "completed", threadId });
+      expect((await dispatch()).json().threadId).toBe(threadId);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toContain("Check dependencies");
+      const blocked = await queue();
+      await pause(true);
+      await blocked();
+      expect(await latest()).toMatchObject({
+        status: "failed",
+        threadId: null,
+        statusReason: expect.stringContaining("paused"),
+      });
+      await pause(false);
+      expect((await blocked()).json().run.status).toBe("failed");
+      const revoked = await queue();
+      await database.db
+        .delete(personalRunnerGrants)
+        .where(eq(personalRunnerGrants.runnerId, runnerId));
+      await database.db.insert(personalRunnerGrants).values(grant);
+      await revoked();
+      expect(await latest()).toMatchObject({
+        status: "failed",
+        threadId: null,
+        statusReason: expect.stringContaining("Runner"),
+      });
+      expect(calls).toHaveLength(1);
+    } finally {
+      cli.kill();
+      model.close();
+      if (threadId) await closeInteractiveSession(threadId);
+    }
+  }, 30000);
 
   test("a Personal runner resumes a Structured question once after a device restart", async () => {
     const { runnerId, grant, state, model, calls, connect } =

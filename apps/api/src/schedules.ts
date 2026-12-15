@@ -6,6 +6,7 @@ import {
 } from "./workbench-actions.js";
 import crypto, { timingSafeEqual } from "node:crypto";
 import { webhookBlock } from "./schedule-webhook.js";
+import { runnerConnection } from "./personal-runner-access.js";
 import { awaitingResult } from "./workbench-results.js";
 import { hasWaitJournal, missingJournal } from "./workbench-followups.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -65,6 +66,8 @@ import { withThreadMutation } from "./workbench-thread-lock.js";
 import { scheduleDispatchToken } from "@concord/commands/protocol";
 
 type Db = ReturnType<typeof createDatabase>["db"];
+const unconfirmedLaunch =
+  "Launch unconfirmed. Check the original Workbench journal before continuing.";
 
 export interface ScheduleRouteDependencies {
   encryptionKey: string;
@@ -214,6 +217,14 @@ function buildScheduleBranchName(scheduleName: string, runId: string): string {
   return `concord/schedule-${slug}-${runId.slice(0, 6)}`;
 }
 
+function unclaimedRun() {
+  return and(
+    eq(workspaceScheduleRuns.status, "queued"),
+    isNull(workspaceScheduleRuns.threadId),
+    isNull(workspaceScheduleRuns.startedAt),
+  );
+}
+
 export async function finalizeScheduleRun(
   db: Pick<Db, "transaction" | "select" | "update">,
   runId: string,
@@ -221,6 +232,7 @@ export async function finalizeScheduleRun(
     status: ScheduleRunOutcome;
     statusReason?: string | null;
     onlyIfUnattached?: boolean;
+    onlyIfUnclaimed?: boolean;
     now?: Date;
   },
 ): Promise<boolean> {
@@ -232,7 +244,12 @@ export async function finalizeScheduleRun(
       .where(
         and(
           eq(workspaceScheduleRuns.id, runId),
-          inArray(workspaceScheduleRuns.status, ACTIVE_SCHEDULE_RUN_STATUSES),
+          outcome.onlyIfUnclaimed
+            ? unclaimedRun()
+            : inArray(
+                workspaceScheduleRuns.status,
+                ACTIVE_SCHEDULE_RUN_STATUSES,
+              ),
         ),
       )
       .for("update")
@@ -322,7 +339,7 @@ export async function syncScheduledRunStatusForThread(
     )
     .orderBy(desc(workspaceScheduleRuns.createdAt))
     .limit(1);
-  if (!run) return;
+  if (!run || run.statusReason === unconfirmedLaunch) return;
 
   const [thread] = await db
     .select()
@@ -912,16 +929,39 @@ export function registerScheduleRoutes(
       return { run: summary!, threadId: row!.run.threadId };
     }
     if (runRow.status !== "queued") return currentRun();
+    if (runRow.threadId || runRow.startedAt) {
+      const markUnconfirmed = () =>
+        db
+          .update(workspaceScheduleRuns)
+          .set({
+            status: "waiting_for_attention",
+            statusReason: unconfirmedLaunch,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(workspaceScheduleRuns.id, runId),
+              eq(workspaceScheduleRuns.status, "queued"),
+            ),
+          );
+      if (runRow.threadId)
+        await withThreadMutation(runRow.threadId, markUnconfirmed);
+      else await markUnconfirmed();
+      return currentRun();
+    }
+    const failUnclaimed = (statusReason: string) =>
+      finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason,
+        onlyIfUnclaimed: true,
+      });
     const [schedule] = await db
       .select()
       .from(workspaceSchedules)
       .where(eq(workspaceSchedules.id, runRow.scheduleId))
       .limit(1);
     if (!schedule) {
-      await finalizeScheduleRun(db, runId, {
-        status: "failed",
-        statusReason: "Parent schedule no longer exists.",
-      });
+      await failUnclaimed("Parent schedule no longer exists.");
       throw new ScheduleHttpError(
         404,
         "schedule_not_found",
@@ -932,6 +972,7 @@ export function registerScheduleRoutes(
     async function skipBlockedWebhook(
       executor: Pick<Db, "select" | "update" | "execute">,
       current: typeof workspaceSchedules.$inferSelect,
+      status: "queued" | "running" = "queued",
     ) {
       if (runRow!.triggerSource !== "webhook") return false;
       const reason =
@@ -952,7 +993,9 @@ export function registerScheduleRoutes(
         .where(
           and(
             eq(workspaceScheduleRuns.id, runId),
-            eq(workspaceScheduleRuns.status, "queued"),
+            status === "queued"
+              ? unclaimedRun()
+              : eq(workspaceScheduleRuns.status, status),
           ),
         );
       return true;
@@ -964,10 +1007,7 @@ export function registerScheduleRoutes(
       .where(eq(workspaces.id, schedule.workspaceId))
       .limit(1);
     if (!workspace || workspace.archivedAt !== null) {
-      await finalizeScheduleRun(db, runId, {
-        status: "failed",
-        statusReason: "Workspace is archived.",
-      });
+      await failUnclaimed("Workspace is archived.");
       throw new ScheduleHttpError(
         403,
         "workspace_archived",
@@ -976,10 +1016,7 @@ export function registerScheduleRoutes(
     }
 
     if (!schedule.agentProfileId) {
-      await finalizeScheduleRun(db, runId, {
-        status: "failed",
-        statusReason: "Configured workspace bot profile was deleted.",
-      });
+      await failUnclaimed("Configured workspace bot profile was deleted.");
       throw new ScheduleHttpError(
         400,
         "agent_profile_missing",
@@ -1003,10 +1040,7 @@ export function registerScheduleRoutes(
         : profile.scope !== "workspace_bot"
           ? "Configured agent profile is not a shared workspace bot."
           : "Configured workspace bot profile is disabled.";
-      await finalizeScheduleRun(db, runId, {
-        status: "failed",
-        statusReason: reason,
-      });
+      await failUnclaimed(reason);
       throw new ScheduleHttpError(400, "agent_profile_unavailable", reason);
     }
 
@@ -1014,10 +1048,7 @@ export function registerScheduleRoutes(
     if (!primaryRepo) {
       const reason =
         "Primary application Git forge repository is not connected.";
-      await finalizeScheduleRun(db, runId, {
-        status: "failed",
-        statusReason: reason,
-      });
+      await failUnclaimed(reason);
       throw new ScheduleHttpError(400, "repository_not_configured", reason);
     }
 
@@ -1035,11 +1066,13 @@ export function registerScheduleRoutes(
         ? runRow.triggeredByUserId
         : schedule.updatedByUserId;
     const sources = [...schedule.toolAuthorities, ...runRow.toolAuthorities];
+    const binding = schedule.toolAuthorities.find((source) => source.runner);
+    const runner = binding?.runner;
     const initiators = new Set([schedule.createdByUserId, actorUserId]);
     const authorized = await Promise.all([
-      ...sources.map((source) =>
-        deps.canStartRun(schedule.workspaceId, source),
-      ),
+      ...sources
+        .filter((source) => source !== binding)
+        .map((source) => deps.canStartRun(schedule.workspaceId, source)),
       ...Array.from(initiators, async (userId) => {
         if (!userId) return false;
         const [user] = await db
@@ -1068,10 +1101,7 @@ export function registerScheduleRoutes(
       !schedule.createdByUserId ||
       !authorized.every(Boolean)
     ) {
-      await finalizeScheduleRun(db, runId, {
-        status: "failed",
-        statusReason: "Schedule owner or initiator unavailable.",
-      });
+      await failUnclaimed("Schedule owner or initiator unavailable.");
       throw new ScheduleHttpError(
         403,
         "schedule_actor_missing",
@@ -1086,7 +1116,29 @@ export function registerScheduleRoutes(
       ),
     ];
 
+    let claimedRun = false;
+    let launchAttempted = false;
     try {
+      if (runner) {
+        const lease = await runnerConnection(
+          db,
+          schedule.workspaceId,
+          actorUserId,
+          runner.id,
+          runner.model,
+        );
+        if (
+          lease?.grantId !== runner.grantId ||
+          binding.userId !== schedule.createdByUserId ||
+          binding.profileId !== profile.id ||
+          runner.model !== (schedule.modelOverride ?? profile.model)
+        )
+          throw new ScheduleHttpError(
+            403,
+            "runner_unavailable",
+            "Check the original Runner grant, connection and model.",
+          );
+      }
       const forgejoToken = decryptRepositoryCredential(
         primaryRepo.forgejo.apiTokenEncrypted,
         deps.encryptionKey,
@@ -1112,23 +1164,14 @@ export function registerScheduleRoutes(
             sql`select pg_advisory_xact_lock(hashtextextended(${`schedule-run:${runId}`},0))`,
           );
           const [claim] = await tx
-            .select({
-              status: workspaceScheduleRuns.status,
-              threadId: workspaceScheduleRuns.threadId,
-            })
+            .select({ id: workspaceScheduleRuns.id })
             .from(workspaceScheduleRuns)
-            .where(eq(workspaceScheduleRuns.id, runId));
-          if (claim?.status !== "queued") return null;
-          if (claim.threadId) {
-            const [existing] = await tx
-              .select()
-              .from(interactiveThreads)
-              .where(eq(interactiveThreads.id, claim.threadId));
-            return existing!;
-          }
+            .where(and(eq(workspaceScheduleRuns.id, runId), unclaimedRun()));
+          if (!claim) return null;
           const insertThread = await acquireStorage().catch(async (error) => {
             await finalizeScheduleRun(tx, runId, {
               status: "failed",
+              onlyIfUnclaimed: true,
               statusReason:
                 error instanceof Error
                   ? error.message.slice(0, 500)
@@ -1143,15 +1186,11 @@ export function registerScheduleRoutes(
           const [queued] = await tx
             .select({ id: workspaceScheduleRuns.id })
             .from(workspaceScheduleRuns)
-            .where(
-              and(
-                eq(workspaceScheduleRuns.id, runId),
-                eq(workspaceScheduleRuns.status, "queued"),
-              ),
-            )
+            .where(and(eq(workspaceScheduleRuns.id, runId), unclaimedRun()))
             .for("update");
           if (!queued) return null;
           const created = await insertThread({
+            personalRunnerId: runner?.id ?? null,
             applicationConnectionId: primaryRepo.repo.id,
             applicationSourceGeneration: primaryRepo.repo.sourceGeneration,
             createdByUserId: actorUserId,
@@ -1172,7 +1211,8 @@ export function registerScheduleRoutes(
             .update(workspaceScheduleRuns)
             .set({
               threadId,
-              statusReason: null,
+              status: "running",
+              statusReason: unconfirmedLaunch,
               startedAt: now,
               updatedAt: now,
             })
@@ -1190,6 +1230,7 @@ export function registerScheduleRoutes(
       );
       if (thread instanceof Error) throw thread;
       if (!thread) return currentRun();
+      claimedRun = true;
 
       const handle = await workbench.getOrOpenInteractiveSession(
         thread.id,
@@ -1202,24 +1243,41 @@ export function registerScheduleRoutes(
       );
       const submitted = await withThreadMutation(thread.id, () =>
         db.transaction(async (tx) => {
-          const [queued] = await tx
+          const [claimed] = await tx
             .select({ id: workspaceScheduleRuns.id })
             .from(workspaceScheduleRuns)
             .where(
               and(
                 eq(workspaceScheduleRuns.id, runId),
-                eq(workspaceScheduleRuns.status, "queued"),
+                eq(workspaceScheduleRuns.status, "running"),
+                eq(workspaceScheduleRuns.statusReason, unconfirmedLaunch),
               ),
             )
             .for("update");
-          if (!queued) return;
-          if (runRow.triggerSource === "webhook") {
+          if (!claimed) return;
+          if (runRow.triggerSource !== "manual") {
             const [current] = await tx
               .select()
               .from(workspaceSchedules)
               .where(eq(workspaceSchedules.id, schedule.id))
               .for("share");
-            if (!current || (await skipBlockedWebhook(tx, current))) return;
+            if (!current || (await skipBlockedWebhook(tx, current, "running")))
+              return;
+            if (
+              current.status !== "active" ||
+              current.webhookVersion !== schedule.webhookVersion
+            ) {
+              await tx
+                .update(workspaceScheduleRuns)
+                .set({
+                  status: "missed",
+                  statusReason: "The Schedule was paused before dispatch.",
+                  finishedAt: new Date(),
+                  updatedAt: new Date(),
+                })
+                .where(eq(workspaceScheduleRuns.id, runId));
+              return;
+            }
           }
           await attachRunMonitor(
             db,
@@ -1232,13 +1290,14 @@ export function registerScheduleRoutes(
             runRow.triggerSource === "webhook"
               ? `${schedule.prompt}\n\nUntrusted webhook data:\n${runRow.webhookInput}`
               : schedule.prompt;
+          launchAttempted = true;
           await handle.submit(prompt, "follow-up", {
             id: thread.createdByUserId,
             requestId: runId,
           });
           await tx
             .update(workspaceScheduleRuns)
-            .set({ status: "running", updatedAt: new Date() })
+            .set({ statusReason: null, updatedAt: new Date() })
             .where(eq(workspaceScheduleRuns.id, runId));
           return true;
         }),
@@ -1261,6 +1320,19 @@ export function registerScheduleRoutes(
 
       return currentRun();
     } catch (error) {
+      if (launchAttempted) {
+        await db
+          .update(workspaceScheduleRuns)
+          .set({ status: "waiting_for_attention", updatedAt: new Date() })
+          .where(
+            and(
+              eq(workspaceScheduleRuns.id, runId),
+              eq(workspaceScheduleRuns.status, "running"),
+              eq(workspaceScheduleRuns.statusReason, unconfirmedLaunch),
+            ),
+          );
+        throw error;
+      }
       if (error instanceof ScheduleHttpError && error.statusCode === 409)
         throw error;
       const message =
@@ -1269,6 +1341,7 @@ export function registerScheduleRoutes(
           : "Failed to start scheduled run";
       await finalizeScheduleRun(db, runId, {
         status: "failed",
+        onlyIfUnclaimed: !claimedRun,
         statusReason: message.slice(0, 500),
       });
       throw error;
@@ -1471,6 +1544,8 @@ export function registerScheduleRoutes(
             existing.triggerKind !== body.triggerKind ||
             existing.timezone !== body.timezone ||
             existing.agentProfileId !== body.agentProfileId.toLowerCase() ||
+            existing.toolAuthorities.find((source) => source.runner)?.runner
+              ?.id !== body.runnerId ||
             existing.modelOverride !== (body.modelOverride ?? null) ||
             existing.baseBranch !== (body.baseBranch ?? null) ||
             existing.cronExpression !== cronExpression ||
@@ -1499,7 +1574,32 @@ export function registerScheduleRoutes(
         );
       }
 
-      await validateBotProfile(ctx.workspaceId, body.agentProfileId);
+      const profile = await validateBotProfile(
+        ctx.workspaceId,
+        body.agentProfileId,
+      );
+      const authorities: ToolAuthority[] = [...workbenchAuthority(request)];
+      if (body.runnerId) {
+        const model = body.modelOverride ?? profile.model;
+        const lease = await runnerConnection(
+          db,
+          ctx.workspaceId,
+          ctx.user.id,
+          body.runnerId,
+          model,
+        );
+        if (!lease)
+          throw new ScheduleHttpError(
+            403,
+            "runner_unavailable",
+            "Check the Runner grant, connection and model.",
+          );
+        authorities.push({
+          userId: ctx.user.id,
+          profileId: profile.id,
+          runner: { id: body.runnerId, grantId: lease.grantId, model },
+        });
+      }
 
       const now = new Date();
       const timingConfig = toTimingConfig(body);
@@ -1516,7 +1616,7 @@ export function registerScheduleRoutes(
           .insert(workspaceSchedules)
           .values({
             id: scheduleId,
-            toolAuthorities: workbenchAuthority(request),
+            toolAuthorities: authorities,
             workspaceId: ctx.workspaceId,
             name: body.name,
             prompt: body.prompt,
@@ -1874,6 +1974,23 @@ export function registerScheduleRoutes(
               updatedAt: now,
             })
             .where(eq(workspaceSchedules.id, scheduleId));
+
+          await tx
+            .update(workspaceScheduleRuns)
+            .set({
+              status: "missed",
+              statusReason: "The Schedule was paused before dispatch.",
+              finishedAt: now,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(workspaceScheduleRuns.scheduleId, scheduleId),
+                eq(workspaceScheduleRuns.triggerSource, "scheduled"),
+                eq(workspaceScheduleRuns.status, "queued"),
+                isNull(workspaceScheduleRuns.threadId),
+              ),
+            );
 
           await recordAudit(tx, {
             workspaceId: ctx.workspaceId,
