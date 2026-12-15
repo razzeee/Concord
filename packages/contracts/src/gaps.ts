@@ -102,14 +102,21 @@ export const missingStoryAssessment: GapAssessment = {
 };
 
 const explanation = z.string().trim().min(1).max(2000);
-export const reportGapSchema = z.strictObject({
-  artifactId: z.uuid(),
-  quote: explanation,
-  reason: explanation,
-  kind: gapAssessmentSchema.shape.kind,
-  impact: gapAssessmentSchema.shape.impact,
-  impactReason: explanation,
-});
+export const reportGapSchema = z
+  .strictObject({
+    artifactId: z.uuid(),
+    quote: explanation,
+    reason: explanation,
+    kind: gapAssessmentSchema.shape.kind,
+    impact: gapAssessmentSchema.shape.impact,
+    impactReason: explanation,
+  })
+  .or(
+    z.strictObject({
+      path: z.string().min(1).max(1024),
+      revision: z.string().min(1).max(64),
+    }),
+  );
 export const gapReceiptSchema = z.object({ id: z.uuid() });
 export const gapMemberSchema = z.object({ id: z.uuid(), name: z.string() });
 export const gapMembersSchema = z.array(gapMemberSchema);

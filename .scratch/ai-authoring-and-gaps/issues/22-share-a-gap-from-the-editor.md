@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Show related evidence-backed findings during authoring without launching a workspace scan. Keep unsaved input and findings out of shared activity.
-- [ ] Add to gaps requires an explicit action and independently shareable evidence. Verify another member sees the finding without private notes and cannot access restricted sources.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Show related evidence-backed findings during authoring without launching a workspace scan. Keep unsaved input and findings out of shared activity.
+- [x] Add to gaps requires an explicit action and independently shareable evidence. Verify another member sees the finding without private notes and cannot access restricted sources.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

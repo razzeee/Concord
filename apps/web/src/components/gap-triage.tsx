@@ -15,14 +15,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorAlert, useWorkspace } from "@/lib/page-primitives";
 
 type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
-type Report = concord.PostApiWorkspacesWorkspaceIdGapsMutationBody;
+type Report = Extract<
+  concord.PostApiWorkspacesWorkspaceIdGapsMutationBody,
+  { artifactId: string }
+>;
 type Action =
   concord.PostApiWorkspacesWorkspaceIdGapsGapIdActionsMutationBody["action"];
 type Workspace = { workspaceId: string };
 const impacts = ["High", "Medium", "Low"] as const;
 const kinds = ["missing", "incomplete", "inconsistent", "unlinked"] as const;
 
-function useRefreshGaps(workspaceId: string) {
+export function useRefreshGaps(workspaceId: string) {
   const client = useQueryClient();
   return () =>
     client.invalidateQueries({
