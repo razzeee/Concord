@@ -12,6 +12,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
     url: "/api/public/stories/checkout",
   };
   let published = false;
+  let mode = "disabled";
   let projectPublished = false;
   const projectLink = { revision: "two", url: "/api/public/projects/billing" };
   const responses: Record<string, unknown> = {
@@ -46,6 +47,13 @@ test("an admin previews, publishes and withdraws a Story", async ({
     if (!path.startsWith("/api/")) return route.continue();
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (path === `${base}/suggestion-policy`) {
+      if (request.method() === "PUT") {
+        expect(request.postDataJSON().previous).toBe(mode);
+        mode = request.postDataJSON().mode;
+      }
+      return route.fulfill({ json: { mode } });
+    }
     if (path === `${base}/public-project`) {
       if (request.method() === "POST") {
         expect(request.postDataJSON()).toEqual({
@@ -168,6 +176,12 @@ test("an admin previews, publishes and withdraws a Story", async ({
     colorScheme: info.project.name === "narrow" ? "dark" : "light",
   });
   await page.goto("/billing/settings");
+  const suggestions = page.getByLabel("Suggested edits");
+  await expect(suggestions).toHaveValue("disabled");
+  await suggestions.selectOption("review-all");
+  await expect(suggestions).toHaveValue("review-all");
+  await suggestions.selectOption("disabled");
+  await expect(suggestions).toHaveValue("disabled");
   await expect(
     page.getByRole("button", { name: "Preview as a visitor" }),
   ).toBeVisible();
@@ -237,4 +251,82 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(
     page.getByRole("button", { name: "Preview as a visitor" }),
   ).toBeVisible();
+});
+
+test("a nonmember previews, revises and withdraws a suggestion", async ({
+  page,
+}, info) => {
+  const revision = "10000000-0000-4000-8000-000000000042";
+  const original = "Send a receipt after payment.";
+  let proposal: {
+    version: number;
+    status: string;
+    text: string;
+    posted: boolean;
+  } | null = null;
+  await page.emulateMedia({
+    colorScheme: info.project.name === "narrow" ? "dark" : "light",
+  });
+  await page.route("**/api/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (!path.startsWith("/api/")) return route.continue();
+    if (path === "/api/session")
+      return route.fulfill({
+        json: { user: { id: "sam", name: "Sam", themePreference: "system" } },
+      });
+    if (path === `/api/account/suggestions/${revision}`) {
+      if (request.method() === "POST") {
+        const { action, text, version, mode } = request.postDataJSON();
+        expect(version).toBe(proposal?.version ?? 0);
+        if (action === "submit") expect(mode).toBe("review-all");
+        proposal = {
+          version: version + 1,
+          status:
+            action === "save"
+              ? "draft"
+              : action === "submit"
+                ? "submitted"
+                : "withdrawn",
+          text: text ?? proposal?.text,
+          posted: false,
+        };
+      }
+      return route.fulfill({
+        json: {
+          revision,
+          title: "Checkout",
+          url: "/api/public/stories/checkout",
+          mode: "review-all",
+          original,
+          proposal,
+          lastSubmission: null,
+        },
+      });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(`/suggest/${revision}`);
+  const text = page.getByLabel("Proposed text");
+  const button = (name: string) => page.getByRole("button", { name });
+  await expect(text).toHaveValue(original);
+  await text.fill("Email a receipt.");
+  await button("Save draft").click();
+  await expect(page.getByText("Draft by Sam")).toBeVisible();
+  await page.reload();
+  await expect(text).toHaveValue("Email a receipt.");
+  await button("Preview changes").click();
+  await expect(page.getByText(original)).toBeVisible();
+  await expect(page.getByText("Email a receipt.")).toBeVisible();
+  await button("Back to editing").click();
+  await button("Preview changes").click();
+  await button("Submit proposal").click();
+  await expect(page.getByText("Submitted by Sam")).toBeVisible();
+  await button("Revise").click();
+  await text.fill("Offer a printable receipt.");
+  await button("Preview changes").click();
+  await button("Submit proposal").click();
+  await expect(page.getByText("Offer a printable receipt.")).toBeVisible();
+  await button("Withdraw proposal").click();
+  await expect(page.getByText("Withdrawn by Sam")).toBeVisible();
 });

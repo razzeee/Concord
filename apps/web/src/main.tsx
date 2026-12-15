@@ -378,6 +378,7 @@ const UnifiedDiffViewer = lazy(
 const LoginPageView = lazy(() =>
   import("@/pages/login-page").then((m) => ({ default: m.LoginPage })),
 );
+const SuggestionPage = lazy(() => import("@/pages/suggestion-page"));
 const ReportPage = lazy(() =>
   import("@/pages/reports").then((m) => ({ default: m.ReportPage })),
 );
@@ -590,6 +591,18 @@ function AccountSettings() {
     <PageSkeleton />
   );
 }
+const suggestionRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/suggest/$revision",
+  component: function Suggestion() {
+    const { revision } = suggestionRoute.useParams();
+    return (
+      <Suspense fallback={<PageSkeleton />}>
+        <SuggestionPage key={revision} revision={revision} />
+      </Suspense>
+    );
+  },
+});
 const reportRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/report/$revision/$target",
@@ -1207,6 +1220,7 @@ const routeTree = rootRoute.addChildren([
     component: RouteNotFound,
   }),
   loginRoute,
+  suggestionRoute,
   reportRoute,
   appRoute.addChildren([
     workspacesRoute,

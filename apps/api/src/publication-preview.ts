@@ -24,7 +24,7 @@ import {
   users,
 } from "@concord/database";
 
-function containsSecret(value: string) {
+export function containsSecret(value: string) {
   return (
     redactToolSecrets(value) !== value ||
     /-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}|\bgh[psour]_[\w-]{16,}|(?:password|passwd|secret|token|api[_-]?key)["']?\s*[:=]\s*\S/i.test(

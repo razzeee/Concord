@@ -8,6 +8,8 @@ import type {
   GapScanSelection,
   ProductIdea,
   AbuseReport,
+  SuggestionPolicy,
+  DocumentSuggestion,
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
@@ -542,6 +544,35 @@ export const publicStoryRevisions = pgTable(
     ),
     index("public_story_history_idx").on(t.storyId, t.sequence),
   ],
+);
+
+export const suggestionPolicies = pgTable("suggestion_policies", {
+  workspaceId: uuid("workspace_id")
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  mode: text("mode").$type<SuggestionPolicy["mode"]>().notNull(),
+});
+
+export const documentSuggestions = pgTable(
+  "document_suggestions",
+  {
+    revision: uuid("revision")
+      .notNull()
+      .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
+    contributorId: uuid("contributor_id")
+      .notNull()
+      .references(() => users.id),
+    version: integer("version").notNull(),
+    status: text("status")
+      .$type<NonNullable<DocumentSuggestion["proposal"]>["status"]>()
+      .notNull(),
+    text: text("text").notNull(),
+    posted: boolean("posted").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.revision, t.contributorId, t.version] })],
 );
 
 export const abuseReports = pgTable("abuse_reports", {
