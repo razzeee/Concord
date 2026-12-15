@@ -18,6 +18,7 @@ import {
   WorkspaceShell,
 } from "@/lib/page-primitives";
 import { useWorkspaceRoute } from "@/lib/workspace-route";
+import { SourceLink } from "@/penpot";
 
 type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
 
@@ -61,7 +62,11 @@ function label(value: string) {
 
 function values(gap: Gap, key: Filter): string[] {
   if (key === "source")
-    return gap.proposal ? [gap.scope, gap.proposal.kind] : [gap.scope];
+    return [
+      gap.scope,
+      ...(gap.proposal ? [gap.proposal.kind] : []),
+      ...(gap.designEvidence ? ["penpot"] : []),
+    ];
   if (key === "assignee") return [gap.assignee?.id ?? "unassigned"];
   return [gap[key]];
 }
@@ -74,6 +79,7 @@ function watchWidth(update: () => void) {
 
 function GapDetails({ gap }: { gap: Gap }) {
   const { workspaceId } = useWorkspaceRoute();
+  const design = gap.designEvidence;
   return (
     <div className="grid min-w-0 gap-5 text-sm [overflow-wrap:anywhere]">
       <div>
@@ -98,7 +104,7 @@ function GapDetails({ gap }: { gap: Gap }) {
                 key={citation.path}
               >
                 <p className="font-medium">{citation.title}</p>
-                <p>{citation.quote}</p>
+                {citation.quote !== citation.title && <p>{citation.quote}</p>}
                 <code className="text-xs text-muted-foreground">
                   {citation.path}
                   <br />
@@ -108,6 +114,23 @@ function GapDetails({ gap }: { gap: Gap }) {
             ),
         )}
       </section>
+      {design && (
+        <section className="grid gap-2">
+          <h2 className="font-semibold">Suggested Penpot match</h2>
+          <div className="grid gap-1 border-s-2 ps-3">
+            <SourceLink url={design.object.sourceUrl}>
+              {label(design.object.kind)}: {design.object.name}
+            </SourceLink>
+            <p className="text-xs text-muted-foreground">
+              Revision <code>{design.revision}</code>
+              <br />
+              Snapshot <code>{design.snapshotId}</code>
+              <br />
+              Object <code>{design.object.id}</code>
+            </p>
+          </div>
+        </section>
+      )}
       {gap.proposal && (
         <section>
           <h2 className="mb-1 font-semibold">Linked work</h2>

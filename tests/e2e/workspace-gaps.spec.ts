@@ -75,10 +75,37 @@ async function workspaceGaps(page: Page) {
       revision,
     },
   };
+  const designEvidence = {
+    match: "suggested",
+    sourceId: "11111111-2222-4333-8444-555555555556",
+    snapshotId: "11111111-2222-4333-8444-555555555557",
+    revision: "4:1",
+    object: {
+      id: "board-refund",
+      kind: "board",
+      name: "Request a refund",
+      pageId: "refunds",
+      sourceUrl: "https://design.example/view?board-id=board-refund",
+    },
+  };
   const items = [
     gap,
     receipt,
-    ...Array.from({ length: 18 }, (_, i) => ({
+    {
+      ...gap,
+      id: "refund-board",
+      kind: "unlinked",
+      impact: "Low",
+      documentType: "story",
+      evidence: gap.relatedEvidence,
+      relatedEvidence: undefined,
+      designEvidence,
+      reason: "The board matches the story title but has no confirmed link.",
+      impactReason: "Reviewers have to find the design by hand.",
+      uncertainty: "The same name may refer to a different design.",
+      actions: ["Review the suggested Penpot link"],
+    },
+    ...Array.from({ length: 17 }, (_, i) => ({
       ...gap,
       id: `order-${i}`,
       feature: { id: "orders", title: "Order history" },
@@ -177,7 +204,7 @@ async function workspaceGaps(page: Page) {
           name: "Atlas",
           actions: ["workspace.view", "product.use"],
           roles: ["product_owner"],
-          capabilities: ["core", "product"],
+          capabilities: ["core", "product", "design"],
           archivedAt: null,
           aiValidationEnabled: true,
         },
@@ -224,14 +251,14 @@ async function workspaceGaps(page: Page) {
     };
     return route.fulfill({ json: responses[path] ?? [] });
   });
-  return { evidence, gap, manual, alex, decisions };
+  return { evidence, gap, manual, alex, decisions, designEvidence };
 }
 
 test("browse consolidated gaps and return to the selected finding", async ({
   page,
   isMobile,
 }) => {
-  const { evidence, gap } = await workspaceGaps(page);
+  const { evidence, gap, designEvidence } = await workspaceGaps(page);
   const revision = evidence.revision;
   await page.goto("/atlas/product");
   if (isMobile)
@@ -312,6 +339,25 @@ test("browse consolidated gaps and return to the selected finding", async ({
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(download).toBeVisible();
   await expect(refund).toBeVisible();
+  await filter("Source", "Penpot");
+  await expect(refund).toHaveCount(0);
+  await expect(download).toHaveCount(0);
+  await page.getByRole("button", { name: /Request a refund/ }).click();
+  await expect(
+    detail.getByRole("heading", { name: "Suggested Penpot match" }),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("link", { name: "Board: Request a refund" }),
+  ).toHaveAttribute("href", designEvidence.object.sourceUrl);
+  await expect(detail).toContainText("Revision 4:1");
+  await expect(detail).toContainText(`Snapshot ${designEvidence.snapshotId}`);
+  await expect(detail).toContainText("Object board-refund");
+  await detail
+    .getByRole("button", { name: isMobile ? "Back to gaps" : "Close" })
+    .click();
+  await filter("Source", "All sources");
+  await expect(refund).toBeVisible();
+  await expect(download).toBeVisible();
   await page.goto("/atlas/product");
   await page.getByRole("heading", { name: "Stories", exact: true }).waitFor();
   await page.keyboard.press("Control+k");

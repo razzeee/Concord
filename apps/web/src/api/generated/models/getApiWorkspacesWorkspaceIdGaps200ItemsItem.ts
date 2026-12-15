@@ -6,6 +6,7 @@
  */
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee';
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidence';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemFeature } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemFeature';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemImpact } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemImpact';
@@ -18,6 +19,7 @@ import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus } from './getApi
 export type GetApiWorkspacesWorkspaceIdGaps200ItemsItem = {
   kind: GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind;
   relatedEvidence?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence;
+  designEvidence?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidence;
   impact: GetApiWorkspacesWorkspaceIdGaps200ItemsItemImpact;
   impactReason: string;
   uncertainty: string;

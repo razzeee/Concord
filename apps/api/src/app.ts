@@ -63,7 +63,10 @@ import {
   requestCommandSecretSchema,
   requestPrivateValueSchema,
 } from "@concord/contracts";
-import { reviewedDesignMappings } from "@concord/penpot/design-context";
+import {
+  acceptedDesignLinks,
+  reviewedDesignMappings,
+} from "@concord/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
@@ -8831,7 +8834,41 @@ export async function createApp(options: AppOptions) {
       const proposals = rows.some((row) => row.discrepancy === "missing-story")
         ? await gapProposals(executor, userId, context.connection)
         : [];
-      return rows.map(
+      const designSubjects = rows.flatMap((row) =>
+        row.assessment?.designEvidence ? [row.evidence.stableId] : [],
+      );
+      const designAccess =
+        designSubjects.length &&
+        (
+          await loadWorkspaceAccess(executor, userId, workspaceId)
+        )?.capabilities.includes("design")
+          ? {
+              current: (await gapSources(executor, workspaceId, true)).designs,
+              accepted: await acceptedDesignLinks(
+                executor,
+                workspaceId,
+                context.run.id,
+                context.connection.id,
+                designSubjects,
+              ),
+            }
+          : null;
+      const accessible = rows.filter((row) => {
+        const design = row.assessment?.designEvidence;
+        if (!design) return true;
+        return (
+          designAccess?.current.some(
+            (d) =>
+              d.id === design.sourceId && d.snapshotId === design.snapshotId,
+          ) &&
+          !designAccess.accepted(
+            row.evidence.stableId,
+            design.sourceId,
+            design.object.id,
+          )
+        );
+      });
+      return accessible.map(
         ({
           markdown,
           discrepancy,

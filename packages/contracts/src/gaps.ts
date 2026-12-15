@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { penpotObjectSchema } from "./penpot.js";
 
 const ids = z.array(z.uuid()).max(500);
 export const gapScanRequestSchema = z.strictObject({
@@ -86,6 +87,15 @@ const citationSchema = z.object({
 export const gapAssessmentSchema = z.object({
   kind: z.enum(["missing", "unlinked", "incomplete", "inconsistent"]),
   relatedEvidence: citationSchema.optional(),
+  designEvidence: z
+    .object({
+      match: z.literal("suggested"),
+      sourceId: z.uuid(),
+      snapshotId: z.uuid(),
+      revision: z.string(),
+      object: penpotObjectSchema,
+    })
+    .optional(),
   impact: z.enum(["High", "Medium", "Low"]),
   impactReason: z.string(),
   uncertainty: z.string(),

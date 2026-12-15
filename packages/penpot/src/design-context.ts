@@ -6,6 +6,7 @@ import {
   type createDatabase,
   contextIndexRuns,
   indexedContextArtifacts,
+  indexedContextRelationships,
   repositoryConnections,
   penpotConnections,
   penpotSnapshots,
@@ -17,9 +18,78 @@ import {
   formatDesignBriefsForPrompt,
   type PenpotDesignBrief,
 } from "./index.js";
-export { reviewedDesignMappings } from "./reviewed-design-mappings.js";
+import { reviewedDesignMappings } from "./reviewed-design-mappings.js";
+export { reviewedDesignMappings };
 
 type Database = Pick<ReturnType<typeof createDatabase>["db"], "select">;
+
+export async function acceptedDesignLinks(
+  db: Database,
+  workspaceId: string,
+  runId: string,
+  connectionId: string,
+  stableIds: string[],
+) {
+  const subjects = sql.param([...new Set(stableIds)]);
+  const artifactId = designLinkArtifactId(db, workspaceId);
+  const links = await db
+    .select({
+      stableId: artifactId,
+      sourceId: storyDesignLinks.penpotSourceId,
+      objectId: storyDesignLinks.penpotObjectId,
+    })
+    .from(storyDesignLinks)
+    .where(
+      and(
+        eq(storyDesignLinks.workspaceId, workspaceId),
+        sql`${artifactId} = any(${subjects}::text[])`,
+        or(
+          isNull(storyDesignLinks.mockupSourceGeneration),
+          isNotNull(storyDesignLinks.pinnedSnapshotId),
+        ),
+      ),
+    );
+  const relationships = await db
+    .select({
+      stableId: indexedContextArtifacts.stableId,
+      path: indexedContextArtifacts.path,
+      targets: sql<string[]>`json_agg(${indexedContextRelationships.target})`,
+    })
+    .from(indexedContextRelationships)
+    .innerJoin(
+      indexedContextArtifacts,
+      eq(
+        indexedContextArtifacts.id,
+        indexedContextRelationships.sourceArtifactId,
+      ),
+    )
+    .where(
+      and(
+        eq(indexedContextRelationships.runId, runId),
+        eq(indexedContextRelationships.type, "represented-by"),
+        eq(indexedContextArtifacts.authoritative, true),
+        sql`${indexedContextArtifacts.stableId} = any(${subjects}::text[])`,
+      ),
+    )
+    .groupBy(indexedContextArtifacts.stableId, indexedContextArtifacts.path);
+  for (const { stableId, path, targets } of relationships) {
+    if (!stableId) continue;
+    const pins = await reviewedDesignMappings(
+      db,
+      { workspaceId, connectionId, stableId, path },
+      targets,
+    );
+    for (const { sourceId, objectId } of pins)
+      links.push({ stableId, sourceId, objectId });
+  }
+  const accepted = new Set(
+    links.map((link) =>
+      JSON.stringify([link.stableId, link.sourceId, link.objectId]),
+    ),
+  );
+  return (stableId: string, sourceId: string, objectId: string) =>
+    accepted.has(JSON.stringify([stableId, sourceId, objectId]));
+}
 
 function indexedStory(db: Database) {
   return db
