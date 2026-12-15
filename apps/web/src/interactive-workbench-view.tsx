@@ -69,6 +69,7 @@ import {
   FileTextIcon,
   FolderOpenIcon,
   GitBranchIcon,
+  GitForkIcon,
   GitMergeIcon,
   GitPullRequestIcon,
   HelpCircleIcon,
@@ -1137,10 +1138,21 @@ export function InteractiveWorkbenchPanel({
   const { data: workspace } = useWorkspace(workspaceId);
 
   const threads = threadsQuery.data ?? [];
+  const railThreads = useMemo(() => {
+    const readableParents = new Set(
+      threads
+        .filter((thread) => !thread.profileRestriction)
+        .map(({ id }) => id),
+    );
+    return threads.filter(
+      (thread) =>
+        !thread.parentThreadId || !readableParents.has(thread.parentThreadId),
+    );
+  }, [threads]);
   const defaultThread =
-    threads.find((t) => t.status === "active") ??
-    threads.find((t) => t.status === "merged") ??
-    threads[0];
+    railThreads.find((t) => t.status === "active") ??
+    railThreads.find((t) => t.status === "merged") ??
+    railThreads[0];
   const effectiveSelection = explicitSelection ?? defaultThread;
   const rawActiveId = effectiveSelection?.id ?? null;
   const matchedThread = rawActiveId
@@ -1385,6 +1397,13 @@ export function InteractiveWorkbenchPanel({
         : undefined,
   });
   const thread = accessibleDetail?.thread ?? matchedThread ?? null;
+  const parentThread = thread?.parentThreadId
+    ? threads.find(
+        (candidate) =>
+          candidate.id === thread.parentThreadId &&
+          !candidate.profileRestriction,
+      )
+    : undefined;
   const canAccessProfile = Boolean(accessibleDetail);
   const canManageRun =
     canEdit && (canAccessProfile || profileRestriction === "disabled");
@@ -1400,7 +1419,13 @@ export function InteractiveWorkbenchPanel({
   const threadCommands = accessibleDetail?.commands ?? [];
   const [inspectCommandId, setInspectCommandId] = useState<string | null>(null);
   const tasks = detailQuery.isError ? [] : (accessibleDetail?.tasks ?? []);
-  const unresolved = tasks.filter(
+  const childTasks = tasks.filter(
+    (task) => task.kind === "child" && task.threadNumber !== undefined,
+  );
+  const sharedTasks = tasks.filter(
+    (task) => task.kind !== "child" || task.threadNumber === undefined,
+  );
+  const unresolved = sharedTasks.filter(
     (task) => task.state !== "Completed" && task.state !== "Cancelled",
   ).length;
   const approvalNow = useCommandExpiryClock(threadCommands);
@@ -2008,8 +2033,8 @@ export function InteractiveWorkbenchPanel({
 
   const hasRailSearch = railSearch.trim().length > 0;
   const scheduledThreads = scheduledOnly
-    ? threads.filter((t) => Boolean(t.scheduleId || t.scheduleRunId))
-    : threads;
+    ? railThreads.filter((t) => Boolean(t.scheduleId || t.scheduleRunId))
+    : railThreads;
   const filteredThreads = hasRailSearch
     ? scheduledThreads.filter((t) =>
         matchesWorkbenchThreadSearch(t, railSearch, stories),
@@ -2034,7 +2059,7 @@ export function InteractiveWorkbenchPanel({
       : archivedOpen || Boolean(thread && thread.status === "archived");
   const unreadThreadCount = useMemo(
     () =>
-      threads.reduce(
+      railThreads.reduce(
         (count, t) =>
           count +
           (getWorkbenchThreadUnreadState(t, seenState, activeId === t.id).unread
@@ -2042,7 +2067,7 @@ export function InteractiveWorkbenchPanel({
             : 0),
         0,
       ),
-    [threads, seenState, activeId],
+    [railThreads, seenState, activeId],
   );
   const startableStories = stories.filter((s): s is typeof s & { id: string } =>
     Boolean(s.id && s.authoritative),
@@ -3105,6 +3130,21 @@ export function InteractiveWorkbenchPanel({
             {/* Compact top bar */}
             <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
               <div className="flex min-w-0 flex-col gap-0.5">
+                {parentThread ? (
+                  <Link
+                    to="/$workspaceSlug/workbench/$threadNumber"
+                    params={{
+                      workspaceSlug,
+                      threadNumber: String(parentThread.number),
+                    }}
+                    className="flex w-fit max-w-full items-center gap-1.5 rounded-sm text-xs text-muted-foreground hover:text-primary hover:underline focus-visible:outline-ring"
+                  >
+                    <GitForkIcon className="size-3 shrink-0" aria-hidden />
+                    <span className="truncate">
+                      Parent: {parentThread.title}
+                    </span>
+                  </Link>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">
                     {thread.title}
@@ -3611,7 +3651,69 @@ export function InteractiveWorkbenchPanel({
                 </div>
               ) : null}
               <div className="max-h-[42%] shrink-0 overflow-y-auto">
-                {tasks.length > 0 && (
+                {childTasks.length > 0 ? (
+                  <section
+                    className="border-b px-4 py-2"
+                    aria-label="Child threads"
+                  >
+                    <h3 className="mb-1 text-xs font-medium text-muted-foreground">
+                      Child threads
+                    </h3>
+                    <ul className="border-s border-border ps-2">
+                      {childTasks.map((task) => (
+                        <li key={task.id}>
+                          <Link
+                            to="/$workspaceSlug/workbench/$threadNumber"
+                            params={{
+                              workspaceSlug,
+                              threadNumber: String(task.threadNumber),
+                            }}
+                            className="group flex items-start gap-2 rounded-md px-2 py-2 text-start hover:bg-accent/70 focus-visible:outline-2 focus-visible:outline-ring sm:items-center"
+                          >
+                            <GitForkIcon
+                              className="mt-0.5 size-3.5 shrink-0 text-muted-foreground sm:mt-0"
+                              aria-hidden
+                            />
+                            <span className="min-w-0 flex-1 text-xs [overflow-wrap:anywhere]">
+                              <span className="block font-medium group-hover:text-primary">
+                                {task.title}
+                              </span>
+                              <span className="flex flex-wrap gap-x-2 text-muted-foreground">
+                                <span>{task.owner}</span>
+                                {task.answeredBy ? (
+                                  <span>Answered by {task.answeredBy}</span>
+                                ) : null}
+                                {task.detail ? (
+                                  <span>{task.detail}</span>
+                                ) : null}
+                                <RelativeTime iso={task.updatedAt} />
+                              </span>
+                            </span>
+                            <Badge
+                              variant={
+                                task.state === "Running" ? "default" : "outline"
+                              }
+                              className={cn(
+                                "shrink-0 text-2xs",
+                                task.state === "Blocked" ||
+                                  task.state === "Waiting for input"
+                                  ? "border-warning/40 text-warning"
+                                  : undefined,
+                              )}
+                            >
+                              {task.state}
+                            </Badge>
+                            <ChevronRightIcon
+                              className="mt-0.5 size-3.5 shrink-0 text-muted-foreground sm:mt-0"
+                              aria-hidden
+                            />
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
+                {sharedTasks.length > 0 && (
                   <details
                     key={activeId}
                     className="border-b bg-background text-xs"
@@ -3624,14 +3726,14 @@ export function InteractiveWorkbenchPanel({
                       >
                         {unresolved
                           ? `${unresolved} unresolved`
-                          : `${tasks.length} resolved`}
+                          : `${sharedTasks.length} resolved`}
                       </span>
                     </summary>
                     <ul
                       aria-label="Shared tasks"
                       className="divide-y border-t bg-muted/30 px-4"
                     >
-                      {tasks.map((task) => {
+                      {sharedTasks.map((task) => {
                         const kind = {
                           Run: "Run",
                           child: "Child",
