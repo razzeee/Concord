@@ -56,11 +56,31 @@ export const confirmRunnerSchema = z
   .object({ code: z.string().regex(/^[a-f0-9]{32}$/) })
   .strict();
 export const runnerPairingSchema = confirmRunnerSchema.extend({ id: idSchema });
+const runnerModelSchema = z.string().min(1).max(160);
+export const runnerTurnSchema = z.object({
+  id: idSchema,
+  threadId: idSchema,
+  model: runnerModelSchema,
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(200000),
+      }),
+    )
+    .min(1)
+    .max(256),
+});
 export const runnerPulseSchema = z
   .object({
     id: idSchema,
     connectionId: idSchema.nullable(),
     worktree: z.literal(true).optional(),
+    model: runnerModelSchema.optional(),
+    result: z
+      .object({ id: idSchema, text: z.string().min(1).max(64000).nullable() })
+      .strict()
+      .optional(),
     at: z.number().int().positive(),
     signature: pairRunnerSchema.shape.signature,
   })
@@ -71,6 +91,8 @@ export const runnerLeaseSchema = z.union([
     state: z.literal("connected"),
     connectionId: idSchema,
     acceptsWorktree: z.boolean().optional(),
+    acceptsTurns: z.boolean().optional(),
+    turn: runnerTurnSchema.optional(),
   }),
 ]);
 export const personalRunnersSchema = z.array(

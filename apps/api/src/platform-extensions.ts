@@ -1,5 +1,8 @@
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { lockActiveAccount } from "./account-lock.js";
+import { preferredRunner, runnerConnection } from "./personal-runner-access.js";
+import { dispatchRunnerTurn } from "./runner-turns.js";
+import type { runnerTurnSchema } from "@concord/contracts";
 import {
   disclosureDigest,
   scheduleDisclosures,
@@ -8327,6 +8330,47 @@ export function registerPlatformExtensionRoutes(
       purpose !== "abort",
     );
 
+    const runnerId = thread.personalRunnerId;
+    if (runnerId) {
+      const model = thread.modelOverride ?? profile.model;
+      return {
+        catalogRevision: catalogRevision(await enabledReads(db, workspaceId)),
+        threadExport: threadExportContext(thread),
+        storageDir: thread.storagePath,
+        env: createWorktreeExecutionEnv(thread.worktreePath),
+        openForAbort: purpose === "abort",
+        agentProfileId: profile.id,
+        provider: profile.provider,
+        model,
+        async runnerTurn(
+          actor: InteractiveMcpActor,
+          messages: z.infer<typeof runnerTurnSchema>["messages"],
+          signal: AbortSignal,
+        ) {
+          if (actor.kind !== "user")
+            throw new Error("Missing Workbench participant");
+          const connection = () =>
+            runnerConnection(db, workspaceId, actor.userId, runnerId, model);
+          const lease = await connection();
+          if (!lease) throw runnerUnavailable();
+          return dispatchRunnerTurn(
+            runnerId,
+            lease,
+            { threadId: thread.id, model, messages },
+            signal,
+            async () => {
+              const restricted = await threadToolRestrictions(
+                thread,
+                actor,
+                profile.id,
+              );
+              return !restricted("read") && (await connection()) === lease;
+            },
+          );
+        },
+      };
+    }
+
     const commandArtifacts = options.commandArtifacts;
     const baseRevision = thread.baseRevision;
     const requestCommand =
@@ -9565,6 +9609,22 @@ export function registerPlatformExtensionRoutes(
       : null;
   }
 
+  function runnerUnavailable() {
+    return new ExtensionHttpError(
+      403,
+      "runner_unavailable",
+      "Check access, the connection and the model on the selected Personal runner.",
+    );
+  }
+
+  function readOnlyRunner() {
+    return new ExtensionHttpError(
+      403,
+      "runner_read_only",
+      "This Personal runner supports read-only text turns. Start a new thread to change the model or executor.",
+    );
+  }
+
   async function startWorkbenchThread(
     ctx: WorkspaceActorContext,
     body: z.infer<typeof createWorkbenchRequestSchema> & {
@@ -9706,6 +9766,25 @@ export function registerPlatformExtensionRoutes(
     const modelOverride =
       explicitModelOverride ??
       (inheritedProfile ? (body.inheritedModelOverride ?? null) : null);
+    const personalRunnerId = await preferredRunner(
+      db,
+      ctx.workspaceId,
+      ctx.user.id,
+    );
+    if (personalRunnerId) {
+      if (permissionMode === "full_access" || body.resultSchema)
+        throw readOnlyRunner();
+      if (
+        !(await runnerConnection(
+          db,
+          ctx.workspaceId,
+          ctx.user.id,
+          personalRunnerId,
+          modelOverride ?? profile.model,
+        ))
+      )
+        throw runnerUnavailable();
+    }
 
     const threadId = crypto.randomUUID();
     const baseBranch =
@@ -9784,6 +9863,7 @@ export function registerPlatformExtensionRoutes(
             await resolveFindingRequest(ctx, target, finding, { tx });
           }
           return insertThread({
+            personalRunnerId,
             applicationConnectionId: codeRepo.id,
             applicationSourceGeneration: codeRepo.sourceGeneration,
             createdByUserId: ctx.user.id,
@@ -10336,6 +10416,7 @@ export function registerPlatformExtensionRoutes(
         "Engineering access is required.",
       );
       if (!access) return;
+      if (access.thread.personalRunnerId) throw readOnlyRunner();
       if (request.headers.origin !== options.webOrigin)
         throw new ExtensionHttpError(
           403,
@@ -10453,6 +10534,7 @@ export function registerPlatformExtensionRoutes(
         "Engineering access is required.",
       );
       if (!access) return;
+      if (access.thread.personalRunnerId) throw readOnlyRunner();
       if (request.headers.origin !== options.webOrigin)
         throw new ExtensionHttpError(
           403,
@@ -10538,6 +10620,12 @@ export function registerPlatformExtensionRoutes(
         );
       }
 
+      if (
+        access.thread.personalRunnerId &&
+        (parsed.data.permissionMode === "full_access" ||
+          parsed.data.agentProfileId)
+      )
+        throw readOnlyRunner();
       if (parsed.data.permissionMode === "full_access") {
         requireFullAccessApprovalPermission(ctx);
       }
@@ -11912,6 +12000,7 @@ export function registerPlatformExtensionRoutes(
         );
         if (!access) return;
         const { thread } = access;
+        if (thread.personalRunnerId) throw readOnlyRunner();
         const query = (request.query ?? {}) as {
           name?: string;
           mimeType?: string;
@@ -12079,6 +12168,13 @@ export function registerPlatformExtensionRoutes(
         : (thread.modelOverride ?? profile.model));
     const provider = profile.provider;
     const active = handle.getModel();
+    if (
+      thread.personalRunnerId &&
+      (active.agentProfileId !== profile.id ||
+        active.provider !== provider ||
+        active.model !== model)
+    )
+      throw readOnlyRunner();
     const nextModel =
       active.agentProfileId !== profile.id ||
       active.provider !== provider ||
@@ -12470,6 +12566,15 @@ export function registerPlatformExtensionRoutes(
       ? idSchema.parse(body.agentProfileId.trim())
       : null;
     const requestedModel = body.model?.trim().slice(0, 160) || null;
+    if (
+      thread.personalRunnerId &&
+      (confirmation ||
+        images.length ||
+        attachmentIds.length ||
+        body.finding ||
+        (requestedProfileId && requestedProfileId !== thread.agentProfileId))
+    )
+      throw readOnlyRunner();
     const requestId = body.requestId ?? crypto.randomUUID();
     const requestKey = messageRequestKey({
       threadId: thread.id,
@@ -12578,6 +12683,17 @@ export function registerPlatformExtensionRoutes(
     );
     thread = resolved.thread;
     assertThreadActive(thread);
+    if (
+      thread.personalRunnerId &&
+      !(await runnerConnection(
+        db,
+        ctx.workspaceId,
+        ctx.user.id,
+        thread.personalRunnerId,
+        thread.modelOverride ?? resolved.profile.model,
+      ))
+    )
+      throw runnerUnavailable();
     if (target && finding) await resolveFindingRequest(ctx, target, finding);
 
     const handle = await openMutationSession(ctx, resolved, requestedModel);
@@ -14514,6 +14630,7 @@ export function registerPlatformExtensionRoutes(
           "thread_not_found",
           "Interactive thread not found",
         );
+      if (thread.personalRunnerId) throw readOnlyRunner();
       if (thread.status === "merged") {
         throw new ExtensionHttpError(
           409,

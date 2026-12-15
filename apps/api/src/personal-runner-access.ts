@@ -30,6 +30,8 @@ function eligible(
       name: runners.name,
       owner: users.name,
       worktree: runners.worktree,
+      model: runners.model,
+      connectionId: runners.connectionId,
       online: sql<boolean>`${runners.connectionId} is not null and ${runners.expiresAt} > clock_timestamp()`,
     })
     .from(grants)
@@ -64,17 +66,16 @@ export async function runnerChoices(
       ),
     )
     .orderBy(users.email, grants.id);
-  const [saved] = await db
-    .select()
-    .from(preferences)
-    .where(
-      and(
-        eq(preferences.workspaceId, workspaceId),
-        eq(preferences.userId, actorId),
-      ),
-    );
-  const available = await eligible(db, workspaceId, actorId);
-  const preferred = saved?.runnerId ?? null;
+  const available = (await eligible(db, workspaceId, actorId)).map(
+    ({ id, name, owner, worktree, online }) => ({
+      id,
+      name,
+      owner,
+      worktree,
+      online,
+    }),
+  );
+  const preferred = await preferredRunner(db, workspaceId, actorId);
   const selected = available.find((r) => r.id === preferred);
   const blocked = !preferred
     ? null
@@ -86,6 +87,38 @@ export async function runnerChoices(
           ? "capability"
           : null;
   return { grants: owned, available, preferred, blocked };
+}
+
+export async function preferredRunner(
+  db: Database,
+  workspaceId: string,
+  actorId: string,
+) {
+  const [saved] = await db
+    .select({ runnerId: preferences.runnerId })
+    .from(preferences)
+    .where(
+      and(
+        eq(preferences.workspaceId, workspaceId),
+        eq(preferences.userId, actorId),
+      ),
+    );
+  return saved?.runnerId ?? null;
+}
+
+export async function runnerConnection(
+  db: Database,
+  workspaceId: string,
+  actorId: string,
+  runnerId: string,
+  model: string,
+) {
+  const selected = (await eligible(db, workspaceId, actorId)).find(
+    (r) => r.id === runnerId,
+  );
+  return selected?.online && selected.worktree && selected.model === model
+    ? selected.connectionId
+    : null;
 }
 
 async function canPrepare(

@@ -968,6 +968,7 @@ export * from './postApiOrganizations201';
 export * from './postApiOrganizationsBody';
 export * from './postApiRunnerDevicesConnect200';
 export * from './postApiRunnerDevicesConnectBody';
+export * from './postApiRunnerDevicesConnectBodyResult';
 export * from './postApiRunnerDevicesPair200';
 export * from './postApiRunnerDevicesPairBody';
 export * from './postApiRunnerDevicesWorktreesBody';

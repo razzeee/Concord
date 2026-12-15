@@ -14,6 +14,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { z } from "zod";
+import { exchangeRunnerTurn } from "./runner-turns.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 function digest(code: string) {
@@ -123,6 +124,8 @@ export async function connectRunner(
     at,
     signature,
     worktree,
+    model,
+    result,
   }: z.infer<typeof runnerPulseSchema>,
   transport: "websocket" | "https",
 ): Promise<z.infer<typeof runnerLeaseSchema> | undefined> {
@@ -133,11 +136,19 @@ export async function connectRunner(
     runner.revokedAt ||
     !authentic(
       runner.publicKey,
-      [transport, id, connectionId, at, ...(worktree ? ["worktree"] : [])],
+      [
+        transport,
+        id,
+        connectionId,
+        at,
+        ...(worktree ? ["worktree"] : []),
+        ...(model ? [model, result ?? null] : []),
+      ],
       signature,
     )
   )
     return;
+  if (result && !model) return;
   if (!runner.ownerId) {
     const [pending] = await db
       .update(runners)
@@ -159,6 +170,7 @@ export async function connectRunner(
     .set({
       connectionId: next,
       worktree: worktree ?? false,
+      model: model ?? null,
       transport,
       lastSignedAt: at,
       expiresAt: new Date(Date.now() + 30000),
@@ -178,9 +190,15 @@ export async function connectRunner(
       ),
     )
     .returning({ id: runners.id });
-  return updated
-    ? { state: "connected", connectionId: next, acceptsWorktree: true }
-    : undefined;
+  if (!updated) return;
+  const turn = await exchangeRunnerTurn(id, next, model, result);
+  return {
+    state: "connected",
+    connectionId: next,
+    acceptsWorktree: true,
+    acceptsTurns: true,
+    turn,
+  };
 }
 
 export async function hasPersonalRunnerLease(
@@ -238,7 +256,7 @@ export async function revokeRunner(
 }
 
 export function registerRunnerSockets(app: FastifyInstance, db: Database) {
-  const server = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+  const server = new WebSocketServer({ noServer: true, maxPayload: 400000 });
   const connected = new Map<string, WebSocket>();
   const sessions = new Set<Promise<void>>();
   function disconnect(id: string) {

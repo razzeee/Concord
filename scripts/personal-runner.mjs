@@ -103,14 +103,58 @@ async function load(id) {
   };
 }
 
+async function infer(device, turn) {
+  const key = process.env.CONCORD_RUNNER_MODEL_KEY;
+  const response = await fetch(device.endpoint, {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(75000),
+    headers: {
+      "content-type": "application/json",
+      ...(key ? { authorization: `Bearer ${key}` } : {}),
+    },
+    body: JSON.stringify({ model: device.model, messages: turn.messages }),
+  });
+  if (!response.ok) return null;
+  const message = (await response.json()).choices?.[0]?.message;
+  const text = message?.content;
+  if (
+    message?.tool_calls ||
+    message?.function_call ||
+    typeof text !== "string" ||
+    !text.trim() ||
+    text.length > 64000
+  )
+    return null;
+  return key ? text.replaceAll(key, "[redacted]") : text;
+}
+
+function acceptTurn(device, lease, state) {
+  if (!device.model || !lease.acceptsTurns) return;
+  state.model = device.model;
+  const turn = lease.turn;
+  if (!turn || turn.model !== state.model || state.busy) return;
+  state.busy = true;
+  void infer(device, turn)
+    .catch(() => null)
+    .then((text) => {
+      state.result = { id: turn.id, text };
+      state.busy = false;
+    });
+}
+
 let lastPulseAt = 0;
-function pulse({ id, privateKey }, transport, connectionId, worktree) {
+function pulse({ id, privateKey }, transport, connectionId, worktree, state) {
   const at = Math.max(Date.now(), lastPulseAt + 1);
   lastPulseAt = at;
+  const { model, result } = state;
+  state.result = undefined;
   return {
     id,
     connectionId,
     at,
+    model,
+    result,
     ...(worktree ? { worktree: true } : {}),
     signature: signature(privateKey, [
       transport,
@@ -118,6 +162,7 @@ function pulse({ id, privateKey }, transport, connectionId, worktree) {
       connectionId,
       at,
       ...(worktree ? ["worktree"] : []),
+      ...(model ? [model, result ?? null] : []),
     ]),
   };
 }
@@ -172,6 +217,7 @@ async function prepare(device, threadId, repository) {
 
 function socketSession(device) {
   return new Promise((resolve) => {
+    const state = {};
     const socket = new WebSocket(
       device.origin.replace(/^http/, "ws") + "/api/runner-devices/socket",
       { perMessageDeflate: false },
@@ -183,7 +229,9 @@ function socketSession(device) {
       clearTimeout(timer);
       timer = setTimeout(finish, 8000);
       socket.send(
-        JSON.stringify(pulse(device, "websocket", connectionId, worktree)),
+        JSON.stringify(
+          pulse(device, "websocket", connectionId, worktree, state),
+        ),
       );
     }
     socket.onopen = send;
@@ -194,13 +242,17 @@ function socketSession(device) {
         if (lease.state === "connected") {
           if (!connectionId) console.log("Connected via WebSocket");
           connectionId = lease.connectionId;
+          acceptTurn(device, lease, state);
           if (!worktree && device.git && lease.acceptsWorktree) {
             worktree = true;
             timer = setTimeout(send, 10);
             return;
           }
         }
-        timer = setTimeout(send, connectionId ? 10000 : 2000);
+        timer = setTimeout(
+          send,
+          state.model ? 1000 : connectionId ? 10000 : 2000,
+        );
       } catch {
         finish();
       }
@@ -221,13 +273,14 @@ function socketSession(device) {
 }
 
 async function poll(device) {
+  const state = {};
   let connectionId = null;
   let worktree = false;
   for (;;) {
     const response = await post(
       device.origin,
       "connect",
-      pulse(device, "https", connectionId, worktree),
+      pulse(device, "https", connectionId, worktree, state),
     );
     if (response.status === 403) {
       if (!connectionId) return "denied";
@@ -239,13 +292,14 @@ async function poll(device) {
     if (lease.state === "connected") {
       if (!connectionId) console.log("Connected via HTTPS");
       connectionId = lease.connectionId;
+      acceptTurn(device, lease, state);
       if (!worktree && device.git && lease.acceptsWorktree) {
         worktree = true;
         await delay(10);
         continue;
       }
     }
-    await delay(connectionId ? 10000 : 2000);
+    await delay(state.model ? 1000 : connectionId ? 10000 : 2000);
   }
 }
 
@@ -281,6 +335,28 @@ async function run() {
   const device =
     action === "pair" ? await pair(value, name) : await load(value);
   device.git = spawnSync("git", ["--version"], { timeout: 2000 }).status === 0;
+  if (
+    process.env.CONCORD_RUNNER_MODEL &&
+    process.env.CONCORD_RUNNER_MODEL_URL
+  ) {
+    const url = new URL(process.env.CONCORD_RUNNER_MODEL_URL);
+    if (
+      url.origin === device.origin ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      (url.protocol !== "https:" &&
+        !(
+          url.protocol === "http:" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+        ))
+    )
+      throw new Error("Invalid model endpoint");
+    url.pathname = `${url.pathname.replace(/\/$/, "")}/chat/completions`;
+    device.endpoint = url;
+    device.model = process.env.CONCORD_RUNNER_MODEL;
+  }
   console.log(
     `Reconnect with node scripts/personal-runner.mjs connect ${device.id}`,
   );

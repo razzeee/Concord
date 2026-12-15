@@ -25,6 +25,22 @@ The CLI prints the path to a separate, shallow checkout of the committed `HEAD` 
 
 **Remove access** cancels pending requests for that grant. **Clear preference** clears your choice for that workspace. Neither deletes local copies. If preparation fails, check Git and free space, inspect any partial copy and request a new worktree. If the device lacks worktree support, rebuild the contracts and reconnect with the updated CLI and the same device ID.
 
+### Run a read-only Workbench turn
+
+Apply the database migrations and rebuild the contracts before reconnecting. On the device, choose an OpenAI-compatible Chat Completions endpoint and the model name used by the enabled Workbench agent profile. For example:
+
+```sh
+CONCORD_RUNNER_MODEL=local-code \
+CONCORD_RUNNER_MODEL_URL=http://127.0.0.1:8080/v1 \
+node scripts/personal-runner.mjs connect RUNNER_ID
+```
+
+For a provider, use an HTTPS base URL and supply `CONCORD_RUNNER_MODEL_KEY` through the device's secret manager. Leave it unset for a local model that needs no key. The CLI sends the key only to the configured endpoint and refuses redirects. The profile needs no provider credential in Concord for these turns.
+
+Grant access and choose **Prefer** before starting a new Workbench thread in supervised mode. The device receives conversation text, including files you mention with `@`, and sends it to the model you configured. Grant access only to participants who may use that model and incur its costs. The Runner accepts text replies only. It cannot edit files, run commands or launch previews. ACP uses the same Workbench API and permissions.
+
+Migration `0057_runner_turns` leaves existing threads on their original executor. Clearing a preference affects new threads only. If the device goes offline, reconnect the same ID with the matching model. Check access before continuing. Keep the API process that owns the Workbench session and the device connection together. This pilot keeps the Pi Durable journal and the repository copy used for mentions on the API host. The separate checkout from **Request worktree** stays private to the device.
+
 ## Storage and deployment
 
 Use one non-root runner on x86-64 Linux. It needs read/write access to `/dev/kvm`, QEMU, Git, GNU tar, coreutils, util-linux and e2fsprogs. Use a private, persistent `RUNNER_CHECKOUT_ROOT` on a filesystem that supports `flock`, SQLite and preallocation. Keep the runner and its keys off public networks.

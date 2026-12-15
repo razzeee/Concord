@@ -3128,6 +3128,10 @@ function compactionSettingsEqual(
 
 export async function openInteractivePiSession(
   config: InteractiveModel & {
+    runnerTurn?: (
+      actor: InteractiveMcpActor,
+      ...args: Parameters<NonNullable<ConfiguredModel["runnerCompletion"]>>
+    ) => Promise<string>;
     storageDir: string;
     openForAbort?: boolean;
     closeEnvironment?: () => void;
@@ -3169,10 +3173,12 @@ export async function openInteractivePiSession(
         }
     ),
 ): Promise<InteractiveSessionHandle> {
-  const { models, credentials } = await createConfiguredModelsWithStore(config);
+  const runnerTurn = config.runnerTurn;
   let activeModel = { provider: config.provider, model: config.model };
   let registeredProfileId = config.agentProfileId;
   const registerInteractiveModel = async (next: InteractiveModel) => {
+    if (runnerTurn)
+      throw new Error("Personal runner threads cannot switch models");
     registeredProfileId = undefined;
     await registerConfiguredModel(models, credentials, next);
     registeredProfileId = next.agentProfileId;
@@ -3196,7 +3202,8 @@ export async function openInteractivePiSession(
     if (actors.size > 1) return { kind: "ambiguous" };
     const [only] = actors;
     if (!only) return { kind: "none" };
-    if (!config.mcp?.toolRestrictions) return { kind: "user", userId: only };
+    if (!runnerTurn && !config.mcp?.toolRestrictions)
+      return { kind: "user", userId: only };
     const sources = new Set(
       await Promise.all(
         placed.items.map(async (input) => {
@@ -3216,6 +3223,15 @@ export async function openInteractivePiSession(
     const [patId] = sources;
     return { kind: "user", userId: only, ...(patId ? { patId } : {}) };
   };
+  const { models, credentials } = await createConfiguredModelsWithStore(
+    runnerTurn
+      ? {
+          ...config,
+          runnerCompletion: async (...args) =>
+            runnerTurn(await resolveActiveActor(), ...args),
+        }
+      : config,
+  );
   const resolveActiveUserId = async () => {
     const actor = await resolveActiveActor();
     return actor.kind === "user" ? actor.userId : undefined;
@@ -3397,7 +3413,7 @@ export async function openInteractivePiSession(
         ],
       }),
     );
-  } else {
+  } else if (!runnerTurn) {
     registry.install(
       imageProcessor
         ? createCodingTools({ images: imageProcessor })
@@ -3410,11 +3426,15 @@ export async function openInteractivePiSession(
       : new NodeExecutionEnv({ cwd: config.worktreeDir });
   if (imageProcessor)
     registry.install(createFitImagesExtension(imageProcessor));
-  registry.install(createCodemodeExtension({ sandbox }));
-  registry.install(createToolSearchExtension());
+  if (!runnerTurn) {
+    registry.install(createCodemodeExtension({ sandbox }));
+    registry.install(createToolSearchExtension());
+  }
   registry.install(createConcordGuardExtension({ env }));
-  registry.install(questionExtension);
-  registry.install(createConcordSubagentExtension());
+  if (!runnerTurn) {
+    registry.install(questionExtension);
+    registry.install(createConcordSubagentExtension());
+  }
   const childSubscriptions = new Map<TaskId, () => Promise<void>>();
   function closeChildSubscriptions() {
     for (const stop of childSubscriptions.values()) void stop().catch(() => {});
