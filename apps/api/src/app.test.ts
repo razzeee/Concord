@@ -8207,34 +8207,41 @@ integration("walking-skeleton API", () => {
     expect((await app.inject(attachment)).body).toBe("Paid");
   });
 
-  test("anonymous publication hides a Story withdrawn while the discussion loads", async () => {
-    const { url, revision, id, base, headers } = await suggestionFixture();
-    const pending = await database.db.transaction(async (tx) => {
-      await tx.execute(sql`lock table story_comments in access exclusive mode`);
-      const lock = await tx.execute<{ pid: number }>(
-        sql`select pg_backend_pid() as pid`,
-      );
-      const request = app.inject({ url }).then((response) => response);
-      await vi.waitFor(async () => {
-        const blocked = await database.db.execute(sql`
+  test.each(["story_comments", "document_suggestions"])(
+    "anonymous publication hides a withdrawn Story while loading %s",
+    async (table) => {
+      const { url, revision, id, base, headers, load } =
+        await suggestionFixture();
+      const pending = await database.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`lock table ${sql.identifier(table)} in access exclusive mode`,
+        );
+        const lock = await tx.execute<{ pid: number }>(
+          sql`select pg_backend_pid() as pid`,
+        );
+        const read = table === "story_comments" ? app.inject({ url }) : load();
+        const request = read.then((response) => response);
+        await vi.waitFor(async () => {
+          const blocked = await database.db.execute(sql`
           select 1 from pg_stat_activity
           where ${lock.rows[0]!.pid} = any(pg_blocking_pids(pid))
-            and query like '%story_comments%'`);
-        expect(blocked.rowCount).toBe(1);
+            and query like ${`%${table}%`}`);
+          expect(blocked.rowCount).toBe(1);
+        });
+        const withdrawn = await app.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${id}/${revision}`,
+          headers,
+        });
+        expect(withdrawn.statusCode).toBe(204);
+        return { request };
       });
-      const withdrawn = await app.inject({
-        method: "DELETE",
-        url: `${base}/public-stories/${id}/${revision}`,
-        headers,
-      });
-      expect(withdrawn.statusCode).toBe(204);
-      return { request };
-    });
-    const denied = await pending.request;
-    expect(denied.statusCode).toBe(404);
-    expect(denied.headers["cache-control"]).toContain("no-store");
-    expect(denied.body).toBe("");
-  });
+      const denied = await pending.request;
+      expect(denied.statusCode).toBe(404);
+      expect(denied.headers["cache-control"]).toContain("no-store");
+      expect(denied.body).toBe("");
+    },
+  );
 
   test("anonymous publication rejects a context removed while waiting to publish", async () => {
     const { preview, publish, story, workspaceId, headers, base } =
