@@ -3185,28 +3185,11 @@ export async function createApp(options: AppOptions) {
       request: FastifyRequest,
       reply: FastifyReply,
       userId: string,
-      githubSubject?: string,
+      verifyLink?: (tx: Transaction) => Promise<void>,
     ) {
       await cancelGithubSignIn(db, request, reply);
       const session = await db.transaction(async (tx) => {
-        if (githubSubject) {
-          const [linked] = await tx
-            .select()
-            .from(githubSignInIdentities)
-            .where(
-              and(
-                eq(githubSignInIdentities.userId, userId),
-                eq(githubSignInIdentities.subject, githubSubject),
-              ),
-            )
-            .for("share");
-          if (!linked)
-            throw new HttpError(
-              401,
-              "invalid_credentials",
-              "GitHub sign-in failed",
-            );
-        }
+        await verifyLink?.(tx);
         const [active] = await tx
           .select({ id: users.id })
           .from(users)
