@@ -120,6 +120,7 @@ export function registerOidcRoutes(
     request: FastifyRequest,
     reply: FastifyReply,
     userId: string,
+    verifyLink: (tx: Pick<Database, "select">) => Promise<void>,
   ) => Promise<void>,
 ) {
   const { oidc } = options;
@@ -159,6 +160,21 @@ export function registerOidcRoutes(
     } catch {
       return null;
     }
+  }
+
+  async function lockProvider(
+    tx: Pick<Database, "select">,
+    provider: OidcOptions,
+  ) {
+    const current = await resolveActiveProvider(tx);
+    if (
+      !current ||
+      current.issuer !== provider.issuer ||
+      current.clientId !== provider.clientId ||
+      current.clientSecret !== provider.clientSecret
+    )
+      throw new Error("OIDC provider changed");
+    return current;
   }
 
   function discover(provider: OidcOptions) {
@@ -215,15 +231,8 @@ export function registerOidcRoutes(
     const displayName = rawName.slice(0, 120);
 
     return db.transaction(async (tx) => {
-      const current = await resolveActiveProvider(tx);
-      if (
-        !current?.autoProvisionUsers ||
-        current.issuer !== issuer ||
-        current.clientId !== provider.clientId ||
-        current.clientSecret !== provider.clientSecret ||
-        !allowsDomain(current)
-      )
-        return null;
+      const current = await lockProvider(tx, provider);
+      if (!current.autoProvisionUsers || !allowsDomain(current)) return null;
       const [concurrentIdentity] = await tx
         .select({ userId: oidcIdentities.userId })
         .from(oidcIdentities)
@@ -405,7 +414,22 @@ export function registerOidcRoutes(
       }
       if (!userId) return reply.redirect(failureLocation);
       if (attempt.signupVersion) return reply.redirect("/login?oidc=created");
-      await signIn(request, reply, userId);
+      const linkedUserId = userId;
+      await signIn(request, reply, linkedUserId, async (tx) => {
+        await lockProvider(tx, active);
+        const [linked] = await tx
+          .select({ userId: oidcIdentities.userId })
+          .from(oidcIdentities)
+          .where(
+            and(
+              eq(oidcIdentities.issuer, claims.iss),
+              eq(oidcIdentities.subject, claims.sub),
+              eq(oidcIdentities.userId, linkedUserId),
+            ),
+          )
+          .for("share");
+        if (!linked) throw new Error("OIDC identity changed");
+      });
       return reply.redirect("/");
     } catch {
       request.log.warn("Could not complete OIDC sign-in");
