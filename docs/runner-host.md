@@ -15,6 +15,21 @@ Use your installation's HTTPS origin. Open the link printed by the CLI or choose
 
 To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the same Linux user. The CLI uses `secret-tool` with the session keyring when available. On a headless machine without a session bus or `secret-tool`, it stores the key in a private file under `$XDG_STATE_HOME/concord/runners` or `~/.local/state/concord/runners`. Keep the key on that device. If you lose the key, revoke the device in Account settings and pair again.
 
+### Upgrade the Linux CLI
+
+Stop the CLI and keep a copy of the working `scripts/personal-runner.mjs`. Obtain the release publisher's Ed25519 public key through a trusted channel independent of the download. Save it as `scripts/personal-runner.pub` in PEM format. Keep the checkout writable only by trusted operators.
+
+Run `node scripts/personal-runner.mjs --version` to see the installed release number and protocol. To pin that release, put its integer version alone in `scripts/personal-runner.pin`. Change the pin to the intended release number before upgrading, or remove the file to allow any newer compatible release. The CLI never checks for updates on its own.
+
+Keep the downloaded script outside the checkout with its raw Ed25519 signature alongside it. For `release.mjs`, the publisher signs the exact script bytes and names the signature `release.mjs.sig`.
+
+```sh
+node scripts/personal-runner.mjs upgrade /path/to/release.mjs
+node scripts/personal-runner.mjs connect RUNNER_ID
+```
+
+The CLI verifies the signature before it runs the staged script with `--version`. It replaces the installed file in one rename only if the new Linux Personal runner starts, speaks the installed protocol and passes the version checks. If an interruption leaves `scripts/.personal-runner-next.mjs`, confirm no upgrade is running before removing that file. After a rejection, reconnect with the existing CLI. To undo a completed upgrade, stop the CLI, restore the saved script and any previous pin, then reconnect with the same device ID.
+
 ### Prepare a local worktree
 
 In Account settings, choose a workspace under Runners. Select **Share** on your device and grant access to one member by email or to the entire workspace. Grant yourself access if you plan to use your own device. Participants still need Workbench and repository access.
