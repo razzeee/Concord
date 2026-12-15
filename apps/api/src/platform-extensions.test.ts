@@ -1167,7 +1167,7 @@ describe.skipIf(!url)(
       }
     });
 
-    test("renames, settles, reopens, archives, restores, and deletes workbench threads", async () => {
+    test("renames, settles, reopens, and deletes workbench threads", async () => {
       const [owner] = await database.db
         .select()
         .from(users)
@@ -1300,6 +1300,15 @@ describe.skipIf(!url)(
           });
           expect(response.statusCode, response.body).toBe(200);
           expect(response.json()).toMatchObject({ id: thread!.id, status });
+          if (status === "settled") {
+            const changeMode = await app.inject({
+              method: "PATCH",
+              url,
+              headers: { cookie: ownerCookie },
+              payload: { permissionMode: "full_access" },
+            });
+            expect(changeMode.statusCode).toBe(409);
+          }
         }
         const statusChanges = await database.db
           .select()
@@ -1330,22 +1339,7 @@ describe.skipIf(!url)(
           headers: { cookie: ownerCookie },
           payload: { status: "archived" },
         });
-        expect(archived.statusCode, archived.body).toBe(200);
-        expect(archived.json()).toMatchObject({
-          id: thread!.id,
-          status: "archived",
-        });
-
-        expect(
-          (
-            await app.inject({
-              method: "PATCH",
-              url,
-              headers: { cookie: ownerCookie },
-              payload: { permissionMode: "full_access" },
-            })
-          ).statusCode,
-        ).toBe(409);
+        expect(archived.statusCode, archived.body).toBe(400);
 
         const wsDefaultUpdated = await app.inject({
           method: "PATCH",
@@ -1365,23 +1359,11 @@ describe.skipIf(!url)(
           payload: { workbenchPermissionMode: "supervised" },
         });
 
-        const restored = await app.inject({
-          method: "PATCH",
-          url,
-          headers: { cookie: ownerCookie },
-          payload: { status: "active" },
-        });
-        expect(restored.statusCode, restored.body).toBe(200);
-        expect(restored.json()).toMatchObject({
-          id: thread!.id,
-          status: "active",
-        });
-
         await database.db
           .update(interactiveThreads)
           .set({ status: "merged" })
           .where(eq(interactiveThreads.id, thread!.id));
-        for (const status of ["archived", "settled", "active"] as const) {
+        for (const status of ["settled", "active"] as const) {
           expect(
             (
               await app.inject({
@@ -5468,16 +5450,16 @@ describe.skipIf(!url)(
 
         await database.db
           .update(interactiveThreads)
-          .set({ status: "archived" })
+          .set({ status: "settled" })
           .where(eq(interactiveThreads.id, thread!.id));
 
-        const archived = await app.inject({
+        const settledReset = await app.inject({
           method: "POST",
           url: resetUrl,
           headers: { cookie: ownerCookie },
           payload: {},
         });
-        expect(archived.statusCode).toBe(409);
+        expect(settledReset.statusCode).toBe(409);
       } finally {
         openSpy.mockRestore();
         await rm(dir, { recursive: true, force: true });

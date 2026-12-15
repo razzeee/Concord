@@ -7,6 +7,7 @@
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemCreatedBy } from './getApiWorkspacesWorkspaceIdWorkbenchThreads200ItemCreatedBy';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemPermissionMode } from './getApiWorkspacesWorkspaceIdWorkbenchThreads200ItemPermissionMode';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemProfileRestriction } from './getApiWorkspacesWorkspaceIdWorkbenchThreads200ItemProfileRestriction';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemStatus } from './getApiWorkspacesWorkspaceIdWorkbenchThreads200ItemStatus';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
@@ -19,7 +20,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item = {
   title: string;
   branch: string;
   baseBranch: string;
-  status: string;
+  status: GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemStatus;
   permissionMode: GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemPermissionMode;
   /** @nullable */
   storyArtifactId?: string | null;

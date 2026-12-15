@@ -11,6 +11,5 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemThreadStatus =
 export const GetApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemThreadStatus = {
   active: 'active',
   merged: 'merged',
-  archived: 'archived',
   settled: 'settled',
 } as const;

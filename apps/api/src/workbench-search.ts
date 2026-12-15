@@ -460,7 +460,6 @@ export async function searchWorkbench(
             id: thread.id,
             number: thread.number,
             title: thread.title,
-            archived: thread.status === "archived",
             status: thread.status,
             scheduled: thread.startedBySchedule,
           },

@@ -52,10 +52,10 @@ test("searches Workbench messages from the rail and command palette", async ({
     id: "153483ba-6d51-49cd-b3b7-e4f9157eb741",
     number: 1,
     title: "Saturday import",
-    status: "archived",
+    status: "settled",
   };
   const historicalPassage =
-    "The archived Schedule switched to the legacy importer.";
+    "The earlier Schedule switched to the legacy importer.";
   const question = {
     prompt: "Which import mode should we use?",
     answer: "Keep the legacy importer",
@@ -80,7 +80,7 @@ test("searches Workbench messages from the rail and command palette", async ({
     passage: snippet,
     speaker: "Sam",
     timestamp: thread.updatedAt,
-    thread: { ...thread, archived: false, scheduled: false },
+    thread: { ...thread, scheduled: false },
   });
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   async function handleApi(route: Route) {
@@ -150,7 +150,6 @@ test("searches Workbench messages from the rail and command palette", async ({
                       id: "90909090-9090-4090-8090-909090909090",
                       number: 86,
                       title: "Importer follow-up",
-                      archived: false,
                       scheduled: false,
                       status: "settled",
                     },
@@ -163,7 +162,7 @@ test("searches Workbench messages from the rail and command palette", async ({
                   ),
                   {
                     ...resultFor("7", historicalPassage),
-                    thread: { ...historical, archived: true, scheduled: true },
+                    thread: { ...historical, scheduled: true },
                   },
                 ];
       return route.fulfill({
@@ -236,7 +235,7 @@ test("searches Workbench messages from the rail and command palette", async ({
           {
             id: "5",
             kind: "assistant",
-            text: "The archived review started Saturday.",
+            text: "The earlier review started Saturday.",
           },
           { id: "7", kind: "user", text: historicalPassage, author: user },
           {

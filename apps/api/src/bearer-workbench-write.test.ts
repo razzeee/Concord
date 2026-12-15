@@ -4790,7 +4790,7 @@ describe.skipIf(!url)(
           agentProfileId: _botProfileId,
           title: `Unrelated ${i}`,
           branch: `unrelated-${i}`,
-          status: "archived" as const,
+          status: "settled" as const,
           worktreePath: "unused",
           storagePath: "unused",
         })),
@@ -5910,7 +5910,7 @@ describe.skipIf(!url)(
         method: "PATCH",
         url: personalUrl,
         headers: teammateHeaders,
-        payload: { title: "Forbidden change", status: "archived" },
+        payload: { title: "Forbidden change", status: "settled" },
       });
       expect(mixed.json().error?.code, mixed.body).toBe(
         "agent_profile_required",
@@ -6152,7 +6152,7 @@ describe.skipIf(!url)(
             method: "PATCH",
             url,
             headers: otherHeaders,
-            payload: { status: "archived" },
+            payload: { status: "settled" },
           },
           {
             method: "POST",

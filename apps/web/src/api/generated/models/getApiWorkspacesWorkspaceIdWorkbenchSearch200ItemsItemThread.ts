@@ -15,7 +15,6 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemThread = {
      */
   number: number;
   title: string;
-  archived: boolean;
-  status?: GetApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemThreadStatus;
+  status: GetApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemThreadStatus;
   scheduled: boolean;
 };

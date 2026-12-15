@@ -8,7 +8,6 @@ export const workbenchProfileRestrictionSchema = z.enum([
 export const workbenchThreadStatusSchema = z.enum([
   "active",
   "merged",
-  "archived",
   "settled",
 ]);
 export type WorkbenchThreadStatus = z.infer<typeof workbenchThreadStatusSchema>;

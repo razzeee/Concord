@@ -554,7 +554,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
     expect((await client.revoke()).status).toBe(204);
     await database.db
       .update(interactiveThreads)
-      .set({ status: "archived" })
+      .set({ status: "settled" })
       .where(eq(interactiveThreads.id, thread!.id));
     expect(await reader.read()).toEqual({ done: true, value: undefined });
     expect((await client.connect(resource, event.id)).status).toBe(401);
