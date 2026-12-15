@@ -8451,36 +8451,56 @@ integration("walking-skeleton API", () => {
     expect((await app.inject(comparison)).statusCode).toBe(404);
   });
 
-  test("anonymous publication rejects a follow waiting behind withdrawal", async () => {
-    const { workspaceId, id, revision, visitor } = await suggestionFixture();
-    const pending = await database.db.transaction(async (tx) => {
-      const lock = await tx.execute<{ pid: number }>(
-        sql`select pg_backend_pid() as pid from workspaces where id = ${workspaceId} for update`,
-      );
-      const request = app
-        .inject({
-          method: "PUT",
-          url: `/api/account/story-notifications/${id}`,
-          headers: visitor,
-        })
-        .then((response) => response);
-      await vi.waitFor(async () => {
-        const blocked = await database.db.execute(sql`
+  test.each(["follow", "report"])(
+    "anonymous publication rejects a %s waiting behind withdrawal",
+    async (action) => {
+      const { workspaceId, id, revision, visitor } = await suggestionFixture();
+      const pending = await database.db.transaction(async (tx) => {
+        const lock = await tx.execute<{ pid: number }>(
+          sql`select pg_backend_pid() as pid from workspaces where id = ${workspaceId} for update`,
+        );
+        if (action === "report")
+          await tx.execute(sql`lock table abuse_reports in share mode`);
+        const request = app
+          .inject(
+            action === "report"
+              ? {
+                  method: "POST",
+                  url: "/api/reports",
+                  headers: visitor,
+                  payload: {
+                    target: "contribution",
+                    revision,
+                    reason: "Private concern",
+                  },
+                }
+              : {
+                  method: "PUT",
+                  url: `/api/account/story-notifications/${id}`,
+                  headers: visitor,
+                },
+          )
+          .then((response) => response);
+        await vi.waitFor(async () => {
+          const blocked = await database.db.execute(sql`
           select 1 from pg_stat_activity
           where ${lock.rows[0]!.pid} = any(pg_blocking_pids(pid))`);
-        expect(blocked.rowCount).toBe(1);
+          expect(blocked.rowCount).toBe(1);
+        });
+        await tx.execute(
+          sql`update public_story_revisions set withdrawn_at = now() where id = ${revision}`,
+        );
+        return { request };
       });
-      await tx.execute(
-        sql`update public_story_revisions set withdrawn_at = now() where id = ${revision}`,
+      expect((await pending.request).statusCode).toBe(404);
+      const saved = await database.db.execute(
+        action === "report"
+          ? sql`select 1 from abuse_reports where revision = ${revision}`
+          : sql`select 1 from public_story_follows where story_id = ${id}`,
       );
-      return { request };
-    });
-    expect((await pending.request).statusCode).toBe(404);
-    const follows = await database.db.execute(
-      sql`select 1 from public_story_follows where story_id = ${id}`,
-    );
-    expect(follows.rowCount).toBe(0);
-  });
+      expect(saved.rowCount).toBe(0);
+    },
+  );
 
   test("anonymous publication delivers each public revision once and never revives dispatched notifications", async ({
     onTestFinished,
