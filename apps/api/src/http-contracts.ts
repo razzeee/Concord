@@ -838,11 +838,15 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.contextDraftCollectionSchema,
     historyQuery.extend({ type: repeatedText, status: repeatedText }),
   ),
-  "POST /drafts": response(
-    201,
-    c.contextDraftSchema,
-    c.createContextDraftSchema,
-  ),
+  "POST /drafts": {
+    ...response(201, c.contextDraftSchema, c.createContextDraftSchema),
+    headers: z.looseObject({
+      "x-concord-story-autosave": z
+        .literal("1")
+        .optional()
+        .describe("Reject a second shared edit of the same published story."),
+    }),
+  },
   "POST /impact-reports/drafts": response(
     201,
     c.contextDraftSchema,
@@ -927,7 +931,17 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.contextDraftSchema,
     c.resolveContextDraftSchema,
   ),
-  "POST /drafts/:draftId/abandon": read(c.contextDraftSchema),
+  "POST /drafts/:draftId/abandon": {
+    ...read(c.contextDraftSchema),
+    headers: z.looseObject({
+      "if-match": z
+        .string()
+        .optional()
+        .describe(
+          "Required for stories. Send the quoted updatedAt value of the changes to discard.",
+        ),
+    }),
+  },
   "POST /drafts/:draftId/ai-review": response(
     202,
     c.queuedDraftReviewSchema,

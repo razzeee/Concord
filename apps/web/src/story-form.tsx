@@ -118,6 +118,32 @@ function SectionFindingPills({
   );
 }
 
+export const discardStoryConfirmation = {
+  title: "Discard changes?",
+  description:
+    "This removes the unpublished changes for all editors. You can reopen them from the story list.",
+  confirmLabel: "Discard changes",
+};
+
+export function changedStoryFields(
+  before: DraftArtifactInput,
+  after: DraftArtifactInput,
+) {
+  const baseline: Record<string, unknown> = {
+    ...before,
+    targetRepositoryId: before.targetRepositoryId ?? null,
+  };
+  return Object.fromEntries(
+    Object.entries({
+      ...after,
+      targetRepositoryId: after.targetRepositoryId ?? null,
+    }).filter(
+      ([name, value]) =>
+        replaceEqualDeep(baseline[name], value) !== baseline[name],
+    ),
+  );
+}
+
 export function StoryForm({
   workspaceId,
   authoring,
@@ -170,7 +196,10 @@ export function StoryForm({
   featureError?: Error | null | undefined;
   pending: boolean;
   preview?: ContextDraftPreview | undefined;
-  onChange?: (fields?: Record<string, unknown>) => void;
+  onChange?: (
+    fields?: Record<string, unknown>,
+    artifact?: DraftArtifactInput,
+  ) => void;
   onDraftChange?: (
     artifact: DraftArtifactInput,
     assistance?: StoryAssistance,
@@ -340,18 +369,8 @@ export function StoryForm({
   ) => {
     editVersion.current += 1;
     const next = { ...artifact, ...patch };
-    const baseline: Record<string, unknown> = {
-      ...draft.artifact,
-      targetRepositoryId: draft.artifact.targetRepositoryId ?? null,
-    };
-    const changedFields = Object.entries({
-      ...next,
-      targetRepositoryId: next.targetRepositoryId ?? null,
-    }).filter(
-      ([name, value]) =>
-        replaceEqualDeep(baseline[name], value) !== baseline[name],
-    );
-    const changed = hasSectionError || saving || changedFields.length > 0;
+    const fields = changedStoryFields(draft.artifact, next);
+    const changed = hasSectionError || saving || Object.keys(fields).length > 0;
     setFailed(false);
     setArtifact(next);
     onDraftChange?.(
@@ -366,12 +385,11 @@ export function StoryForm({
       assistance.current,
     );
     setDirty(changed);
-    const fields = Object.fromEntries(changedFields);
     if (hasSectionError) {
       fields.description = bodyFields.description;
       fields.acceptanceCriteria = bodyFields.acceptanceCriteria;
     }
-    onChange?.(changed ? fields : undefined);
+    onChange?.(changed ? fields : undefined, next);
   };
 
   const errors = (field: string) =>
@@ -481,6 +499,7 @@ export function StoryForm({
   }
 
   const paused =
+    confirmCloseOpen ||
     pending ||
     saveDisabled ||
     context.blocked ||
@@ -593,7 +612,7 @@ export function StoryForm({
                 size="sm"
                 variant="ghost-destructive"
                 className="text-muted-foreground"
-                disabled={pending || dirty || saving}
+                disabled={pending || saving}
                 onClick={() => setConfirmCloseOpen(true)}
               >
                 <Trash2Icon data-icon="inline-start" />
@@ -1143,9 +1162,12 @@ export function StoryForm({
       <ConfirmDialog
         open={confirmCloseOpen}
         onOpenChange={setConfirmCloseOpen}
-        title="Discard changes?"
-        description="This removes the unpublished changes for all editors. You can reopen them from the story list."
-        confirmLabel="Discard changes"
+        {...discardStoryConfirmation}
+        {...(!draft.id &&
+          !resolveMode && {
+            description:
+              "This discards the edits on this device. Shared changes stay available.",
+          })}
         pending={pending}
         onConfirm={() => {
           setConfirmCloseOpen(false);

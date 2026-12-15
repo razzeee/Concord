@@ -132,6 +132,20 @@ export function rememberEdit(
   }
 }
 
+export function reconcileStorySave(
+  workspaceId: string,
+  user: string,
+  id: string,
+  savedDraft: NonNullable<LocalContextEdit["savedDraft"]>,
+  current: boolean,
+) {
+  if (current) return forgetEdit(workspaceId, user, id);
+  const pending = localEdits(workspaceId, user).find(
+    ({ edit }) => edit.requestId === id,
+  );
+  if (pending) rememberEdit(workspaceId, user, { ...pending.edit, savedDraft });
+}
+
 export function forgetEdit(workspaceId: string, user: string, id: string) {
   localStorage.removeItem(prefix(workspaceId, user) + id);
   submissionPending(workspaceId, user, id, false);

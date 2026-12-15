@@ -13240,7 +13240,10 @@ export async function createApp(options: AppOptions) {
             lock: true,
           });
           const expected = request.headers["if-match"];
-          if (expected && expected !== `"${draft.updatedAt.toISOString()}"`)
+          if (
+            draft.artifact.type === "story" &&
+            expected !== `"${draft.updatedAt.toISOString()}"`
+          )
             throw new HttpError(
               412,
               "draft_changed",

@@ -1553,6 +1553,9 @@ test("keeps typing during a save, retries failures and discards only the saved v
   await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
   await expect(title).toBeFocused();
   await expect(title).toHaveValue("Print itemized receipts");
+  await expect(
+    page.getByRole("button", { name: "Discard changes" }),
+  ).toBeEnabled();
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   expect(writes).toEqual([
@@ -1568,6 +1571,67 @@ test("keeps typing during a save, retries failures and discards only the saved v
   await expect(
     page.getByRole("button", { name: "Restore changes" }),
   ).toBeVisible();
+});
+
+test("resolving a concurrent edit keeps a newer title when only the description remains unsaved", async ({
+  page,
+}) => {
+  const story = {
+    ...savedDocument,
+    path: "context/product/stories/receipts.md",
+    artifact: {
+      ...savedDocument.artifact,
+      id: "receipts",
+      type: "story",
+      title: "Receipts",
+      markdown:
+        "## Description\nSend receipts.\n\n## Acceptance criteria\nShow tax.",
+    },
+  };
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({ json: story }),
+  );
+  await page.route(`**${base}/drafts/${draftId}`, async (route) => {
+    const { expectedUpdatedAt, ...artifact } = route.request().postDataJSON();
+    if (expectedUpdatedAt === savedDocument.updatedAt) {
+      started.resolve();
+      await release.promise;
+      story.artifact = artifact;
+      story.updatedAt = "2026-01-02T00:00:00.000Z";
+    } else if (expectedUpdatedAt === "2026-01-02T00:00:00.000Z") {
+      story.updatedAt = "2026-01-03T00:00:00.000Z";
+      story.artifact.title = "Email receipts";
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: "draft_changed",
+            message: "Another editor saved changes.",
+          },
+        },
+      });
+    } else {
+      expect(expectedUpdatedAt).toBe("2026-01-03T00:00:00.000Z");
+      story.artifact = artifact;
+      story.updatedAt = "2026-01-04T00:00:00.000Z";
+    }
+    return route.fulfill({ json: story });
+  });
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  await page.getByLabel("Title", { exact: true }).fill("Print receipts");
+  await started.promise;
+  await page
+    .getByLabel("Description", { exact: true })
+    .fill("Include the tax rate.");
+  release.resolve();
+  await page
+    .getByRole("button", { name: "Use my edits as the resolution" })
+    .click();
+  await expect.poll(() => story.updatedAt).toBe("2026-01-04T00:00:00.000Z");
+  expect(story.artifact.title).toBe("Email receipts");
+  expect(story.artifact.markdown).toContain("Include the tax rate.");
 });
 
 test("lists the workspace default repository once and preserves an existing pin until cleared", async ({

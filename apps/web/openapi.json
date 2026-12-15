@@ -74960,6 +74960,18 @@
             "in": "path",
             "name": "workspaceId",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "in": "header",
+            "name": "x-concord-story-autosave",
+            "required": false,
+            "description": "Reject a second shared edit of the same published story."
           }
         ],
         "security": [
@@ -86400,6 +86412,15 @@
             "in": "path",
             "name": "draftId",
             "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "description": "Required for stories. Send the quoted updatedAt value of the changes to discard."
           }
         ],
         "security": [
