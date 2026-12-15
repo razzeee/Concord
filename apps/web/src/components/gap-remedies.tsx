@@ -13,6 +13,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -66,18 +67,11 @@ function remedies(gap: Gap): [Remedy, string][] {
   return [["edit", "Edit the document"]];
 }
 
-export function GapRemedies({
-  workspaceId,
-  gap,
-}: {
-  workspaceId: string;
-  gap: Gap;
-}) {
-  const { data: workspace } = useWorkspace(workspaceId);
-  const [preview, setPreview] = useState<Preview>();
-  const canEdit =
-    workspace?.actions.includes("product.use") && !workspace.archivedAt;
-  const available = remedies(gap).filter(([action]) => {
+function availableRemedies(
+  gap: Gap,
+  workspace: ReturnType<typeof useWorkspace>["data"],
+) {
+  return remedies(gap).filter(([action]) => {
     const domain =
       action === "new"
         ? documentDirectories[missingType(gap)].capability
@@ -91,6 +85,20 @@ export function GapRemedies({
       (permission) => permission === `${domain}.use`,
     );
   });
+}
+
+export function GapRemedies({
+  workspaceId,
+  gap,
+}: {
+  workspaceId: string;
+  gap: Gap;
+}) {
+  const { data: workspace } = useWorkspace(workspaceId);
+  const [preview, setPreview] = useState<Preview>();
+  const canEdit =
+    workspace?.actions.includes("product.use") && !workspace.archivedAt;
+  const available = availableRemedies(gap, workspace);
   if (
     !preview &&
     (!canEdit ||
@@ -219,28 +227,14 @@ function proposal(
   return { path: document.path, artifact, existing: true, original };
 }
 
-function Review({
-  workspaceId,
-  preview,
-  changed,
-  close,
-}: {
-  workspaceId: string;
-  preview: Preview;
-  changed: boolean;
-  close: () => void;
-}) {
-  const { gap, requestId, remedy } = preview;
-  const session = concord.useGetApiSession();
-  const documents =
-    concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
-  const [selection, select] = useState("");
-  const [text, edit] = useState<string>();
+type Draft = concord.PostApiWorkspacesWorkspaceIdDraftsMutationBody;
+
+export function useSaveGapDraft(workspaceId: string, close?: () => void) {
   const refresh = useRefreshGaps(workspaceId);
   const client = useQueryClient();
-  const save = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+  return concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
-      onSettled: refresh,
+      ...(close && { onSettled: refresh }),
       onSuccess: () => {
         void client.invalidateQueries({
           queryKey:
@@ -252,10 +246,83 @@ function Review({
               workspaceId,
             ),
         });
-        close();
+        close?.();
       },
     },
   });
+}
+
+export function SelectedDraft({
+  workspaceId,
+  gap,
+  requestId,
+  included,
+  include,
+}: {
+  workspaceId: string;
+  gap: Gap;
+  requestId: string;
+  included: boolean;
+  include: (draft?: Draft) => void;
+}) {
+  const { data: workspace } = useWorkspace(workspaceId);
+  const options = availableRemedies(gap, workspace);
+  const [choice, setChoice] = useState<Remedy>();
+  const option =
+    options.find(([value]) => value === choice) ??
+    options.find(([value]) => value === "new") ??
+    options[0];
+  if (!option) return <p>Skipped: No draft is available for this gap.</p>;
+  const [remedy, label] = option;
+  return (
+    <>
+      <NativeSelect
+        aria-label="Draft action"
+        disabled={included}
+        value={remedy}
+        onChange={(event) => setChoice(event.target.value as Remedy)}
+      >
+        {options.map(([value, name]) => (
+          <option key={value} value={value}>
+            {name}
+          </option>
+        ))}
+      </NativeSelect>
+      <Review
+        key={remedy}
+        workspaceId={workspaceId}
+        preview={{ gap, requestId, remedy, label }}
+        changed={false}
+        bulk={{ included, include }}
+      />
+    </>
+  );
+}
+
+function Review({
+  workspaceId,
+  preview,
+  changed,
+  close,
+  bulk,
+}: {
+  workspaceId: string;
+  preview: Preview;
+  changed: boolean;
+} & (
+  | { close: () => void; bulk?: never }
+  | {
+      close?: never;
+      bulk: { included: boolean; include: (draft?: Draft) => void };
+    }
+)) {
+  const { gap, requestId, remedy } = preview;
+  const session = concord.useGetApiSession();
+  const documents =
+    concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
+  const [selection, select] = useState("");
+  const [text, edit] = useState<string>();
+  const save = useSaveGapDraft(workspaceId, close);
   const data = documents.data;
   const published =
     data?.artifacts.filter((d) => d.authoritative && d.id) ?? [];
@@ -274,6 +341,25 @@ function Review({
         data.indexedRevision !==
           (gap.verification?.revision ?? gap.evidence.revision)));
   const error = documents.error ?? session.error ?? save.error;
+  const draft: Draft | undefined =
+    data &&
+    result &&
+    !stale &&
+    !documents.error &&
+    !session.error &&
+    (link || (markdown?.trim() && markdown !== result.original))
+      ? {
+          requestId,
+          baseRevision: data.indexedRevision,
+          path: result.path,
+          ...(result.existing && { existing: true }),
+          artifact: omitUndefined({
+            ...result.artifact,
+            markdown: markdown ?? result.artifact.markdown,
+          }),
+          gap: { id: gap.id, version: gap.version },
+        }
+      : undefined;
   return (
     <fieldset
       disabled={save.isPending}
@@ -283,6 +369,7 @@ function Review({
         <label className="grid gap-1">
           Published story
           <NativeSelect
+            disabled={bulk?.included}
             value={selected}
             onChange={(event) => select(event.target.value)}
           >
@@ -319,6 +406,7 @@ function Review({
             <label className="grid min-w-0 gap-2">
               Proposed text
               <Textarea
+                disabled={bulk?.included}
                 className="max-h-64 min-h-28"
                 value={markdown}
                 onChange={(event) => edit(event.target.value)}
@@ -346,37 +434,30 @@ function Review({
           </p>
         )
       )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="outline" onClick={close}>
-          Cancel
-        </Button>
-        <Button
-          disabled={
-            !!stale ||
-            !result ||
-            (!link && (!markdown?.trim() || markdown === result?.original))
-          }
-          onClick={() => {
-            if (result && data)
-              save.mutate({
-                workspaceId,
-                data: {
-                  requestId,
-                  baseRevision: data.indexedRevision,
-                  path: result.path,
-                  ...(result.existing && { existing: true }),
-                  artifact: omitUndefined({
-                    ...result.artifact,
-                    markdown: markdown ?? result.artifact.markdown,
-                  }),
-                  gap: { id: gap.id, version: gap.version },
-                },
-              });
-          }}
-        >
-          Save linked draft
-        </Button>
-      </div>
+      {bulk ? (
+        <label className="flex items-center gap-2 font-medium">
+          <Checkbox
+            checked={bulk.included}
+            disabled={!draft && !bulk.included}
+            onCheckedChange={(checked) =>
+              bulk.include(checked ? draft : undefined)
+            }
+          />{" "}
+          Include draft
+        </label>
+      ) : (
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            disabled={!draft}
+            onClick={() => draft && save.mutate({ workspaceId, data: draft })}
+          >
+            Save linked draft
+          </Button>
+        </div>
+      )}
     </fieldset>
   );
 }

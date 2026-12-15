@@ -1,11 +1,13 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import * as concord from "@/api/generated/concord";
 import { FindGaps } from "@/components/find-gaps";
 import { GapActions, ReportGapDialog } from "@/components/gap-triage";
 import { GapRemedies } from "@/components/gap-remedies";
+import { GapSelection, type SelectedGap } from "@/components/gap-selection";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import {
   NativeSelect,
@@ -205,6 +207,9 @@ export function GapsPage() {
   const { workspaceId } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
   const query = useGaps(workspace, 3000);
+  const [selection, setSelection] = useState<SelectedGap[]>([]);
+  const canEdit =
+    workspace?.actions.includes("product.use") && !workspace.archivedAt;
   const search = useSearch({ from: "/app/$workspaceSlug/gaps" });
   const navigate = useNavigate({ from: "/$workspaceSlug/gaps" });
   const items =
@@ -323,15 +328,16 @@ export function GapsPage() {
                     <NativeSelect
                       className="w-full min-w-0"
                       value={search[key] ?? ""}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        setSelection([]);
                         void navigate({
                           search: {
                             ...search,
                             [key]: event.target.value || undefined,
                           },
                           replace: true,
-                        })
-                      }
+                        });
+                      }}
                     >
                       <NativeSelectOption value="">{all}</NativeSelectOption>
                       {[...options].map(([value, text]) => (
@@ -344,6 +350,15 @@ export function GapsPage() {
                 );
               })}
             </div>
+            {canEdit && selection.length > 0 && (
+              <GapSelection
+                key={workspaceId}
+                workspaceId={workspaceId}
+                selection={selection}
+                items={items}
+                clear={() => setSelection([])}
+              />
+            )}
             {!sorted.length && (
               <div className="mt-6 flex items-center gap-3 text-sm">
                 {items.length ? (
@@ -371,49 +386,75 @@ export function GapsPage() {
                 </h2>
                 <div className="divide-y border-y">
                   {findings.map((gap) => (
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-3 py-3 text-start text-sm hover:bg-muted/50 focus-visible:outline-ring"
-                      key={gap.id}
-                      onClick={(event) => {
-                        origin.current = {
-                          button: event.currentTarget,
-                          scroll: window.scrollY,
-                        };
-                        void navigate({
-                          search: { ...search, gap: gap.id },
-                          resetScroll: false,
-                        });
-                      }}
-                    >
-                      <span className="grid min-w-0 flex-1 gap-1 [overflow-wrap:anywhere]">
-                        <span className="font-medium">
-                          {gap.evidence.title}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {gap.reason}
-                        </span>
-                        <span className="flex flex-wrap gap-x-4 text-xs text-muted-foreground">
-                          <span>{label(gap.kind)}</span>
-                          <span
-                            className={
-                              gap.impact === "High" ? "text-warning" : ""
-                            }
-                          >
-                            {gap.impact} impact
+                    <div className="flex items-center gap-3" key={gap.id}>
+                      {canEdit &&
+                        (gap.status === "open" ||
+                          gap.status === "in_progress") && (
+                          <Checkbox
+                            aria-label={`Select ${gap.evidence.title}`}
+                            checked={selection.some(
+                              (item) => item.id === gap.id,
+                            )}
+                            onCheckedChange={(checked) => {
+                              const item = {
+                                id: gap.id,
+                                version: gap.version,
+                                requestId: crypto.randomUUID(),
+                              };
+                              setSelection((current) =>
+                                checked
+                                  ? [...current, item]
+                                  : current.filter(
+                                      (entry) => entry.id !== gap.id,
+                                    ),
+                              );
+                            }}
+                          />
+                        )}
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-3 py-3 text-start text-sm hover:bg-muted/50 focus-visible:outline-ring"
+                        onClick={(event) => {
+                          origin.current = {
+                            button: event.currentTarget,
+                            scroll: window.scrollY,
+                          };
+                          void navigate({
+                            search: { ...search, gap: gap.id },
+                            resetScroll: false,
+                          });
+                        }}
+                      >
+                        <span className="grid min-w-0 flex-1 gap-1 [overflow-wrap:anywhere]">
+                          <span className="font-medium">
+                            {gap.evidence.title}
                           </span>
-                          <span>{gap.assignee?.name ?? "Unassigned"}</span>
+                          <span className="text-muted-foreground">
+                            {gap.reason}
+                          </span>
+                          <span className="flex flex-wrap gap-x-4 text-xs text-muted-foreground">
+                            <span>{label(gap.kind)}</span>
+                            <span
+                              className={
+                                gap.impact === "High" ? "text-warning" : ""
+                              }
+                            >
+                              {gap.impact} impact
+                            </span>
+                            <span>{gap.assignee?.name ?? "Unassigned"}</span>
+                          </span>
                         </span>
-                      </span>
-                      <span className="text-xs font-medium">
-                        {label(gap.status)}
-                      </span>
-                      <ChevronRightIcon className="size-4 text-muted-foreground" />
-                    </button>
+                        <span className="text-xs font-medium">
+                          {label(gap.status)}
+                        </span>
+                        <ChevronRightIcon className="size-4 text-muted-foreground" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </section>
             ))}
+            {canEdit && selection.length > 0 && <div className="h-20" />}
           </>
         )}
       </section>
