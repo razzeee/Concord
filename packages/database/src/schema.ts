@@ -1698,6 +1698,7 @@ export const gaps = pgTable(
           connectionId: string;
           sourceGeneration: number;
           capabilities: Capability[];
+          deliverySources?: { repositoryId: string; generation: number }[];
           entry: GapActivity;
         }[]
       >()

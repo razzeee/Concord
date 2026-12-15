@@ -1,5 +1,6 @@
 import { registerDiscussions } from "./discussions.js";
 import { verifyPublishedGaps } from "./gap-verification.js";
+import { deliveryGapAccess } from "./delivery-gap-access.js";
 import {
   workbenchActor,
   requestUser,
@@ -235,6 +236,7 @@ import {
   reportGapSchema,
   gapActionSchema,
   type GapActivity,
+  type GapAssessment,
   missingStoryAssessment,
   loginSchema,
   publishContextDraftSchema,
@@ -8470,6 +8472,8 @@ export async function createApp(options: AppOptions) {
           scanId,
         );
         const { run, connection } = context;
+        if (scan.selection?.includeDelivery)
+          await authorizeWorkspace(db, user.id, workspaceId, "delivery.use");
         if (
           run.id !== scan.runId ||
           connection.sourceGeneration !== scan.sourceGeneration ||
@@ -8602,8 +8606,25 @@ export async function createApp(options: AppOptions) {
           "invalid_scope",
           "A selected source is unavailable.",
         );
+      const delivery =
+        decideWorkspaceAction(
+          access.roles,
+          access.capabilities,
+          "delivery.use",
+          access.archived,
+        ).outcome === "allow";
+      if (input.includeDelivery && !delivery)
+        throw new HttpError(
+          403,
+          "invalid_scope",
+          "Delivery history is unavailable.",
+        );
       const sources = {
         documentIds,
+        ...(delivery && {
+          includeDelivery:
+            (input.includeDelivery ?? true) && repositories.length > 0,
+        }),
         documentCount: documentIds.length,
         focus: input.focus ?? "",
         includeIdeas: input.includeIdeas ?? false,
@@ -8863,8 +8884,14 @@ export async function createApp(options: AppOptions) {
       capabilities: Capability[],
       user: GapActivity["actor"],
       action: GapActivity["action"],
+      deliveryEvidence?: GapAssessment["deliveryEvidence"],
     ) {
       return {
+        ...(deliveryEvidence && {
+          deliverySources: deliveryEvidence.map(
+            ({ repositoryId, generation }) => ({ repositoryId, generation }),
+          ),
+        }),
         connectionId: context.connection.id,
         sourceGeneration: context.connection.sourceGeneration,
         capabilities,
@@ -8925,6 +8952,7 @@ export async function createApp(options: AppOptions) {
           "source_changed",
           "Refresh the published context and try again.",
         );
+      return access;
     }
 
     app.post("/api/workspaces/:workspaceId/gaps", async (request, reply) => {
@@ -9175,7 +9203,25 @@ export async function createApp(options: AppOptions) {
             storyCount: 0,
           });
       }
-      const designSubjects = rows.flatMap((row) =>
+      const canReadDelivery = await deliveryGapAccess(
+        executor,
+        userId,
+        workspaceId,
+        decideWorkspaceAction(
+          context.access.roles,
+          context.access.capabilities,
+          "delivery.use",
+          context.access.archived,
+        ).outcome === "allow",
+        rows.flatMap((row) => [
+          ...(row.assessment?.deliveryEvidence ?? []),
+          ...row.activity.flatMap((event) => event.deliverySources ?? []),
+        ]),
+      );
+      const permitted = rows.filter((row) =>
+        canReadDelivery(row.assessment?.deliveryEvidence),
+      );
+      const designSubjects = permitted.flatMap((row) =>
         row.assessment?.designEvidence ? [row.evidence.stableId] : [],
       );
       const designAccess =
@@ -9194,7 +9240,7 @@ export async function createApp(options: AppOptions) {
               ),
             }
           : null;
-      const accessible = rows.filter((row) => {
+      const accessible = permitted.filter((row) => {
         const design = row.assessment?.designEvidence;
         if (!design) return true;
         return (
@@ -9248,6 +9294,7 @@ export async function createApp(options: AppOptions) {
                 event.connectionId === context.connection.id &&
                 event.sourceGeneration ===
                   context.connection.sourceGeneration &&
+                canReadDelivery(event.deliverySources) &&
                 event.capabilities.every((cap) =>
                   context.access.capabilities.includes(cap),
                 ),
@@ -9391,7 +9438,7 @@ export async function createApp(options: AppOptions) {
         const input = gapActionSchema.parse(request.body);
         const context = await indexedContext(user.id, workspaceId);
         return db.transaction(async (tx) => {
-          await lockGapSource(tx, user.id, context);
+          const access = await lockGapSource(tx, user.id, context);
           const identity = and(
             eq(gaps.id, id),
             eq(gaps.workspaceId, workspaceId),
@@ -9401,7 +9448,12 @@ export async function createApp(options: AppOptions) {
             .from(gaps)
             .where(identity)
             .for("update");
-          const [visible] = await visibleGaps(tx, context, user.id, id);
+          const [visible] = await visibleGaps(
+            tx,
+            { ...context, access },
+            user.id,
+            id,
+          );
           if (!visible) throw new HttpError(404, "not_found", "Gap not found.");
           const { item } = visible;
           const { action } = input;
@@ -9456,7 +9508,13 @@ export async function createApp(options: AppOptions) {
               status,
               activity: [
                 ...visible.history,
-                gapEvent(context, visible.capabilities, user, decision),
+                gapEvent(
+                  context,
+                  visible.capabilities,
+                  user,
+                  decision,
+                  item.deliveryEvidence,
+                ),
               ],
             })
             .where(identity);
@@ -11969,13 +12027,18 @@ export async function createApp(options: AppOptions) {
         }
         let binding;
         if (gap && gapContext) {
-          await lockGapSource(tx, user.id, gapContext);
+          const access = await lockGapSource(tx, user.id, gapContext);
           await tx
             .select({ id: gaps.id })
             .from(gaps)
             .where(and(eq(gaps.id, gap.id), eq(gaps.workspaceId, workspaceId)))
             .for("update");
-          [binding] = await visibleGaps(tx, gapContext, user.id, gap.id);
+          [binding] = await visibleGaps(
+            tx,
+            { ...gapContext, access },
+            user.id,
+            gap.id,
+          );
           if (!binding) throw new HttpError(404, "not_found", "Gap not found.");
           const { item } = binding;
           if (
@@ -12066,10 +12129,16 @@ export async function createApp(options: AppOptions) {
             .set({
               activity: [
                 ...binding.history,
-                gapEvent(gapContext, binding.capabilities, user, {
-                  type: "draft_created",
-                  draftNumber: created.number,
-                }),
+                gapEvent(
+                  gapContext,
+                  binding.capabilities,
+                  user,
+                  {
+                    type: "draft_created",
+                    draftNumber: created.number,
+                  },
+                  binding.item.deliveryEvidence,
+                ),
               ],
             })
             .where(eq(gaps.id, binding.item.id));

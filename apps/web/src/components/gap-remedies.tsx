@@ -39,7 +39,7 @@ function missingType(gap: Gap) {
 }
 
 function remedies(gap: Gap): [Remedy, string][] {
-  if (gap.designEvidence) return [];
+  if (gap.designEvidence || gap.deliveryEvidence) return [];
   if (
     gap.kind === "inconsistent" &&
     gap.documentType === "requirement" &&

@@ -17,6 +17,7 @@ export type GetApiWorkspacesWorkspaceIdGapScansScanId200Selection = {
      */
   documentCount: number;
   focus: string;
+  includeDelivery?: boolean;
   includeIdeas?: boolean;
   repositories: GetApiWorkspacesWorkspaceIdGapScansScanId200SelectionRepositoriesItem[];
   designs: GetApiWorkspacesWorkspaceIdGapScansScanId200SelectionDesignsItem[];

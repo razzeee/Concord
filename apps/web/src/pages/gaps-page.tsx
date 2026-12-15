@@ -67,6 +67,7 @@ function values(gap: Gap, key: Filter): string[] {
     if (gap.proposal) sources.push(gap.proposal.kind);
     if (gap.relatedEvidence?.code) sources.push("application_code");
     if (gap.designEvidence) sources.push("penpot");
+    if (gap.deliveryEvidence) sources.push("delivery");
     return sources;
   }
   if (key === "assignee") return [gap.assignee?.id ?? "unassigned"];
@@ -144,6 +145,25 @@ function GapDetails({ gap }: { gap: Gap }) {
               Object <code>{design.object.id}</code>
             </p>
           </div>
+        </section>
+      )}
+      {gap.deliveryEvidence && (
+        <section className="grid gap-3">
+          <h2 className="font-semibold">Delivery history</h2>
+          {gap.deliveryEvidence.map((record) => (
+            <div className="grid gap-1 border-s-2 ps-3" key={record.receiptId}>
+              <p className="font-medium">
+                {record.repository} · PR #{record.pullRequestNumber}
+              </p>
+              <p>
+                Receipt #{record.receiptId} ·{" "}
+                {record.mergedRevision ? "Merge commit" : "Reviewed head"}
+              </p>
+              <code className="text-xs text-muted-foreground">
+                {record.revision}
+              </code>
+            </div>
+          ))}
         </section>
       )}
       {gap.proposal && (

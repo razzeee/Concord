@@ -17,6 +17,7 @@ export type PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202Selection = {
      */
   documentCount: number;
   focus: string;
+  includeDelivery?: boolean;
   includeIdeas?: boolean;
   repositories: PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202SelectionRepositoriesItem[];
   designs: PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202SelectionDesignsItem[];

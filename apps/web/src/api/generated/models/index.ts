@@ -460,6 +460,7 @@ export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItemAction';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItemActor';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemAssignee';
+export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemDeliveryEvidenceItem';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidence';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidenceMatch';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemDesignEvidenceObject';

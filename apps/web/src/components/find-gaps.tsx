@@ -34,6 +34,8 @@ const coverage: Record<string, string> = {
   design_unavailable: "Designs unavailable",
   repository_unavailable: "The scan could not check all selected code.",
   sources_unavailable: "Some code and designs were unavailable.",
+  multiple_sources_unavailable: "Delivery checks and other sources unavailable",
+  delivery_unavailable: "Delivery history or acceptance evidence unavailable",
   incomplete_coverage: "Some published stories were unavailable.",
   source_changed: "Published context changed. Preview a new scan.",
   access_denied: "Scan access changed.",
@@ -235,6 +237,7 @@ function Scope({
   const [input, setInput] = useState({
     ...(label !== undefined && { documentIds: initial.documentIds }),
     focus: "",
+    ...(initial.includeDelivery && { includeDelivery: true }),
     includeIdeas: false,
     repositoryIds: initial.repositories.map((r) => r.id),
     designIds: initial.designs.map((d) => d.id),
@@ -326,6 +329,19 @@ function Scope({
             </fieldset>
           );
         })}
+        {initial.includeDelivery && (
+          <label className="flex items-start gap-2">
+            <Checkbox
+              disabled={!input.repositoryIds.length}
+              checked={!!input.repositoryIds.length && !!input.includeDelivery}
+              onCheckedChange={(checked) =>
+                setInput({ ...input, includeDelivery: checked === true })
+              }
+            />
+            Check merge receipts in selected repositories for stories without
+            linked acceptance evidence
+          </label>
+        )}
         <label className="flex items-center gap-2">
           <Checkbox
             checked={input.includeIdeas}
