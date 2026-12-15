@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Use a compact editor follow-up to answer an open question or refine the result. Update affected sections only.
-- [ ] Verify a failed or cancelled refinement preserves prior edits. Undo a successful refinement without losing the previous result or opening a separate conversation.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Use a compact editor follow-up to answer an open question or refine the result. Update affected sections only.
+- [x] Verify a failed or cancelled refinement preserves prior edits. Undo a successful refinement without losing the previous result or opening a separate conversation.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
