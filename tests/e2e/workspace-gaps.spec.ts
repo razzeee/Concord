@@ -1,9 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem as GapActivity } from "../../apps/web/src/api/generated/models/getApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItem";
 
-test("browse consolidated gaps and return to the selected finding", async ({
-  page,
-  isMobile,
-}) => {
+async function workspaceGaps(page: Page) {
   const workspaceId = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${workspaceId}`;
   const revision = "a".repeat(40);
@@ -14,7 +12,10 @@ test("browse consolidated gaps and return to the selected finding", async ({
     quote: "Customers can request refunds within 30 days.",
     revision,
   };
+  const sam = { id: "aaaaaaaa-2222-4333-8444-555555555555", name: "Sam Lee" };
+  const alex = { id: "alex", name: "Alex Bell" };
   const gap = {
+    version: "a".repeat(64),
     id: "refund",
     kind: "inconsistent",
     impact: "High",
@@ -36,7 +37,9 @@ test("browse consolidated gaps and return to the selected finding", async ({
       quote: "Customers can request refunds within 60 days.",
     },
     actions: ["Edit the requirement", "Draft a corrective story"],
-    activity: [{ kind: "found", actor: "Sam Lee", at: "2026-03-16T10:00:00Z" }],
+    activity: [
+      { action: { type: "found" }, actor: sam, at: "2026-03-16T10:00:00Z" },
+    ],
   };
   const receipt = {
     ...gap,
@@ -58,7 +61,11 @@ test("browse consolidated gaps and return to the selected finding", async ({
     uncertainty: "A story may describe the outcome in other words.",
     activity: [
       ...gap.activity,
-      { kind: "draft_created", actor: "Alex Bell", at: "2026-03-17T11:00:00Z" },
+      {
+        action: { type: "draft_created" },
+        actor: alex,
+        at: "2026-03-17T11:00:00Z",
+      },
     ],
     reason: "No published story covers receipt downloads.",
     proposal: {
@@ -75,12 +82,83 @@ test("browse consolidated gaps and return to the selected finding", async ({
       ...gap,
       id: `order-${i}`,
       feature: { id: "orders", title: "Order history" },
-      assignee: i === 0 ? { id: "alex", name: "Alex Bell" } : null,
+      assignee: i === 0 ? alex : null,
       evidence: { ...evidence, title: `Order policy ${i + 1}` },
     })),
   ];
+  const activity: GapActivity[] = [
+    {
+      actor: sam,
+      action: { type: "report" },
+      at: "2026-03-18T10:00:00Z",
+    },
+  ];
+  const manual = {
+    ...gap,
+    id: "manual",
+    relatedEvidence: undefined,
+    actions: [],
+    kind: "incomplete",
+    reason: "The policy omits the refund method.",
+    impact: "Medium",
+    impactReason: "Customers need to know where the money goes.",
+    uncertainty: "A workspace member reported this gap. No scan verified it.",
+    activity,
+  };
+  const decisions = [
+    { type: "assign", userId: alex.id },
+    { type: "comment", text: "Please check the card refund policy." },
+    {
+      type: "impact",
+      impact: "High",
+      reason: "The release depends on this policy.",
+    },
+    { type: "dismiss", reason: "Covered by the payment policy." },
+    { type: "reopen" },
+    { type: "resolve" },
+    { type: "reopen" },
+  ] as const;
+  let reported = false;
+  let step = 0;
   await page.route("/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === `${base}/gaps` && route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({
+        artifactId: "policy",
+        quote: evidence.quote,
+        kind: manual.kind,
+        reason: manual.reason,
+        impact: manual.impact,
+        impactReason: manual.impactReason,
+      });
+      reported = true;
+      return route.fulfill({ status: 201, json: { id: manual.id } });
+    }
+    if (path === `${base}/gaps/manual/actions`) {
+      expect(route.request().postDataJSON()).toEqual({
+        version: manual.version,
+        action: decisions[step],
+      });
+      const action = decisions[step++]!;
+      manual.version = String(step).repeat(64);
+      manual.activity.push({
+        actor: sam,
+        at: `2026-03-18T10:0${step}:00Z`,
+        action:
+          action.type === "assign" ? { type: "assign", member: alex } : action,
+      });
+      if (action.type === "impact") {
+        manual.impact = "High";
+        manual.impactReason = action.reason;
+      }
+      manual.status =
+        action.type === "dismiss"
+          ? "dismissed"
+          : action.type === "resolve"
+            ? "resolved"
+            : "open";
+      return route.fulfill({ json: { id: manual.id } });
+    }
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
     const responses: Record<string, unknown> = {
@@ -104,22 +182,57 @@ test("browse consolidated gaps and return to the selected finding", async ({
           aiValidationEnabled: true,
         },
       ],
-      [`${base}/gaps`]: { openCount: 19, items },
+      [`${base}/gap-assignees`]: [sam, alex],
+      [`${base}/gaps`]: {
+        openCount: reported && manual.status === "open" ? 20 : 19,
+        items: reported
+          ? [...items, { ...manual, assignee: step ? alex : null }]
+          : items,
+      },
       [`${base}/repositories`]: [
         { kind: "context", revision, url: "https://git.example/context.git" },
       ],
       [`${base}/stories/drafts`]: { drafts: [] },
+      [`${base}/analysis-sessions`]: { sessions: [] },
+      [`${base}/pull-requests`]: { pullRequests: [] },
+      [`${base}/penpot/sources`]: { sources: [] },
       [`${base}/drafts`]: { drafts: [] },
       [`${base}/artifacts`]: {
         sourceStatus: "current",
         sourceRevision: revision,
         indexedRevision: revision,
         indexStatus: "current",
-        artifacts: [],
+        artifacts: [
+          {
+            artifactId: "policy",
+            id: evidence.stableId,
+            path: evidence.path,
+            type: "requirement",
+            status: "approved",
+            capabilities: ["product"],
+            owners: [],
+            properties: {},
+            links: [],
+            relationships: [],
+            errors: [],
+            title: evidence.title,
+            authoritative: true,
+            markdown: evidence.quote,
+          },
+        ],
       },
     };
     return route.fulfill({ json: responses[path] ?? [] });
   });
+  return { evidence, gap, manual, alex, decisions };
+}
+
+test("browse consolidated gaps and return to the selected finding", async ({
+  page,
+  isMobile,
+}) => {
+  const { evidence, gap } = await workspaceGaps(page);
+  const revision = evidence.revision;
   await page.goto("/atlas/product");
   if (isMobile)
     await page.getByRole("button", { name: /Workspace navigation/ }).click();
@@ -187,6 +300,10 @@ test("browse consolidated gaps and return to the selected finding", async ({
     "/atlas/drafts/7",
   );
   await expect(detail).toContainText("Alex Bell created the linked draft.");
+  await expect(detail.getByRole("heading", { name: "Activity" })).toHaveCount(
+    1,
+  );
+  await expect(detail).toContainText("Sam Lee found this gap in a scan.");
   if (isMobile) await page.goBack();
   else await page.keyboard.press("Escape");
   await expect(detail).toBeHidden();
@@ -201,4 +318,76 @@ test("browse consolidated gaps and return to the selected finding", async ({
   await page.getByRole("dialog").getByRole("combobox").fill("Gaps");
   await page.getByRole("option", { name: "Gaps", exact: true }).click();
   await expect(refund).toBeVisible();
+});
+
+test("report a gap and review another member's changes before deciding", async ({
+  page,
+  isMobile,
+}) => {
+  const { evidence, manual, alex, decisions } = await workspaceGaps(page);
+  const detail = isMobile
+    ? page.getByRole("article")
+    : page.getByRole("dialog", { name: evidence.title });
+  const filter = (name: string, label: string) =>
+    page.getByRole("combobox", { name }).selectOption({ label });
+  await page.goto("/atlas");
+  await page.getByRole("link", { name: "Triage gaps" }).click();
+  await page.getByRole("button", { name: "Report a gap" }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("What is missing or incorrect?").fill(manual.reason);
+  await form.getByLabel("Why this impact?").fill(manual.impactReason);
+  const submit = form.getByRole("button", { name: "Submit report" });
+  await expect(submit).toBeDisabled();
+  await form.getByLabel("Evidence quote").fill(evidence.quote);
+  await submit.click();
+  await expect(detail).toContainText("Sam Lee reported the gap");
+  await detail
+    .getByRole("combobox", { name: "Assignee" })
+    .selectOption(alex.id);
+  await expect(detail).toContainText("Sam Lee assigned to Alex Bell");
+  const click = async (name: string) =>
+    detail.getByRole("button", { name, exact: true }).click();
+  await detail.getByLabel("Comment").fill(decisions[1].text);
+  manual.version = "c".repeat(64);
+  manual.activity.push({
+    actor: alex,
+    action: { type: "comment", text: "I checked the receipt." },
+    at: "2026-03-18T10:01:30Z",
+  });
+  await expect(detail.getByRole("alert")).toContainText("This gap changed", {
+    timeout: 10000,
+  });
+  await expect(detail).toContainText("I checked the receipt.");
+  await click("Review changes");
+  await expect(detail.getByLabel("Comment")).toHaveValue(decisions[1].text);
+  await click("Post comment");
+  await expect(detail.getByText(decisions[1].text)).toBeVisible();
+  await click("Change impact");
+  await detail.getByLabel("New impact").selectOption("High");
+  await expect(
+    detail.getByRole("button", { name: "Save impact" }),
+  ).toBeDisabled();
+  await detail.getByLabel("Why this impact?").fill(decisions[2].reason);
+  await click("Save impact");
+  await expect(detail).toContainText("Sam Lee changed impact to High");
+  await click("Dismiss");
+  await detail.getByLabel(/Reason for dismissal/).fill(decisions[3].reason);
+  await click("Confirm dismissal");
+  await expect(detail).toContainText("Sam Lee dismissed the gap");
+  await page.goBack();
+  const row = page.getByRole("button", { name: /The policy omits/ });
+  await expect(row).toHaveCount(0);
+  await filter("Assignee", "Alex Bell");
+  await filter("Status", "Dismissed");
+  await row.click();
+  await click("Reopen");
+  await expect(detail).toContainText("Sam Lee reopened the gap");
+  await click("Resolve");
+  await expect(detail).toContainText("Sam Lee resolved the gap");
+  await click("Reopen");
+  await expect(
+    detail
+      .getByRole("listitem")
+      .filter({ hasText: "Sam Lee reopened the gap" }),
+  ).toHaveCount(2);
 });

@@ -9852,7 +9852,7 @@ integration("walking-skeleton API", () => {
       `,
           id,
         ],
-        { cwd: new URL("../", import.meta.url), timeout: 15000 },
+        { cwd: new URL("../", import.meta.url), timeout: 30000 },
       );
       return (await get(`gap-scans/${id}`)).json();
     };
@@ -10008,7 +10008,11 @@ integration("walking-skeleton API", () => {
           documentType: "requirement",
           feature: { id: "feature-receipts", title: "Receipts" },
           activity: [
-            { kind: "found", actor: "Administrator", at: expect.any(String) },
+            {
+              action: { type: "found" },
+              actor: { id: expect.any(String), name: "Administrator" },
+              at: expect.any(String),
+            },
           ],
           reason: expect.stringMatching(/acceptance criteria/i),
           impact: "Medium",
@@ -10346,14 +10350,26 @@ integration("walking-skeleton API", () => {
         item.evidence.stableId === "requirement-receipt",
     );
     expect(progress.openCount).toBe(4);
+    expect(
+      (
+        await start(
+          owner,
+          {
+            version: receipt.version,
+            action: { type: "dismiss" },
+          },
+          `gaps/${receipt.id}/actions`,
+        )
+      ).statusCode,
+    ).toBe(409);
     expect(progress.items).toContainEqual(
       expect.objectContaining({
         id: receipt.id,
         status: "in_progress",
         activity: expect.arrayContaining([
           {
-            kind: "draft_created",
-            actor: "Administrator",
+            action: { type: "draft_created" },
+            actor: { id: expect.any(String), name: "Administrator" },
             at: expect.any(String),
           },
         ]),
@@ -10441,6 +10457,148 @@ integration("walking-skeleton API", () => {
       .set({ state: "closed" })
       .where(eq(contextReviews.draftId, draft.id));
     expect((await get("gaps")).json()).toEqual(gaps);
+    const report = {
+      artifactId: request!.id,
+      quote: criterion,
+      kind: "incomplete",
+      reason: "The story omits the refund method.",
+      impact: "Medium",
+      impactReason: "Customers cannot choose where to receive the refund.",
+    };
+    expect(
+      (await start(owner, { ...report, quote: " " }, "gaps")).statusCode,
+    ).toBe(400);
+    expect(
+      (await start(owner, { ...report, quote: "Not in the story" }, "gaps"))
+        .statusCode,
+    ).toBe(400);
+    expect((await start(viewer, report, "gaps")).statusCode).toBe(403);
+    const reported = await start(owner, report, "gaps");
+    expect(reported.statusCode, reported.body).toBe(201);
+    const shared = (await get("gaps", viewer)).json();
+    expect(shared.openCount).toBe(6);
+    expect(shared.items).toContainEqual(
+      expect.objectContaining({
+        id: reported.json().id,
+        reason: report.reason,
+        evidence: expect.objectContaining({
+          quote: criterion,
+          revision: pinnedRevision,
+        }),
+        activity: [
+          expect.objectContaining({
+            action: { type: "report" },
+            actor: expect.objectContaining({ id: expect.any(String) }),
+          }),
+        ],
+      }),
+    );
+    const gap = async (id: string) =>
+      (await get("gaps", viewer))
+        .json()
+        .items.find((item: { id: string }) => item.id === id);
+    const decide = (
+      item: { id: string; version: string },
+      action: object,
+      cookie = owner,
+    ) =>
+      start(
+        cookie,
+        { version: item.version, action },
+        `gaps/${item.id}/actions`,
+      );
+    const manual = await gap(reported.json().id);
+    expect((await decide(manual, { type: "resolve" }, viewer)).statusCode).toBe(
+      403,
+    );
+    expect(
+      (await decide(manual, { type: "assign", userId: crypto.randomUUID() }))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (await decide(manual, { type: "impact", impact: "High", reason: " " }))
+        .statusCode,
+    ).toBe(400);
+    const assign = { type: "assign", userId: member!.id };
+    const race = await Promise.all([
+      decide(manual, assign),
+      decide(manual, assign),
+    ]);
+    expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const assigned = await gap(manual.id);
+    expect(assigned.assignee.id).toBe(member!.id);
+    const comment = { type: "comment", text: "Ask support about refunds." };
+    const impact = {
+      type: "impact",
+      impact: "High",
+      reason: "Release blocker.",
+    };
+    for (const action of [comment, impact, { type: "resolve" }]) {
+      expect((await decide(await gap(manual.id), action)).statusCode).toBe(200);
+    }
+    const resolved = await gap(manual.id);
+    expect(resolved).toMatchObject({
+      status: "resolved",
+      impact: "High",
+      impactReason: impact.reason,
+    });
+    expect(resolved.activity.map((a: { actor: object }) => a.actor)).toEqual(
+      Array(5).fill(manual.activity[0].actor),
+    );
+    expect(
+      resolved.activity.map((a: { action: object }) => a.action),
+    ).toMatchObject([
+      { type: "report" },
+      { type: "assign" },
+      comment,
+      impact,
+      { type: "resolve" },
+    ]);
+    expect((await decide(resolved, { type: "reopen" })).statusCode).toBe(200);
+    expect((await gap(manual.id)).status).toBe("open");
+    const [editor] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "outsider@example.com"));
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId,
+      userId: editor!.id,
+      roles: ["product_owner"],
+      aiValidationEnabled: false,
+    });
+    expect(
+      (
+        await decide(
+          await gap(manual.id),
+          { type: "assign", userId: null },
+          outsider,
+        )
+      ).statusCode,
+    ).toBe(200);
+    const unassigned = await gap(manual.id);
+    expect(unassigned.assignee).toBeNull();
+    expect(unassigned.activity.at(-1)).toMatchObject({
+      actor: { id: editor!.id },
+      action: { type: "assign", member: null },
+    });
+    const dismissal = {
+      type: "dismiss",
+      reason: "Covered by a different team.",
+    };
+    expect((await decide(receipt, dismissal)).statusCode).toBe(200);
+    await scan();
+    expect(await gap(receipt.id)).toMatchObject({
+      status: "dismissed",
+      activity: [{ action: { type: "found" } }, { action: dismissal }],
+    });
+    expect(
+      (await decide(await gap(receipt.id), { type: "reopen" })).statusCode,
+    ).toBe(200);
+    expect(
+      (await decide(await gap(receipt.id), { type: "dismiss" })).statusCode,
+    ).toBe(200);
+    expect((await get("gaps")).json().openCount).toBe(5);
+    expect((await sources())[0]).toEqual(before[0]);
     await database.db
       .update(repositoryConnections)
       .set({ sourceGeneration: 2 })
@@ -10450,7 +10608,17 @@ integration("walking-skeleton API", () => {
       items: [],
       openCount: 0,
     });
-  }, 60000);
+    expect((await decide(unassigned, comment)).statusCode).toBe(404);
+    await database.db
+      .update(repositoryRevisions)
+      .set({ sourceGeneration: 2 })
+      .where(eq(repositoryRevisions.connectionId, connection!.id));
+    await scan();
+    expect(await gap(receipt.id)).toMatchObject({
+      status: "open",
+      activity: [{ action: { type: "found" } }],
+    });
+  }, 120000);
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
     const ownerCookie = await signIn();

@@ -2590,6 +2590,15 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 </Link>
               )}
             {contextReady && <FindGaps workspaceId={workspaceId} />}
+            {contextReady && canProduct && !workspace?.archivedAt && (
+              <Link
+                to="/$workspaceSlug/gaps"
+                params={{ workspaceSlug }}
+                className={buttonVariants({ size: "sm", variant: "ghost" })}
+              >
+                Triage gaps
+              </Link>
+            )}
             {canEngineer && workbenchReadiness.missing ? (
               <WorkspaceSetupHint
                 workspaceId={workspaceId}
