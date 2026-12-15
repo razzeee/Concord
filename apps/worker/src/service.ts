@@ -4,6 +4,7 @@ import {
   workbenchNotificationToken,
 } from "@concord/commands/protocol";
 import { cleanupQueues, work, workWithMetadata } from "./work.js";
+import { deliverStoryNotification } from "./story-notifications.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
@@ -6967,6 +6968,9 @@ export async function startWorker(
   try {
     await boss.start();
     await createWorkerQueues(boss);
+    await work(boss, "public-story-notification", async (jobs) => {
+      for (const { data } of jobs) await deliverStoryNotification(db, data);
+    });
     const outputRetention = createObjectRetention(process.env, "workspaces/");
     if (outputRetention) {
       await work(boss, "command-output-cleanup", async () => {

@@ -508,6 +508,34 @@ export const publicStoryRevisions = pgTable(
   ],
 );
 
+export const publicStoryFollows = pgTable(
+  "public_story_follows",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    storyId: uuid("story_id").notNull(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+  },
+  (t) => [unique().on(t.storyId, t.userId)],
+);
+
+export const publicStoryNotifications = pgTable(
+  "public_story_notifications",
+  {
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => publicStoryFollows.id, { onDelete: "cascade" }),
+    revision: uuid("revision")
+      .notNull()
+      .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.followId, t.revision] })],
+);
+
 export const organizations = pgTable("organizations", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),

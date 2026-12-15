@@ -1,6 +1,15 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema.js";
+import { and, isNull, sql } from "drizzle-orm";
+
+export function publicStoryVisible() {
+  const { publicStoryRevisions: revisions, workspaces } = schema;
+  return and(
+    isNull(revisions.withdrawnAt),
+    sql`exists (select 1 from ${workspaces} where ${workspaces.id} = ${revisions.workspaceId} and ${workspaces.archivedAt} is null and 'product' = any(${workspaces.capabilities}))`,
+  );
+}
 
 export function createDatabase(connectionString = process.env.DATABASE_URL) {
   if (!connectionString) throw new Error("DATABASE_URL is required");

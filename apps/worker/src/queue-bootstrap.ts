@@ -22,6 +22,7 @@ export async function createWorkerQueues(
     deadLetter: repositorySynchronizationFailureQueue,
   });
   await boss.createQueue("context-branch-check");
+  await boss.createQueue("public-story-notification");
   await boss.createQueue("draft-branch-check");
   await boss.createQueue("context-draft-publish");
   await boss.createQueue("context-review-open", { retryLimit: 2 });
