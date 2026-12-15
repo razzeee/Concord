@@ -151,7 +151,11 @@ const AnnotatedStoryPreview = lazy(() =>
 const ArtifactMarkdown = lazy(() =>
   import("@/artifact-markdown").then((m) => ({ default: m.ArtifactMarkdown })),
 );
-import { StoryForm } from "@/story-form";
+import {
+  StoryForm,
+  changedStoryFields,
+  discardStoryConfirmation,
+} from "@/story-form";
 import { useBulkStoryEdit } from "@/bulk-story-edit";
 import { orderStories, storyOrder, StoryOrderSelect } from "@/story-order";
 import { StoryList, StoryRow } from "@/components/story-list";
@@ -167,6 +171,7 @@ import {
 import { LocalEditList } from "@/components/local-edit-list";
 import {
   localEdits,
+  reconcileStorySave,
   rememberEdit,
   discardEdit,
   keepEditsAfterSubmission,
@@ -6557,7 +6562,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
   const repos = concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const saveDocument = concord.usePostApiWorkspacesWorkspaceIdDrafts({
-    request: { headers: recovered ? {} : { "X-Concord-Story-Autosave": "1" } },
+    request: { headers: { "X-Concord-Story-Autosave": "1" } },
   });
   const concurrent = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(
     workspaceId,
@@ -6748,15 +6753,8 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       queryClient.setQueryData(queryKey, saved);
       setChange({ ...change, artifact, savedDraft });
       setEditing(!isCurrent());
-      if (user && isCurrent()) {
-        forgetEdit(workspaceId, user, editId);
-      } else if (user) {
-        const pending = localEdits(workspaceId, user).find(
-          ({ edit }) => edit.requestId === editId,
-        );
-        if (pending)
-          rememberEdit(workspaceId, user, { ...pending.edit, savedDraft });
-      }
+      if (user)
+        reconcileStorySave(workspaceId, user, editId, savedDraft, isCurrent());
       if (
         (!change.savedDraft || search.restore) &&
         router.state.location.pathname.endsWith(`/${editId}`)
@@ -6983,13 +6981,25 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
                   features={features.data}
                   featureError={features.error}
                   pending={discard.isPending}
-                  {...(change.savedDraft &&
-                    !saveBlocked && {
-                      onDelete: () =>
-                        discard.mutate({
-                          workspaceId,
-                          draftId: change.savedDraft!.id,
-                        }),
+                  {...(!saveBlocked &&
+                    !awaitingReceipt &&
+                    (editing || change.savedDraft) && {
+                      onDelete: () => {
+                        if (change.savedDraft) {
+                          discard.mutate({
+                            workspaceId,
+                            draftId: change.savedDraft.id,
+                          });
+                        } else {
+                          discardEdit(workspaceId, user, editId);
+                          void router.navigate({
+                            to: "/$workspaceSlug/product",
+                            params: { workspaceSlug },
+                            replace: true,
+                            ignoreBlocker: true,
+                          });
+                        }
+                      },
                     })}
                   publicationMode={workspace?.contextPublicationMode}
                   renderSubmission={submitAction}
@@ -7348,6 +7358,7 @@ function DraftPage() {
   const [editedDraft, setEditedDraft] = useState<{
     base: ContextDraft;
     fields: Record<string, unknown>;
+    artifact?: DraftArtifactInput;
     resolution?: DraftArtifactInput;
   }>();
   const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
@@ -7457,6 +7468,8 @@ function DraftPage() {
     mutation: {
       onError: () => client.invalidateQueries({ queryKey: draftKey }),
       onSuccess: (result) => {
+        if (localUser && result.artifact.type === "story")
+          forgetEdit(workspaceId, localUser, submissionId);
         setEditedDraft(undefined);
         setLiveArtifact(undefined);
         client.setQueryData(draftKey, result);
@@ -7471,10 +7484,20 @@ function DraftPage() {
     (draft.data.status !== editedDraft.base.status ||
       draft.data.updatedAt !== editedDraft.base.updatedAt);
   const current = savedDraftChanged ? editedDraft.base : draft.data;
-  function markDraftEdited(fields?: Record<string, unknown>) {
+  function markDraftEdited(
+    fields?: Record<string, unknown>,
+    artifact?: DraftArtifactInput,
+  ) {
     setPreview(undefined);
     setEditedDraft(
-      current && fields ? { ...editedDraft, base: current, fields } : undefined,
+      current && fields
+        ? {
+            ...editedDraft,
+            base: current,
+            fields,
+            ...omitUndefined({ artifact }),
+          }
+        : undefined,
     );
     if (!fields) {
       setLiveArtifact(undefined);
@@ -8014,19 +8037,32 @@ function DraftPage() {
                     updatedAt: result.updatedAt,
                     key: editorKey ?? current.updatedAt,
                   });
+                  if (localUser)
+                    reconcileStorySave(
+                      workspaceId,
+                      localUser,
+                      submissionId,
+                      { id: result.id, updatedAt: result.updatedAt },
+                      isCurrent(),
+                    );
                   if (isCurrent()) {
-                    if (localUser)
-                      forgetEdit(workspaceId, localUser, submissionId);
                     setEditedDraft(undefined);
                     setLiveArtifact(undefined);
                   } else {
-                    setEditedDraft((edit) => edit && { ...edit, base: result });
-                    if (localUser) {
-                      const pending = localEdits(workspaceId, localUser).find(
-                        ({ edit }) => edit.requestId === submissionId,
-                      );
-                      if (pending) rememberDraft(pending.edit.artifact, result);
-                    }
+                    setEditedDraft(
+                      (edit) =>
+                        edit && {
+                          ...edit,
+                          base: result,
+                          fields:
+                            edit.artifact && !("description" in edit.fields)
+                              ? changedStoryFields(
+                                  result.artifact,
+                                  edit.artifact,
+                                )
+                              : edit.fields,
+                        },
+                    );
                   }
                   client.setQueryData(draftKey, result);
                   void invalidateDraftLists();
@@ -8190,9 +8226,7 @@ function DraftPage() {
           <ConfirmDialog
             open={confirmAbandonOpen}
             onOpenChange={setConfirmAbandonOpen}
-            title="Discard changes?"
-            description="This removes the unpublished changes for all editors. You can reopen them from the story list."
-            confirmLabel="Discard changes"
+            {...discardStoryConfirmation}
             pending={abandon.isPending}
             onConfirm={() => {
               setConfirmAbandonOpen(false);
@@ -9445,8 +9479,9 @@ function ProductStories({
     },
   );
   const searching = tab === "stories" && Boolean(filters.q);
+  const allDrafts = canEdit ? (drafts.data?.drafts ?? []) : [];
   const hasDates =
-    drafts.data?.drafts.some(isUnfinishedDraft) ||
+    allDrafts.some(isUnfinishedDraft) ||
     !stories.data?.artifacts.length ||
     stories.data.artifacts.some((story) => story.storyDates);
   const order =
@@ -9515,7 +9550,6 @@ function ProductStories({
     });
   }
 
-  const allDrafts = canEdit ? (drafts.data?.drafts ?? []) : [];
   const publishedPaths = new Set(storyList.map((story) => story.path));
   const activeDrafts = allDrafts.filter(isUnfinishedDraft).filter((draft) => {
     if (publishedPaths.has(draft.path)) return true;
