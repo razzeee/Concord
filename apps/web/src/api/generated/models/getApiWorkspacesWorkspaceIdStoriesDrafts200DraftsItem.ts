@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemArtifact } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemArtifact';
+import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemAssistance } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemAssistance';
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemConflictsItem } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemConflictsItem';
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemFindingSourcesItem } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemFindingSourcesItem';
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemMergeReceipt } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemMergeReceipt';
@@ -14,6 +15,7 @@ import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemReviewUpdate 
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemStatus } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemStatus';
 
 export type GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItem = {
+  assistance?: GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemAssistance;
   findingSources?: GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemFindingSourcesItem[];
   mergeReceipt?: GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemMergeReceipt;
   /** @nullable */

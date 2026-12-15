@@ -1,5 +1,5 @@
 import * as concord from "@/api/generated/concord";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import {
@@ -14,6 +14,7 @@ import type {
   ContextDraftPreview,
   ContextPublicationMode,
   DraftArtifactInput,
+  StoryAssistance,
 } from "@concord/contracts";
 import { artifactStatusSchema } from "@concord/contracts";
 import {
@@ -114,6 +115,7 @@ function SectionFindingPills({
 
 export function StoryForm({
   workspaceId,
+  authoring,
   draft,
   initialArtifact,
   initialDirty = false,
@@ -137,6 +139,13 @@ export function StoryForm({
   renderSubmission,
 }: {
   workspaceId: string;
+  authoring?:
+    | {
+        requestId: string;
+        assistance: StoryAssistance | undefined;
+        enabled: boolean;
+      }
+    | undefined;
   renderSubmission?: (artifact: DraftArtifactInput) => React.ReactNode;
   renderLayout?: (
     editor: React.ReactNode,
@@ -156,8 +165,14 @@ export function StoryForm({
   pending: boolean;
   preview?: ContextDraftPreview | undefined;
   onChange?: (fields?: Record<string, unknown>) => void;
-  onDraftChange?: (artifact: DraftArtifactInput) => void;
-  onSave?: (artifact: DraftArtifactInput) => Promise<unknown>;
+  onDraftChange?: (
+    artifact: DraftArtifactInput,
+    assistance?: StoryAssistance,
+  ) => void;
+  onSave?: (
+    artifact: DraftArtifactInput,
+    assistance?: StoryAssistance,
+  ) => Promise<unknown>;
   saveLabel?: string;
   saveDisabled?: boolean;
   onDelete?: () => void;
@@ -198,6 +213,19 @@ export function StoryForm({
   const [sectionSource, setSectionSource] = useState(startingArtifact.markdown);
   const [dirty, setDirty] = useState(initialDirty);
   const editVersion = useRef(0);
+  const assistance = useRef(authoring?.assistance);
+  const activeRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => activeRequest.current?.abort(), []);
+  const [drafting, setDrafting] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [suggestion, setSuggestion] = useState<{
+    result: Awaited<
+      ReturnType<typeof concord.postApiWorkspacesWorkspaceIdChangesDraftStory>
+    >;
+    before: DraftArtifactInput;
+    previous: StoryAssistance | undefined;
+    version: number;
+  }>();
   useBlocker({
     disabled: !dirty,
     enableBeforeUnload: dirty,
@@ -324,6 +352,7 @@ export function StoryForm({
             }),
           }
         : next,
+      assistance.current,
     );
     setDirty(changed);
     const fields = Object.fromEntries(changedFields);
@@ -361,14 +390,17 @@ export function StoryForm({
     } catch (error) {
       editVersion.current += 1;
       setDirty(true);
-      onDraftChange?.({
-        ...artifact,
-        markdown: updateStoryMarkdown(
-          sectionSource,
-          { ...bodyFields, [field]: value },
-          { allowSectionBreaks: true },
-        ),
-      });
+      onDraftChange?.(
+        {
+          ...artifact,
+          markdown: updateStoryMarkdown(
+            sectionSource,
+            { ...bodyFields, [field]: value },
+            { allowSectionBreaks: true },
+          ),
+        },
+        assistance.current,
+      );
       onChange?.({
         ...artifact,
         description: bodyFields.description,
@@ -378,6 +410,62 @@ export function StoryForm({
       setLocalError((error as Error).message);
     }
   };
+
+  function cancelDrafting() {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    setDrafting(false);
+  }
+  async function draftStory() {
+    if (!authoring || activeRequest.current) return;
+    const version = editVersion.current;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setDrafting(true);
+    setNotice("");
+    try {
+      const result =
+        await concord.postApiWorkspacesWorkspaceIdChangesDraftStory(
+          workspaceId,
+          {
+            requestId: authoring.requestId,
+            baseRevision: draft.baseRevision,
+            title: artifact.title,
+            description: bodyFields.description,
+            acceptanceCriteria: bodyFields.acceptanceCriteria,
+            feature,
+          },
+          { signal: controller.signal },
+        );
+      if (controller.signal.aborted) return;
+      if (version !== editVersion.current) {
+        setNotice("Your notes changed. Draft again to include your edits.");
+        return;
+      }
+      const markdown = updateStoryMarkdown(sectionSource, result);
+      setSuggestion({
+        before: artifact,
+        previous: assistance.current,
+        result,
+        version: version + 1,
+      });
+      assistance.current = result.assistance;
+      setBodyFields(projectStoryMarkdown(markdown));
+      change({ title: result.title, markdown });
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setNotice(
+          error instanceof Error && "status" in error && error.status === 403
+            ? error.message
+            : "AI could not draft this story. Try again or keep writing.",
+        );
+    } finally {
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        setDrafting(false);
+      }
+    }
+  }
 
   const stateBadge = dirty
     ? { label: "Unsaved changes", variant: "secondary" as const }
@@ -419,7 +507,8 @@ export function StoryForm({
           if (!onSave) return;
           const savingVersion = editVersion.current;
           try {
-            await onSave(artifact);
+            cancelDrafting();
+            await onSave(artifact, assistance.current);
             if (savingVersion === editVersion.current) setDirty(false);
           } catch {
             return;
@@ -456,6 +545,86 @@ export function StoryForm({
           </div>
         ) : null}
 
+        {authoring?.enabled && !repair && (
+          <div className="flex flex-col gap-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={
+                  !drafting &&
+                  (Boolean(localError || projection.errors.length) ||
+                    ![
+                      artifact.title,
+                      bodyFields.description,
+                      bodyFields.acceptanceCriteria,
+                    ].some((value) => value.trim()))
+                }
+                onClick={drafting ? cancelDrafting : () => void draftStory()}
+              >
+                {drafting ? "Cancel drafting" : "Draft with AI"}
+              </Button>
+              {suggestion &&
+                !drafting &&
+                suggestion.version === editVersion.current && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      assistance.current = suggestion.previous;
+                      change(suggestion.before);
+                      setBodyFields(
+                        projectStoryMarkdown(suggestion.before.markdown),
+                      );
+                      setSuggestion(undefined);
+                      setNotice("Notes restored.");
+                    }}
+                  >
+                    Undo
+                  </Button>
+                )}
+              <span role="status" className="text-muted-foreground">
+                {drafting
+                  ? "Drafting…"
+                  : notice ||
+                    (!suggestion
+                      ? "Use the title, description or acceptance criteria as notes."
+                      : "")}
+              </span>
+            </div>
+            {suggestion && (
+              <div className="space-y-2 rounded-md border bg-muted/30 p-3 break-words motion-safe:animate-in motion-safe:fade-in">
+                {suggestion.result.questions.length > 0 && (
+                  <div>
+                    <p className="font-medium">Open questions</p>
+                    <ul className="list-disc ps-5">
+                      {suggestion.result.questions.map((q, i) => (
+                        <li key={i}>{q}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div className="text-xs text-muted-foreground">
+                  {suggestion.result.citations.length ? (
+                    <>
+                      <p>
+                        Sources at{" "}
+                        {suggestion.result.assistance.revision.slice(0, 8)}
+                      </p>
+                      {suggestion.result.citations.map((path) => (
+                        <p key={path}>{path}</p>
+                      ))}
+                    </>
+                  ) : (
+                    "Based on your notes."
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <FieldSet disabled={pending}>
           <FieldLegend className="sr-only">Story details</FieldLegend>
           <FieldGroup className="gap-5">
@@ -634,6 +803,7 @@ export function StoryForm({
                   size="compact"
 
                   onClick={() => {
+                    cancelDrafting();
                     if (localError && !repair) {
                       const markdown = updateStoryMarkdown(
                         artifact.markdown,

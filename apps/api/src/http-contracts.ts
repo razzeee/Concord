@@ -753,6 +753,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
     c.contextChangeSchema,
   ),
+  "POST /changes/draft-story": response(
+    200,
+    c.draftStoryResponseSchema,
+    c.storyNotesSchema,
+  ),
   "POST /changes/ai-review-input": response(
     201,
     object({ id: string, updatedAt: string }),

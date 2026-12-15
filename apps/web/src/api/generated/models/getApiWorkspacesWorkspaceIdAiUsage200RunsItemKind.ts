@@ -9,6 +9,7 @@ export type GetApiWorkspacesWorkspaceIdAiUsage200RunsItemKind = typeof GetApiWor
 
 
 export const GetApiWorkspacesWorkspaceIdAiUsage200RunsItemKind = {
+  authoring: 'authoring',
   analysis: 'analysis',
   workbench: 'workbench',
   code_review: 'code_review',

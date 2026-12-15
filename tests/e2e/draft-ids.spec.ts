@@ -28,6 +28,7 @@ test.beforeEach(async ({ page }) => {
         roles: ["admin"],
         capabilities: ["core", "product", "delivery"],
         actions: ["workspace.view", "product.use", "delivery.use"],
+        aiValidationEnabled: true,
         contextPublicationMode: "direct",
       },
     ],
@@ -76,6 +77,90 @@ test.beforeEach(async ({ page }) => {
       return route.fulfill({ json: responses[path] ?? [] });
     },
   );
+});
+
+test("drafts a story without losing notes or intervening edits", async ({
+  page,
+}, info) => {
+  const url = `${base}/changes/draft-story`;
+  const path = "context/product/features/refunds.md";
+  const assistance = {
+    runId: draftId,
+    sources: [path],
+    revision: "a".repeat(40),
+    signature: "b".repeat(64),
+  };
+  const json = {
+    title: "Refund receipt",
+    description: "Customers can check a refund in order history.",
+    acceptanceCriteria: "The receipt shows the refunded amount.",
+    questions: ["Which currency should appear?"],
+    citations: [path],
+    assistance,
+  };
+  await page.goto("/product-workspace/product");
+  await page.locator("#start-story").click();
+  const description = page.getByLabel("Description", { exact: true });
+  const title = page.getByLabel("Title", { exact: true });
+  const draft = page.getByRole("button", { name: "Draft with AI" });
+  const notes = "Show refunds in order history";
+  await description.fill(notes);
+  await expect(draft).toBeEnabled({ timeout: 3000 });
+  const slow = Promise.withResolvers<void>();
+  await page.route(url, async (route) => {
+    await slow.promise;
+    await route.fulfill({ json });
+  });
+  await draft.click();
+  await title.fill("My title");
+  slow.resolve();
+  await expect(page.getByText(/notes changed/i)).toBeVisible();
+  await expect(title).toHaveValue("My title");
+  await page.route(url, (route) =>
+    route.fulfill({
+      status: 502,
+      json: { error: { message: "Provider failed" } },
+    }),
+  );
+  await draft.click();
+  await expect(page.getByText(/could not draft/i)).toBeVisible();
+  await expect(description).toHaveValue(notes);
+  const cancelled = Promise.withResolvers<void>();
+  await page.route(url, async (route) => {
+    await cancelled.promise;
+    await route.fulfill({ json });
+  });
+  await draft.click();
+  await page.getByRole("button", { name: "Cancel drafting" }).click();
+  cancelled.resolve();
+  await expect(description).toHaveValue(notes);
+  await page.route(url, (route) => route.fulfill({ json }));
+  await draft.click();
+  await expect(title).toHaveValue(json.title);
+  await expect(description).toHaveValue(json.description);
+  await expect(
+    page.getByLabel("Acceptance criteria", { exact: true }),
+  ).toHaveValue(json.acceptanceCriteria);
+  await expect(page.getByText(json.questions[0]!)).toBeVisible();
+  await expect(page.getByText(path, { exact: false })).toBeVisible();
+  await title.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("draft-story.png") });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.screenshot({ path: info.outputPath("draft-story-dark.png") });
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(title).toHaveValue("My title");
+  await expect(description).toHaveValue(notes);
+  await draft.click();
+  await expect(title).toHaveValue(json.title);
+  await title.fill("Edited receipt");
+  const save = page.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/drafts"),
+  );
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  expect((await save).postDataJSON()).toMatchObject({
+    assistance,
+    artifact: { title: "Edited receipt" },
+  });
 });
 
 test("opens a new story without saving a draft when the browser lacks crypto.randomUUID", async ({

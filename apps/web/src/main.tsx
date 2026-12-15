@@ -6454,7 +6454,10 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     if (user) forgetEdit(workspaceId, user, editId);
     setSavedNumber(number);
   };
-  async function save(artifact: DraftArtifactInput) {
+  async function save(
+    artifact: DraftArtifactInput,
+    assistance?: LocalContextEdit["assistance"],
+  ) {
     if (!change || saveBlocked) return;
     const saved =
       change.savedDraft && !separateSave
@@ -6474,6 +6477,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
             data: {
               path: change.path,
               requestId: editId,
+              ...(assistance && { assistance }),
               baseRevision: change.baseRevision,
               ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
               ...omitUndefined({ reviewUpdate: change.reviewUpdate }),
@@ -6493,9 +6497,12 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
     });
   }
-  const cache = (artifact: DraftArtifactInput) => {
+  const cache = (
+    artifact: DraftArtifactInput,
+    assistance?: LocalContextEdit["assistance"],
+  ) => {
     if (user && change)
-      rememberEdit(workspaceId, user, { ...change, artifact });
+      rememberEdit(workspaceId, user, { ...change, artifact, assistance });
   };
   const submitAction = (artifact: DraftArtifactInput) =>
     competing && receipt.error?.status !== 404 ? (
@@ -6607,6 +6614,17 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
                   key={editId}
                   workspaceId={workspaceId}
                   draft={change}
+                  authoring={
+                    !change.existing &&
+                    !change.savedDraft &&
+                    !change.reviewUpdate
+                      ? {
+                          requestId: editId,
+                          assistance: recovered?.assistance,
+                          enabled: workspace?.aiValidationEnabled === true,
+                        }
+                      : undefined
+                  }
                   features={features.data}
                   featureError={features.error}
                   pending={saveExisting.isPending || saveDocument.isPending}
@@ -7448,6 +7466,23 @@ function DraftPage() {
           </PageHeading>
           {publicationNotice}
           {!competingStory && savedAttribution}
+          {draft.data?.assistance && (
+            <details className="my-3 break-words text-sm text-muted-foreground">
+              <summary className="cursor-pointer">
+                AI draft requested by {draft.data.assistance.requester}
+              </summary>
+              <p>Context revision: {draft.data.assistance.revision}</p>
+              {draft.data.assistance.sources.length ? (
+                <ul>
+                  {draft.data.assistance.sources.map((path) => (
+                    <li key={path}>{path}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p>Based on the author's notes.</p>
+              )}
+            </details>
+          )}
           {draft.data?.findingSources?.length ? (
             <DraftFindings draft={draft.data} />
           ) : null}

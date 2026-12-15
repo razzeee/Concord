@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201Artifact } from './postApiWorkspacesWorkspaceIdStoriesDrafts201Artifact';
+import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201Assistance } from './postApiWorkspacesWorkspaceIdStoriesDrafts201Assistance';
 import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201ConflictsItem } from './postApiWorkspacesWorkspaceIdStoriesDrafts201ConflictsItem';
 import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201FindingSourcesItem } from './postApiWorkspacesWorkspaceIdStoriesDrafts201FindingSourcesItem';
 import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201MergeReceipt } from './postApiWorkspacesWorkspaceIdStoriesDrafts201MergeReceipt';
@@ -14,6 +15,7 @@ import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201ReviewUpdate } from '.
 import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201Status } from './postApiWorkspacesWorkspaceIdStoriesDrafts201Status';
 
 export type PostApiWorkspacesWorkspaceIdStoriesDrafts201 = {
+  assistance?: PostApiWorkspacesWorkspaceIdStoriesDrafts201Assistance;
   findingSources?: PostApiWorkspacesWorkspaceIdStoriesDrafts201FindingSourcesItem[];
   mergeReceipt?: PostApiWorkspacesWorkspaceIdStoriesDrafts201MergeReceipt;
   /** @nullable */
