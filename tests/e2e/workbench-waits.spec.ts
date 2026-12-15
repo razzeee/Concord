@@ -27,7 +27,19 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
     baseBranch: "main",
     updatedAt: new Date().toISOString(),
   }));
-  const parent = threads[0]!;
+  const parentId = threads[0]!.id;
+  const story = {
+    id: crypto.randomUUID(),
+    title: "Checkout",
+    path: "stories/checkout.md",
+  };
+  const threadSummaries = threads.map((thread) => ({
+    ...thread,
+    storyArtifactId: thread.id === parentId ? story.id : null,
+    parentThreadId:
+      thread.number === 2 || thread.number === 3 ? parentId : null,
+  }));
+  const parent = threadSummaries[0]!;
   const deadline = new Date(Date.now() + 60000).toISOString();
   const waits = threads.slice(1).map((child) => ({
     id: crypto.randomUUID(),
@@ -79,7 +91,7 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
         await update();
         return;
       }
-      const thread = threads.find(
+      const thread = threadSummaries.find(
         (t) => path === `${root}/${t.number}` || path === `${root}/${t.id}`,
       );
       const responses: Record<string, unknown> = {
@@ -101,8 +113,8 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
             capabilities: ["core", "delivery"],
           },
         ],
-        [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
-        [root]: threads,
+        [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [story] },
+        [root]: threadSummaries,
       };
       if (thread)
         responses[path] = {
@@ -195,6 +207,28 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
       await route.fulfill({ json: responses[path] ?? [] });
     });
     await participant.goto("/billing/workbench/1");
+    const sidebar = participant.getByRole("complementary", {
+      name: "Stories and threads",
+    });
+    const railToggle = sidebar.getByRole("button", { name: /^Workbench/ });
+    if (testInfo.project.name === "narrow") await railToggle.click();
+    await expect(sidebar.getByText("Other", { exact: true })).toBeVisible();
+    await expect(
+      sidebar.getByRole("button", { name: /Check rounding/ }),
+    ).toBeVisible();
+    await expect(
+      sidebar.getByRole("button", { name: /Check tax|Review discounts/ }),
+    ).toHaveCount(0);
+    if (testInfo.project.name === "narrow") await railToggle.click();
+    const children = participant.getByRole("region", { name: "Child threads" });
+    await expect(
+      children.getByRole("link", { name: /Check tax/ }),
+    ).toHaveAttribute("href", "/billing/workbench/2");
+    await participant.screenshot({
+      path: testInfo.outputPath(
+        participant === page ? "child-threads.png" : "child-threads-dark.png",
+      ),
+    });
     const summary = participant
       .getByText("Shared tasks", { exact: false })
       .first();
@@ -205,9 +239,7 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
       "href",
       "https://forgejo.test/billing/web/pulls/8",
     );
-    await expect(
-      tasks.getByRole("link", { name: /Check tax/ }),
-    ).toHaveAttribute("href", "/billing/workbench/2");
+    await expect(tasks.getByRole("link", { name: /Check tax/ })).toHaveCount(0);
     await participant.screenshot({
       path: testInfo.outputPath(
         participant === page ? "tasks.png" : "tasks-dark.png",
@@ -262,13 +294,12 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
   await update();
   for (const p of participants) {
     await expect(p.getByText("Finished", { exact: true })).toBeVisible();
-    await expect(p.getByRole("list", { name: "Shared tasks" })).toContainText(
-      "Answered by Jo",
-    );
+    const children = p.getByRole("region", { name: "Child threads" });
+    await expect(children).toContainText("Answered by Jo");
     await p.reload();
     await p.getByText("Shared tasks", { exact: false }).first().press("Enter");
     const tasks = p.getByRole("list", { name: "Shared tasks" });
-    await expect(tasks).toContainText("Answered by Jo");
+    await expect(children).toContainText("Answered by Jo");
     await expect(tasks).toContainText("Cancelled by Jo");
     for (const [number, status] of outcomes) {
       const row = p.getByRole("group", { name: `Wait for thread #${number}` });
@@ -283,10 +314,14 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
     await expect(p.getByRole("button", { name: "Cancel wait" })).toHaveCount(0);
   }
   await peer
-    .getByRole("group", { name: "Wait for thread #3" })
-    .getByRole("link")
+    .getByRole("region", { name: "Child threads" })
+    .getByRole("link", { name: /Review discounts/ })
     .click();
   await expect(peer.getByText("Checking discounts")).toBeVisible();
+  await peer.getByRole("link", { name: "Parent: Review checkout" }).click();
+  await expect(
+    peer.getByRole("region", { name: "Child threads" }),
+  ).toBeVisible();
   await page
     .getByRole("group", { name: "Wait for thread #4" })
     .getByRole("link")
