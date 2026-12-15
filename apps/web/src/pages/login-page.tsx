@@ -1,4 +1,5 @@
 import * as concord from "@/api/generated/concord";
+import type { GetApiAuthOptions200OperatorLinks } from "@/api/generated/models";
 import { useEffect, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import { useQueryClient } from "@tanstack/react-query";
@@ -110,7 +111,44 @@ function WorkflowShowcase() {
   );
 }
 
-function SignupPage({ version, oidc }: { version: string; oidc: boolean }) {
+type LinkProps = { links: GetApiAuthOptions200OperatorLinks | undefined };
+
+function OperatorLinks({ links }: LinkProps) {
+  if (!links) return null;
+  const items = [
+    ["Privacy policy", links.privacy],
+    ["Terms", links.terms],
+    ["Acceptable use", links.acceptableUse],
+    ["Report abuse", links.abuse],
+    ["Imprint", links.imprint],
+  ] as const;
+  return (
+    <nav
+      aria-label="Operator policies and contact"
+      className="flex w-full flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+    >
+      {items.map(([label, href]) =>
+        href ? (
+          <a
+            key={label}
+            className="py-1 underline underline-offset-4 hover:text-foreground"
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {label}
+          </a>
+        ) : null,
+      )}
+    </nav>
+  );
+}
+
+function SignupPage({
+  version,
+  oidc,
+  links,
+}: LinkProps & { version: string; oidc: boolean }) {
   const signup = concord.usePostApiAuthSignupRequest();
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-6">
@@ -181,6 +219,7 @@ function SignupPage({ version, oidc }: { version: string; oidc: boolean }) {
             <a className={buttonVariants({ variant: "ghost" })} href="/login">
               Sign in instead
             </a>
+            <OperatorLinks links={links} />
           </CardFooter>
         </form>
       </Card>
@@ -192,7 +231,8 @@ function CreateAccountPage({
   token,
   invited,
   onAccepted,
-}: {
+  links,
+}: LinkProps & {
   token: string;
   invited: boolean;
   onAccepted: () => void;
@@ -291,6 +331,7 @@ function CreateAccountPage({
             <a className={buttonVariants({ variant: "ghost" })} href="/login">
               Sign in instead
             </a>
+            <OperatorLinks links={links} />
           </CardFooter>
         </form>
       </Card>
@@ -349,13 +390,14 @@ export function LoginPage({
     return (
       <CreateAccountPage
         {...link}
+        links={options?.operatorLinks}
         onAccepted={() => {
           setLink(null);
           toast({ title: "Account created. Sign in to continue." });
         }}
       />
     );
-  if (form) return <SignupPage {...form} />;
+  if (form) return <SignupPage {...form} links={options?.operatorLinks} />;
   const version = !signup.error && signup.data?.version;
   return (
     <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.25fr_minmax(380px,.75fr)]">
@@ -473,6 +515,7 @@ export function LoginPage({
                   Create an account
                 </Button>
               ) : null}
+              <OperatorLinks links={options?.operatorLinks} />
             </CardFooter>
           </form>
         </Card>

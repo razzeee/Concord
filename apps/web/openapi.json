@@ -41122,6 +41122,32 @@
                     },
                     "oidcEnabled": {
                       "type": "boolean"
+                    },
+                    "operatorLinks": {
+                      "type": "object",
+                      "properties": {
+                        "privacy": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "terms": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "acceptableUse": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "abuse": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "imprint": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      },
+                      "additionalProperties": false
                     }
                   },
                   "required": [

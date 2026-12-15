@@ -4,8 +4,10 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiAuthOptions200OperatorLinks } from './getApiAuthOptions200OperatorLinks';
 
 export type GetApiAuthOptions200 = {
   githubEnabled?: boolean;
   oidcEnabled: boolean;
+  operatorLinks?: GetApiAuthOptions200OperatorLinks;
 };

@@ -1,5 +1,50 @@
 import { expect, test } from "@playwright/test";
 
+test("visitors can find operator policies and report abuse throughout registration", async ({
+  page,
+}) => {
+  const operatorLinks = {
+    privacy: "https://example.test/privacy",
+    terms: "https://example.test/terms",
+    acceptableUse: "https://example.test/use",
+    abuse: "mailto:abuse@example.test",
+    imprint: "https://example.test/imprint",
+  };
+  await page.route("**/api/auth/options", (route) =>
+    route.fulfill({ json: { oidcEnabled: false, operatorLinks } }),
+  );
+  await page.route("**/api/auth/signup", (route) =>
+    route.fulfill({ json: { version: "public:1:1", oidc: false } }),
+  );
+  const checkLinks = async () => {
+    for (const [name, href] of Object.entries({
+      "Privacy policy": operatorLinks.privacy,
+      Terms: operatorLinks.terms,
+      "Acceptable use": operatorLinks.acceptableUse,
+      "Report abuse": operatorLinks.abuse,
+      Imprint: operatorLinks.imprint,
+    })) {
+      const link = page.getByRole("link", { name, exact: true });
+      await expect(link).toHaveAttribute("href", href);
+      await link.scrollIntoViewIfNeeded();
+      await expect(link).toBeInViewport({ ratio: 1 });
+    }
+  };
+  await page.goto("/login");
+  await checkLinks();
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await expect(page.getByText("Send verification link")).toBeVisible();
+  await checkLinks();
+  for (const fragment of ["verify", "invite"]) {
+    await page.goto(`/login#${fragment}=fixture`);
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "Create account" }),
+    ).toBeVisible();
+    await checkLinks();
+  }
+});
+
 test("the login page offers single sign-on only when enabled and keeps password sign-in available", async ({
   page,
 }) => {
@@ -10,6 +55,9 @@ test("the login page offers single sign-on only when enabled and keeps password 
   const options = page.waitForResponse("**/api/auth/options");
   await page.goto("/login");
   await options;
+  await expect(
+    page.getByRole("navigation", { name: "Operator policies and contact" }),
+  ).toHaveCount(0);
   await expect(
     page.getByText(/sign up|register|create an account/i),
   ).toHaveCount(0);

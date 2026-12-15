@@ -177,9 +177,18 @@ export const sessionSchema = z.object({
   user: userSchema,
   impersonation: sessionImpersonationSchema.nullable(),
 });
+const operatorLinksSchema = z.object({
+  privacy: z.url().optional(),
+  terms: z.url().optional(),
+  acceptableUse: z.url().optional(),
+  abuse: z.url().optional(),
+  imprint: z.url().optional(),
+});
+export type OperatorLinks = z.infer<typeof operatorLinksSchema>;
 export const loginOptionsSchema = z.object({
   githubEnabled: z.boolean().optional(),
   oidcEnabled: z.boolean(),
+  operatorLinks: operatorLinksSchema.optional(),
 });
 export const updateAvatarSchema = z
   .object({
