@@ -36,7 +36,7 @@ import {
 function RunnerCommand({ id }: { id?: string }) {
   const command = id
     ? `node scripts/personal-runner.mjs connect ${id}`
-    : `pnpm --filter @concord/contracts build &&\nnode scripts/personal-runner.mjs pair '${window.location.origin.replaceAll("'", "'\\''")}'`;
+    : `pnpm --filter @concord/agents... build &&\nnode scripts/personal-runner.mjs pair '${window.location.origin.replaceAll("'", "'\\''")}'`;
   return (
     <CodeBlock className="bg-muted/50">
       <CodeBlockHeader>
