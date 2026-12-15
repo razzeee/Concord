@@ -13,6 +13,8 @@ node scripts/personal-runner.mjs pair https://concord.example.org "Linux laptop"
 
 Use your installation's HTTPS origin. Open the link printed by the CLI or choose **Account settings** then **Runners**. Enter the pairing code within five minutes. Check the device ID against the CLI output. The CLI connects outbound over WebSocket and falls back to HTTPS if the proxy blocks upgrades. Pairing establishes connectivity only.
 
+For an Organization runner, an Admin or Owner selects the organization under **Runner owner** before pairing. Select **Grant access** beside each workspace that can use the device. Other Admins and Owners can manage it after the registrant leaves. Before you remove access, check the listed Schedules with active Runs. You can only see Schedule names in workspaces you can read.
+
 To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the same Linux user. The CLI uses `secret-tool` with the session keyring when available. On a headless machine without a session bus or `secret-tool`, it stores the key in a private file under `$XDG_STATE_HOME/concord/runners` or `~/.local/state/concord/runners`. Keep the key on that device. If you lose the key, revoke the device in Account settings and pair again.
 
 ### Upgrade the Linux CLI
@@ -32,7 +34,7 @@ The CLI verifies the signature before it runs the staged script with `--version`
 
 ### Prepare a local worktree
 
-In Account settings, choose a workspace under Runners. Select **Share** on your device and grant access to one member by email or to the entire workspace. Grant yourself access if you plan to use your own device. Participants still need Workbench and repository access.
+In Account settings, choose a workspace under Runners. For a Personal runner, select **Share** on your device and grant access to one member by email or to the entire workspace. Grant yourself access if you plan to use your own device. Participants still need Workbench and repository access.
 
 Choose **Prefer** on a trusted device, then **Request worktree**. Give the displayed command to the device owner. The owner keeps the CLI connected and runs the command in another terminal with the path to a local checkout. The request expires after five minutes. A new request replaces the previous one.
 

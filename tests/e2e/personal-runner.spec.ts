@@ -1,4 +1,5 @@
 import { spawn, execFile, execFileSync } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -41,7 +42,7 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
   await page.getByRole("link", { name: "Runners", exact: true }).click();
   await expect(page).toHaveURL(/\/-\/settings\/runners$/);
   await page.reload();
-  const section = page.getByRole("region", { name: "Personal runners" });
+  const section = page.getByRole("region", { name: "Runners" });
   await expect(section).toContainText(
     `node scripts/personal-runner.mjs pair '${baseURL}'`,
   );
@@ -186,4 +187,84 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
     if (device.exitCode === null) device.kill();
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test("share an Organization runner and see active Schedules before removing access", async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  await page.emulateMedia({
+    colorScheme: testInfo.project.name === "narrow" ? "dark" : "light",
+    reducedMotion: "reduce",
+  });
+  const post = async (path: string, data: object) => {
+    const response = await page.request.post(path, {
+      headers: { origin: baseURL! },
+      data,
+    });
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  await post("/api/auth/login", {
+    email: process.env.BOOTSTRAP_EMAIL ?? "admin@example.com",
+    password: process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password",
+  });
+  const { id: organizationId } = await post("/api/organizations", {
+    name: "Studio",
+  });
+  const { id: workspaceId } = await post("/api/workspaces", {
+    name: "Design",
+    slug: `design-${crypto.randomUUID()}`,
+    capabilities: ["core"],
+    organizationId,
+  });
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const key = publicKey.export({ format: "jwk" }).x!;
+  const name = "Studio laptop";
+  const signature = sign(
+    null,
+    Buffer.from(JSON.stringify(["pair", name, key])),
+    privateKey,
+  ).toString("base64url");
+  const { code, id } = await post("/api/runner-devices/pair", {
+    name,
+    key,
+    signature,
+  });
+  await page.route("**/api/account/runners", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    const workspace = json
+      .find((r: { id: string }) => r.id === id)
+      ?.organization?.workspaces.find(
+        (w: { id: string }) => w.id === workspaceId,
+      );
+    if (workspace?.grantId) workspace.schedules = ["Weekly review"];
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/");
+  await openAccountSettings(page);
+  await page.getByRole("link", { name: "Runners", exact: true }).click();
+  const section = page.getByRole("region", { name: /runners/i });
+  await expect(section.getByLabel("Runner owner")).toBeAttached();
+  await section.getByLabel("Runner owner").selectOption(organizationId);
+  await section.getByLabel("Pairing code").fill(code);
+  await section.getByRole("button", { name: "Pair runner" }).click();
+  const row = section.getByRole("listitem").filter({ hasText: id.slice(0, 8) });
+  await expect(row).toContainText("Design");
+  const grant = row.getByRole("button", { name: "Grant access" });
+  await grant.click();
+  await expect(row).toContainText("Weekly review");
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: testInfo.outputPath("organization.png"),
+    scale: "css",
+  });
+  await row.getByRole("button", { name: "Remove access" }).click();
+  await expect(grant).toBeVisible();
+  await expect(row).not.toContainText("Weekly review");
+  await row.getByRole("button", { name: "Revoke" }).click();
+  await row.getByRole("button", { name: "Confirm revocation" }).click();
+  await expect(row).toContainText("Revoked");
 });

@@ -213,6 +213,9 @@ export const users = pgTable(
 export const personalRunners = pgTable(
   "personal_runners",
   {
+    organizationId: uuid("organization_id").references(() => organizations.id, {
+      onDelete: "cascade",
+    }),
     id: uuid("id").primaryKey().defaultRandom(),
     ownerId: uuid("owner_id").references(() => users.id, {
       onDelete: "cascade",
@@ -232,6 +235,11 @@ export const personalRunners = pgTable(
   },
   (table) => [
     index("personal_runners_owner").on(table.ownerId, table.expiresAt),
+    index("runners_organization").on(table.organizationId),
+    check(
+      "runner_owner",
+      sql`num_nonnulls(${table.ownerId}, ${table.organizationId}) <= 1`,
+    ),
   ],
 );
 
