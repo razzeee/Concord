@@ -1,7 +1,6 @@
 import * as concord from "@/api/generated/concord";
 import { useAuthoringContext } from "@/authoring-context";
 import { RefineDraft } from "@/refine-draft";
-import { ApiError } from "@/lib/api-client";
 import { ProposedEdits } from "@/proposed-edits";
 import { LinkedDrafts } from "@/linked-drafts";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -125,6 +124,31 @@ export const discardStoryConfirmation = {
   confirmLabel: "Discard changes",
 };
 
+export function mergeStorySections(
+  base: string,
+  local: string,
+  saved: string,
+  attempted = new Set<string>(),
+) {
+  const before = projectStoryMarkdown(base);
+  const mine = projectStoryMarkdown(local);
+  const latest = projectStoryMarkdown(saved);
+  if (before.errors.length || mine.errors.length || latest.errors.length)
+    return;
+  if (updateStoryMarkdown(base, mine) !== local) return;
+  return updateStoryMarkdown(saved, {
+    description:
+      mine.description === before.description && !attempted.has("description")
+        ? latest.description
+        : mine.description,
+    acceptanceCriteria:
+      mine.acceptanceCriteria === before.acceptanceCriteria &&
+      !attempted.has("acceptanceCriteria")
+        ? latest.acceptanceCriteria
+        : mine.acceptanceCriteria,
+  });
+}
+
 export function changedStoryFields(
   before: DraftArtifactInput,
   after: DraftArtifactInput,
@@ -189,6 +213,7 @@ export function StoryForm({
   provider?: string | null | undefined;
   draft: Pick<ContextDraft, "path" | "baseRevision" | "artifact"> & {
     id?: string;
+    number?: number;
   };
   initialArtifact?: DraftArtifactInput;
   initialDirty?: boolean;
@@ -199,6 +224,7 @@ export function StoryForm({
   onChange?: (
     fields?: Record<string, unknown>,
     artifact?: DraftArtifactInput,
+    attemptedSections?: Set<string>,
   ) => void;
   onDraftChange?: (
     artifact: DraftArtifactInput,
@@ -248,11 +274,19 @@ export function StoryForm({
   );
   const [sectionSource, setSectionSource] = useState(startingArtifact.markdown);
   const [dirty, setDirty] = useState(initialDirty);
+  const unconfirmed = useRef(initialDirty);
+  const attemptedFields = useRef(new Set<string>());
+  const attemptedSections = useRef(new Set<string>());
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const editVersion = useRef(0);
   const assistance = useRef(authoring?.assistance);
-  const context = useAuthoringContext(workspaceId, "story", draft.baseRevision);
+  const context = useAuthoringContext(
+    workspaceId,
+    "story",
+    draft.baseRevision,
+    draft.number,
+  );
   const activeRequest = useRef<AbortController | null>(null);
   useEffect(() => () => activeRequest.current?.abort(), []);
   const [drafting, setDrafting] = useState(false);
@@ -369,8 +403,19 @@ export function StoryForm({
   ) => {
     editVersion.current += 1;
     const next = { ...artifact, ...patch };
-    const fields = changedStoryFields(draft.artifact, next);
-    const changed = hasSectionError || saving || Object.keys(fields).length > 0;
+    const fields = {
+      ...Object.fromEntries(
+        Object.entries(next).filter(([key]) =>
+          attemptedFields.current.has(key),
+        ),
+      ),
+      ...changedStoryFields(draft.artifact, next),
+    };
+    const changed =
+      unconfirmed.current ||
+      hasSectionError ||
+      saving ||
+      Object.keys(fields).length > 0;
     setFailed(false);
     setArtifact(next);
     onDraftChange?.(
@@ -389,7 +434,11 @@ export function StoryForm({
       fields.description = bodyFields.description;
       fields.acceptanceCriteria = bodyFields.acceptanceCriteria;
     }
-    onChange?.(changed ? fields : undefined, next);
+    onChange?.(
+      changed ? fields : undefined,
+      next,
+      new Set(attemptedSections.current),
+    );
   };
 
   const errors = (field: string) =>
@@ -510,6 +559,12 @@ export function StoryForm({
     if (!onSave || paused || saving || !dirty) return;
     const version = editVersion.current;
     const isCurrent = () => version === editVersion.current;
+    for (const key of Object.keys(changedStoryFields(draft.artifact, artifact)))
+      attemptedFields.current.add(key);
+    const before = projectStoryMarkdown(draft.artifact.markdown);
+    for (const section of ["description", "acceptanceCriteria"] as const)
+      if (before[section] !== projection[section])
+        attemptedSections.current.add(section);
     setSaving(true);
     try {
       await onSave(
@@ -518,14 +573,14 @@ export function StoryForm({
         assistance.current,
         context.confirmedRelated,
       );
+      unconfirmed.current = false;
+      attemptedFields.current.clear();
+      attemptedSections.current = new Set();
       if (isCurrent()) setDirty(false);
     } catch (error) {
-      context.onSaveError(error, artifact);
-      if (
-        isCurrent() &&
-        !(error instanceof ApiError && error.code === "related_work_changed")
-      )
-        setFailed(true);
+      unconfirmed.current = true;
+      const refreshed = await context.onSaveError(error, artifact);
+      if (isCurrent() && !refreshed) setFailed(true);
     } finally {
       setSaving(false);
     }
@@ -1163,11 +1218,13 @@ export function StoryForm({
         open={confirmCloseOpen}
         onOpenChange={setConfirmCloseOpen}
         {...discardStoryConfirmation}
-        {...(!draft.id &&
-          !resolveMode && {
-            description:
-              "This discards the edits on this device. Shared changes stay available.",
-          })}
+        description={
+          !draft.id && !resolveMode
+            ? "You can't restore these unsaved edits. Shared changes stay available."
+            : dirty
+              ? "This removes unpublished changes for all editors. You can restore the last saved version, but not your unsaved edits."
+              : discardStoryConfirmation.description
+        }
         pending={pending}
         onConfirm={() => {
           setConfirmCloseOpen(false);

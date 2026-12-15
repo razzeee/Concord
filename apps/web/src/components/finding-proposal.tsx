@@ -12,6 +12,7 @@ import {
 import { editableArtifactFields } from "@concord/context/editable";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
+import { isSharedStoryEdit } from "@/components/context-review-list";
 import {
   NativeSelect,
   NativeSelectOption,
@@ -47,20 +48,22 @@ export function FindingProposal({
   const options =
     drafts?.filter(
       (d) =>
+        isSharedStoryEdit(d) &&
         d.existing &&
         d.path === story.path &&
         d.artifact.id === story.id &&
         d.baseRevision === revision &&
         d.status === "draft",
     ) ?? [];
-  const selected = target ?? preview?.draft?.id ?? options[0]?.id ?? "";
+  const selected = options.find((d) => d.id === target)?.id ?? options[0]?.id;
   const current = options.find((d) => d.id === selected);
   const base = preview?.draft?.artifact ?? editableArtifactFields(story);
   if (!base || !findings.length) return null;
   const error = update.error ?? create.error;
   const conflict =
     preview &&
-    (preview.draft?.updatedAt !== current?.updatedAt ||
+    (preview.draft?.id !== current?.id ||
+      preview.draft?.updatedAt !== current?.updatedAt ||
       error?.code === "draft_changed");
   const pending = create.isPending || update.isPending;
   const markdown =
@@ -149,26 +152,27 @@ export function FindingProposal({
   }
   return (
     <section className="flex min-w-0 flex-col items-start gap-3 border-t pt-4 text-sm">
-      <label className="flex flex-wrap items-center gap-2 font-medium">
-        Add findings to
-        <NativeSelect
-          value={selected}
-          disabled={pending}
-          onChange={(event) => {
-            setTarget(event.target.value);
-            setPreview(undefined);
-            update.reset();
-            create.reset();
-          }}
-        >
-          {options.map((draft) => (
-            <NativeSelectOption key={draft.id} value={draft.id}>
-              Draft #{draft.number}
-            </NativeSelectOption>
-          ))}
-          <NativeSelectOption value="">New story draft</NativeSelectOption>
-        </NativeSelect>
-      </label>
+      {options.length > 1 && (
+        <label className="flex flex-wrap items-center gap-2 font-medium">
+          Add findings to
+          <NativeSelect
+            value={selected}
+            disabled={pending}
+            onChange={(event) => {
+              setTarget(event.target.value);
+              setPreview(undefined);
+              update.reset();
+              create.reset();
+            }}
+          >
+            {options.map((draft) => (
+              <NativeSelectOption key={draft.id} value={draft.id}>
+                Shared changes #{draft.number}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </label>
+      )}
       {preview && (
         <pre
           aria-label="Proposed Markdown"
@@ -179,24 +183,19 @@ export function FindingProposal({
       )}
       {conflict ? (
         <p role="alert">
-          Another editor saved changes. Review the newer draft with your
-          findings before saving.
+          Another editor saved changes. Preview the latest version before adding
+          your findings.
         </p>
       ) : (
         error && <p role="alert">{error.message}</p>
       )}
       {preview && !conflict ? (
         <Button disabled={pending || stale} onClick={save}>
-          Save draft
+          Add findings to story
         </Button>
       ) : (
-        <Button
-          disabled={
-            pending || stale || !drafts || Boolean(selected && !current)
-          }
-          onClick={showPreview}
-        >
-          {conflict ? "Preview newer draft" : "Preview draft"}
+        <Button disabled={pending || stale || !drafts} onClick={showPreview}>
+          {conflict ? "Preview latest changes" : "Preview changes"}
         </Button>
       )}
     </section>
@@ -206,10 +205,10 @@ export function FindingProposal({
 export function DraftFindings({ draft }: { draft: ContextDraft }) {
   return (
     <section
-      aria-label="Findings behind this draft"
+      aria-label="Findings behind these changes"
       className="my-4 flex flex-col gap-3 rounded-lg border p-4 text-sm"
     >
-      <h2 className="font-semibold">Findings behind this draft</h2>
+      <h2 className="font-semibold">Findings behind these changes</h2>
       {draft.findingSources?.map((source) => (
         <FindingSource
           key={source.sessionId}

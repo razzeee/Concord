@@ -20,8 +20,8 @@ import { Kbd } from "@/components/ui/kbd";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 import { encodeRepoPath } from "@/lib/workspace-route";
 import { hasDocumentSource } from "@/components/workspace-readiness";
-import { isUnfinishedDraft } from "@/components/context-review-list";
-import { orderStories } from "@/story-order";
+import { isSharedStoryEdit } from "@/components/context-review-list";
+import { orderStories, storyTitle } from "@/story-order";
 
 const destinations: Array<{
   label: string;
@@ -185,10 +185,7 @@ export function CommandPalette({
   );
   const sharedStories = orderStories(
     (drafts.data?.drafts ?? []).filter(
-      (draft) =>
-        canCreateStory &&
-        draft.artifact.type === "story" &&
-        isUnfinishedDraft(draft),
+      (draft) => canCreateStory && isSharedStoryEdit(draft),
     ),
     "updated",
   );
@@ -198,7 +195,7 @@ export function CommandPalette({
   );
   const activeDrafts = (drafts.data?.drafts ?? []).filter(
     (draft) =>
-      (draft.artifact.type !== "story" || !isUnfinishedDraft(draft)) &&
+      !isSharedStoryEdit(draft) &&
       ["draft", "stale", "conflicted", "reviewing", "publishing"].includes(
         draft.status,
       ),
@@ -469,7 +466,7 @@ export function CommandPalette({
               </CommandGroup>
             )}
             {canEditDrafts && activeDrafts.length > 0 && (
-              <CommandGroup heading="Active drafts">
+              <CommandGroup heading="Work in progress">
                 {activeDrafts.map((draft) => {
                   const href = `${base}/drafts/${draft.number}`;
                   const label = draft.artifact.title || draft.path;
@@ -484,7 +481,11 @@ export function CommandPalette({
                     >
                       <span className="truncate">{label}</span>
                       <span className="ml-auto text-xs capitalize text-muted-foreground">
-                        {draft.artifact.type} · {draft.status}
+                        {draft.artifact.type} ·{" "}
+                        {draft.artifact.type === "story" &&
+                        draft.status === "draft"
+                          ? "Unpublished changes"
+                          : draft.status}
                       </span>
                     </CommandItem>
                   );
@@ -496,7 +497,7 @@ export function CommandPalette({
                 <CommandGroup heading="Stories">
                   {sharedStories.map((draft) =>
                     item(
-                      `${draft.artifact.title || "Untitled story"} · Unpublished changes`,
+                      `${storyTitle(draft)} · Unpublished changes`,
                       `${base}/drafts/${draft.number}`,
                       publishedTitles.get(draft.path) ?? draft.path,
                     ),

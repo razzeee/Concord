@@ -9,9 +9,9 @@ Open **Stories** in a workspace with the Product capability. You need a product 
 3. Set the owner and artifact status. Select a parent feature or leave the story **Unlinked**.
 4. Wait for **Saved** before leaving. Concord saves changes automatically, even if the story is incomplete. Other workspace editors can open the story from **Stories** and continue editing. If another editor changes the same story, compare the two versions before choosing what to keep.
 
-**Discard changes** removes unpublished changes for everyone. To restore them, open **Discarded changes** in the story list, select the story and choose **Restore changes**. If a save failed, use **Restore unsaved edits** on the same device to recover your local copy.
+If a save fails, choose **Retry** or use **Restore unsaved edits** on the same device after leaving the editor. **Discard changes** removes unpublished changes for everyone and permanently deletes your unsaved edits. To restore the last saved version, open **Discarded changes** in the story list, select the story and choose **Restore changes**.
 
-A story describes a user outcome. A feature groups related stories. A requirement records a constraint that can apply to several features or stories. New stories start as `proposed`. The story list shows the published artifact status until someone publishes the changes.
+A story describes a user outcome. A feature groups related stories. A requirement records a constraint that can apply to several features or stories. New stories start as `proposed`. The story list shows the published status for existing stories. If Concord can't find the published version in the results, it shows **Unavailable**.
 
 ## Preview and publish
 

@@ -120,6 +120,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       const editor = scenario !== "no edit access" && scenario !== "host merge";
       const hostMerged = scenario === "host merge";
       let recorded = false;
+      let savedFollowUp = false;
       let reopened = false;
       const storyLookup = Promise.withResolvers<void>();
       await page.emulateMedia({
@@ -246,6 +247,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               path: storyPath,
               baseRevision: "a".repeat(40),
             });
+            savedFollowUp = true;
             return route.fulfill({
               status: 201,
               json: draft,
@@ -373,10 +375,12 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               outgoingRelationships: [],
               backlinks: [],
             },
-            [`${base}/drafts`]: { drafts: [] },
+            [`${base}/drafts`]: { drafts: savedFollowUp ? [draft] : [] },
             [`${base}/drafts/2`]: draft,
             [`${base}/drafts/${thread.id}`]: draft,
-            [`${base}/stories/drafts`]: { drafts: [draft] },
+            [`${base}/stories/drafts`]: {
+              drafts: savedFollowUp ? [draft] : [],
+            },
             [`${base}/analysis-sessions`]: { sessions: [] },
             [`${base}/schedules`]: { schedules: [] },
           };

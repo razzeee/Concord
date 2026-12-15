@@ -63,7 +63,7 @@ export function StoryRow({
   children,
 }: {
   title: ReactNode;
-  status: ArtifactStatus;
+  status: ArtifactStatus | null;
   owner: ReactNode;
   date: string | undefined;
   dateLabel: DateLabel;
@@ -73,7 +73,7 @@ export function StoryRow({
   open?: ReactNode;
   children?: ReactNode;
 }) {
-  const [Icon, color] = states[status];
+  const [Icon, color] = status ? states[status] : [];
   return (
     <li
       data-selected={selected}
@@ -89,8 +89,8 @@ export function StoryRow({
         </div>
       </div>
       <span className="flex items-center gap-1.5 text-xs capitalize @3xl:text-sm">
-        <Icon aria-hidden className={`size-4 ${color}`} />
-        {status}
+        {Icon && <Icon aria-hidden className={`size-4 ${color}`} />}
+        {status ?? "Unavailable"}
       </span>
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground @3xl:text-sm">
         {owner}
