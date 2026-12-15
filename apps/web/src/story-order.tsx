@@ -1,0 +1,88 @@
+import type { ArtifactCollection, ContextDraft } from "@concord/contracts";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+
+const orders = {
+  updated: "Recently updated",
+  newest: "Newest first",
+  oldest: "Oldest first",
+  az: "Title A to Z",
+  za: "Title Z to A",
+};
+
+export function storyOrder(value: unknown) {
+  return typeof value === "string" && Object.hasOwn(orders, value)
+    ? (value as keyof typeof orders)
+    : undefined;
+}
+
+export type StoryOrder = keyof typeof orders;
+type Order = StoryOrder | "relevance";
+type Story = ArtifactCollection["artifacts"][number] | ContextDraft;
+const titles = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
+export function orderStories<T extends Story>(stories: T[], order: Order) {
+  if (order === "relevance") return stories;
+  const date = order === "updated" ? "updatedAt" : "createdAt";
+  const time = (item: Story) =>
+    ("artifact" in item ? item : item.storyDates)?.[date];
+  const title = (item: Story) =>
+    ("artifact" in item ? item.artifact.title : item.title) || item.path;
+  return stories.toSorted((a, b) => {
+    if (order !== "az" && order !== "za") {
+      const left = time(a);
+      const right = time(b);
+      if (left && !right) return -1;
+      if (right && !left) return 1;
+      if (left && right && left !== right) {
+        return (
+          (Date.parse(left) - Date.parse(right)) * (order === "oldest" ? 1 : -1)
+        );
+      }
+    }
+    return (
+      titles.compare(title(a), title(b)) * (order === "za" ? -1 : 1) ||
+      a.path.localeCompare(b.path)
+    );
+  });
+}
+
+export function StoryOrderSelect({
+  order,
+  search,
+  drafts,
+  hasDates,
+  onChange,
+}: {
+  order: Order;
+  search: boolean;
+  drafts: boolean;
+  hasDates: boolean;
+  onChange: (value: ReturnType<typeof storyOrder>) => void;
+}) {
+  return (
+    <NativeSelect
+      aria-label="Sort stories"
+      value={order}
+      onChange={(event) => onChange(storyOrder(event.target.value))}
+    >
+      {search && (
+        <NativeSelectOption value="relevance">Relevance</NativeSelectOption>
+      )}
+      {Object.entries(orders).map(([key, label]) => (
+        <NativeSelectOption
+          key={key}
+          value={key}
+          disabled={!hasDates && key !== "az" && key !== "za"}
+        >
+          {drafts && key === "updated" ? "Last saved" : label}
+        </NativeSelectOption>
+      ))}
+    </NativeSelect>
+  );
+}

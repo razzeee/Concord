@@ -1116,6 +1116,7 @@ export const attachmentPathSchema = z
     /^context\/product\/(?:[a-z0-9_-][a-z0-9_.-]*\/)+[a-z0-9_-][a-z0-9_.-]*\.(?:png|jpe?g|webp)$/i,
   );
 export const runnerSnapshotSchema = runnerCheckoutSchema.extend({
+  includeStoryDates: z.boolean().optional(),
   guidanceRepositoryId: idSchema.optional(),
   attachmentPaths: z
     .array(attachmentPathSchema)
@@ -1131,8 +1132,15 @@ export const snapshotAttachmentSchema = z.object({
     .base64(),
 });
 export type SnapshotAttachment = z.infer<typeof snapshotAttachmentSchema>;
+const storyDatesSchema = z
+  .object({
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
 export const repositorySnapshotFileSchema = z
   .object({
+    storyDates: storyDatesSchema.optional(),
     path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),
     content: z.string().max(repositorySnapshotLimits.maxFileBytes),
   })
@@ -1544,7 +1552,11 @@ export const artifactCollectionSchema = z
   .object({
     ...artifactIndexMetadataSchema.shape,
     filters: artifactSearchFiltersSchema,
-    artifacts: z.array(indexedContextArtifactSchema),
+    artifacts: z.array(
+      indexedContextArtifactSchema.extend({
+        storyDates: storyDatesSchema.optional(),
+      }),
+    ),
   })
   .strict();
 export const artifactBacklinkSchema = artifactLinkSchema

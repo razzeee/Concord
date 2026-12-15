@@ -15,7 +15,9 @@ Runner pilot | [Local acceptance](../spec.md#testing-decisions)
 
 ## Comments
 
-On 2026-12-14, the Linux CLI, Fastify and disposable PostgreSQL 19 ran locally without hosted credentials. Migration `0062_runner_capacity` ran on a fresh database and on a `0061` database. Both existing runner rows retained all previous values. The new columns start with default limits and no active jobs or failures.
+On 2026-12-14, the Linux CLI, Fastify and disposable PostgreSQL 19 ran locally without hosted credentials. The unpublished capacity migration ran on a fresh database and on a `0061` database before its renumbering. Both existing runner rows retained all previous values. The new columns start with default limits and no active jobs or failures.
+
+On 2026-12-15, `0063_runner_capacity` followed `0062_story_dates`. Fresh installs and repeated upgrades matched all 64 migration hashes and timestamps. An upgrade from a populated `0062_story_dates` database preserved both Story dates, the Personal and Organization runner records and both grants.
 
 The limits endpoint initially returned 404. Pausing did not block a checkout and active model turns were missing. Nine focused API tests now cover invalid and stale settings, competing claims, parallel work, UTC hours, each resource budget and access after an organization role change. Personal and Organization runners both finished an active turn after pausing and reconnecting, refused a new message until resumption and then accepted the next turn. Failure summaries contained only the operation and time. The parked Personal runner question resumed once.
 

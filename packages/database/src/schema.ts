@@ -1303,6 +1303,8 @@ export const contextIndexRuns = pgTable(
 export const indexedContextArtifacts = pgTable(
   "indexed_context_artifacts",
   {
+    storyCreatedAt: timestamp("story_created_at", { withTimezone: true }),
+    storyUpdatedAt: timestamp("story_updated_at", { withTimezone: true }),
     id: uuid("id").primaryKey().defaultRandom(),
     runId: uuid("run_id")
       .notNull()
