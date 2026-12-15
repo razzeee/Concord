@@ -1361,6 +1361,86 @@ describe.skipIf(!url)(
       }
     });
 
+    test("personal agent writes wait for account deletion and cannot restore credentials", async () => {
+      const [writer] = await database.db
+        .insert(users)
+        .values({
+          name: "Writer",
+          email: `${randomUUID()}@example.test`,
+        })
+        .returning();
+      const userId = writer!.id;
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId, roles: ["engineer"] });
+      const headers = {
+        cookie: `${sessionCookieName}=${(await createSession(database.db, userId)).token}`,
+      };
+      const url = `/api/workspaces/${workspaceId}/agents`;
+      const create = (name: string) =>
+        app.inject({
+          method: "POST",
+          url,
+          headers,
+          payload: {
+            name,
+            scope: "user_agent",
+            provider: "openrouter",
+            model: "openai/gpt-5",
+            credential: "secret",
+          },
+        });
+      const profile = await create("Original");
+      expect(profile.statusCode).toBe(201);
+      const pending = await database.db.transaction(async (tx) => {
+        const [blocker] = (
+          await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
+        ).rows;
+        const now = new Date();
+        await tx
+          .update(users)
+          .set({ name: "Ghost", deletedAt: now, deactivatedAt: now })
+          .where(eq(users.id, userId));
+        await tx
+          .update(workspaceAgentProfiles)
+          .set({ encryptedCredential: null, enabled: false })
+          .where(eq(workspaceAgentProfiles.ownerUserId, userId));
+        const writes = [
+          create("New").then((response) => response.statusCode),
+          app
+            .inject({
+              method: "PATCH",
+              url: `${url}/${profile.json().id}`,
+              headers,
+              payload: { name: "Changed" },
+            })
+            .then((response) => response.statusCode),
+        ];
+        await expect
+          .poll(
+            async () =>
+              (
+                await database.pool.query(
+                  "select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
+                  [blocker!.pid],
+                )
+              ).rowCount,
+          )
+          .toBe(2);
+        return writes;
+      });
+      expect(await Promise.all(pending)).toEqual([401, 401]);
+      expect(
+        await database.db
+          .select()
+          .from(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.ownerUserId, userId)),
+      ).toMatchObject([
+        { name: "Original", enabled: false, encryptedCredential: null },
+      ]);
+      await database.db.delete(users).where(eq(users.id, userId));
+    });
+
     test("manages workspace bot and user-specific agents with encrypted credentials and cross-user isolation", async () => {
       // Engineer cannot create workspace_bot
       const forbiddenBot = await app.inject({

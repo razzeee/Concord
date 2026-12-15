@@ -37,7 +37,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import {
   Dialog,
   DialogContent,
@@ -161,16 +161,20 @@ function DeleteAccount({ email }: { email: string }) {
               workspaces. You cannot undo this.
             </DialogDescription>
           </DialogHeader>
-          <Label htmlFor="delete-account-email">
-            Confirm your email address
-          </Label>
-          <Input
-            id="delete-account-email"
-            type="email"
-            placeholder={email}
-            value={confirmation}
-            onChange={(event) => setConfirmation(event.target.value)}
-          />
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="delete-account-email">
+                Confirm your email address
+              </FieldLabel>
+              <Input
+                id="delete-account-email"
+                type="email"
+                placeholder={email}
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value)}
+              />
+            </Field>
+          </FieldGroup>
           {deletion.error && (
             <Alert variant="destructive">
               <AlertDescription>{deletion.error.message}</AlertDescription>

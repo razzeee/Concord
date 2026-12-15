@@ -18,6 +18,7 @@ import {
   penpotSnapshots,
   penpotSources,
   penpotWebhookDeliveries,
+  userPenpotAccounts,
   users,
   workspaceMemberships,
   workspaces,
@@ -99,6 +100,34 @@ describe.skipIf(!url)("Penpot API", () => {
   afterAll(async () => {
     await app?.close();
     await database.pool.end();
+  });
+
+  test("a token verified after account deletion cannot recreate a counterpart", async () => {
+    await bootstrapAdministrator(
+      database.db,
+      "other@test.example",
+      "acceptance-password",
+    );
+    let deletionStatus = 0;
+    testConnection.mockImplementationOnce(async () => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/account/delete",
+        headers: { cookie, origin: "http://web.test" },
+        payload: { email: "penpot@test.example" },
+      });
+      deletionStatus = response.statusCode;
+      return { id: "11111111-1111-4111-8111-111111111111", name: "Designer" };
+    });
+    const response = await app.inject({
+      method: "PUT",
+      url: "/api/account/penpot",
+      headers: { cookie },
+      payload: { baseUrl: "https://penpot.test", token: "secret-pat" },
+    });
+    expect(deletionStatus).toBe(204);
+    expect(response.statusCode).toBe(401);
+    expect(await database.db.select().from(userPenpotAccounts)).toEqual([]);
   });
 
   test.each([

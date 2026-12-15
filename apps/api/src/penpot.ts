@@ -1,4 +1,5 @@
 import { designLinkArtifactId } from "@concord/penpot/design-context";
+import { lockActiveAccount } from "./account-lock.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -929,23 +930,12 @@ export function registerPenpotRoutes(
       options.encryptionKey,
     );
     const now = new Date();
-    const [saved] = await db
-      .insert(userPenpotAccounts)
-      .values({
-        userId: user.id,
-        baseUrl: input.baseUrl,
-        penpotProfileId: account.id,
-        penpotEmail: user.email,
-        penpotFullname: account.name || user.name,
-        credentialEncrypted,
-        status: "active",
-        errorMessage: null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: userPenpotAccounts.userId,
-        set: {
+    const [saved] = await db.transaction(async (tx) => {
+      await lockActiveAccount(tx, user.id);
+      return tx
+        .insert(userPenpotAccounts)
+        .values({
+          userId: user.id,
           baseUrl: input.baseUrl,
           penpotProfileId: account.id,
           penpotEmail: user.email,
@@ -953,10 +943,24 @@ export function registerPenpotRoutes(
           credentialEncrypted,
           status: "active",
           errorMessage: null,
+          createdAt: now,
           updatedAt: now,
-        },
-      })
-      .returning();
+        })
+        .onConflictDoUpdate({
+          target: userPenpotAccounts.userId,
+          set: {
+            baseUrl: input.baseUrl,
+            penpotProfileId: account.id,
+            penpotEmail: user.email,
+            penpotFullname: account.name || user.name,
+            credentialEncrypted,
+            status: "active",
+            errorMessage: null,
+            updatedAt: now,
+          },
+        })
+        .returning();
+    });
     return { account: publicUserPenpotAccount(saved!) };
   });
 
@@ -1023,14 +1027,13 @@ export async function ensureUserPenpotCounterpart(
         );
       return existing;
     }
-    let result;
-    try {
-      result = await provisionPenpotUser({
-        baseUrl: instance,
-        email: user.email,
-        fullname: user.name,
-      });
-    } catch {
+    const result = await provisionPenpotUser({
+      baseUrl: instance,
+      email: user.email,
+      fullname: user.name,
+    }).catch(() => null);
+    await lockActiveAccount(tx, user.id);
+    if (!result) {
       const failure = {
         userId: user.id,
         baseUrl: instance,

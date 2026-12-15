@@ -1,4 +1,5 @@
 import { ExtensionHttpError } from "./extension-http-error.js";
+import { lockActiveAccount } from "./account-lock.js";
 import {
   disclosureDigest,
   scheduleDisclosures,
@@ -2565,8 +2566,9 @@ export function registerPlatformExtensionRoutes(
     ctx: NonNullable<Awaited<ReturnType<typeof requireWorkspaceMember>>>,
     agentId: string,
     botActionVerb: "manage" | "update" | "delete",
+    executor: Pick<Database, "select"> = db,
   ) {
-    const [existing] = await db
+    const [existing] = await executor
       .select()
       .from(workspaceAgentProfiles)
       .where(
@@ -2983,6 +2985,7 @@ export function registerPlatformExtensionRoutes(
       : null;
 
     const created = await db.transaction(async (tx) => {
+      await lockActiveAccount(tx, ctx.user.id);
       const [row] = await tx
         .insert(workspaceAgentProfiles)
         .values({
@@ -3028,30 +3031,38 @@ export function registerPlatformExtensionRoutes(
         (request.params as { agentId: string }).agentId,
       );
       const input = updateAgentProfileSchema.parse(request.body);
-      const existing = await findManageableAgentProfile(ctx, agentId, "update");
-      if (input.allowedCapabilities) {
-        const workspaceCaps = ctx.access.capabilities as Capability[];
-        if (
-          input.allowedCapabilities.some((cap) => !workspaceCaps.includes(cap))
-        ) {
-          throw new ExtensionHttpError(
-            400,
-            "capability_disabled",
-            "Requested agent capability is disabled for this workspace",
-          );
-        }
-      }
-      const nextEncrypted =
-        input.credential === undefined
-          ? existing.encryptedCredential
-          : input.credential === null
-            ? null
-            : encryptRepositoryCredential(
-                { token: input.credential },
-                options.encryptionKey,
-              );
-
       const updated = await db.transaction(async (tx) => {
+        await lockActiveAccount(tx, ctx.user.id);
+        const existing = await findManageableAgentProfile(
+          ctx,
+          agentId,
+          "update",
+          tx,
+        );
+        if (input.allowedCapabilities) {
+          const workspaceCaps = ctx.access.capabilities as Capability[];
+          if (
+            input.allowedCapabilities.some(
+              (cap) => !workspaceCaps.includes(cap),
+            )
+          ) {
+            throw new ExtensionHttpError(
+              400,
+              "capability_disabled",
+              "Requested agent capability is disabled for this workspace",
+            );
+          }
+        }
+        const nextEncrypted =
+          input.credential === undefined
+            ? existing.encryptedCredential
+            : input.credential === null
+              ? null
+              : encryptRepositoryCredential(
+                  { token: input.credential },
+                  options.encryptionKey,
+                );
+
         const [row] = await tx
           .update(workspaceAgentProfiles)
           .set({
@@ -9394,7 +9405,11 @@ export function registerPlatformExtensionRoutes(
       targetType: row.targetType,
       targetId: row.targetId,
       outcome: row.outcome,
-      metadata: inheritedOnly ? {} : row.metadata,
+      metadata: inheritedOnly
+        ? {}
+        : row.actorDeleted && Object.hasOwn(row.metadata, "author")
+          ? { ...row.metadata, author: ghost.name }
+          : row.metadata,
       createdAt: row.createdAt.toISOString(),
       actor: row.actorDeleted
         ? ghost

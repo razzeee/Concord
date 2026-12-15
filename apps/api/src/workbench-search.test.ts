@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import * as interactive from "@concord/agents/interactive";
 import { createSession, sessionCookieName } from "@concord/auth";
 import {
+  auditEvents,
   createDatabase,
   interactiveThreads,
   migrateDatabase,
@@ -19,6 +20,7 @@ import {
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
+import { attributeTranscript } from "./workbench-search.js";
 import {
   claimPendingWorkbenchAttachments,
   finalizeWorkbenchAttachments,
@@ -517,6 +519,39 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       .poll(results, { timeout: 10000 })
       .toMatchObject([{ speaker: "Robin" }]);
     const [item] = await results();
+    const delegation = {
+      initiator: author,
+      parentThreadId: shared.id,
+      parentProfileName: "Planner",
+      source: "question",
+    };
+    const page = {
+      items: [{ delegation }, { author: { ...author, id: readerId } }],
+    };
+    expect(await attributeTranscript(database.db, page)).toEqual(page);
+    await database.db.insert(auditEvents).values({
+      workspaceId,
+      actorId: author.id,
+      action: "workbench.exploratory_evidence",
+      targetType: "thread",
+      targetId: shared.id,
+      requestId: "evidence",
+      outcome: "succeeded",
+      metadata: { author: author.name, title: "Windmill" },
+    });
+    const evidence = async () =>
+      (
+        await app.inject({
+          url: `/api/workspaces/${workspaceId}/activity`,
+          headers: { cookie: readerCookie },
+        })
+      )
+        .json()
+        .find((event: { targetId: string }) => event.targetId === shared.id);
+    expect((await evidence()).metadata).toEqual({
+      author: "Robin",
+      title: "Windmill",
+    });
     const deleted = await app.inject({
       method: "POST",
       url: "/api/account/delete",
@@ -524,6 +559,21 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       payload: { email: author.email },
     });
     expect(deleted.statusCode, deleted.body).toBe(204);
+    expect((await evidence()).metadata).toEqual({
+      author: "Ghost",
+      title: "Windmill",
+    });
+    expect(await attributeTranscript(database.db, page)).toEqual({
+      items: [
+        {
+          delegation: {
+            ...delegation,
+            initiator: { id: "ghost", name: "Ghost", email: "" },
+          },
+        },
+        page.items[1],
+      ],
+    });
     expect(await results()).toEqual([{ ...item, speaker: "Ghost" }]);
     const opened = await app.inject({
       url: `/api/workspaces/${workspaceId}/workbench/threads/${shared.id}/entries/${item.linkId}`,

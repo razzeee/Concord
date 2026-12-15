@@ -93,15 +93,20 @@ function excerpt(text: string, terms: string[], phrase: RegExp) {
 export const ghost = { id: "ghost", name: "Ghost", email: "" };
 
 export async function attributeTranscript<
-  T extends { items: { author?: Actor | undefined }[] },
+  T extends {
+    items: {
+      author?: Actor | undefined;
+      delegation?: { initiator: Actor } | undefined;
+    }[];
+  },
 >(db: Pick<Database, "select">, page: T): Promise<T> {
   const ids = [
     ...new Set(
-      page.items.flatMap((item) =>
-        item.author && idSchema.safeParse(item.author.id).success
-          ? [item.author.id]
-          : [],
-      ),
+      page.items
+        .flatMap((item) => [item.author, item.delegation?.initiator])
+        .flatMap((actor) =>
+          actor && idSchema.safeParse(actor.id).success ? [actor.id] : [],
+        ),
     ),
   ];
   if (!ids.length) return page;
@@ -113,11 +118,14 @@ export async function attributeTranscript<
   const deleted = new Set(rows.map((row) => row.id));
   return {
     ...page,
-    items: page.items.map((item) =>
-      item.author && deleted.has(item.author.id)
-        ? { ...item, author: ghost }
-        : item,
-    ),
+    items: page.items.map((item) => ({
+      ...item,
+      ...(item.author && deleted.has(item.author.id) && { author: ghost }),
+      ...(item.delegation &&
+        deleted.has(item.delegation.initiator.id) && {
+          delegation: { ...item.delegation, initiator: ghost },
+        }),
+    })),
   };
 }
 
