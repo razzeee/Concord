@@ -102,7 +102,7 @@ export async function publicationPreview(
     visible: SQL | undefined;
   } | null>,
   selection?: string[],
-): Promise<PublicationPreview | null> {
+): Promise<(PublicationPreview & { contributorIds: string[][] }) | null> {
   const isPublic = () =>
     verifyRepositoryAccess(db, undefined, run.workspaceId, {
       readUrl: connection.url!,
@@ -186,6 +186,7 @@ export async function publicationPreview(
   const credits = await db
     .select({
       path: contextDrafts.path,
+      id: users.id,
       name: users.name,
       avatarUrl: users.avatarDataUrl,
     })
@@ -201,6 +202,7 @@ export async function publicationPreview(
     )
     .orderBy(asc(users.id));
   const images: { index: number; path: string; label: string }[] = [];
+  const contributorIds: string[][] = [];
   const documents: PublicationPreview["documents"] = included.map(
     (item, index) => {
       const body = publicationText(item.markdown);
@@ -230,13 +232,13 @@ export async function publicationPreview(
       )
         warnings.add("secret");
       if (body.omitted) warnings.add("references");
-      const contributors = credits
-        .filter((credit) => credit.path === item.path)
-        .map(({ name, avatarUrl }) => {
-          warnings.add("personal");
-          if (containsSecret(name)) warnings.add("secret");
-          return { name: clean(name), avatarUrl };
-        });
+      const authors = credits.filter((credit) => credit.path === item.path);
+      contributorIds.push(authors.map((author) => author.id));
+      const contributors = authors.map(({ name, avatarUrl }) => {
+        warnings.add("personal");
+        if (containsSecret(name)) warnings.add("secret");
+        return { name: clean(name), avatarUrl };
+      });
       return {
         title: titles.get(item.id)!,
         type: item.type!,
@@ -292,6 +294,7 @@ export async function publicationPreview(
       choices,
       warnings: [warnings.has("secret") ? "secret" : "attachment"],
       fingerprint: null,
+      contributorIds: [],
       documents: [],
     };
   const embeds = await db
@@ -323,6 +326,7 @@ export async function publicationPreview(
             connection.sourceGeneration,
             publicContext,
             choices,
+            contributorIds,
             documents,
           ]),
         )
@@ -334,6 +338,7 @@ export async function publicationPreview(
     choices,
     warnings: [...warnings],
     fingerprint,
+    contributorIds,
     documents,
   };
 }

@@ -5,6 +5,7 @@ import {
   type DiffPreferences,
 } from "@concord/contracts";
 import type {
+  PublicationPreview,
   OrganizationRole,
   RunnerSettings,
   RunnerJob,
@@ -472,6 +473,38 @@ export const workspaces = pgTable(
       (case when 'delivery' = any(${table.capabilities}) then 1 else 0 end)
   `,
     ),
+  ],
+);
+
+export const publicStoryRevisions = pgTable(
+  "public_story_revisions",
+  {
+    sequence: bigint("sequence", { mode: "number" })
+      .primaryKey()
+      .generatedAlwaysAsIdentity(),
+    id: uuid("id").defaultRandom().notNull().unique(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    stableId: text("stable_id").notNull(),
+    storyId: uuid("story_id").notNull().defaultRandom(),
+    document: jsonb("document")
+      .$type<
+        PublicationPreview["documents"][number] & { contributorIds: string[] }
+      >()
+      .notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("public_story_workspace_idx").on(
+      t.workspaceId,
+      t.stableId,
+      t.sequence,
+    ),
+    index("public_story_history_idx").on(t.storyId, t.sequence),
   ],
 );
 

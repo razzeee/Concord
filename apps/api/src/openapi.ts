@@ -14,6 +14,7 @@ import { publicContracts, workspaceContracts } from "./http-contracts.js";
 const structuredError = errorSchema.meta({ id: "ApiError" });
 
 function security(path: string, method?: string): Record<string, string[]>[] {
+  if (path.startsWith("/api/public/stories/")) return [];
   if (path.startsWith("/api/runner-devices/")) return [];
   if (path.startsWith("/health/") || path.startsWith("/api/auth/")) return [];
   if (path.startsWith("/api/webhooks/git-forge/"))
