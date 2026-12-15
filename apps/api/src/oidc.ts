@@ -384,7 +384,11 @@ export function registerOidcRoutes(
         },
       );
       const claims = tokens.claims();
-      if (!claims || claims.iss !== active.issuer)
+      if (
+        !claims ||
+        claims.iss !== active.issuer ||
+        attempt.expiresAt <= new Date()
+      )
         return reply.redirect(failureLocation);
       const [identity] = await db
         .select({
