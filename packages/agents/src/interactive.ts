@@ -2650,6 +2650,7 @@ export type InteractiveMcpActor =
 
 export interface InteractiveMcpTool {
   disclosure?(args: Record<string, unknown>): string | null;
+  draftConfirmation?(args: Record<string, unknown>): string;
   requestIdentity?: boolean;
   name: string;
   description: string;
@@ -2791,10 +2792,12 @@ async function requestDisclosure(
   question: string | null,
   api: ToolExecutionApi,
   context: Context,
+  draft = false,
 ) {
+  const subject = draft ? "Draft save" : "External request";
   const blocked = {
     isError: true,
-    output: [{ type: "text" as const, text: "External request blocked." }],
+    output: [{ type: "text" as const, text: `${subject} blocked.` }],
   };
   if (
     !question ||
@@ -2813,11 +2816,11 @@ async function requestDisclosure(
         questions: [
           {
             id: "disclosure",
-            header: "External request",
+            header: subject,
             question,
             options: [
               { label: "Decline", value: "deny" },
-              { label: "Allow once", value: "allow" },
+              { label: draft ? "Save draft" : "Allow once", value: "allow" },
             ],
           },
         ],
@@ -2842,7 +2845,7 @@ async function requestDisclosure(
     return answer.author.id;
   return {
     isError: true,
-    output: [{ type: "text" as const, text: "External request declined." }],
+    output: [{ type: "text" as const, text: `${subject} declined.` }],
   };
 }
 
@@ -2867,7 +2870,7 @@ export function createConcordMcpExtension(
       section(
         "concord-product-tracking",
         () =>
-          "Track bugs and user outcomes in Concord Stories by default. Check `list_context_drafts` for existing work. Use `update_context_draft` or `create_context_draft` to propose changes to Stories and other product documents. Drafts are unpublished. Use external forge issues only when the user explicitly asks for external tracking or refers to a specific external issue. Check `list_thread_forge_issues` and use `link_forge_issue` to connect an existing issue to the current thread and its Story. Keep requirements and acceptance criteria in Concord rather than copying them into the issue.",
+          "Track bugs and user outcomes in Concord Stories by default. Check `list_context_drafts` for existing work. Preview the requested scope with `preview_gap_scan` before starting a gap scan. Use `prepare_story_proposal`, `prepare_document_proposal` or `suggest_document_changes` for unsaved proposals. Show sources, questions and related work before requesting a save with `create_context_draft` or `update_context_draft`. Only the requester can confirm a save. Drafts are unpublished. Use external forge issues only when the user explicitly asks for external tracking or refers to a specific external issue. Check `list_thread_forge_issues` and use `link_forge_issue` to connect an existing issue to the current thread and its Story. Keep requirements and acceptance criteria in Concord rather than copying them into the issue.",
       ),
       section(
         "concord-mcp",
@@ -2897,6 +2900,7 @@ export function createConcordMcpExtension(
               tool.name === "send_workbench_message" ||
               tool.name === "watch_workbench_task" ||
               tool.requestIdentity ||
+              tool.draftConfirmation ||
               tool.disclosure ||
               waiting
             ) {
@@ -2910,7 +2914,12 @@ export function createConcordMcpExtension(
                   (await resolveActor?.()) ?? { kind: "none" as const },
                   context,
                 ));
-              if (!waiting && !tool.disclosure && input.requestId === undefined)
+              if (
+                !waiting &&
+                !tool.disclosure &&
+                !tool.draftConfirmation &&
+                input.requestId === undefined
+              )
                 input = {
                   ...input,
                   requestId: await api.memo(
@@ -2925,7 +2934,16 @@ export function createConcordMcpExtension(
             if (child) await subscribe?.(api.taskId);
             let approvedBy: string | undefined;
             let templateDigest: string | undefined;
-            if (tool.disclosure) {
+            if (tool.draftConfirmation) {
+              const approval = await requestDisclosure(
+                actor?.kind === "user" ? tool.draftConfirmation(input) : null,
+                api,
+                context,
+                true,
+              );
+              if (typeof approval !== "string") return approval;
+              approvedBy = approval;
+            } else if (tool.disclosure) {
               const question =
                 actor?.kind === "user" ? tool.disclosure(input) : null;
               const template =
