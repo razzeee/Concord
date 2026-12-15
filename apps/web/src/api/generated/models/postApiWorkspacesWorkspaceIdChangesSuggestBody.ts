@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdChangesSuggestBodyFields } from './postApiWorkspacesWorkspaceIdChangesSuggestBodyFields';
+import type { PostApiWorkspacesWorkspaceIdChangesSuggestBodyRefinement } from './postApiWorkspacesWorkspaceIdChangesSuggestBodyRefinement';
 import type { PostApiWorkspacesWorkspaceIdChangesSuggestBodyType } from './postApiWorkspacesWorkspaceIdChangesSuggestBodyType';
 
 export type PostApiWorkspacesWorkspaceIdChangesSuggestBody = {
@@ -19,4 +20,5 @@ export type PostApiWorkspacesWorkspaceIdChangesSuggestBody = {
   references?: string[];
   type: PostApiWorkspacesWorkspaceIdChangesSuggestBodyType;
   fields: PostApiWorkspacesWorkspaceIdChangesSuggestBodyFields;
+  refinement?: PostApiWorkspacesWorkspaceIdChangesSuggestBodyRefinement;
 };

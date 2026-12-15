@@ -4,6 +4,25 @@ import {
   type ContextArtifact,
   type DraftArtifactInput,
 } from "@concord/contracts";
+import { fromMarkdown } from "mdast-util-from-markdown";
+
+export function editableSections(markdown: string) {
+  const headings = fromMarkdown(markdown)
+    .children.filter((node) => node.type === "heading" && node.depth <= 2)
+    .map(({ position }) => ({
+      start: position!.start.offset!,
+      label: markdown
+        .slice(position!.start.offset, position!.end.offset)
+        .replace(/^ {0,3}#+\s*/, ""),
+    }));
+  if (!headings.length || headings[0]!.start > 0)
+    headings.unshift({ start: 0, label: "Document text" });
+  return headings.map(({ start, label }, index) => ({
+    start,
+    label,
+    text: markdown.slice(start, headings[index + 1]?.start).trimEnd(),
+  }));
+}
 
 export function applyStoryEdit(
   original: DraftArtifactInput,

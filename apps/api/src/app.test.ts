@@ -12671,11 +12671,36 @@ integration("walking-skeleton API", () => {
     };
     let response: object = suggestion;
     let beforeResponse: (() => Promise<void>) | undefined;
-    const provider = createServer(async (_req, res) => {
+    const provider = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const requestText = JSON.parse(body).messages.at(-1).content;
+      const answer = [
+        suggestion.questions[0]!,
+        "Use euros.",
+        suggestion.description,
+      ].every((value) => JSON.stringify(requestText).includes(value));
       await beforeResponse?.();
       const choice = {
         index: 0,
-        delta: { role: "assistant", content: JSON.stringify(response) },
+        delta: {
+          role: "assistant",
+          content: JSON.stringify(
+            answer
+              ? {
+                  edits: [
+                    {
+                      field: "acceptanceCriteria",
+                      before: "amount",
+                      after: "amount in euros",
+                    },
+                  ],
+                  questions: [],
+                  citations: [path],
+                }
+              : response,
+          ),
+        },
         finish_reason: "stop",
       };
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -12758,6 +12783,46 @@ integration("walking-skeleton API", () => {
       const result = await generate();
       expect(result.statusCode, result.body).toBe(200);
       expect(result.json()).toMatchObject(suggestion);
+      const refine = (instruction: string) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/changes/suggest`,
+          headers,
+          payload: {
+            type: "story",
+            requestId,
+            baseRevision: pinnedRevision,
+            fields: { acceptanceCriteria: suggestion.acceptanceCriteria },
+            refinement: {
+              instruction,
+              questions: result.json().questions,
+              current: {
+                title: suggestion.title,
+                description: suggestion.description,
+              },
+            },
+          },
+        });
+      const refined = await refine("Use euros.");
+      expect(refined.statusCode, refined.body).toBe(200);
+      expect(refined.json()).toMatchObject({
+        questions: [],
+        edits: [
+          {
+            field: "acceptanceCriteria",
+            before: "amount",
+            after: "amount in euros",
+          },
+        ],
+        assistance: { revision: pinnedRevision },
+      });
+      response = {
+        edits: [{ field: "description", before: "customer", after: "buyer" }],
+        questions: [],
+        citations: [],
+      };
+      expect((await refine("Clarify the amount.")).statusCode).toBe(502);
+      response = suggestion;
       const get = async (suffix: string) =>
         (await app.inject({ url: `${base}/${suffix}`, headers })).json();
       expect(await get("drafts")).toMatchObject({ drafts: [] });
@@ -12864,6 +12929,51 @@ integration("walking-skeleton API", () => {
       );
       expect(decision.json().citations).toEqual([path]);
       expect(decision.json().questions).toHaveLength(1);
+      const refineDecision = () =>
+        app.inject({
+          method: "POST",
+          url: `${base}/changes/suggest`,
+          headers,
+          payload: {
+            type: "decision",
+            requestId: documentId,
+            baseRevision: pinnedRevision,
+            fields: { markdown: "## Consequences" },
+            refinement: {
+              instruction:
+                "Customers can check the amount without contacting support.",
+              questions: decision.json().questions,
+              current: { title: "Refunds", markdown: decision.json().markdown },
+            },
+          },
+        });
+      response = {
+        edits: [
+          {
+            field: "markdown",
+            before: "## Consequences",
+            after:
+              "## Consequences\n\nCustomers can check the amount without contacting support.",
+          },
+        ],
+        questions: [],
+        citations: [],
+      };
+      const updatedDecision = await refineDecision();
+      expect(updatedDecision.statusCode, updatedDecision.body).toBe(200);
+      expect(updatedDecision.json()).toMatchObject(response);
+      response = {
+        edits: [
+          {
+            field: "markdown",
+            before: "order history",
+            after: "the dashboard",
+          },
+        ],
+        questions: [],
+        citations: [],
+      };
+      expect((await refineDecision()).statusCode).toBe(502);
       const expanded = await app.inject({
         method: "PATCH",
         url: `${base}/agents/${bot.json().id}`,

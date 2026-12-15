@@ -534,6 +534,159 @@ for (const kind of ["story", "document"]) {
   });
 }
 
+for (const kind of ["story", "document"]) {
+  test(`refines a ${kind} in place and keeps earlier edits`, async ({
+    page,
+  }) => {
+    const story = kind === "story";
+    const question = "Which currency should appear?";
+    const description = "Customers can check a refund in order history.";
+    const criteria = "Show the refunded amount.";
+    const prefix = story
+      ? ""
+      : `## Overview\n\n${description}\n\n## Details\n\n`;
+    const assistance = {
+      runId: draftId,
+      sources: [],
+      revision: "a".repeat(40),
+      signature: "b".repeat(64),
+    };
+    await page.route(`${base}/changes/draft-${kind}`, (route) =>
+      route.fulfill({
+        json: {
+          title: "Refund receipt",
+          ...(story
+            ? { description, acceptanceCriteria: criteria }
+            : { markdown: prefix + criteria }),
+          questions: [question],
+          citations: [],
+          assistance,
+        },
+      }),
+    );
+    await page.goto(
+      story ? "/product-workspace/product" : "/product-workspace/drafts/new",
+    );
+    if (story) await page.locator("#start-story").click();
+    const title = page.getByLabel("Title", { exact: true });
+    const text = page.getByLabel(
+      story ? "Acceptance criteria" : "Content (Markdown)",
+      { exact: true },
+    );
+    await title.fill("Show refunds");
+    await page.getByRole("button", { name: "Draft with AI" }).click();
+    await expect(text).toHaveValue(prefix + criteria);
+    await title.fill("My refund receipt");
+    const answer = page.getByRole("textbox", { name: "Follow-up" });
+    await page
+      .getByLabel("Section to refine")
+      .selectOption({ label: story ? "Acceptance criteria" : "Details" });
+    await answer.fill("Use euros.");
+    const refine = page.getByRole("button", { name: "Refine", exact: true });
+    const url = `${base}/changes/suggest`;
+    const json = {
+      edits: [
+        {
+          field: story ? "acceptanceCriteria" : "markdown",
+          before: "amount",
+          after: "amount in euros",
+        },
+      ],
+      questions: [],
+      citations: [],
+      assistance,
+    };
+    await page.route(url, (route) =>
+      route.fulfill({
+        status: 502,
+        json: { error: { message: "Provider failed" } },
+      }),
+    );
+    await refine.click();
+    await expect(page.getByText(/could not refine/i)).toBeVisible();
+    await expect(answer).toHaveValue("Use euros.");
+    await expect(text).toHaveValue(prefix + criteria);
+    for (const action of ["cancel", "text", "status"]) {
+      await text.fill(prefix + criteria);
+      const release = Promise.withResolvers<void>();
+      await page.route(
+        url,
+        async (route) => {
+          await release.promise;
+          await route.fulfill({ json });
+        },
+        { times: 1 },
+      );
+      const sent = page.waitForRequest(`**${url}`);
+      await refine.click();
+      await sent;
+      const cancel = action === "cancel";
+      const status = page.getByLabel(story ? "Artifact status" : "Status", {
+        exact: true,
+      });
+      if (cancel) {
+        await page.getByRole("button", { name: "Cancel refinement" }).click();
+      } else if (action === "text")
+        await text.fill(prefix + "Keep this change.");
+      else await status.selectOption("approved");
+      release.resolve();
+      await expect(refine).toBeEnabled();
+      await expect(text).toHaveValue(
+        prefix + (action === "text" ? "Keep this change." : criteria),
+      );
+      await expect(page.getByText(question)).toBeVisible();
+      if (action === "status") await expect(status).toHaveValue("approved");
+      await expect(
+        page.getByText(cancel ? "Refinement cancelled." : /Your draft changed/),
+      ).toBeVisible();
+    }
+    await page.route(url, (route) => route.fulfill({ json }));
+    const sent = page.waitForRequest(`**${url}`);
+    await answer.press("Enter");
+    expect((await sent).postDataJSON()).toMatchObject({
+      fields: story
+        ? { acceptanceCriteria: criteria }
+        : { markdown: `## Details\n\n${criteria}` },
+      refinement: {
+        instruction: "Use euros.",
+        questions: [question],
+        current: { title: "My refund receipt" },
+      },
+    });
+    await expect(text).toHaveValue(
+      prefix + "Show the refunded amount in euros.",
+    );
+    await expect(page.getByText(question)).toHaveCount(0);
+    await expect(title).toHaveValue("My refund receipt");
+    if (story)
+      await expect(page.getByLabel("Description", { exact: true })).toHaveValue(
+        description,
+      );
+    await page.getByRole("button", { name: "Undo refinement" }).click();
+    await expect(text).toHaveValue(prefix + criteria);
+    await expect(title).toHaveValue("My refund receipt");
+    await expect(page.getByText(question)).toBeVisible();
+    await page.route(url, (route) =>
+      route.fulfill({
+        json: {
+          ...json,
+          edits: [
+            {
+              field: story ? "acceptanceCriteria" : "markdown",
+              before: "amount",
+              after: "amount\n\n## Another section",
+            },
+          ],
+        },
+      }),
+    );
+    await answer.fill("Clarify the amount.");
+    await refine.click();
+    await expect(page.getByText(/could not refine/i)).toBeVisible();
+    await expect(text).toHaveValue(prefix + criteria);
+  });
+}
+
 test("drafts a story without losing notes or intervening edits", async ({
   page,
 }, info) => {

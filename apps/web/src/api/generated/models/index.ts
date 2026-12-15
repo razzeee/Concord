@@ -1246,6 +1246,8 @@ export * from './postApiWorkspacesWorkspaceIdChangesSuggest200EditsItem';
 export * from './postApiWorkspacesWorkspaceIdChangesSuggest200EditsItemField';
 export * from './postApiWorkspacesWorkspaceIdChangesSuggestBody';
 export * from './postApiWorkspacesWorkspaceIdChangesSuggestBodyFields';
+export * from './postApiWorkspacesWorkspaceIdChangesSuggestBodyRefinement';
+export * from './postApiWorkspacesWorkspaceIdChangesSuggestBodyRefinementCurrent';
 export * from './postApiWorkspacesWorkspaceIdChangesSuggestBodyType';
 export * from './postApiWorkspacesWorkspaceIdCodeReviews201';
 export * from './postApiWorkspacesWorkspaceIdCodeReviews201FindingsItem';

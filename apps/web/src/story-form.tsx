@@ -1,5 +1,6 @@
 import * as concord from "@/api/generated/concord";
-import { ConsultedSources, useAuthoringContext } from "@/authoring-context";
+import { useAuthoringContext } from "@/authoring-context";
+import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
 import { LinkedDrafts } from "@/linked-drafts";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -611,17 +612,44 @@ export function StoryForm({
             </div>
             {suggestion && (
               <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3 break-words motion-safe:animate-in motion-safe:fade-in">
-                {suggestion.result.questions.length > 0 && (
-                  <div>
-                    <p className="font-medium">Open questions</p>
-                    <ul className="list-disc ps-5">
-                      {suggestion.result.questions.map((q, i) => (
-                        <li key={i}>{q}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                <ConsultedSources result={suggestion.result} />
+                <RefineDraft
+                  key={`refine-${suggestion.result.assistance.runId}`}
+                  artifact={artifact}
+                  workspaceId={workspaceId}
+                  result={suggestion.result}
+                  assistance={assistance.current}
+                  request={{
+                    requestId: authoring.requestId,
+                    type: "story",
+                    baseRevision: draft.baseRevision,
+                    references: context.references,
+                    fields: {
+                      title: artifact.title,
+                      description: bodyFields.description,
+                      acceptanceCriteria: bodyFields.acceptanceCriteria,
+                    },
+                  }}
+                  disabled={
+                    drafting ||
+                    pending ||
+                    Boolean(localError || projection.errors.length)
+                  }
+                  apply={(field, value, source) => {
+                    if (field === "title") {
+                      assistance.current = source;
+                      change({ title: value });
+                    } else {
+                      const next = { ...bodyFields, [field]: value };
+                      const markdown = updateStoryMarkdown(
+                        artifact.markdown,
+                        next,
+                      );
+                      assistance.current = source;
+                      setBodyFields(next);
+                      change({ markdown });
+                    }
+                  }}
+                />
                 {!!suggestion.result.breakdown?.length && (
                   <LinkedDrafts
                     key={suggestion.result.assistance.runId}
