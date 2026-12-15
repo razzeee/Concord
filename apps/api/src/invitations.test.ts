@@ -301,9 +301,18 @@ describe.skipIf(!databaseUrl)("Registration and workspace invitations", () => {
     const { version } = await signupOptions();
     expect(version).toBeTruthy();
     expect((await signup(version, admin)).statusCode).toBe(204);
-    expect(mail[0]).not.toContain("#verify");
+    const reminder = latestMessage();
+    expect(reminder).not.toContain("#verify");
+    expect(reminder).toContain(`href="${origin}/login"`);
+    expect(reminder.split("Content-Type: text/html")[0]).toContain(
+      `${origin}/login`,
+    );
     expect((await signup(version)).statusCode).toBe(204);
     expect(mail).toHaveLength(2);
+    const verification = latestMessage();
+    const link = `${origin}/login#verify=${token()}`;
+    expect(verification).toContain(`href="${link}"`);
+    expect(verification.split("Content-Type: text/html")[0]).toContain(link);
     expect(
       (await post("/api/auth/login", { email, password })).statusCode,
     ).toBe(401);
@@ -321,11 +330,11 @@ describe.skipIf(!databaseUrl)("Registration and workspace invitations", () => {
     ).toEqual([]);
     expect(logs).not.toContain(token());
   });
+  function latestMessage() {
+    return mail.at(-1)!.replace(/=\r\n/g, "").replaceAll("=3D", "=");
+  }
   function token() {
-    const value = mail
-      .at(-1)
-      ?.replace(/=\r\n/g, "")
-      .replaceAll("=3D", "=")
+    const value = latestMessage()
       .split(`${origin}/login#verify=`)[1]
       ?.match(/^[\w-]{43}/)?.[0];
     if (!value) throw new Error("Missing verification link");
