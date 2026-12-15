@@ -749,7 +749,7 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     "href",
     new RegExp(`rev=${storyRevision}`),
   );
-  await page.getByRole("link", { name: "Review PR #1" }).press("Enter");
+  await page.getByRole("link", { name: "View in Delivery" }).press("Enter");
   await expect(page).toHaveURL(/delivery\?pr=1/);
   await expect(pinnedStory).toHaveAttribute(
     "href",
