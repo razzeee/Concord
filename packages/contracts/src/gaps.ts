@@ -3,6 +3,7 @@ import { penpotObjectSchema } from "./penpot.js";
 
 const ids = z.array(z.uuid()).max(500);
 export const gapScanRequestSchema = z.strictObject({
+  fullScan: z.boolean().optional(),
   documentIds: ids.optional(),
   repositoryIds: ids.optional(),
   designIds: ids.optional(),
@@ -14,6 +15,7 @@ export const startGapScanSchema = gapScanRequestSchema.extend({
   previewId: z.string().length(64).optional(),
 });
 export const gapScanSelectionSchema = z.object({
+  fullScan: z.boolean().optional(),
   previewId: z.string(),
   documentIds: z.array(z.uuid()),
   documentCount: z.number().int(),
@@ -50,7 +52,13 @@ export const productIdeaResponseSchema = z.strictObject({
 });
 const productIdeaSchema = ideaSchema.extend({ sourceTitle: z.string() });
 export type ProductIdea = z.infer<typeof productIdeaSchema>;
+const comparisonSchema = z.object({
+  baselineId: z.uuid().nullable(),
+  checked: z.number().int().nonnegative(),
+});
+export type GapComparison = z.infer<typeof comparisonSchema>;
 export const gapScanSchema = z.object({
+  comparison: comparisonSchema.nullish(),
   id: z.uuid(),
   scope: z.literal("published"),
   selection: gapScanSelectionSchema.nullable(),
@@ -189,6 +197,7 @@ const gapActivitySchema = z.object({
       type: z.literal("draft_created"),
       draftNumber: z.number().int().positive().optional(),
     }),
+    z.object({ type: z.literal("evidence_changed"), reason: z.string() }),
     z.object({ type: z.literal("report") }),
     z.object({ type: z.literal("assign"), member: gapMemberSchema.nullable() }),
   ]),

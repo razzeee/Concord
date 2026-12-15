@@ -8,9 +8,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Default to changes since a compatible completed baseline. Offer a full scan and fall back when scope, access or coverage no longer matches.
-- [ ] Compare incremental results with a full scan of the same fixtures. Recheck affected relationships and explain material evidence changes. Preserve dismissals across line shifts.
-- [ ] Partial, cancelled and failed scans never erase coverage or silently resolve a gap.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Default to changes since a compatible completed baseline. Offer a full scan and fall back when scope, access or coverage no longer matches.
+- [x] Compare incremental results with a full scan of the same fixtures. Recheck affected relationships and explain material evidence changes. Preserve dismissals across line shifts.
+- [x] Partial, cancelled and failed scans never erase coverage or silently resolve a gap.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

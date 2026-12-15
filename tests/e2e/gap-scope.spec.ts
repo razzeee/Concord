@@ -37,6 +37,10 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   let status = "queued";
   let id = "11111111-2222-4333-8444-555555555557";
   const scan = () => ({
+    comparison:
+      status === "completed"
+        ? { baselineId: "11111111-2222-4333-8444-555555555559", checked: 1 }
+        : null,
     id,
     revision,
     scope: "published",
@@ -197,6 +201,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     );
     await expect(dialog.getByLabel("Check merge receipts")).toBeChecked();
     await expect(dialog.getByLabel("Include product ideas")).not.toBeChecked();
+    await expect(dialog.getByLabel("Full scan")).not.toBeChecked();
     if (!path.startsWith("/product")) {
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
@@ -219,12 +224,17 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   await expect(delivery).not.toBeChecked();
   await delivery.click();
   await expect(delivery).toBeChecked();
+  await dialog.getByLabel("Full scan").click();
+  await dialog.getByLabel("Full scan").click();
+  await expect(dialog.getByLabel("Full scan")).not.toBeChecked();
+  await dialog.getByLabel("Full scan").click();
   await dialog.getByRole("button", { name: "Start scan" }).click();
   await expect(dialog).toContainText("Scan queued");
   expect(started).toEqual([
     {
       documentIds: [artifact.artifactId],
       focus: artifact.title,
+      fullScan: true,
       includeIdeas: false,
       includeDelivery: true,
       repositoryIds: [repositories[0]!.id],
@@ -255,6 +265,8 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   await page.reload();
   await expect(find).toContainText("Scan complete");
   await find.click();
+  await expect(dialog).toContainText("Changes since");
+  await expect(dialog.getByLabel("Full scan")).not.toBeChecked();
   const toggle = dialog.getByLabel("Include product ideas");
   await toggle.click();
   await toggle.click();
