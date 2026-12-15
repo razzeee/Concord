@@ -26,8 +26,13 @@ test.beforeEach(async ({ page }) => {
         name: "Product workspace",
         slug: "product-workspace",
         roles: ["admin"],
-        capabilities: ["core", "product", "delivery"],
-        actions: ["workspace.view", "product.use", "delivery.use"],
+        capabilities: ["core", "product", "design", "delivery"],
+        actions: [
+          "workspace.view",
+          "product.use",
+          "design.use",
+          "delivery.use",
+        ],
         aiValidationEnabled: true,
         contextPublicationMode: "direct",
       },
@@ -609,6 +614,97 @@ test("publishing a preview preserves a path changed in another tab", async ({
   await expect(page.getByLabel("Repository path")).toHaveValue(newPath);
 });
 
+test("drafts each document type without changing metadata and restores notes on undo", async ({
+  page,
+}, info) => {
+  test.setTimeout(90000);
+  const assistance = {
+    runId: draftId,
+    sources: [],
+    revision: "a".repeat(40),
+    signature: "b".repeat(64),
+  };
+  const notes = "Show the refunded amount.";
+  let template = "";
+  await page.route(`${base}/changes/draft-document`, (route) =>
+    route.fulfill({
+      json: {
+        title: "Refund amount",
+        markdown: template,
+        questions: ["Which currency should appear?"],
+        citations: [],
+        assistance,
+      },
+    }),
+  );
+  await page.goto("/product-workspace/drafts/new");
+  const type = page.getByLabel("Other document type");
+  const title = page.getByLabel("Title", { exact: true });
+  const editor = page.getByLabel("Content (Markdown)");
+  const draft = page.getByRole("button", { name: "Draft with AI" });
+  await expect(type).toBeVisible();
+  const types = await type
+    .locator("option")
+    .evaluateAll((options) =>
+      options.map((option) => option.getAttribute("value")!),
+    );
+  expect(types).toHaveLength(13);
+  for (const value of types) {
+    if (value !== types[0]) await page.goto("/product-workspace/drafts/new");
+    await type.selectOption(value);
+    template =
+      (await editor.inputValue())
+        .split("\n")
+        .filter((line) => line.startsWith("## "))
+        .join("\n\n") + `\n\n${notes}`;
+    await title.fill("Refund notes");
+    await editor.fill(notes);
+    await expect(draft).toBeEnabled({ timeout: 2000 });
+    const request = page.waitForRequest(`**${base}/changes/draft-document`);
+    await draft.click();
+    expect((await request).postDataJSON()).toMatchObject({
+      type: value,
+      markdown: notes,
+    });
+    await expect(title).toHaveValue("Refund amount");
+    await expect(type).toHaveValue(value);
+    await expect(editor).toHaveValue(template);
+    await expect(page.getByText("Which currency should appear?")).toBeVisible();
+    if (value === types[0]) {
+      await editor.evaluate((e) => e.scrollIntoView({ block: "center" }));
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: info.outputPath(`${colorScheme}.png`) });
+      }
+    }
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(title).toHaveValue("Refund notes");
+    await expect(editor).toHaveValue(notes);
+    await draft.click();
+    await expect(title).toHaveValue("Refund amount");
+    const save = page.getByRole("button", { name: "Save draft", exact: true });
+    await page.getByRole("button", { name: /Git metadata/ }).click();
+    await page.getByLabel("Repository path").fill("invalid");
+    await expect(save).toBeDisabled();
+    await page.getByLabel("Repository path").fill("");
+    const saved = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().endsWith("/drafts"),
+    );
+    await save.click();
+    expect((await saved).postDataJSON()).toMatchObject({
+      assistance,
+      artifact: {
+        type: value,
+        title: "Refund amount",
+        markdown: template,
+        status: "proposed",
+        owners: ["author@example.com"],
+      },
+    });
+    await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
+  }
+});
+
 test("recovers a document while its custom repository path is incomplete", async ({
   page,
 }) => {
@@ -690,6 +786,39 @@ const savedDocument = {
     relationships: [],
   },
 };
+
+test("shows the requester and consulted revision on a saved document", async ({
+  page,
+}, info) => {
+  const source = "context/product/features/refunds.md";
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({
+      json: {
+        ...savedDocument,
+        savedBy: "author@example.com",
+        assistance: {
+          requester: "author@example.com",
+          runId: draftId,
+          revision: savedDocument.baseRevision,
+          sources: [source],
+        },
+      },
+    }),
+  );
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  await expect(page.getByText(/Last saved by/)).toBeVisible();
+  await page.getByText("AI draft requested by author@example.com").click();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.screenshot({ path: info.outputPath(`${colorScheme}.png`) });
+  }
+  await expect(page.getByText(source)).toBeVisible();
+  await expect(
+    page.getByText(`Context revision: ${savedDocument.baseRevision}`),
+  ).toBeVisible();
+  await page.getByText("AI draft requested by author@example.com").click();
+  await expect(page.getByText(source)).toBeHidden();
+});
 
 test("lists the workspace default repository once and preserves an existing pin until cleared", async ({
   page,
