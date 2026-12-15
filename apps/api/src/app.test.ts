@@ -11799,7 +11799,13 @@ integration("walking-skeleton API", () => {
       currentRevision: pinnedRevision,
     });
     const path = "context/product/features/refunds.md";
+    const extra = "context/product/features/ledger.md";
     repositoryFiles = [
+      {
+        path: extra,
+        content:
+          "---\nid: feature-ledger\ntype: feature\ntitle: Ledger\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nAmounts include tax.\n",
+      },
       {
         path,
         content:
@@ -11807,7 +11813,7 @@ integration("walking-skeleton API", () => {
       },
     ];
     const requestId = crypto.randomUUID();
-    const generate = () =>
+    const generate = (references: string[] = []) =>
       app.inject({
         method: "POST",
         url: `${base}/changes/draft-story`,
@@ -11817,6 +11823,7 @@ integration("walking-skeleton API", () => {
           baseRevision: pinnedRevision,
           title: "",
           description: "Show a receipt for refunds",
+          references,
           acceptanceCriteria: "",
         },
       });
@@ -11829,7 +11836,9 @@ integration("walking-skeleton API", () => {
       citations: [path],
     };
     let response: object = suggestion;
-    const provider = createServer((_req, res) => {
+    let beforeResponse: (() => Promise<void>) | undefined;
+    const provider = createServer(async (_req, res) => {
+      await beforeResponse?.();
       const choice = {
         index: 0,
         delta: { role: "assistant", content: JSON.stringify(response) },
@@ -11867,6 +11876,25 @@ integration("walking-skeleton API", () => {
         payload: { allowedCapabilities: ["core", "product"] },
       });
       expect(enabled.statusCode, enabled.body).toBe(200);
+      const choices = await app.inject({
+        method: "POST",
+        url: `${base}/changes/authoring-context`,
+        headers,
+        payload: { type: "story", baseRevision: pinnedRevision },
+      });
+      expect(choices.statusCode, choices.body).toBe(200);
+      expect(choices.json().references).toContainEqual({
+        path: extra,
+        title: "Ledger",
+      });
+      expect(
+        (await generate(["context/design/screens/private.md"])).statusCode,
+      ).toBe(403);
+      const selected = await generate([extra]);
+      expect(selected.json().assistance).toMatchObject({
+        revision: pinnedRevision,
+        sources: [extra, path],
+      });
       const result = await generate();
       expect(result.statusCode, result.body).toBe(200);
       expect(result.json()).toMatchObject(suggestion);
@@ -11888,6 +11916,7 @@ integration("walking-skeleton API", () => {
             path: `context/product/stories/story-${requestId}.md`,
             baseRevision: pinnedRevision,
             assistance: proof,
+            confirmedRelated: result.json().related.version,
             artifact: {
               id: `story-${requestId}`,
               type: "story",
@@ -11988,6 +12017,7 @@ integration("walking-skeleton API", () => {
           baseRevision: pinnedRevision,
           path: "context/product/decisions/refunds.md",
           assistance: decision.json().assistance,
+          confirmedRelated: decision.json().related.version,
           artifact: {
             id: "decision-refunds",
             type: "decision",
@@ -12005,6 +12035,130 @@ integration("walking-skeleton API", () => {
         assistance: { requester: "admin@example.com", sources: [path] },
         artifact: { type: "decision", markdown: decision.json().markdown },
       });
+      const check = () =>
+        app.inject({
+          method: "POST",
+          url: `${base}/changes/authoring-context`,
+          headers,
+          payload: {
+            type: "story",
+            baseRevision: pinnedRevision,
+            outcome: {
+              title: "Refund receipt",
+              markdown: "Show the refunded amount.",
+            },
+          },
+        });
+      const matches = await check();
+      expect(matches.statusCode, matches.body).toBe(200);
+      expect(matches.json().related.matches).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "published", path }),
+          expect.objectContaining({ kind: "draft", title: "Refund receipt" }),
+        ]),
+      );
+      const separateId = crypto.randomUUID();
+      const separate = (confirmedRelated?: string) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/drafts`,
+          headers,
+          payload: {
+            requestId: separateId,
+            path: `context/product/stories/story-${separateId}.md`,
+            baseRevision: pinnedRevision,
+            assistance: separateProof,
+            confirmedRelated,
+            artifact: {
+              id: `story-${separateId}`,
+              type: "story",
+              title: "Refund receipt",
+              status: "proposed",
+              owners: ["product@example.com"],
+              capabilities: ["product"],
+              relationships: [],
+              markdown: "Show the refunded amount.",
+            },
+          },
+        });
+      response = { ...suggestion, citations: [path] };
+      const another = await app.inject({
+        method: "POST",
+        url: `${base}/changes/draft-story`,
+        headers,
+        payload: {
+          requestId: separateId,
+          baseRevision: pinnedRevision,
+          title: "Refund receipt",
+          description: "Show the refunded amount.",
+          acceptanceCriteria: "",
+        },
+      });
+      const separateProof = another.json().assistance;
+      expect(another.json().related.matches).toContainEqual(
+        expect.objectContaining({ kind: "draft", title: "Refund receipt" }),
+      );
+      expect((await separate()).statusCode).toBe(409);
+      const [reviewing] = await database.db
+        .update(contextDrafts)
+        .set({ status: "reviewing" })
+        .where(eq(contextDrafts.id, requestId))
+        .returning();
+      const [forge] = await database.db
+        .insert(gitForgeConnections)
+        .values({
+          workspaceId,
+          baseUrl: "https://forge.example.test",
+          apiTokenEncrypted: "fixture",
+          webhookSecretEncrypted: "fixture",
+          accountId: 42,
+          accountUsername: "writer",
+        })
+        .returning();
+      await database.db.insert(contextReviews).values({
+        workspaceId,
+        draftId: requestId,
+        connectionId: reviewing!.connectionId,
+        gitForgeConnectionId: forge!.id,
+        operationId: crypto.randomUUID(),
+        targetBranch: "main",
+        targetRevision: pinnedRevision,
+        headBranch: `concord/${requestId}`,
+        headRevision: "b".repeat(40),
+        state: "open",
+      });
+      expect((await separate(matches.json().related.version)).statusCode).toBe(
+        409,
+      );
+      const refreshed = (await check()).json().related;
+      expect(refreshed.matches).toContainEqual(
+        expect.objectContaining({
+          kind: "review",
+          number: saved.json().number,
+        }),
+      );
+      const confirmed = await separate(refreshed.version);
+      expect(confirmed.statusCode, confirmed.body).toBe(201);
+      expect((await separate(refreshed.version)).json().id).toBe(separateId);
+      await database.db
+        .update(contextReviews)
+        .set({ state: "closed" })
+        .where(eq(contextReviews.draftId, requestId));
+      expect((await check()).json().related.matches).not.toContainEqual(
+        expect.objectContaining({ kind: "review" }),
+      );
+      beforeResponse = async () => {
+        await app.inject({
+          method: "PATCH",
+          url: `${base}/agents/${bot.json().id}`,
+          headers,
+          payload: { allowedCapabilities: ["core"] },
+        });
+      };
+      const revoked = await generate([extra]);
+      expect(revoked.statusCode, revoked.body).toBe(403);
+      expect(revoked.body).not.toContain(extra);
+      expect((await check()).statusCode).toBe(403);
     } finally {
       provider.close();
     }

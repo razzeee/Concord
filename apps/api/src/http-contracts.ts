@@ -818,6 +818,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
     c.contextChangeSchema,
   ),
+  "POST /changes/authoring-context": response(
+    200,
+    c.authoringContextSchema,
+    c.authoringContextInputSchema,
+  ),
   "POST /changes/draft-story": response(
     200,
     c.draftStoryResponseSchema,

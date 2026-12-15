@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdChangesDraftDocument200Assistance } from './postApiWorkspacesWorkspaceIdChangesDraftDocument200Assistance';
+import type { PostApiWorkspacesWorkspaceIdChangesDraftDocument200Related } from './postApiWorkspacesWorkspaceIdChangesDraftDocument200Related';
 
 export type PostApiWorkspacesWorkspaceIdChangesDraftDocument200 = {
   /**
@@ -18,9 +19,10 @@ export type PostApiWorkspacesWorkspaceIdChangesDraftDocument200 = {
      * @items.maxLength 500
      */
   questions: string[];
-  /** @maxItems 8 */
+  /** @maxItems 16 */
   citations: string[];
   assistance: PostApiWorkspacesWorkspaceIdChangesDraftDocument200Assistance;
+  related: PostApiWorkspacesWorkspaceIdChangesDraftDocument200Related;
   /** @maxLength 64000 */
   markdown: string;
 };

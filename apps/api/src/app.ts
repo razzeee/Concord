@@ -196,6 +196,7 @@ import {
   createContextDraftSchema,
   documentNotesSchema,
   storyNotesSchema,
+  authoringContextInputSchema,
   storySuggestionSchema,
   type StoryAssistance,
   impactReportDraftSchema,
@@ -363,6 +364,7 @@ import {
 } from "@concord/commands";
 import { commandReviewRequestSchema } from "@concord/contracts";
 import { documentAuthoring } from "./document-authoring.js";
+import { relatedWork } from "./related-work.js";
 import { registerCommandVerification } from "./command-verification.js";
 import { requestCommandCancellation } from "@concord/commands/execution";
 import { readCommandReceipts } from "@concord/commands/receipts";
@@ -9368,6 +9370,168 @@ export async function createApp(options: AppOptions) {
         .digest("hex");
     }
 
+    async function authoringContext(
+      userId: string,
+      workspaceId: string,
+      type: keyof typeof documentDirectories,
+      baseRevision: string,
+      profileId?: string,
+    ) {
+      const { capability } = documentDirectories[type];
+      const access = await authorizeWorkspace(
+        db,
+        userId,
+        workspaceId,
+        `${capability}.use`,
+      );
+      const profile = (
+        await loadEnabledAgentProfiles(db, workspaceId, userId)
+      ).find(
+        (p) =>
+          (!profileId || p.id === profileId) &&
+          p.allowedCapabilities.includes(capability),
+      );
+      if (!access.aiValidationEnabled || !profile)
+        throw new HttpError(
+          403,
+          "authoring_unavailable",
+          `AI drafting requires AI validation permission and an enabled profile with ${capability} access.`,
+        );
+      const source = await contextSource(
+        userId,
+        workspaceId,
+        `${capability}.use`,
+      );
+      if (source.revision !== baseRevision)
+        throw new HttpError(
+          409,
+          "stale_base",
+          "Reload the current context before drafting.",
+        );
+      const available = source.artifacts.filter(
+        (a) =>
+          a.authoritative &&
+          a.path.startsWith(`context/${capability}/`) &&
+          a.capabilities.every(
+            (c) =>
+              (c === capability || c === "core") &&
+              profile.allowedCapabilities.includes(c),
+          ),
+      );
+      return { profile, available, source };
+    }
+
+    async function findRelated(
+      executor: SqlExecutor,
+      source: Awaited<ReturnType<typeof contextSource>>,
+      type: keyof typeof documentDirectories,
+      outcome: Pick<DraftArtifactInput, "title" | "markdown">,
+    ) {
+      const { capability } = documentDirectories[type];
+      const prefix = `context/${capability}/`;
+      const permitted = (capabilities: Capability[]) =>
+        capabilities.every((c) => c === capability || c === "core");
+      const latestReview = executor
+        .select({
+          state: contextReviews.state,
+          head: contextReviews.headRevision,
+        })
+        .from(contextReviews)
+        .where(eq(contextReviews.draftId, contextDrafts.id))
+        .orderBy(desc(contextReviews.generation))
+        .limit(1)
+        .as("latest_review");
+      const shared = await executor
+        .select({
+          path: contextDrafts.path,
+          number: contextDrafts.number,
+          artifact: contextDrafts.artifact,
+          status: contextDrafts.status,
+          head: latestReview.head,
+          updatedAt: contextDrafts.updatedAt,
+        })
+        .from(contextDrafts)
+        .leftJoinLateral(latestReview, sql`true`)
+        .where(
+          and(
+            eq(contextDrafts.workspaceId, source.connection.workspaceId),
+            eq(contextDrafts.connectionId, source.connection.id),
+            eq(contextDrafts.reviewInputOnly, false),
+            or(
+              eq(contextDrafts.status, "draft"),
+              and(
+                eq(contextDrafts.status, "reviewing"),
+                inArray(latestReview.state, ["open", "approved"]),
+              ),
+            ),
+            sql`${contextDrafts.path} like ${prefix + "%"}`,
+          ),
+        );
+      return relatedWork(outcome, [
+        ...source.artifacts
+          .filter(
+            (a) =>
+              a.authoritative &&
+              a.path.startsWith(prefix) &&
+              permitted(a.capabilities),
+          )
+          .map((a) => ({
+            kind: "published" as const,
+            path: a.path,
+            title: a.title ?? a.path,
+            markdown: a.markdown,
+            number: null,
+            revision: source.revision,
+          })),
+        ...shared
+          .filter(
+            (d) =>
+              permitted(d.artifact.capabilities) &&
+              documentDirectories[d.artifact.type].capability === capability,
+          )
+          .map((d) => ({
+            kind:
+              d.status === "reviewing"
+                ? ("review" as const)
+                : ("draft" as const),
+            path: d.path,
+            title: d.artifact.title,
+            markdown: d.artifact.markdown,
+            number: d.number,
+            revision:
+              d.status === "reviewing" && d.head
+                ? d.head
+                : d.updatedAt.toISOString(),
+          })),
+      ]);
+    }
+
+    app.post(
+      "/api/workspaces/:workspaceId/changes/authoring-context",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const { type, baseRevision, outcome } =
+          authoringContextInputSchema.parse(request.body);
+        const { available, source } = await authoringContext(
+          user.id,
+          workspaceId,
+          type,
+          baseRevision,
+        );
+        return {
+          references: available.map(({ path, title }) => ({
+            path,
+            title: title ?? path,
+          })),
+          related: outcome
+            ? await findRelated(db, source, type, outcome)
+            : relatedWork({ title: "", markdown: "" }, []),
+        };
+      },
+    );
+
     function draftWithAI(kind: "story" | "document") {
       return async (request: FastifyRequest, reply: FastifyReply) => {
         const user = await requireUser(request, reply);
@@ -9377,67 +9541,38 @@ export async function createApp(options: AppOptions) {
           kind === "story"
             ? storyNotesSchema.parse(request.body)
             : documentNotesSchema.parse(request.body);
-        const { requestId, baseRevision, ...notes } = input;
+        const { requestId, baseRevision, references = [], ...notes } = input;
         const document = "type" in input ? documentAuthoring(input) : undefined;
         const type = "type" in input ? input.type : "story";
-        const { capability } = documentDirectories[type];
         const fields =
           "description" in notes
             ? [notes.title, notes.description, notes.acceptanceCriteria]
             : (document?.lines ?? []);
         if (!fields.some((text) => text.trim()))
           throw new HttpError(400, "notes_required", "Write some notes first.");
-        async function writer(userId: string, profileId?: string) {
-          const access = await authorizeWorkspace(
-            db,
-            userId,
-            workspaceId,
-            `${capability}.use`,
-          );
-          const profile = (
-            await loadEnabledAgentProfiles(db, workspaceId, userId)
-          ).find(
-            (p) =>
-              (!profileId || p.id === profileId) &&
-              p.allowedCapabilities.includes(capability),
-          );
-          if (!access.aiValidationEnabled || !profile)
-            throw new HttpError(
-              403,
-              "authoring_unavailable",
-              `AI drafting requires AI validation permission and an enabled profile with ${capability} access.`,
-            );
-          return profile;
-        }
-        const profile = await writer(user.id);
-        const source = await contextSource(
+        const { profile, available } = await authoringContext(
           user.id,
           workspaceId,
-          `${capability}.use`,
+          type,
+          baseRevision,
         );
-        if (source.revision !== baseRevision)
-          throw new HttpError(
-            409,
-            "stale_base",
-            "Reload the current context before drafting.",
-          );
+        const selected = new Set(references);
+        function requireReferences(paths: string[], choices: typeof available) {
+          if (paths.some((path) => !choices.some((item) => item.path === path)))
+            throw new HttpError(
+              403,
+              "reference_unavailable",
+              "A source is no longer available. Choose sources again.",
+            );
+        }
+        requireReferences(references, available);
         const words = new Set(
           fields
             .join(" ")
             .toLowerCase()
             .match(/[\p{L}\d]{3,}/gu),
         );
-        const context = source.artifacts
-          .filter(
-            (a) =>
-              a.authoritative &&
-              a.path.startsWith(`context/${capability}/`) &&
-              a.capabilities.every(
-                (c) =>
-                  (c === capability || c === "core") &&
-                  profile.allowedCapabilities.includes(c),
-              ),
-          )
+        const context = available
           .map((a) => ({
             path: a.path,
             title: a.title,
@@ -9455,9 +9590,13 @@ export async function createApp(options: AppOptions) {
                     ),
                   ].filter((word) => words.has(word)).length,
           }))
-          .filter((a) => a.score > 0)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 8)
+          .filter((a) => selected.has(a.path) || a.score > 0)
+          .sort(
+            (a, b) =>
+              Number(selected.has(b.path)) - Number(selected.has(a.path)) ||
+              b.score - a.score,
+          )
+          .slice(0, 8 + selected.size)
           .map(({ path, title, excerpt }) => ({ path, title, excerpt }));
         const runId = randomUUID();
         const sources = context.map((a) => a.path);
@@ -9499,10 +9638,24 @@ export async function createApp(options: AppOptions) {
         } finally {
           reply.raw.off("close", cancel);
         }
-        await writer(user.id, profile.id);
+        const current = await authoringContext(
+          user.id,
+          workspaceId,
+          type,
+          baseRevision,
+          profile.id,
+        );
+        requireReferences(sources, current.available);
         const evidence = { runId, revision: baseRevision, sources };
         return {
           ...suggestion,
+          related: await findRelated(db, current.source, type, {
+            title: suggestion.title,
+            markdown:
+              "markdown" in suggestion
+                ? suggestion.markdown
+                : `${suggestion.description}\n${suggestion.acceptanceCriteria}`,
+          }),
           assistance: {
             ...evidence,
             signature: assistanceSignature(
@@ -10091,6 +10244,39 @@ export async function createApp(options: AppOptions) {
               );
             return existing;
           }
+        }
+        if (assistance) {
+          const [current] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, source.connection.id))
+            .for("update");
+          if (
+            !current ||
+            current.deletedAt ||
+            current.currentRevision !== source.revision ||
+            current.sourceGeneration !== source.connection.sourceGeneration
+          )
+            throw new HttpError(
+              409,
+              "stale_base",
+              "Reload the current context before saving.",
+            );
+          const related = await findRelated(
+            tx,
+            source,
+            artifact.type,
+            artifact,
+          );
+          if (
+            related.matches.length &&
+            input.confirmedRelated !== related.version
+          )
+            throw new HttpError(
+              409,
+              "related_work_changed",
+              "Check related work before saving a separate draft.",
+            );
         }
         if (input.mergeReceiptId) {
           if (previous || !baseFile)

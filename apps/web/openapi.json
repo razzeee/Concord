@@ -65136,7 +65136,7 @@
                                 "pattern": "^[0-9a-f]{40,64}$"
                               },
                               "sources": {
-                                "maxItems": 8,
+                                "maxItems": 16,
                                 "type": "array",
                                 "items": {
                                   "type": "string",
@@ -66091,7 +66091,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -66972,7 +66972,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -67885,7 +67885,7 @@
                                 "pattern": "^[0-9a-f]{40,64}$"
                               },
                               "sources": {
-                                "maxItems": 8,
+                                "maxItems": 16,
                                 "type": "array",
                                 "items": {
                                   "type": "string",
@@ -68726,7 +68726,7 @@
                         "pattern": "^[0-9a-f]{40,64}$"
                       },
                       "sources": {
-                        "maxItems": 8,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -68744,6 +68744,10 @@
                       "sources",
                       "signature"
                     ]
+                  },
+                  "confirmedRelated": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
                   },
                   "findingSelection": {
                     "type": "object",
@@ -68978,7 +68982,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -69879,7 +69883,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -71638,6 +71642,254 @@
         }
       }
     },
+    "/api/workspaces/{workspaceId}/changes/authoring-context": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "baseRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40,64}$"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "initiative",
+                      "feature",
+                      "story",
+                      "requirement",
+                      "decision",
+                      "persona",
+                      "journey",
+                      "flow",
+                      "screen",
+                      "component",
+                      "research",
+                      "plan",
+                      "impact-review",
+                      "acceptance-evidence"
+                    ]
+                  },
+                  "outcome": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "markdown": {
+                        "type": "string",
+                        "maxLength": 524288
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "markdown"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "baseRevision",
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "references": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "title"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "related": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "matches": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "published",
+                                  "draft",
+                                  "review"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "number": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "title",
+                              "path",
+                              "number"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "matches"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "references",
+                    "related"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspaceId}/changes/draft-story": {
       "post": {
         "requestBody": {
@@ -71670,6 +71922,14 @@
                   },
                   "feature": {
                     "type": "string"
+                  },
+                  "references": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                    }
                   }
                 },
                 "required": [
@@ -71732,7 +71992,7 @@
                       }
                     },
                     "citations": {
-                      "maxItems": 8,
+                      "maxItems": 16,
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -71751,7 +72011,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -71770,6 +72030,60 @@
                         "signature"
                       ],
                       "additionalProperties": false
+                    },
+                    "related": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "matches": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "published",
+                                  "draft",
+                                  "review"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "number": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "title",
+                              "path",
+                              "number"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "matches"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -71778,7 +72092,8 @@
                     "acceptanceCriteria",
                     "questions",
                     "citations",
-                    "assistance"
+                    "assistance",
+                    "related"
                   ],
                   "additionalProperties": false
                 }
@@ -71890,6 +72205,14 @@
                     "type": "string",
                     "maxLength": 1000
                   },
+                  "references": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                    }
+                  },
                   "type": {
                     "type": "string",
                     "enum": [
@@ -71963,7 +72286,7 @@
                       }
                     },
                     "citations": {
-                      "maxItems": 8,
+                      "maxItems": 16,
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -71982,7 +72305,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -72002,6 +72325,60 @@
                       ],
                       "additionalProperties": false
                     },
+                    "related": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "matches": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "published",
+                                  "draft",
+                                  "review"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "number": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "title",
+                              "path",
+                              "number"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "matches"
+                      ],
+                      "additionalProperties": false
+                    },
                     "markdown": {
                       "type": "string",
                       "maxLength": 64000
@@ -72012,6 +72389,7 @@
                     "questions",
                     "citations",
                     "assistance",
+                    "related",
                     "markdown"
                   ],
                   "additionalProperties": false
@@ -72789,7 +73167,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -73649,7 +74027,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -74658,7 +75036,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -75818,7 +76196,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -76678,7 +77056,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -77680,7 +78058,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -78677,7 +79055,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",
@@ -79537,7 +79915,7 @@
                           "pattern": "^[0-9a-f]{40,64}$"
                         },
                         "sources": {
-                          "maxItems": 8,
+                          "maxItems": 16,
                           "type": "array",
                           "items": {
                             "type": "string",

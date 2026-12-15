@@ -1721,6 +1721,7 @@ export const storyNotesSchema = z
     description: z.string().max(32000),
     acceptanceCriteria: z.string().max(32000),
     feature: z.string().optional(),
+    references: z.array(contextDraftPathSchema).max(8).optional(),
   })
   .strict();
 export const storySuggestionSchema = z
@@ -1729,23 +1730,36 @@ export const storySuggestionSchema = z
     description: z.string().trim().min(1).max(16000),
     acceptanceCriteria: z.string().trim().min(1).max(16000),
     questions: z.array(z.string().trim().min(1).max(500)).max(10),
-    citations: z.array(z.string()).max(8),
+    citations: z.array(z.string()).max(16),
   })
   .strict();
 const storySourcesSchema = z.object({
   runId: idSchema,
   revision: runnerCheckoutSchema.shape.revision,
-  sources: z.array(z.string().max(1024)).max(8),
+  sources: z.array(z.string().max(1024)).max(16),
 });
 export const storyAssistanceSchema = storySourcesSchema.extend({
   signature: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type StoryAssistance = z.infer<typeof storyAssistanceSchema>;
+const relatedWorkSchema = z.object({
+  version: z.string(),
+  matches: z.array(
+    z.object({
+      kind: z.enum(["published", "draft", "review"]),
+      title: z.string(),
+      path: z.string(),
+      number: z.number().int().nullable(),
+    }),
+  ),
+});
+export type RelatedWork = z.infer<typeof relatedWorkSchema>;
 export const draftStoryResponseSchema = storySuggestionSchema.extend({
   assistance: storyAssistanceSchema,
+  related: relatedWorkSchema,
 });
 export const documentNotesSchema = storyNotesSchema
-  .pick({ requestId: true, baseRevision: true, title: true })
+  .pick({ requestId: true, baseRevision: true, title: true, references: true })
   .extend({
     type: artifactTypeSchema.exclude(["story"]),
     markdown: z.string().max(64000),
@@ -1753,9 +1767,25 @@ export const documentNotesSchema = storyNotesSchema
 export const draftDocumentResponseSchema = draftStoryResponseSchema
   .omit({ description: true, acceptanceCriteria: true })
   .extend({ markdown: z.string().max(64000) });
+export const authoringContextInputSchema = documentNotesSchema
+  .pick({ baseRevision: true })
+  .extend({
+    type: artifactTypeSchema,
+    outcome: draftArtifactInputSchema
+      .pick({ title: true, markdown: true })
+      .optional(),
+  });
+export const authoringContextSchema = z.object({
+  references: z.array(z.object({ path: z.string(), title: z.string() })),
+  related: relatedWorkSchema,
+});
 export const createContextDraftSchema = z
   .object({
     assistance: storyAssistanceSchema.optional(),
+    confirmedRelated: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     findingSelection: findingSelectionSchema.optional(),
     requestId: idSchema.optional(),
     path: contextDraftPathSchema,
