@@ -290,6 +290,28 @@ test("pages and refreshes Workbench history without mixing live updates across t
   ).toBeGreaterThanOrEqual(beforeCompletion - 2);
   await lowestScroll.dispose();
 
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("fixture-stream-update", {
+        detail: JSON.stringify({
+          busy: true,
+          compacting: false,
+          streamingText: "",
+          activeTools: [],
+          pendingQuestions: [],
+          queuedInputs: 0,
+          beforeEntryId: "52",
+          hasEarlier: true,
+          items: [
+            { id: "live-prompt", kind: "user", text: "Another question" },
+            { id: "53", kind: "assistant", text: "Updated reply" },
+          ],
+        }),
+      }),
+    );
+  });
+  await expect(page.getByText("Updated reply")).toBeVisible();
+  await expect(page.getByText("Latest user question")).toBeVisible();
   await loadEarlier.click();
   await expect(page.getByText("Page 1 assistant reply")).toBeVisible();
   await expect(page.getByText("Latest user question")).toHaveCount(1);

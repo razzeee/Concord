@@ -71,6 +71,15 @@ export function useWorkbenchTranscript({
     client.invalidateQueries({ queryKey: threadsKey }),
   );
 
+  const detailView = detail?.view;
+  useEffect(() => {
+    if (!threadId || profileUnavailable || showingLinkedMessage || !detailView)
+      return;
+    setEarlierTranscript((prev) =>
+      retainLiveTranscriptItems(prev, threadId, detailView),
+    );
+  }, [threadId, profileUnavailable, showingLinkedMessage, detailView]);
+
   useEffect(() => {
     setLiveView(null);
     setLivePresence(null);
@@ -99,7 +108,7 @@ export function useWorkbenchTranscript({
         setLiveView({ threadId, view: parsed, receivedAt: Date.now() });
         if (!showingLinkedMessage) {
           setEarlierTranscript((prev) =>
-            retainLiveTranscriptItems(prev, threadId, parsed.items),
+            retainLiveTranscriptItems(prev, threadId, parsed),
           );
         }
         if (!parsed.busy && !parsed.compacting)
