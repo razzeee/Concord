@@ -7,6 +7,7 @@
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadCreatedBy } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadCreatedBy';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadPermissionMode } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadPermissionMode';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadProfileRestriction } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadProfileRestriction';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadStatus } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadStatus';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
@@ -19,7 +20,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread = {
   title: string;
   branch: string;
   baseBranch: string;
-  status: string;
+  status: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadStatus;
   permissionMode: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadPermissionMode;
   /** @nullable */
   storyArtifactId?: string | null;

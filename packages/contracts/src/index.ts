@@ -631,7 +631,7 @@ export const workbenchThreadSchema = z.object({
   title: z.string(),
   branch: z.string(),
   baseBranch: z.string(),
-  status: z.string(),
+  status: workbenchThreadStatusSchema,
   permissionMode: workbenchPermissionModeSchema,
   storyArtifactId: z.string().nullable().optional(),
   storyPath: z.string().nullable().optional(),
@@ -3973,10 +3973,8 @@ export const workbenchSearchPageSchema = z.object({
       speaker: z.string(),
       timestamp: z.iso.datetime(),
       thread: workbenchThreadSchema
-        .pick({ id: true, number: true, title: true })
+        .pick({ id: true, number: true, title: true, status: true })
         .extend({
-          archived: z.boolean(),
-          status: workbenchThreadStatusSchema.optional(),
           scheduled: z.boolean(),
         }),
     }),

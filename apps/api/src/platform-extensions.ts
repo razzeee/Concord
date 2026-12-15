@@ -11018,10 +11018,6 @@ export function registerPlatformExtensionRoutes(
         }
       }
 
-      if (parsed.data.status === "archived") {
-        await closeInteractiveSession(thread.id);
-      }
-
       const updated = await db
         .transaction(async (tx) => {
           const [updated] = await tx
@@ -16095,12 +16091,7 @@ export function registerPlatformExtensionRoutes(
       replay: "safe",
       inputSchema: {
         type: "object",
-        properties: {
-          includeArchived: {
-            type: "boolean",
-            description: "Include archived Workbench threads (default false).",
-          },
-        },
+        properties: {},
         additionalProperties: false,
       },
     },
@@ -16557,11 +16548,7 @@ export function registerPlatformExtensionRoutes(
         approval?: { approvedBy: string; allowed: () => Promise<boolean> };
       };
 
-  const listWorkbenchThreadsArgsSchema = z
-    .object({
-      includeArchived: z.boolean().optional(),
-    })
-    .strict();
+  const listWorkbenchThreadsArgsSchema = z.strictObject({});
   const getWorkbenchThreadArgsSchema = z
     .object({
       threadId: idSchema,
@@ -17786,20 +17773,12 @@ export function registerPlatformExtensionRoutes(
       }
 
       if (toolName === "list_workbench_threads") {
-        const input = listWorkbenchThreadsArgsSchema.parse(args);
-        const includeArchived = input.includeArchived === true;
+        listWorkbenchThreadsArgsSchema.parse(args);
         const [rows, workspaceSlug] = await Promise.all([
           db
             .select()
             .from(interactiveThreads)
-            .where(
-              includeArchived
-                ? eq(interactiveThreads.workspaceId, ctx.workspaceId)
-                : and(
-                    eq(interactiveThreads.workspaceId, ctx.workspaceId),
-                    ne(interactiveThreads.status, "archived"),
-                  ),
-            )
+            .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
             .orderBy(desc(interactiveThreads.updatedAt))
             .limit(50),
           loadWorkspaceSlug(ctx.workspaceId),

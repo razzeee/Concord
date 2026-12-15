@@ -3576,6 +3576,10 @@ export const interactiveThreads = pgTable(
       table.number,
     ),
     check("interactive_threads_number_positive", sql`${table.number} > 0`),
+    check(
+      "interactive_threads_status_valid",
+      sql`${table.status} IN ('active', 'merged', 'settled')`,
+    ),
     index("interactive_thread_parent_idx").on(table.parentThreadId),
     uniqueIndex("interactive_thread_workspace_client_request_uidx")
       .on(table.workspaceId, table.clientRequestId)

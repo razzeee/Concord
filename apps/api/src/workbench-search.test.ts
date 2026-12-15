@@ -736,7 +736,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
   );
 
   test(
-    "finds live and archived messages during backfill and counts coverage only for readable journals",
+    "finds messages in active and settled threads during backfill and counts coverage only for readable journals",
     { timeout: 90_000 },
     async () => {
       const restricted = await createThread(
@@ -761,13 +761,13 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           branch: "main",
           worktreePath: empty.worktreePath,
           storagePath: empty.storagePath,
-          status: "archived" as const,
+          status: "settled" as const,
         })),
       );
       await database.db
         .update(interactiveThreads)
         .set({
-          status: "archived",
+          status: "settled",
           startedBySchedule: true,
           updatedAt: new Date("2025-01-01"),
         })
@@ -854,7 +854,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           expect.objectContaining({ id: empty.id }),
         );
         expect(overview.json()).not.toContainEqual(
-          expect.objectContaining({ status: "archived" }),
+          expect.objectContaining({ status: "settled" }),
         );
 
         await expect
@@ -894,8 +894,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
               entryId: "2",
               thread: expect.objectContaining({
                 title: "Saturday import",
-                archived: true,
-                status: "archived",
+                status: "settled",
                 scheduled: true,
               }),
             }),

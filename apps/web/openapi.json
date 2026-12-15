@@ -20651,15 +20651,11 @@
                               "title": {
                                 "type": "string"
                               },
-                              "archived": {
-                                "type": "boolean"
-                              },
                               "status": {
                                 "type": "string",
                                 "enum": [
                                   "active",
                                   "merged",
-                                  "archived",
                                   "settled"
                                 ]
                               },
@@ -20671,7 +20667,7 @@
                               "id",
                               "number",
                               "title",
-                              "archived",
+                              "status",
                               "scheduled"
                             ],
                             "additionalProperties": false
@@ -20901,7 +20897,12 @@
                         "type": "string"
                       },
                       "status": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": [
+                          "active",
+                          "merged",
+                          "settled"
+                        ]
                       },
                       "permissionMode": {
                         "type": "string",
@@ -21354,7 +21355,12 @@
                       "type": "string"
                     },
                     "status": {
-                      "type": "string"
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "merged",
+                        "settled"
+                      ]
                     },
                     "permissionMode": {
                       "type": "string",
@@ -21850,7 +21856,12 @@
                           "type": "string"
                         },
                         "status": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "merged",
+                            "settled"
+                          ]
                         },
                         "permissionMode": {
                           "type": "string",
@@ -25114,7 +25125,6 @@
                     "type": "string",
                     "enum": [
                       "active",
-                      "archived",
                       "settled"
                     ]
                   },
@@ -25189,7 +25199,12 @@
                       "type": "string"
                     },
                     "status": {
-                      "type": "string"
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "merged",
+                        "settled"
+                      ]
                     },
                     "permissionMode": {
                       "type": "string",
@@ -31083,7 +31098,12 @@
                       "type": "string"
                     },
                     "status": {
-                      "type": "string"
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "merged",
+                        "settled"
+                      ]
                     },
                     "permissionMode": {
                       "type": "string",

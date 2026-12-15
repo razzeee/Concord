@@ -518,14 +518,14 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
     applicationSourceGeneration: 1,
     updatedAt: now,
   };
-  const archivedThread = {
+  const settledThread = {
     ...activeThread,
     id: "99999999-9999-4999-8999-999999999999",
     number: 3,
-    status: "archived",
-    branch: "concord/archived-cube",
+    status: "settled",
+    branch: "concord/earlier-cube",
   };
-  const threads = [activeThread, mergedThread, archivedThread];
+  const threads = [activeThread, mergedThread, settledThread];
   const pendingCmd = {
     id: "33333333-3333-4333-8333-333333333333",
     status: "waiting_for_approval",
@@ -776,7 +776,7 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
   await expect(composer).toBeVisible();
   await expect(settledGroup).toHaveAccessibleName("Settled 2");
 
-  await rail.getByText("archived-cube", { exact: true }).click();
+  await rail.getByText("earlier-cube", { exact: true }).click();
   await expect(page).toHaveURL(/\/rubix\/workbench\/3$/);
   await expect(
     page.locator("header").getByText("Settled", { exact: true }),

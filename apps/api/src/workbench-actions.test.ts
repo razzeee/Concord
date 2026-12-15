@@ -41,7 +41,7 @@ test("Workbench search links open the exact entry and resume at the first omitte
       id: randomUUID(),
       number: 42,
       title: "Billing",
-      archived: false,
+      status: "active",
       scheduled: false,
     },
   };

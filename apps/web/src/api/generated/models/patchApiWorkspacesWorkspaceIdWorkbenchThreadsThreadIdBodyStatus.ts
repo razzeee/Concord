@@ -10,6 +10,5 @@ export type PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyStatus = ty
 
 export const PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyStatus = {
   active: 'active',
-  archived: 'archived',
   settled: 'settled',
 } as const;

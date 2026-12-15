@@ -1986,7 +1986,7 @@ export function InteractiveWorkbenchPanel({
 
   const setThreadStatus = (
     threadId: string,
-    status: Exclude<NonNullable<PatchWorkbenchThread["status"]>, "archived">,
+    status: NonNullable<PatchWorkbenchThread["status"]>,
   ) => {
     updateThread.mutate(
       { workspaceId, threadId, data: { status } },
@@ -2007,8 +2007,6 @@ export function InteractiveWorkbenchPanel({
   const stories = storiesQuery.data?.artifacts ?? [];
   const isWorkingThread = (t: (typeof threads)[number]) =>
     t.status === "active";
-  const isReopenable = (status: string) =>
-    status === "settled" || status === "archived";
   const formatBranchLabel = (branch: string) =>
     branch.replace(/^concord\/(?:impl-)?/, "");
 
@@ -2456,7 +2454,7 @@ export function InteractiveWorkbenchPanel({
     compact = false,
   ) => {
     const cls = compact ? "h-5 px-1.5 text-3xs" : undefined;
-    if (status === "merged" || isReopenable(status))
+    if (status === "merged" || status === "settled")
       return (
         <Badge variant="outline" className={cls}>
           {status === "merged" ? "Merged" : "Settled"}
@@ -2565,7 +2563,7 @@ export function InteractiveWorkbenchPanel({
           />
         ) : t.status === "merged" ? (
           <GitMergeIcon className="size-3 shrink-0 text-muted-foreground" />
-        ) : isReopenable(t.status) ? (
+        ) : t.status === "settled" ? (
           <CircleCheckIcon className="size-3 shrink-0 text-muted-foreground" />
         ) : (
           <span className="size-1.5 shrink-0 rounded-full bg-primary" />
@@ -3396,7 +3394,7 @@ export function InteractiveWorkbenchPanel({
                       sourceGeneration={remotePrs.data?.sourceGeneration}
                     />
                   )}
-                {canManageRun && isReopenable(thread.status) ? (
+                {canManageRun && thread.status === "settled" ? (
                   <Button
                     type="button"
                     size="compact"
@@ -3486,7 +3484,7 @@ export function InteractiveWorkbenchPanel({
                           <CircleCheckIcon className="size-3.5" />
                           Mark as settled
                         </DropdownMenuItem>
-                      ) : canManageRun && isReopenable(thread.status) ? (
+                      ) : canManageRun && thread.status === "settled" ? (
                         <DropdownMenuItem
                           disabled={updateThread.isPending}
                           onSelect={() => setThreadStatus(thread.id, "active")}
