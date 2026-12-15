@@ -210,6 +210,15 @@ describe.skipIf(!databaseUrl)("user impersonation", () => {
 
     const blockedRequests = [
       {
+        method: "GET" as const,
+        url: `/api/account/suggestions/${member.id}`,
+      },
+      {
+        method: "POST" as const,
+        url: `/api/account/suggestions/${member.id}`,
+        payload: { action: "save", version: 0, text: "Not my draft" },
+      },
+      {
         method: "POST" as const,
         url: `/api/workspaces/${workspaceId}/access-tokens`,
         payload: { name: "Blocked", scopes: ["workbench:read"] },

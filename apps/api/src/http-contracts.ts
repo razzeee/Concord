@@ -366,6 +366,12 @@ export const publicContracts: Record<string, HttpContract> = {
       404: z.null().describe("Story not found"),
     },
   },
+  "GET /api/account/suggestions/:revision": read(c.documentSuggestionSchema),
+  "POST /api/account/suggestions/:revision": response(
+    200,
+    c.documentSuggestionSchema,
+    c.editSuggestionSchema,
+  ),
   "DELETE /api/account/story-notifications/:storyId": noContent,
   "PATCH /api/account/theme": response(
     200,
@@ -755,6 +761,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "DELETE /public-project/:revision": noContent,
   "GET /public-stories": read(z.array(c.publicStorySchema)),
+  "GET /suggestion-policy": read(c.suggestionPolicySchema),
+  "PUT /suggestion-policy": response(
+    200,
+    c.suggestionPolicySchema,
+    c.changeSuggestionPolicySchema,
+  ),
   "DELETE /public-stories/:storyId/:revision": noContent,
   "POST /public-stories": response(
     200,

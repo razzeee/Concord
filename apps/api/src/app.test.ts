@@ -6775,6 +6775,229 @@ integration("walking-skeleton API", () => {
     expect((await app.inject(url)).statusCode).toBe(404);
   });
 
+  test("suggestion policy defaults closed and only workspace administrators can change it", async () => {
+    const { headers, base } = await publicationFixture();
+    const url = `${base}/suggestion-policy`;
+    const visitor = { origin, cookie: await signIn("visitor@example.test") };
+    const change = (session: typeof visitor, mode: string) =>
+      app.inject({
+        method: "PUT",
+        url,
+        headers: session,
+        payload: { mode, previous: "disabled" },
+      });
+    expect((await app.inject({ url, headers })).json()).toEqual({
+      mode: "disabled",
+    });
+    expect((await change(visitor, "immediate")).statusCode).toBe(404);
+    expect((await change(headers, "review-all")).statusCode).toBe(200);
+    expect((await change(headers, "immediate")).statusCode).toBe(409);
+    expect((await app.inject({ url, headers })).json()).toEqual({
+      mode: "review-all",
+    });
+  });
+
+  async function suggestionFixture() {
+    const { preview, publish, story, headers, base } =
+      await publicationFixture();
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    const { revision, url, id } = (
+      await publish({ selection, approval, confirm: true })
+    ).json();
+    const visitor = { origin, cookie: await signIn("visitor@example.test") };
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false, name: "Sam" })
+      .where(eq(users.email, "visitor@example.test"));
+    const endpoint = `/api/account/suggestions/${revision}`;
+    const policy = (mode: string, previous = "disabled") =>
+      app.inject({
+        method: "PUT",
+        url: `${base}/suggestion-policy`,
+        headers,
+        payload: { mode, previous },
+      });
+    const edit = (payload: object, session = visitor) =>
+      app.inject({ method: "POST", url: endpoint, headers: session, payload });
+    const load = (session = visitor) =>
+      app.inject({ url: endpoint, headers: session });
+    return {
+      policy,
+      edit,
+      load,
+      headers,
+      visitor,
+      endpoint,
+      url,
+      revision,
+      id,
+      base,
+      story,
+    };
+  }
+
+  test("document suggestions preserve a nonmember's draft and submitted version without publishing", async () => {
+    const { policy, edit, load, headers, url, revision } =
+      await suggestionFixture();
+    const draft = { action: "save", version: 0, text: "Send a receipt." };
+    expect((await edit(draft)).statusCode).toBe(403);
+    await policy("review-all");
+    const original = (await app.inject(url)).body;
+    expect((await load()).json()).toMatchObject({
+      revision,
+      title: "Checkout",
+      proposal: null,
+    });
+    expect((await edit(draft)).statusCode).toBe(200);
+    expect((await load()).json().proposal).toMatchObject({
+      status: "draft",
+      version: 1,
+      text: draft.text,
+    });
+    expect((await load(headers)).json().proposal).toBeNull();
+    expect((await edit(draft)).statusCode).toBe(409);
+    const submit = {
+      action: "submit",
+      version: 1,
+      mode: "review-all",
+      text: draft.text,
+    };
+    expect((await edit(submit, headers)).statusCode).toBe(409);
+    expect((await edit(submit)).json().proposal).toMatchObject({
+      status: "submitted",
+      version: 2,
+      posted: false,
+    });
+    const revised = { ...draft, version: 2, text: "Email a receipt." };
+    expect((await edit(revised)).json()).toMatchObject({
+      proposal: { status: "draft", text: revised.text },
+      lastSubmission: { text: draft.text, version: 2 },
+    });
+    expect(
+      (await edit({ ...submit, version: 3, text: revised.text })).statusCode,
+    ).toBe(200);
+    await policy("disabled", "review-all");
+    expect((await edit({ ...revised, version: 4 })).statusCode).toBe(403);
+    expect(
+      (await edit({ action: "withdraw", version: 4 })).json().proposal.status,
+    ).toBe("withdrawn");
+    expect((await load()).json().lastSubmission.text).toBe(revised.text);
+    expect((await app.inject(url)).body).toBe(original);
+  });
+
+  test("document suggestions reject unsafe edits, private and withdrawn bases and stale submission consent", async () => {
+    const {
+      policy,
+      edit,
+      load,
+      endpoint,
+      visitor,
+      headers,
+      base,
+      story,
+      id,
+      revision,
+    } = await suggestionFixture();
+    await policy("review-all");
+    const save = { action: "save", version: 0, text: "Email the receipt." };
+    expect((await app.inject({ url: endpoint })).statusCode).toBe(401);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: endpoint,
+          headers: { origin },
+          payload: save,
+        })
+      ).statusCode,
+    ).toBe(401);
+    for (const patch of [
+      { path: "AGENTS.md" },
+      { status: "approved" },
+      { owner: "Sam" },
+      { posted: true },
+      { text: "<script>alert(1)</script>" },
+      { text: "```sh\nrun\n```" },
+      { text: "[link](javascript:alert(1))" },
+      { text: "#!/bin/bash\nrun" },
+      { text: "---\ntitle: Secret\n---" },
+    ]) {
+      expect((await edit({ ...save, ...patch })).statusCode).toBe(400);
+    }
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/account/suggestions/${story.id}`,
+          headers: visitor,
+          payload: save,
+        })
+      ).statusCode,
+    ).toBe(404);
+    await policy("immediate", "review-all");
+    expect(
+      (await edit({ ...save, action: "submit", mode: "review-all" }))
+        .statusCode,
+    ).toBe(409);
+    expect((await load()).json().proposal).toBeNull();
+    const writes = await Promise.all([edit(save), edit(save)]);
+    expect(writes.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${id}/${revision}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await load()).statusCode).toBe(404);
+    expect((await edit({ ...save, version: 1 })).statusCode).toBe(404);
+  });
+
+  test("document suggestions show only posted submissions with contributor credit", async () => {
+    const { policy, edit, url, revision } = await suggestionFixture();
+    const page = async () => (await app.inject(url)).body;
+    await policy("first-post");
+    const submit = {
+      action: "submit",
+      version: 0,
+      text: "Pending wording.",
+      mode: "first-post",
+    };
+    expect((await edit(submit)).json().proposal.posted).toBe(false);
+    expect(await page()).not.toContain(submit.text);
+    await policy("immediate", "first-post");
+    expect(await page()).not.toContain(submit.text);
+    const post = {
+      ...submit,
+      mode: "immediate",
+      version: 1,
+      text: "Send a receipt after payment.",
+    };
+    expect((await edit(post)).json().proposal.posted).toBe(true);
+    const posted = await page();
+    expect(posted).toContain(`/suggest/${revision}`);
+    expect(posted).toContain("Submitted by Sam");
+    expect(posted).toContain(post.text);
+    expect(posted).not.toContain("visitor@example.test");
+    await edit({ action: "save", version: 2, text: "Private draft." });
+    expect(await page()).not.toContain("Private draft.");
+    expect(await page()).toContain(post.text);
+    await edit({ action: "withdraw", version: 3 });
+    expect(await page()).not.toContain(post.text);
+    const resumed = await edit({
+      action: "save",
+      version: 4,
+      text: "Revise again.",
+    });
+    expect(resumed.json().lastSubmission).toMatchObject({
+      text: post.text,
+      posted: false,
+    });
+  });
+
   test("private abuse reports throttle only the reporter for one minute", async () => {
     const { preview, publish, story, headers } = await publicationFixture();
     const selection = [story.id];

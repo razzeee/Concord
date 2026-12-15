@@ -26,6 +26,7 @@ import {
   publicStoryRevisions as publications,
   publicProjectRevisions as projects,
   publicStoryFollows,
+  suggestionPolicies,
 } from "@concord/database";
 import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
@@ -176,6 +177,7 @@ import {
   artifactRelationshipTypeSchema,
   artifactSearchFiltersSchema,
   publicationPreviewInputSchema,
+  changeSuggestionPolicySchema,
   publishStorySchema,
   publishProjectSchema,
   artifactStatusSchema,
@@ -583,7 +585,9 @@ export async function createApp(options: AppOptions) {
           };
           return;
         }
-        const reporting = route.url === "/api/reports";
+        const reporting =
+          route.url === "/api/reports" ||
+          route.url === "/api/account/suggestions/:revision";
         const pairing =
           route.url === "/api/runner-devices/pair" ||
           route.url === "/api/account/runners";
@@ -747,6 +751,7 @@ export async function createApp(options: AppOptions) {
       const isRead = method === "GET" || method === "HEAD";
       return (
         routeUrl === "/api/reports" ||
+        routeUrl.startsWith("/api/account/suggestions/") ||
         (!isRead && routeUrl.startsWith("/api/account/")) ||
         routeUrl.endsWith("/git-forge/personal") ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
@@ -809,7 +814,10 @@ export async function createApp(options: AppOptions) {
         request.routeOptions.url?.startsWith("/api/webhooks/schedules/") ||
         request.routeOptions.url?.endsWith("/web-search") ||
         request.routeOptions.url?.includes("/remote-connections");
-      if (privateReport) request.log.error("Private report request failed");
+      if (request.routeOptions.url?.startsWith("/api/account/suggestions/"))
+        request.log.error("Suggestion request failed");
+      else if (privateReport)
+        request.log.error("Private report request failed");
       else if (remoteCatalog)
         request.log.error("Remote catalog request failed");
       else if (
@@ -7406,6 +7414,79 @@ export async function createApp(options: AppOptions) {
     );
 
     registerPublicStories(app, db, requireUser);
+    app.get(
+      "/api/workspaces/:workspaceId/suggestion-policy",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.setup", {
+          indexedRead: true,
+        });
+        return suggestionPolicy(db, workspaceId);
+      },
+    );
+    async function suggestionPolicy(
+      executor: SqlExecutor,
+      workspaceId: string,
+    ) {
+      const [policy] = await executor
+        .select({ mode: suggestionPolicies.mode })
+        .from(suggestionPolicies)
+        .where(eq(suggestionPolicies.workspaceId, workspaceId));
+      return policy ?? { mode: "disabled" as const };
+    }
+    app.put(
+      "/api/workspaces/:workspaceId/suggestion-policy",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const workspaceId = idSchema.parse(
+          (request.params as { workspaceId: string }).workspaceId,
+        );
+        const { previous, mode } = changeSuggestionPolicySchema.parse(
+          request.body,
+        );
+        return db.transaction(async (tx) => {
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "workspace.setup",
+            { indexedRead: true },
+          );
+          if ((await suggestionPolicy(tx, workspaceId)).mode !== previous)
+            throw new HttpError(
+              409,
+              "policy_changed",
+              "The suggestion policy changed. Refresh and try again.",
+            );
+          await tx
+            .insert(suggestionPolicies)
+            .values({ workspaceId, mode })
+            .onConflictDoUpdate({
+              target: suggestionPolicies.workspaceId,
+              set: { mode },
+            });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "suggestions.policy_changed",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { previous, mode },
+          });
+          return { mode };
+        });
+      },
+    );
     registerPublicProjects(app, db);
     const activeProject = (workspaceId: string) =>
       and(eq(projects.workspaceId, workspaceId), isNull(projects.withdrawnAt));

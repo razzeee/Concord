@@ -1505,6 +1505,61 @@ export const publicProjectSchema = z.object({
   revision: idSchema,
   url: z.string(),
 });
+export const suggestionPolicySchema = z.object({
+  mode: z.enum(["disabled", "first-post", "review-all", "immediate"]),
+});
+export const changeSuggestionPolicySchema = suggestionPolicySchema
+  .extend({
+    previous: suggestionPolicySchema.shape.mode,
+  })
+  .strict();
+export type SuggestionPolicy = z.infer<typeof suggestionPolicySchema>;
+const suggestionVersion = z.number().int().nonnegative();
+const suggestionText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(20000)
+  .refine(
+    (value) =>
+      !/[<`]|~~~|^\s*(?:#!|---\s*$)|(?:javascript|vbscript|data)\s*:/im.test(
+        value,
+      ) &&
+      !/\p{Cc}/u.test(
+        value.replaceAll("\n", "").replaceAll("\r", "").replaceAll("\t", ""),
+      ),
+    "Suggest plain text without markup or executable content.",
+  );
+export const editSuggestionSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("save"),
+    version: suggestionVersion,
+    text: suggestionText,
+  }),
+  z.strictObject({
+    action: z.literal("submit"),
+    version: suggestionVersion,
+    text: suggestionText,
+    mode: suggestionPolicySchema.shape.mode,
+  }),
+  z.strictObject({ action: z.literal("withdraw"), version: suggestionVersion }),
+]);
+const proposalSchema = z.object({
+  status: z.enum(["draft", "submitted", "withdrawn"]),
+  version: suggestionVersion,
+  text: z.string(),
+  posted: z.boolean(),
+});
+export const documentSuggestionSchema = suggestionPolicySchema.extend({
+  revision: idSchema,
+  url: z.string(),
+  title: z.string(),
+  original: z.string(),
+  proposal: proposalSchema.nullable(),
+  lastSubmission: proposalSchema.nullable(),
+});
+export type DocumentSuggestion = z.infer<typeof documentSuggestionSchema>;
+
 export const publicStorySchema = z.object({
   id: idSchema,
   revision: idSchema,

@@ -1,13 +1,18 @@
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { containsSecret } from "./publication-preview.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   idSchema,
+  editSuggestionSchema,
   publicStoryQuerySchema,
   submitReportSchema,
 } from "@concord/contracts";
 import {
   type createDatabase,
   abuseReports,
+  documentSuggestions as suggestions,
+  suggestionPolicies,
+  workspaces,
   publicStoryRevisions as revisions,
   users,
   publicStoryVisible,
@@ -65,6 +70,7 @@ function page(
   row: Revision,
   comparison: Revision | undefined,
   history: Pick<Revision, "id" | "publishedAt">[],
+  posts: { name: string; text: string }[],
 ) {
   const url = path(row.storyId);
   const entries = history.map(({ id, publishedAt }, i) => {
@@ -74,6 +80,8 @@ function page(
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(row.document.title)}</title>
   <style>html{color-scheme:light dark}body{font:1.1rem/1.6 system-ui;max-inline-size:44rem;margin:3rem auto;padding-inline:1rem;overflow-wrap:anywhere}h1{line-height:1.2}p{white-space:pre-wrap}img{display:block;max-inline-size:100%}span{display:inline-flex;align-items:center;gap:.5rem}section{border-block-start:1px solid GrayText;padding-block:1rem}</style>
   <main>${comparison ? `<h2>Compared with</h2>${article(comparison)}<hr><h2>Selected revision</h2>` : ""}${article(row)}
+  <p><a href="/suggest/${row.id}">Suggest a change</a></p>
+  ${posts.length ? `<h2>Suggested changes</h2>${posts.map((post) => `<section>Submitted by ${escape(post.name)}<p>${escape(post.text)}</p></section>`).join("")}` : ""}
   <nav><h2>Public revisions</h2><a href="${url}">Latest revision</a><ul>${entries.join("")}</ul></nav></main></html>`;
 }
 
@@ -99,6 +107,139 @@ export function registerPublicStories(
   function visible(storyId: string) {
     return and(eq(revisions.storyId, storyId), publicStoryVisible());
   }
+  async function suggestion(request: FastifyRequest, reply: FastifyReply) {
+    protect(reply);
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const revision = idSchema.parse(
+      (request.params as { revision: string }).revision,
+    );
+    const change =
+      request.method === "POST"
+        ? editSuggestionSchema.parse(request.body)
+        : null;
+    const result = await db.transaction(async (tx) => {
+      if (change) {
+        await tx
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .innerJoin(revisions, eq(workspaces.id, revisions.workspaceId))
+          .where(eq(revisions.id, revision))
+          .for("update", { of: workspaces });
+      }
+      const [base] = await tx
+        .select({
+          workspaceId: revisions.workspaceId,
+          storyId: revisions.storyId,
+          document: revisions.document,
+          mode: suggestionPolicies.mode,
+        })
+        .from(revisions)
+        .leftJoin(
+          suggestionPolicies,
+          eq(suggestionPolicies.workspaceId, revisions.workspaceId),
+        )
+        .where(and(eq(revisions.id, revision), publicStoryVisible()));
+      if (!base) return 404;
+      const mode = base.mode ?? "disabled";
+      const [approved] =
+        mode === "first-post" && change?.action === "submit"
+          ? await tx
+              .select({ version: suggestions.version })
+              .from(suggestions)
+              .innerJoin(revisions, eq(revisions.id, suggestions.revision))
+              .where(
+                and(
+                  eq(revisions.workspaceId, base.workspaceId),
+                  eq(suggestions.contributorId, user.id),
+                  sql`${suggestions.status} = 'accepted'`,
+                ),
+              )
+              .limit(1)
+          : [];
+      const own = and(
+        eq(suggestions.revision, revision),
+        eq(suggestions.contributorId, user.id),
+      );
+      const fields = {
+        text: suggestions.text,
+        status: suggestions.status,
+        version: suggestions.version,
+        posted: suggestions.posted,
+      };
+      const latest = (submitted = false) =>
+        tx
+          .select(fields)
+          .from(suggestions)
+          .where(
+            and(
+              own,
+              submitted ? eq(suggestions.status, "submitted") : undefined,
+            ),
+          )
+          .orderBy(desc(suggestions.version))
+          .limit(1);
+      let [proposal] = await latest();
+      if (change) {
+        if (change.action !== "withdraw" && mode === "disabled") return 403;
+        if (change.action !== "withdraw" && containsSecret(change.text))
+          return 400;
+        if (change.version !== (proposal?.version ?? 0)) return 409;
+        if (
+          change.action === "withdraw" &&
+          (!proposal || proposal.status === "withdrawn")
+        )
+          return 409;
+        if (
+          change.action === "submit" &&
+          (mode !== change.mode || change.text === base.document.text.trim())
+        )
+          return 409;
+        const status =
+          change.action === "withdraw"
+            ? "withdrawn"
+            : change.action === "save"
+              ? "draft"
+              : "submitted";
+        [proposal] = await tx
+          .insert(suggestions)
+          .values({
+            contributorId: user.id,
+            revision,
+            version: change.version + 1,
+            status,
+            text: change.action === "withdraw" ? proposal!.text : change.text,
+            posted:
+              status === "submitted" && (mode === "immediate" || !!approved),
+          })
+          .returning(fields);
+      }
+      const [lastSubmission] = await latest(true);
+      if (lastSubmission?.posted && proposal?.status !== "submitted") {
+        const [withdrawal] = await tx
+          .select({ version: suggestions.version })
+          .from(suggestions)
+          .where(and(own, eq(suggestions.status, "withdrawn")))
+          .orderBy(desc(suggestions.version))
+          .limit(1);
+        if (withdrawal && withdrawal.version > lastSubmission.version)
+          lastSubmission.posted = false;
+      }
+      return {
+        revision,
+        url: `${path(base.storyId)}?revision=${revision}`,
+        title: base.document.title,
+        original: base.document.text,
+        mode,
+        proposal: proposal ?? null,
+        lastSubmission: lastSubmission ?? null,
+      };
+    });
+    if (typeof result === "number") return reply.code(result).send();
+    return result;
+  }
+  app.get("/api/account/suggestions/:revision", suggestion);
+  app.post("/api/account/suggestions/:revision", suggestion);
   app.post("/api/reports", async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
@@ -229,9 +370,44 @@ export function registerPublicStories(
         });
       }
     }
-    return reply
-      .type("text/html; charset=utf-8")
-      .send(page(row, comparison, history));
+    const latest = db
+      .selectDistinctOn([suggestions.contributorId], {
+        contributorId: suggestions.contributorId,
+        text: suggestions.text,
+        posted: suggestions.posted,
+        createdAt: suggestions.createdAt,
+      })
+      .from(suggestions)
+      .where(
+        and(eq(suggestions.revision, row.id), ne(suggestions.status, "draft")),
+      )
+      .orderBy(suggestions.contributorId, desc(suggestions.version))
+      .as("latest");
+    const posts = await db
+      .select({
+        name: users.name,
+        deletedAt: users.deletedAt,
+        text: latest.text,
+      })
+      .from(latest)
+      .innerJoin(users, eq(users.id, latest.contributorId))
+      .where(eq(latest.posted, true))
+      .orderBy(desc(latest.createdAt));
+    return reply.type("text/html; charset=utf-8").send(
+      page(
+        row,
+        comparison,
+        history,
+        posts.map(({ name, deletedAt, text }) => ({
+          name: deletedAt
+            ? "Ghost"
+            : name.includes("@") || containsSecret(name)
+              ? "Contributor"
+              : name,
+          text,
+        })),
+      ),
+    );
   });
   app.get(
     "/api/public/stories/:storyId/:revision/attachments/:index",

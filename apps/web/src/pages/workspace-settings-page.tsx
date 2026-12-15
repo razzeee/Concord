@@ -1,6 +1,7 @@
 import {
   gitForgeConnectionSchema,
   projectProgressSchema,
+  suggestionPolicySchema,
   workbenchPermissionModeSchema,
 } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
@@ -900,6 +901,56 @@ export function WorkspaceSettingsPage({
   );
 }
 
+function SuggestionPolicyField({ workspaceId }: { workspaceId: string }) {
+  const policy = concord.useGetApiWorkspacesWorkspaceIdSuggestionPolicy(
+    workspaceId,
+    { query: { refetchInterval: 10000 } },
+  );
+  const change = concord.usePutApiWorkspacesWorkspaceIdSuggestionPolicy({
+    mutation: { onSettled: () => policy.refetch() },
+  });
+  const error = policy.error ?? change.error;
+  return (
+    <Field>
+      <FieldLabel htmlFor="suggestions">Suggested edits</FieldLabel>
+      <NativeSelect
+        id="suggestions"
+        disabled={!policy.data || change.isPending}
+        value={policy.data?.mode ?? ""}
+        onChange={(event) => {
+          const mode = suggestionPolicySchema.shape.mode.parse(
+            event.target.value,
+          );
+          if (policy.data)
+            change.mutate({
+              workspaceId,
+              data: { previous: policy.data.mode, mode },
+            });
+        }}
+      >
+        {!policy.data ? (
+          <NativeSelectOption value="">Unavailable</NativeSelectOption>
+        ) : null}
+        <NativeSelectOption value="disabled">Disabled</NativeSelectOption>
+        <NativeSelectOption value="first-post">
+          Review the first suggestion
+        </NativeSelectOption>
+        <NativeSelectOption value="review-all">
+          Review every suggestion
+        </NativeSelectOption>
+        <NativeSelectOption value="immediate">
+          Post immediately
+        </NativeSelectOption>
+      </NativeSelect>
+      <p className="text-muted-foreground">
+        Registered users can suggest changes to public stories. Posting a
+        suggestion never changes the story.
+      </p>
+      {error ? <RequestErrorAlert error={error} /> : null}
+    </Field>
+  );
+}
+
 function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
   const [choices, setChoices] = useState<PublicationPreview["choices"]>([]);
   const preview = concord.usePostApiWorkspacesWorkspaceIdPublicationPreview({
@@ -978,6 +1029,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
       description="Publish a story or share project progress. Previewing does not change public access."
     >
       <div className="flex flex-col items-start gap-4 text-sm wrap-anywhere">
+        <SuggestionPolicyField workspaceId={workspaceId} />
         {error ? <RequestErrorAlert error={error} /> : null}
         {progress.data ? (
           <div className="flex w-full flex-wrap items-center justify-between gap-2 motion-safe:animate-in motion-safe:fade-in">
