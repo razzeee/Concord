@@ -12,7 +12,7 @@ Implement the approved active tickets on one **integration branch**. The spec su
 
 The **frontier** contains tickets whose dependencies are complete. It can be empty while work remains open.
 
-Start every subagent with a fresh context window.
+Delegate all hands-on work, including debugging, to subagents, each started with a fresh context window.
 
 Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: to the spec, tickets, research notes, and previous commits. Don't duplicate information already available via pointers.
 
@@ -41,6 +41,6 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. Fix all issues raised by the code review in a single fresh **implementer subagent**.
 
-8. Report the review and integration branch in chat. Ask before posting a review or changing a PR's state.
+8. Report the review and integration branch in chat. Ask before updating a draft PR's body, posting a review or changing a PR's state. Keep the closing references when updating the body.
 
 9. Remove clean implementer worktrees only after verifying their work is on the integration branch.
