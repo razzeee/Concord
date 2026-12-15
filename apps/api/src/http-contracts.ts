@@ -842,6 +842,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.authoringContextSchema,
     c.authoringContextInputSchema,
   ),
+  "POST /changes/suggest": response(
+    200,
+    c.proposedChangesSchema,
+    c.suggestChangesSchema,
+  ),
   "POST /changes/draft-story": response(
     200,
     c.draftStoryResponseSchema,

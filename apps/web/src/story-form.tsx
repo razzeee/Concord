@@ -1,5 +1,6 @@
 import * as concord from "@/api/generated/concord";
 import { ConsultedSources, useAuthoringContext } from "@/authoring-context";
+import { ProposedEdits } from "@/proposed-edits";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import { replaceEqualDeep } from "@tanstack/react-query";
@@ -117,6 +118,7 @@ function SectionFindingPills({
 export function StoryForm({
   workspaceId,
   authoring,
+  suggestId,
   draft,
   initialArtifact,
   initialDirty = false,
@@ -140,6 +142,7 @@ export function StoryForm({
   renderSubmission,
 }: {
   workspaceId: string;
+  suggestId?: string | undefined;
   authoring?:
     | {
         requestId: string;
@@ -622,6 +625,36 @@ export function StoryForm({
             )}
             {context.panel}
           </div>
+        )}
+        {suggestId && !repair && (
+          <ProposedEdits
+            workspaceId={workspaceId}
+            requestId={suggestId}
+            type="story"
+            baseRevision={draft.baseRevision}
+            references={context.references}
+            fields={{
+              title: artifact.title,
+              description: bodyFields.description,
+              acceptanceCriteria: bodyFields.acceptanceCriteria,
+            }}
+            inputs={{
+              "story-title": "title",
+              "story-description": "description",
+              "story-criteria": "acceptanceCriteria",
+            }}
+            disabled={
+              drafting ||
+              pending ||
+              saveDisabled ||
+              Boolean(localError || projection.errors.length)
+            }
+            apply={(field, value, source) => {
+              if (authoring) assistance.current = source;
+              if (field === "title") change({ title: value });
+              else if (field !== "markdown") markdownChange(field, value);
+            }}
+          />
         )}
         <FieldSet disabled={pending}>
           <FieldLegend className="sr-only">Story details</FieldLegend>

@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Offer Suggest changes on a whole story, a document, selected text or an existing match. Show individual changes against the captured version.
-- [ ] Accept one edit and reject another without altering surrounding text. Surface concurrent edits for review instead of overwriting them. Preserve the normal publication workflow.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Offer Suggest changes on a whole story, a document, selected text or an existing match. Show individual changes against the captured version.
+- [x] Accept one edit and reject another without altering surrounding text. Surface concurrent edits for review instead of overwriting them. Preserve the normal publication workflow.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
