@@ -7,9 +7,11 @@
 import type { PostApiWorkspacesWorkspaceIdDraftsBodyArtifact } from './postApiWorkspacesWorkspaceIdDraftsBodyArtifact';
 import type { PostApiWorkspacesWorkspaceIdDraftsBodyAssistance } from './postApiWorkspacesWorkspaceIdDraftsBodyAssistance';
 import type { PostApiWorkspacesWorkspaceIdDraftsBodyFindingSelection } from './postApiWorkspacesWorkspaceIdDraftsBodyFindingSelection';
+import type { PostApiWorkspacesWorkspaceIdDraftsBodyGap } from './postApiWorkspacesWorkspaceIdDraftsBodyGap';
 import type { PostApiWorkspacesWorkspaceIdDraftsBodyReviewUpdate } from './postApiWorkspacesWorkspaceIdDraftsBodyReviewUpdate';
 
 export type PostApiWorkspacesWorkspaceIdDraftsBody = {
+  gap?: PostApiWorkspacesWorkspaceIdDraftsBodyGap;
   assistance?: PostApiWorkspacesWorkspaceIdDraftsBodyAssistance;
   /** @pattern ^[a-f0-9]{64}$ */
   confirmedRelated?: string;

@@ -68309,6 +68309,25 @@
                               "type": "string"
                             }
                           },
+                          "verification": {
+                            "type": "object",
+                            "properties": {
+                              "revision": {
+                                "type": "string"
+                              },
+                              "confirmed": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "revision",
+                              "confirmed"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "missingId": {
+                            "type": "string"
+                          },
                           "id": {
                             "type": "string",
                             "format": "uuid",
@@ -68499,8 +68518,34 @@
                                         "type": {
                                           "type": "string",
                                           "enum": [
+                                            "draft_discarded"
+                                          ]
+                                        },
+                                        "draftNumber": {
+                                          "type": "integer",
+                                          "exclusiveMinimum": 0,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "type",
+                                        "draftNumber"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "type": {
+                                          "type": "string",
+                                          "enum": [
                                             "draft_created"
                                           ]
+                                        },
+                                        "draftNumber": {
+                                          "type": "integer",
+                                          "exclusiveMinimum": 0,
+                                          "maximum": 9007199254740991
                                         }
                                       },
                                       "required": [
@@ -74610,6 +74655,26 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "gap": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "version": {
+                        "type": "string",
+                        "minLength": 64,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "version"
+                    ],
+                    "additionalProperties": false
+                  },
                   "assistance": {
                     "type": "object",
                     "properties": {

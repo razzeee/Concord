@@ -270,6 +270,54 @@ async function workspaceGaps(page: Page) {
   return { evidence, gap, code, manual, alex, decisions, designEvidence };
 }
 
+test("review a correction before saving linked work", async ({
+  page,
+  isMobile,
+}) => {
+  const { gap } = await workspaceGaps(page);
+  let saved = false;
+  await page.route("**/drafts", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON();
+    expect(body.gap).toEqual({ id: gap.id, version: gap.version });
+    expect(body.artifact.markdown).toBe(gap.relatedEvidence.quote);
+    Object.assign(gap, {
+      status: "in_progress",
+      proposal: {
+        kind: "draft",
+        draftNumber: 7,
+        href: "/atlas/drafts/7",
+        revision: gap.evidence.revision,
+      },
+    });
+    saved = true;
+    return route.fulfill({ status: 201, json: { number: 7 } });
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/atlas/gaps?gap=refund");
+  const detail = isMobile
+    ? page.getByRole("article")
+    : page.getByRole("dialog");
+  await expect(detail).toContainText(gap.relatedEvidence.quote);
+  await detail
+    .getByRole("button", { name: "Draft a corrective story" })
+    .click();
+  const confirm = page.getByRole("button", { name: "Save linked draft" });
+  await expect(page.getByLabel("Proposed text")).toHaveValue(/30 days/);
+  await expect(confirm).toBeEnabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(saved).toBe(false);
+  await detail.getByRole("button", { name: "Edit the requirement" }).click();
+  await expect(page.getByLabel("Proposed text")).toHaveValue(
+    gap.relatedEvidence.quote,
+  );
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect.poll(() => saved).toBe(true);
+  await expect(detail.getByRole("link", { name: "Draft #7" })).toBeVisible();
+});
+
 test("browse consolidated gaps and return to the selected finding", async ({
   page,
   isMobile,
@@ -381,6 +429,12 @@ test("browse consolidated gaps and return to the selected finding", async ({
   await expect(detail).toContainText(code.relatedEvidence.quote);
   await expect(detail).toContainText("src/Checkout.tsx:7");
   await expect(detail).toContainText(code.relatedEvidence.revision);
+  await detail.getByRole("button", { name: "Edit the requirement" }).click();
+  await expect(page.getByLabel("Proposed text")).toHaveValue(evidence.quote);
+  await expect(
+    page.getByRole("button", { name: "Save linked draft" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
   await page.goBack();
   await expect(mobile).toBeFocused();
   await filter("Source", "All sources");

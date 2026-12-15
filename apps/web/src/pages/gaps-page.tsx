@@ -5,6 +5,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import * as concord from "@/api/generated/concord";
 import { FindGaps } from "@/components/find-gaps";
 import { GapActions, ReportGapDialog } from "@/components/gap-triage";
+import { GapRemedies } from "@/components/gap-remedies";
 import { Button } from "@/components/ui/button";
 import {
   NativeSelect,
@@ -153,16 +154,28 @@ function GapDetails({ gap }: { gap: Gap }) {
           </a>
         </section>
       )}
-      {!!gap.actions.length && (
+      {gap.verification && (
         <section>
-          <h2 className="mb-1 font-semibold">Possible actions</h2>
-          <ul className="list-disc ps-5">
-            {gap.actions.map((action) => (
-              <li key={action}>{action}</li>
-            ))}
-          </ul>
+          <h2 className="font-semibold">
+            {gap.verification.confirmed
+              ? "Verified in published context"
+              : "Needs review"}
+          </h2>
+          {!gap.verification.confirmed && (
+            <p>
+              Concord could not confirm that publication addressed this gap.
+            </p>
+          )}
+          <code className="text-xs text-muted-foreground">
+            {gap.verification.revision}
+          </code>
         </section>
       )}
+      <GapRemedies
+        key={`remedy-${gap.id}`}
+        workspaceId={workspaceId}
+        gap={gap}
+      />
       <GapActions key={gap.id} gap={gap} workspaceId={workspaceId} />
     </div>
   );

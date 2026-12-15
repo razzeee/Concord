@@ -34,7 +34,19 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItemActivityItemAction = {
 } | {
   type: 'found';
 } | {
+  type: 'draft_discarded';
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  draftNumber: number;
+} | {
   type: 'draft_created';
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  draftNumber?: number;
 } | {
   type: 'report';
 } | {

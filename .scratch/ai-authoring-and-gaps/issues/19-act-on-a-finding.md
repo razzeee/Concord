@@ -8,9 +8,9 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Offer a new draft, reviewed edit or link proposal as appropriate. For inconsistent rules offer both a requirement correction and a corrective story. Require confirmation before changes.
-- [ ] Saving linked work marks In progress. Discarding the last proposal reopens an outstanding gap. A pending review cannot resolve it.
-- [ ] After publication verify the specific discrepancy against the authoritative revision. Resolve only on confirmation and retain inconclusive results for review.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Offer a new draft, reviewed edit or link proposal as appropriate. For inconsistent rules offer both a requirement correction and a corrective story. Require confirmation before changes.
+- [x] Saving linked work marks In progress. Discarding the last proposal reopens an outstanding gap. A pending review cannot resolve it.
+- [x] After publication verify the specific discrepancy against the authoritative revision. Resolve only on confirmation and retain inconclusive results for review.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

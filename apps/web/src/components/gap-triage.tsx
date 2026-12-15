@@ -229,7 +229,11 @@ function describe(action: Gap["activity"][number]["action"]) {
     case "found":
       return "found this gap in a scan.";
     case "draft_created":
-      return "created the linked draft.";
+      return action.draftNumber
+        ? `linked draft #${action.draftNumber}.`
+        : "created the linked draft.";
+    case "draft_discarded":
+      return `discarded draft #${action.draftNumber}.`;
     case "report":
       return "reported the gap";
     case "assign":

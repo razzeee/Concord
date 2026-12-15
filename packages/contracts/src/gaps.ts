@@ -166,7 +166,14 @@ const gapActivitySchema = z.object({
   action: z.discriminatedUnion("type", [
     ...decisions,
     z.object({ type: z.literal("found") }),
-    z.object({ type: z.literal("draft_created") }),
+    z.object({
+      type: z.literal("draft_discarded"),
+      draftNumber: z.number().int().positive(),
+    }),
+    z.object({
+      type: z.literal("draft_created"),
+      draftNumber: z.number().int().positive().optional(),
+    }),
     z.object({ type: z.literal("report") }),
     z.object({ type: z.literal("assign"), member: gapMemberSchema.nullable() }),
   ]),
@@ -174,6 +181,10 @@ const gapActivitySchema = z.object({
 export type GapActivity = z.infer<typeof gapActivitySchema>;
 
 export const gapSchema = gapAssessmentSchema.extend({
+  verification: z
+    .object({ revision: z.string(), confirmed: z.boolean() })
+    .optional(),
+  missingId: z.string().optional(),
   id: z.uuid(),
   documentType: z.string(),
   feature: z.object({ id: z.string(), title: z.string() }).nullable(),

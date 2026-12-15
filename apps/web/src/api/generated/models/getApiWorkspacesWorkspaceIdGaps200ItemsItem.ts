@@ -15,6 +15,7 @@ import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemProposal } from './getA
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemScope } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemScope';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemStatus';
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemVerification } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemVerification';
 
 export type GetApiWorkspacesWorkspaceIdGaps200ItemsItem = {
   kind: GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind;
@@ -24,6 +25,8 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItem = {
   impactReason: string;
   uncertainty: string;
   actions: string[];
+  verification?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemVerification;
+  missingId?: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   documentType: string;
