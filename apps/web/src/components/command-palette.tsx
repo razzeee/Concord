@@ -32,6 +32,7 @@ const destinations: Array<{
   { label: "Stories", path: "/product", capability: "product" },
   { label: "Design", path: "/design", capability: "design" },
   { label: "Documents", path: "/artifacts" },
+  { label: "Gaps", path: "/gaps", capability: "product" },
   { label: "Code", path: "/code" },
   { label: "Workbench", path: "/workbench" },
   { label: "Schedules", path: "/schedules" },

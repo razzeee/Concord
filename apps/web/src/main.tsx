@@ -156,6 +156,7 @@ import { useBulkStoryEdit } from "@/bulk-story-edit";
 import { orderStories, storyOrder, StoryOrderSelect } from "@/story-order";
 import { StoryList, StoryRow } from "@/components/story-list";
 import { FindGaps } from "@/components/find-gaps";
+import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
 import { editableArtifactFields } from "@concord/context/editable";
 import { SubmitContextChange } from "@/components/submit-context-change";
 import { ChangeComparison } from "@/components/change-comparison";
@@ -318,6 +319,7 @@ import {
   CalendarClockIcon,
   PlusIcon,
   SearchIcon,
+  ScanSearchIcon,
   SettingsIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -996,6 +998,12 @@ function prefetchModuleData(
   }
 }
 
+const gapsRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/gaps",
+  validateSearch: gapSearch,
+  component: GapsPage,
+});
 const productModuleRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/product",
@@ -1177,6 +1185,7 @@ const routeTree = rootRoute.addChildren([
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
       productModuleRoute,
+      gapsRoute,
       designModuleRoute,
       deliveryModuleRoute,
       membersRoute,
@@ -3319,6 +3328,7 @@ function activeWorkspaceTab(
   const segments = pathname.split("/").filter(Boolean);
   const section = segments[1] ?? "";
   if (!section) return "activity";
+  if (section === "gaps") return section;
   if (section === "product" || section === "design" || section === "delivery")
     return section;
   if (section === "artifacts")
@@ -3356,6 +3366,10 @@ function WorkspaceLayout() {
     },
   );
   const schedulesAttentionCount = schedulesSummary.data?.attentionCount ?? 0;
+  const gaps = useGaps(workspace);
+  const openCount = gaps.isError ? undefined : gaps.data?.openCount;
+  const gapsLabel =
+    openCount === undefined ? "Gaps" : `Gaps, ${openCount} open`;
   const { pathname, search } = useRouterState({
     select: (state) => ({
       pathname: state.location.pathname,
@@ -3369,6 +3383,7 @@ function WorkspaceLayout() {
     {
       activity: "Overview",
       product: "Stories",
+      gaps: "Gaps",
       design: "Design",
       artifacts: "Documents",
       code: "Code",
@@ -3603,6 +3618,23 @@ function WorkspaceLayout() {
                             <FileTextIcon className="size-4 shrink-0" />
                             {!collapsed ? "Documents" : null}
                           </Link>
+                          {hasProduct ? (
+                            <Link
+                              to="/$workspaceSlug/gaps"
+                              params={{ workspaceSlug }}
+                              title={gapsLabel}
+                              aria-label={gapsLabel}
+                              className={navLink("gaps")}
+                            >
+                              <ScanSearchIcon className="size-4 shrink-0" />
+                              {!collapsed && "Gaps"}
+                              {!collapsed && openCount !== undefined && (
+                                <span className="ms-auto rounded-full bg-muted px-2 text-xs tabular-nums">
+                                  {openCount} open
+                                </span>
+                              )}
+                            </Link>
+                          ) : null}
 
                           {collapsed ? (
                             <div className={groupLabel} aria-hidden />
