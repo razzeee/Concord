@@ -1,5 +1,6 @@
 import { z } from "zod";
 export * from "./remote-catalog.js";
+export * from "./gaps.js";
 import { adminUserOidcIdentitySchema } from "./admin.js";
 import {
   commandDestinationSchema,

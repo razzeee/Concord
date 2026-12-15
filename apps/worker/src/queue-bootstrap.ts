@@ -39,6 +39,7 @@ export async function createWorkerQueues(
     retryLimit: gitForgeWebhookRetryLimit,
   });
   await boss.createQueue("analysis-session");
+  await boss.createQueue("gap-scan");
   await boss.createQueue("command-output-cleanup", {
     retryLimit: 2,
     retryDelay: 10,

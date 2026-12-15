@@ -1496,6 +1496,67 @@ export const indexedContextLinks = pgTable(
   ],
 );
 
+export const gapScans = pgTable("gap_scans", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  requestedByUserId: uuid("requested_by_user_id")
+    .notNull()
+    .references(() => users.id),
+  runId: uuid("run_id")
+    .notNull()
+    .references(() => contextIndexRuns.id, { onDelete: "cascade" }),
+  sourceGeneration: integer("source_generation").notNull(),
+  capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
+  scope: text("scope").notNull().default("published"),
+  status: text("status").notNull().default("queued"),
+  storyCount: integer("story_count"),
+  errorCode: text("error_code"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+});
+
+export const gaps = pgTable(
+  "gaps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    subject: text("subject").notNull(),
+    discrepancy: text("discrepancy").notNull(),
+    status: text("status").notNull().default("open"),
+  },
+  (table) => [
+    unique("gap_identity").on(
+      table.workspaceId,
+      table.subject,
+      table.discrepancy,
+    ),
+  ],
+);
+
+export const gapEvidence = pgTable(
+  "gap_evidence",
+  {
+    gapId: uuid("gap_id")
+      .notNull()
+      .references(() => gaps.id, { onDelete: "cascade" }),
+    scanId: uuid("scan_id")
+      .notNull()
+      .references(() => gapScans.id, { onDelete: "cascade" }),
+    artifactId: uuid("artifact_id")
+      .notNull()
+      .references(() => indexedContextArtifacts.id, { onDelete: "cascade" }),
+    quote: text("quote").notNull(),
+    reason: text("reason").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.gapId, table.scanId] })],
+);
+
 export const indexedContextRelationships = pgTable(
   "indexed_context_relationships",
   {
