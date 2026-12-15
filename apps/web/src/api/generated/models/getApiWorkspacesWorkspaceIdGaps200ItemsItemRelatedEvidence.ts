@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidenceCode } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidenceCode';
 
 export type GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence = {
   stableId: string;
@@ -11,4 +12,5 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence = {
   path: string;
   quote: string;
   revision: string;
+  code?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidenceCode;
 };

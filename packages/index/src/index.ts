@@ -127,6 +127,121 @@ function scriptKind(path: string): ts.ScriptKind | undefined {
   return undefined;
 }
 
+export function applicationSignals(path: string, content: string) {
+  const signals: {
+    label: string;
+    value?: number;
+    quote: string;
+    line: number;
+  }[] = [];
+  const kind = scriptKind(path);
+  if (kind === undefined || !/(<\w|const\s)/.test(content)) return signals;
+  const source = ts.createSourceFile(
+    path,
+    content,
+    ts.ScriptTarget.Latest,
+    false,
+    kind,
+  );
+  function lineAt(position: number) {
+    return source.getLineAndCharacterOfPosition(position).line + 1;
+  }
+  function control(node: ts.JsxElement | ts.JsxSelfClosingElement) {
+    const opening = ts.isJsxElement(node) ? node.openingElement : node;
+    const tag = opening.tagName.getText(source);
+    function attribute(name: string) {
+      for (const prop of opening.attributes.properties) {
+        if (
+          ts.isJsxAttribute(prop) &&
+          prop.name.getText(source) === name &&
+          prop.initializer &&
+          ts.isStringLiteral(prop.initializer)
+        )
+          return prop.initializer;
+      }
+      return undefined;
+    }
+    const input =
+      tag === "input" &&
+      /^(submit|button)$/.test(attribute("type")?.text ?? "");
+    if (!input && !["button", "Button", "a", "Link", "MenuItem"].includes(tag))
+      return;
+    if (
+      tag === "a" &&
+      !opening.attributes.properties.some(
+        (p) =>
+          ts.isJsxAttribute(p) &&
+          ["href", "onClick"].includes(p.name.getText(source)),
+      )
+    )
+      return;
+    const literal =
+      attribute("aria-label") ?? (input ? attribute("value") : undefined);
+    if (literal) {
+      const label = literal.text.trim();
+      if (label && label.length <= 200)
+        signals.push({
+          line: lineAt(
+            literal.getStart(source) + 1 + literal.text.indexOf(label),
+          ),
+          label,
+          quote: label,
+        });
+      return;
+    }
+    if (!ts.isJsxElement(node)) return;
+    let children = node.children;
+    while (
+      children.length === 1 &&
+      children[0] &&
+      ts.isJsxElement(children[0]) &&
+      children[0].openingElement.tagName.getText(source) === "span"
+    )
+      children = children[0].children;
+    const [text] = children;
+    if (children.length !== 1 || !text || !ts.isJsxText(text)) return;
+    const label = text.text.trim();
+    if (label && label.length <= 200)
+      signals.push({
+        label,
+        quote: label,
+        line: lineAt(text.getFullStart() + text.text.indexOf(label)),
+      });
+  }
+  function visit(node: ts.Node) {
+    if (ts.isVariableDeclarationList(node) && node.flags & ts.NodeFlags.Const) {
+      for (const declaration of node.declarations) {
+        const { name, initializer } = declaration;
+        if (
+          !ts.isIdentifier(name) ||
+          !initializer ||
+          !ts.isNumericLiteral(initializer)
+        )
+          continue;
+        const label = name.text
+          .replace(/([a-z])([A-Z])/g, "$1 $2")
+          .replaceAll("_", " ")
+          .toLowerCase();
+        if (
+          /\b(days|weeks|months|minutes|hours)$/.test(label) &&
+          /^\w+\s*=\s*\d+$/.test(declaration.getText(source))
+        )
+          signals.push({
+            label,
+            value: Number(initializer.text),
+            quote: declaration.getText(source),
+            line: lineAt(name.getStart(source)),
+          });
+      }
+    }
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node))
+      control(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return signals;
+}
+
 function symbolKind(node: ts.Node): ApplicationSymbolKind | undefined {
   if (ts.isFunctionDeclaration(node)) return "function";
   if (ts.isClassDeclaration(node)) return "class";

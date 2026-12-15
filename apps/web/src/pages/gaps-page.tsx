@@ -61,12 +61,13 @@ function label(value: string) {
 }
 
 function values(gap: Gap, key: Filter): string[] {
-  if (key === "source")
-    return [
-      gap.scope,
-      ...(gap.proposal ? [gap.proposal.kind] : []),
-      ...(gap.designEvidence ? ["penpot"] : []),
-    ];
+  if (key === "source") {
+    const sources: string[] = [gap.scope];
+    if (gap.proposal) sources.push(gap.proposal.kind);
+    if (gap.relatedEvidence?.code) sources.push("application_code");
+    if (gap.designEvidence) sources.push("penpot");
+    return sources;
+  }
   if (key === "assignee") return [gap.assignee?.id ?? "unassigned"];
   return [gap[key]];
 }
@@ -80,6 +81,10 @@ function watchWidth(update: () => void) {
 function GapDetails({ gap }: { gap: Gap }) {
   const { workspaceId } = useWorkspaceRoute();
   const design = gap.designEvidence;
+  const citations: Gap["relatedEvidence"][] = [
+    gap.evidence,
+    gap.relatedEvidence,
+  ];
   return (
     <div className="grid min-w-0 gap-5 text-sm [overflow-wrap:anywhere]">
       <div>
@@ -95,8 +100,12 @@ function GapDetails({ gap }: { gap: Gap }) {
         <p className="text-muted-foreground">{gap.uncertainty}</p>
       </section>
       <section className="grid gap-3">
-        <h2 className="font-semibold">Published evidence</h2>
-        {[gap.evidence, gap.relatedEvidence].map(
+        <h2 className="font-semibold">
+          {gap.relatedEvidence?.code
+            ? "Published context and application code"
+            : "Published evidence"}
+        </h2>
+        {citations.map(
           (citation) =>
             citation && (
               <blockquote
@@ -104,9 +113,14 @@ function GapDetails({ gap }: { gap: Gap }) {
                 key={citation.path}
               >
                 <p className="font-medium">{citation.title}</p>
-                {citation.quote !== citation.title && <p>{citation.quote}</p>}
+                {citation.code ? (
+                  <code className="whitespace-pre-wrap">{citation.quote}</code>
+                ) : citation.quote !== citation.title ? (
+                  <p>{citation.quote}</p>
+                ) : null}
                 <code className="text-xs text-muted-foreground">
                   {citation.path}
+                  {citation.code && `:${citation.code.line}`}
                   <br />
                   {citation.revision}
                 </code>

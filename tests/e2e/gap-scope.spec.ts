@@ -192,7 +192,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
       /story and screen titles.*Penpot object names/,
     );
     await expect(dialog).toContainText(
-      /records repository revisions without comparing code/,
+      /compares static JSX control labels and duration constants with published text/,
     );
     await expect(dialog.getByLabel("Include product ideas")).not.toBeChecked();
     if (!path.startsWith("/product")) {

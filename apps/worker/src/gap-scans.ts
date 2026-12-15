@@ -1,4 +1,4 @@
-import { loadWorkspaceAccess } from "@concord/auth";
+import { loadWorkspaceMembership, verifyRepositoryAccess } from "@concord/auth";
 import { storyCoverage } from "@concord/context";
 import { gapScanJobSchema, missingStoryAssessment } from "@concord/contracts";
 import {
@@ -18,6 +18,7 @@ import { decideWorkspaceAction } from "@concord/policy";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { currentDocument, documentGaps } from "./document-gaps.js";
 import { designGaps } from "./design-gaps.js";
+import { applicationGaps } from "./application-gaps.js";
 import { suggestProductIdeas } from "./product-ideas.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -49,7 +50,7 @@ export async function processGapScan(
         .where(running);
     };
     const { workspaceId, runId } = scan;
-    const access = await loadWorkspaceAccess(
+    const access = await loadWorkspaceMembership(
       tx,
       scan.requestedByUserId,
       workspaceId,
@@ -70,6 +71,7 @@ export async function processGapScan(
       .select({
         revision: contextIndexRuns.revision,
         connectionId: contextIndexRuns.connectionId,
+        url: repositoryConnections.url,
       })
       .from(contextIndexRuns)
       .innerJoin(
@@ -82,6 +84,9 @@ export async function processGapScan(
           eq(contextIndexRuns.id, runId),
           eq(contextIndexRuns.status, "completed"),
           eq(contextIndexRuns.current, true),
+          eq(repositoryConnections.workspaceId, workspaceId),
+          eq(repositoryConnections.kind, "context"),
+          isNull(repositoryConnections.deletedAt),
           eq(repositoryConnections.sourceGeneration, scan.sourceGeneration),
           eq(repositoryConnections.status, "current"),
           eq(repositoryConnections.currentRevision, contextIndexRuns.revision),
@@ -89,18 +94,28 @@ export async function processGapScan(
         ),
       )
       .for("share");
-    if (!source) return fail("source_changed");
+    if (!source?.url) return fail("source_changed");
+    const canRead = (readUrl: string) =>
+      verifyRepositoryAccess(tx, scan.requestedByUserId, workspaceId, {
+        readUrl,
+        ...(encryptionKey && { encryptionKey }),
+      });
+    if (!(await canRead(source.url))) return fail("access_denied");
     let errorCode = null;
+    let selection = scan.selection;
     if (scan.selection) {
       const current = await gapSources(
         tx,
         workspaceId,
         access.capabilities.includes("design"),
+        canRead,
       );
-      const repositories = hasGapSources(current, {
-        ...scan.selection,
-        designs: [],
-      });
+      const pins = scan.selection;
+      const permitted = pins.repositories.filter((repo) =>
+        hasGapSources(current, { ...pins, repositories: [repo], designs: [] }),
+      );
+      selection = { ...pins, repositories: permitted };
+      const repositories = permitted.length === pins.repositories.length;
       const designs = hasGapSources(current, {
         ...scan.selection,
         repositories: [],
@@ -207,6 +222,22 @@ export async function processGapScan(
         reason:
           "No published story links to this requirement or matches its title, ID or text.",
       });
+    }
+    if (selection?.repositories.length) {
+      const code = await applicationGaps(
+        tx,
+        workspaceId,
+        selection,
+        readable,
+        readable.length === artifacts.length,
+      );
+      findings.push(...code.findings);
+      if (code.unavailable)
+        errorCode =
+          errorCode === "design_unavailable" ||
+          errorCode === "sources_unavailable"
+            ? "sources_unavailable"
+            : "repository_unavailable";
     }
     for (const { subject, discrepancy, ...evidence } of findings) {
       const identity = { workspaceId, subject, discrepancy };

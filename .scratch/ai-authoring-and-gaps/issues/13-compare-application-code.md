@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Default to all accessible repositories and respect a narrower selection. Cite the revision and location for undocumented user-facing behavior.
-- [ ] Compare conflicting code and requirements without declaring code authoritative. Test inaccessible and unavailable repositories and ensure analysis runs no application commands.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Default to all accessible repositories and respect a narrower selection. Cite the revision and location for undocumented user-facing behavior.
+- [x] Compare conflicting code and requirements without declaring code authoritative. Test inaccessible and unavailable repositories and ensure analysis runs no application commands.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

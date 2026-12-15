@@ -32,8 +32,8 @@ const labels = {
 };
 const coverage: Record<string, string> = {
   design_unavailable: "Designs unavailable",
-  repository_unavailable: "Repositories unavailable",
-  sources_unavailable: "Repositories and designs unavailable",
+  repository_unavailable: "The scan could not check all selected code.",
+  sources_unavailable: "Some code and designs were unavailable.",
   incomplete_coverage: "Some published stories were unavailable.",
   source_changed: "Published context changed. Preview a new scan.",
   access_denied: "Scan access changed.",
@@ -189,8 +189,9 @@ export function FindGaps({ workspaceId, documents, title }: Props) {
             Check selected documents against published context for missing
             documents, incomplete criteria, conflicting rules and missing links.
             Concord suggests links when story and screen titles match Penpot
-            object names. It records repository revisions without comparing
-            code.
+            object names. In indexed JavaScript and TypeScript, the scan
+            compares static JSX control labels and duration constants with
+            published text.
           </DialogDescription>
         </DialogHeader>
         {history.error && <ErrorAlert message={history.error.message} />}

@@ -86,7 +86,16 @@ const citationSchema = z.object({
 
 export const gapAssessmentSchema = z.object({
   kind: z.enum(["missing", "unlinked", "incomplete", "inconsistent"]),
-  relatedEvidence: citationSchema.optional(),
+  relatedEvidence: citationSchema
+    .extend({
+      code: z
+        .object({
+          generation: z.number().int().positive(),
+          line: z.number().int().positive(),
+        })
+        .optional(),
+    })
+    .optional(),
   designEvidence: z
     .object({
       match: z.literal("suggested"),
