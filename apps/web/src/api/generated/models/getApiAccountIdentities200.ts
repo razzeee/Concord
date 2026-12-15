@@ -4,9 +4,11 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiAccountIdentities200Github } from './getApiAccountIdentities200Github';
 import type { GetApiAccountIdentities200OidcIdentitiesItem } from './getApiAccountIdentities200OidcIdentitiesItem';
 
 export type GetApiAccountIdentities200 = {
+  github?: GetApiAccountIdentities200Github;
   hasLocalPassword: boolean;
   oidcIdentities: GetApiAccountIdentities200OidcIdentitiesItem[];
 };

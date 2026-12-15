@@ -345,6 +345,27 @@ export const oidcLoginAttempts = pgTable(
   (table) => [index("oidc_login_attempts_expiry").on(table.expiresAt)],
 );
 
+export const githubSignInIdentities = pgTable("github_sign_in_identities", {
+  subject: text("subject").primaryKey(),
+  userId: uuid("user_id")
+    .notNull()
+    .unique()
+    .references(() => users.id, { onDelete: "cascade" }),
+});
+
+export const githubSignInAttempts = pgTable(
+  "github_sign_in_attempts",
+  {
+    cookieHash: text("cookie_hash").primaryKey(),
+    stateHash: text("state_hash").notNull(),
+    sessionId: uuid("session_id").references(() => sessions.id, {
+      onDelete: "cascade",
+    }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("github_sign_in_expiry").on(table.expiresAt)],
+);
+
 export const sessions = pgTable(
   "sessions",
   {

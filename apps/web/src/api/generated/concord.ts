@@ -183,6 +183,9 @@ import type {
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody,
   PostApiAccountDeleteBody,
+  PostApiAccountGithubLink200,
+  PostApiAccountGithubLinkBody,
+  PostApiAccountGithubUnlinkBody,
   PostApiAccountPasswordBody,
   PostApiAccountPenpotCredentials200,
   PostApiAccountPenpotProvision200,
@@ -13265,6 +13268,330 @@ export function useGetApiAuthOidcCallback<TData = Awaited<ReturnType<typeof getA
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetApiAuthOidcCallbackQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiAuthGithubStartUrl = () => {
+
+
+
+
+  return `/api/auth/github/start`
+}
+
+export const getApiAuthGithubStart = async ( options?: Parameters<typeof concordFetch>[1]): Promise<unknown> => {
+
+  return concordFetch<unknown>(getGetApiAuthGithubStartUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAuthGithubStartQueryKey = () => {
+    return [
+    'api','auth','github','start'
+    ] as const;
+    }
+
+
+export const getGetApiAuthGithubStartQueryOptions = <TData = Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError = ErrorType<void | ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAuthGithubStartQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAuthGithubStart>>> = ({ signal }) => getApiAuthGithubStart({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAuthGithubStartQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAuthGithubStart>>>
+export type GetApiAuthGithubStartQueryError = ErrorType<void | ApiError>
+
+
+export function useGetApiAuthGithubStart<TData = Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError = ErrorType<void | ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthGithubStart>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthGithubStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthGithubStart<TData = Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthGithubStart>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthGithubStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthGithubStart<TData = Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthGithubStart<TData = Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAuthGithubStartQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiAccountGithubLinkUrl = () => {
+
+
+
+
+  return `/api/account/github/link`
+}
+
+export const postApiAccountGithubLink = async (postApiAccountGithubLinkBody: PostApiAccountGithubLinkBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiAccountGithubLink200> => {
+
+  return concordFetch<PostApiAccountGithubLink200>(getPostApiAccountGithubLinkUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountGithubLinkBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountGithubLinkMutationKey = () => ['postApiAccountGithubLink'] as const;
+
+export const getPostApiAccountGithubLinkMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountGithubLink>>, TError,PostApiAccountGithubLinkMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountGithubLink>>, TError,PostApiAccountGithubLinkMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountGithubLinkMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountGithubLink>>, PostApiAccountGithubLinkMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountGithubLink(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountGithubLinkMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountGithubLink>>>
+    export type PostApiAccountGithubLinkMutationBody = PostApiAccountGithubLinkBody
+    export type PostApiAccountGithubLinkMutationError = ErrorType<ApiError>
+    export type PostApiAccountGithubLinkMutationVariables = {data: PostApiAccountGithubLinkBody}
+
+    export const usePostApiAccountGithubLink = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountGithubLink>>, TError,PostApiAccountGithubLinkMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountGithubLink>>,
+        TError,
+        PostApiAccountGithubLinkMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountGithubLinkMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAccountGithubUnlinkUrl = () => {
+
+
+
+
+  return `/api/account/github/unlink`
+}
+
+export const postApiAccountGithubUnlink = async (postApiAccountGithubUnlinkBody: PostApiAccountGithubUnlinkBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAccountGithubUnlinkUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountGithubUnlinkBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountGithubUnlinkMutationKey = () => ['postApiAccountGithubUnlink'] as const;
+
+export const getPostApiAccountGithubUnlinkMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountGithubUnlink>>, TError,PostApiAccountGithubUnlinkMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountGithubUnlink>>, TError,PostApiAccountGithubUnlinkMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountGithubUnlinkMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountGithubUnlink>>, PostApiAccountGithubUnlinkMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountGithubUnlink(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountGithubUnlinkMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountGithubUnlink>>>
+    export type PostApiAccountGithubUnlinkMutationBody = PostApiAccountGithubUnlinkBody
+    export type PostApiAccountGithubUnlinkMutationError = ErrorType<ApiError>
+    export type PostApiAccountGithubUnlinkMutationVariables = {data: PostApiAccountGithubUnlinkBody}
+
+    export const usePostApiAccountGithubUnlink = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountGithubUnlink>>, TError,PostApiAccountGithubUnlinkMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountGithubUnlink>>,
+        TError,
+        PostApiAccountGithubUnlinkMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountGithubUnlinkMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAuthGithubCallbackUrl = () => {
+
+
+
+
+  return `/api/auth/github/callback`
+}
+
+export const getApiAuthGithubCallback = async ( options?: Parameters<typeof concordFetch>[1]): Promise<unknown> => {
+
+  return concordFetch<unknown>(getGetApiAuthGithubCallbackUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAuthGithubCallbackQueryKey = () => {
+    return [
+    'api','auth','github','callback'
+    ] as const;
+    }
+
+
+export const getGetApiAuthGithubCallbackQueryOptions = <TData = Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError = ErrorType<void | ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAuthGithubCallbackQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAuthGithubCallback>>> = ({ signal }) => getApiAuthGithubCallback({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAuthGithubCallbackQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAuthGithubCallback>>>
+export type GetApiAuthGithubCallbackQueryError = ErrorType<void | ApiError>
+
+
+export function useGetApiAuthGithubCallback<TData = Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError = ErrorType<void | ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthGithubCallback>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthGithubCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthGithubCallback<TData = Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthGithubCallback>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthGithubCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthGithubCallback<TData = Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthGithubCallback<TData = Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthGithubCallback>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAuthGithubCallbackQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

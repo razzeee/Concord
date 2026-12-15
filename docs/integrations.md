@@ -40,6 +40,12 @@ Treat the callback URL as a bearer secret. Penpot sends neither signatures nor d
 
 Concord imports files, boards, flows, local components, and saved versions. You can link boards to stories and generate or revise story mockups. Imports exclude linked libraries and PNG or SVG previews. See [Penpot live acceptance](penpot.md) for the import and recovery checks.
 
+## GitHub sign-in
+
+Register a dedicated GitHub OAuth app with the callback `https://<concord-host>/api/auth/github/callback`. Exclude callback query strings from proxy logs. Set `WEB_ORIGIN` to the public HTTPS origin, set `COOKIE_SECURE=true` and supply `GITHUB_SIGN_IN_CLIENT_ID` and `GITHUB_SIGN_IN_CLIENT_SECRET` to the API. Apply migrations and restart the API.
+
+Sign in to Concord first. In **Account settings**, choose **Link GitHub** and confirm the GitHub account to use. Concord requests only `read:user` and matches the numeric GitHub ID. It does not create accounts, match email addresses or authorize repositories. To unlink GitHub, keep a local password or a linked identity with the active OpenID Connect provider.
+
 ## Single sign-on
 
 Register Concord as a confidential OpenID Connect client. Use authorization code flow, S256 PKCE, `client_secret_basic`, and RS256 ID tokens. Set the redirect URI to `https://<concord-host>/api/auth/oidc/callback`. Exclude callback query strings from reverse proxy logs.

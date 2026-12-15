@@ -300,6 +300,17 @@ export const publicContracts: Record<string, HttpContract> = {
     querystring: c.oidcStartSchema,
   },
   "GET /api/auth/oidc/callback": response(302, z.null()),
+  "GET /api/auth/github/start": response(302, z.null()),
+  "GET /api/auth/github/callback": response(302, z.null()),
+  "POST /api/account/github/link": response(
+    200,
+    object({ url: string }),
+    c.confirmGithubSchema,
+  ),
+  "POST /api/account/github/unlink": {
+    ...noContent,
+    body: c.unlinkGithubSchema,
+  },
   "POST /api/auth/logout": noContent,
   "GET /api/session": read(c.sessionSchema),
   "GET /api/agentsview/access": read(object({ workspaceId: c.idSchema })),

@@ -6,5 +6,6 @@
  */
 
 export type GetApiAuthOptions200 = {
+  githubEnabled?: boolean;
   oidcEnabled: boolean;
 };

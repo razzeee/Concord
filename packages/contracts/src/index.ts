@@ -177,7 +177,10 @@ export const sessionSchema = z.object({
   user: userSchema,
   impersonation: sessionImpersonationSchema.nullable(),
 });
-export const loginOptionsSchema = z.object({ oidcEnabled: z.boolean() });
+export const loginOptionsSchema = z.object({
+  githubEnabled: z.boolean().optional(),
+  oidcEnabled: z.boolean(),
+});
 export const updateAvatarSchema = z
   .object({
     avatarDataUrl: z
@@ -205,8 +208,17 @@ export const changeAccountPasswordSchema = z
     newPassword: z.string().min(12).max(256),
   })
   .strict();
+export const confirmGithubSchema = z
+  .object({ confirm: z.literal(true) })
+  .strict();
+export const unlinkGithubSchema = confirmGithubSchema.extend({
+  subject: z.string().regex(/^[1-9]\d*$/),
+});
 export const accountIdentitiesResponseSchema = z
   .object({
+    github: z
+      .object({ subject: z.string().nullable(), enabled: z.boolean() })
+      .optional(),
     hasLocalPassword: z.boolean(),
     oidcIdentities: z.array(adminUserOidcIdentitySchema),
   })
