@@ -298,6 +298,8 @@ import {
   indexedContextArtifacts,
   gapScans,
   gapSources,
+  gapDesigns,
+  currentGapIndex,
   hasGapSources,
   gaps,
   gapEvidence,
@@ -8374,10 +8376,22 @@ export async function createApp(options: AppOptions) {
         userId,
         workspaceId,
         "product.use",
+        { indexedRead: true },
       );
       if (!access.aiValidationEnabled)
         throw new HttpError(403, "validation_disabled", "Scans are disabled.");
       return access;
+    }
+
+    function permittedGapSources(
+      userId: string,
+      workspaceId: string,
+      includeDesigns: boolean,
+      executor: SqlExecutor = db,
+    ) {
+      return gapSources(executor, workspaceId, includeDesigns, (readUrl) =>
+        verifyRepositoryAccess(executor, userId, workspaceId, { readUrl }),
+      );
     }
 
     async function ownGapScan(
@@ -8466,8 +8480,8 @@ export async function createApp(options: AppOptions) {
           connection.sourceGeneration !== scan.sourceGeneration ||
           !scan.selection ||
           !hasGapSources(
-            await gapSources(
-              db,
+            await permittedGapSources(
+              user.id,
               workspaceId,
               scan.capabilities.includes("design"),
             ),
@@ -8572,8 +8586,8 @@ export async function createApp(options: AppOptions) {
           "A selected document is unavailable.",
         );
       const documentIds = documents.filter((d) => d.matches).map((d) => d.id);
-      const available = await gapSources(
-        db,
+      const available = await permittedGapSources(
+        userId,
         workspaceId,
         access.capabilities.includes("design"),
       );
@@ -8703,12 +8717,13 @@ export async function createApp(options: AppOptions) {
         if (scan.selection) {
           const access =
             requestedBy === user.id &&
-            (await loadWorkspaceAccess(db, user.id, workspaceId));
+            !context.access.inheritedOnly &&
+            context.access;
           if (
             !access ||
             !hasGapSources(
-              await gapSources(
-                db,
+              await permittedGapSources(
+                user.id,
                 workspaceId,
                 access.capabilities.includes("design"),
               ),
@@ -8861,7 +8876,7 @@ export async function createApp(options: AppOptions) {
         userId,
         run.workspaceId,
         "product.use",
-        { forShare: true },
+        { forShare: true, indexedRead: true },
       );
       const [source] = await tx
         .select({ id: contextIndexRuns.id })
@@ -8874,6 +8889,8 @@ export async function createApp(options: AppOptions) {
           and(
             eq(contextIndexRuns.id, run.id),
             eq(contextIndexRuns.current, true),
+            eq(repositoryConnections.id, connection.id),
+            sql`${repositoryConnections.url} = ${connection.url}`,
             eq(
               repositoryConnections.sourceGeneration,
               connection.sourceGeneration,
@@ -9008,6 +9025,11 @@ export async function createApp(options: AppOptions) {
     ) {
       const { workspaceId } = context.run;
       const visible = visibleGapScans(context);
+      const codeAccess = context.access.inheritedOnly
+        ? []
+        : (
+            await permittedGapSources(userId, workspaceId, false, executor)
+          ).repositories.map((repo) => repo.id);
       const identity = and(
         eq(gaps.workspaceId, workspaceId),
         gapId ? eq(gaps.id, gapId) : undefined,
@@ -9073,6 +9095,14 @@ export async function createApp(options: AppOptions) {
           and(
             visible,
             identity,
+            sql`(${gaps.discrepancy} not like 'code:%' or exists (
+              select 1 from ${repositoryConnections}
+              join ${applicationIndexRuns} on ${currentGapIndex(workspaceId)}
+              where ${inArray(repositoryConnections.id, codeAccess)}
+                and ${applicationIndexRuns.revision} = ${gapEvidence.assessment}->'relatedEvidence'->>'revision'
+                and ${repositoryConnections.id}::text = ${gapEvidence.assessment}->'relatedEvidence'->>'stableId'
+                and ${repositoryConnections.sourceGeneration}::text = ${gapEvidence.assessment}->'relatedEvidence'->'code'->>'generation'
+            ))`,
             inArray(gapScans.status, ["completed", "partial"]),
           ),
         )
@@ -9146,7 +9176,7 @@ export async function createApp(options: AppOptions) {
           await loadWorkspaceAccess(executor, userId, workspaceId)
         )?.capabilities.includes("design")
           ? {
-              current: (await gapSources(executor, workspaceId, true)).designs,
+              current: await gapDesigns(executor, workspaceId),
               accepted: await acceptedDesignLinks(
                 executor,
                 workspaceId,
@@ -9265,7 +9295,10 @@ export async function createApp(options: AppOptions) {
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
-        await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+        await authorizeWorkspace(db, user.id, workspaceId, "product.use", {
+          indexedRead: true,
+        });
+        await indexedContext(user.id, workspaceId);
         return db
           .select({ id: users.id, name: users.name })
           .from(users)

@@ -472,6 +472,7 @@ export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemKind';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemProposal';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemProposalKind';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence';
+export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidenceCode';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemScope';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemStatus';
 export * from './getApiWorkspacesWorkspaceIdGapScans200Item';

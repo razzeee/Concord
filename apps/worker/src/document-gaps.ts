@@ -9,7 +9,7 @@ import type { indexedContextArtifacts } from "@concord/database";
 import { projectStoryMarkdown, publicationText } from "@concord/context";
 
 type Artifact = typeof indexedContextArtifacts.$inferSelect;
-type Finding = {
+export type Finding = {
   subject: string;
   artifactId: string;
   discrepancy: string;
@@ -33,6 +33,12 @@ function statements(markdown: string) {
     .text.split(/\r?\n/)
     .map((line) => line.trim().replace(/^\[[ x]\] /i, ""))
     .filter((line) => line && markdown.includes(line));
+}
+
+export function requirementRules(markdown: string) {
+  return statements(
+    markdown.split(/^## (?:Rationale|Verification)\s*$/im)[0]!,
+  ).filter((line) => /^[\p{L} ]+ must [^?]+$/iu.test(line));
 }
 
 function ruleKey(statement: string) {
@@ -64,9 +70,7 @@ export function documentGaps(
   for (const source of documents) {
     const linked = connections.get(source.id);
     if (source.type === "requirement" && linked) {
-      const rules = statements(
-        source.markdown.split(/^## (?:Rationale|Verification)\s*$/im)[0]!,
-      ).filter((line) => /^[\p{L} ]+ must [^?]+$/iu.test(line));
+      const rules = requirementRules(source.markdown);
       const obligations = new Map(rules.map((rule) => [ruleKey(rule), rule]));
       for (const id of linked) {
         const story = byRow.get(id);

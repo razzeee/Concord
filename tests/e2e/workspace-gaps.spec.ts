@@ -88,6 +88,21 @@ async function workspaceGaps(page: Page) {
       sourceUrl: "https://design.example/view?board-id=board-refund",
     },
   };
+  const code = {
+    ...gap,
+    id: "mobile",
+    evidence: { ...evidence, title: "Mobile refund policy" },
+    reason:
+      "The requirement specifies 30 days. The constant in store/mobile specifies 45 days.",
+    relatedEvidence: {
+      stableId: "mobile",
+      title: "store/mobile",
+      path: "src/Checkout.tsx",
+      revision: "c".repeat(40),
+      quote: "requestRefundsWithinDays = 45",
+      code: { line: 7, generation: 1 },
+    },
+  };
   const items = [
     gap,
     receipt,
@@ -105,6 +120,7 @@ async function workspaceGaps(page: Page) {
       uncertainty: "The same name may refer to a different design.",
       actions: ["Review the suggested Penpot link"],
     },
+    code,
     ...Array.from({ length: 17 }, (_, i) => ({
       ...gap,
       id: `order-${i}`,
@@ -211,7 +227,7 @@ async function workspaceGaps(page: Page) {
       ],
       [`${base}/gap-assignees`]: [sam, alex],
       [`${base}/gaps`]: {
-        openCount: reported && manual.status === "open" ? 20 : 19,
+        openCount: reported && manual.status === "open" ? 21 : 20,
         items: reported
           ? [...items, { ...manual, assignee: step ? alex : null }]
           : items,
@@ -251,20 +267,20 @@ async function workspaceGaps(page: Page) {
     };
     return route.fulfill({ json: responses[path] ?? [] });
   });
-  return { evidence, gap, manual, alex, decisions, designEvidence };
+  return { evidence, gap, code, manual, alex, decisions, designEvidence };
 }
 
 test("browse consolidated gaps and return to the selected finding", async ({
   page,
   isMobile,
 }) => {
-  const { evidence, gap, designEvidence } = await workspaceGaps(page);
+  const { evidence, gap, code, designEvidence } = await workspaceGaps(page);
   const revision = evidence.revision;
   await page.goto("/atlas/product");
   if (isMobile)
     await page.getByRole("button", { name: /Workspace navigation/ }).click();
   await page
-    .getByRole("link", { name: /Gaps.*19 open/i })
+    .getByRole("link", { name: /Gaps.*20 open/i })
     .click({ timeout: 6000 });
   await expect(page.getByRole("heading", { name: "Refunds" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Unlinked" })).toBeVisible();
@@ -358,6 +374,17 @@ test("browse consolidated gaps and return to the selected finding", async ({
   await filter("Source", "All sources");
   await expect(refund).toBeVisible();
   await expect(download).toBeVisible();
+  await filter("Source", "Application code");
+  await expect(refund).toHaveCount(0);
+  const mobile = page.getByRole("button", { name: /Mobile refund policy/ });
+  await mobile.click();
+  await expect(detail).toContainText(code.relatedEvidence.quote);
+  await expect(detail).toContainText("src/Checkout.tsx:7");
+  await expect(detail).toContainText(code.relatedEvidence.revision);
+  await page.goBack();
+  await expect(mobile).toBeFocused();
+  await filter("Source", "All sources");
+  await expect(refund).toBeVisible();
   await page.goto("/atlas/product");
   await page.getByRole("heading", { name: "Stories", exact: true }).waitFor();
   await page.keyboard.press("Control+k");

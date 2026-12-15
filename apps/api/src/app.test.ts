@@ -10650,10 +10650,16 @@ integration("walking-skeleton API", () => {
         import {processGapScan} from "../worker/src/gap-scans.ts";
         const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
         const [job]=await db.select().from(jobOutbox).where(eq(jobOutbox.id,process.argv[1]));
-        await processGapScan(db,job.payload,Buffer.alloc(32,7).toString("base64"));
+        import {withRepositoryVerification} from "@concord/auth";
+        const encryptionKey=Buffer.alloc(32,7).toString("base64");
+        await withRepositoryVerification({
+          encryptionKey,
+          provider:()=>({listRepositories:async()=>JSON.parse(process.argv[2])}),
+        },()=>processGapScan(db,job.payload,encryptionKey));
         await pool.end();
       `,
           id,
+          JSON.stringify(forgejoRepositories),
         ],
         { cwd: new URL("../", import.meta.url), timeout: 30000 },
       );
@@ -10738,6 +10744,60 @@ integration("walking-skeleton API", () => {
         })),
       )
       .returning();
+    const indexApp = async (
+      repo: (typeof repositories)[number],
+      revision: string,
+      content: string,
+      path = "src/Checkout.tsx",
+    ) => {
+      const [index] = await database.db
+        .insert(applicationIndexRuns)
+        .values({
+          workspaceId,
+          connectionId: repo.id,
+          sourceGeneration: repo.sourceGeneration,
+          revision,
+          sourceUrl: repo.url!,
+          sourceRef: "main",
+          jobId: repo.id,
+          status: "completed",
+          current: true,
+          fileCount: 1,
+          coverage: {
+            totalFileCount: 1,
+            indexedFileCount: 1,
+            excludedFileCount: 0,
+            exclusionCounts: {
+              binary: 0,
+              oversized: 0,
+              generated: 0,
+              ignored: 0,
+              policyDenied: 0,
+              symlink: 0,
+            },
+          },
+        })
+        .returning();
+      await database.db.insert(indexedApplicationFiles).values({
+        runId: index!.id,
+        path,
+        language: "typescript",
+        content,
+        byteCount: content.length,
+        checksum: "a".repeat(64),
+        searchDocument: content,
+      });
+    };
+    await indexApp(
+      repositories[0]!,
+      pinnedRevision,
+      "export const Checkout = () => null;",
+    );
+    await indexApp(
+      repositories[1]!,
+      pinnedRevision,
+      "export const Mobile = () => null;",
+    );
     const all = (await preview()).json();
     expect(all.documentCount).toBe(8);
     expect(all.repositories).toHaveLength(2);
@@ -11540,6 +11600,343 @@ integration("walking-skeleton API", () => {
     ).toBe(200);
     expect((await get("gaps")).json().openCount).toBe(5);
     expect((await sources())[0]).toEqual(before[0]);
+    const triaged = (await get("gaps")).json();
+    const mobileRevision = "c".repeat(40);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: mobileRevision })
+      .where(eq(repositoryConnections.id, repositories[1]!.id));
+    const stale = (await start(owner)).json().id;
+    expect(await processScan(stale)).toMatchObject({
+      status: "partial",
+      errorCode: "repository_unavailable",
+    });
+    expect((await get("gaps")).json()).toEqual(triaged);
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.connectionId, repositories[1]!.id));
+    await indexApp(
+      repositories[1]!,
+      mobileRevision,
+      `throw new Error("Never execute this module");
+export const Checkout = () => <>
+  <button>Download receipts</button>
+  <button data-token="private">Email receipts</button>
+  <button>Delete accounts</button>
+</>;
+export const requestRefundsWithinDays = 45;
+export const requestReturnsWithinDays = 90;
+export const requestRefundsWithinHours = 12;
+export const requestRefundsAfterDays = 7;`,
+    );
+    const codeSources = async () => {
+      const file = await get(
+        `code/file?connectionId=${repositories[1]!.id}&sourceGeneration=1&revision=${mobileRevision}&path=src%2FCheckout.tsx`,
+      );
+      expect(file.statusCode, file.body).toBe(200);
+      return [file.json(), await sources()];
+    };
+    const beforeCode = await codeSources();
+    const webOnly = { repositoryIds: [repositories[0]!.id] };
+    await scan({
+      ...webOnly,
+      previewId: (await preview(webOnly)).json().previewId,
+    });
+    expect((await get("gaps")).json()).toEqual(triaged);
+    const receiptsOnly = { documentIds: [requirement!.id] };
+    await scan({
+      ...receiptsOnly,
+      previewId: (await preview(receiptsOnly)).json().previewId,
+    });
+    expect((await get("gaps")).json().openCount).toBe(6);
+    const code = await scan();
+    expect(code.selection.repositories).toHaveLength(2);
+    expect(await codeSources()).toEqual(beforeCode);
+    expect((await get("gaps")).json()).toMatchObject({
+      openCount: 7,
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          kind: "missing",
+          evidence: expect.objectContaining({
+            stableId: "requirement-receipt",
+            revision: pinnedRevision,
+            quote,
+          }),
+          relatedEvidence: {
+            stableId: repositories[1]!.id,
+            title: "store/mobile",
+            path: "src/Checkout.tsx",
+            code: { line: 4, generation: 1 },
+            revision: mobileRevision,
+            quote: "Email receipts",
+          },
+        }),
+        expect.objectContaining({
+          kind: "inconsistent",
+          evidence: expect.objectContaining({
+            stableId: "requirement-refund",
+            revision: pinnedRevision,
+            quote: deadline,
+            path: refund!.path,
+          }),
+          relatedEvidence: {
+            stableId: repositories[1]!.id,
+            title: "store/mobile",
+            path: "src/Checkout.tsx",
+            code: { line: 7, generation: 1 },
+            revision: mobileRevision,
+            quote: "requestRefundsWithinDays = 45",
+          },
+          actions: ["Edit the requirement", "Draft a corrective story"],
+          uncertainty: expect.stringMatching(/intended/),
+        }),
+      ]),
+    });
+    const mobileGap = (await get("gaps"))
+      .json()
+      .items.find(
+        (item: { relatedEvidence?: { quote: string } }) =>
+          item.relatedEvidence?.quote === "Email receipts",
+      );
+    const webRevision = "d".repeat(40);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: webRevision })
+      .where(eq(repositoryConnections.id, repositories[0]!.id));
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.connectionId, repositories[0]!.id));
+    await indexApp(
+      repositories[0]!,
+      webRevision,
+      `export const Controls = () => <>
+  <a href="/private"><span>Share lunar eclipses</span></a>
+  <input type="submit" value="Export harmonies" data-secret="private" />
+  <button aria-label="Archive refunds"><Icon /></button>
+</>`,
+    );
+    const queuedCode = (await start(owner)).json().id;
+    const mobile = repositories[1]!;
+    const restrictedRevision = "e".repeat(40);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: restrictedRevision })
+      .where(eq(repositoryConnections.id, mobile.id));
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.connectionId, mobile.id));
+    await indexApp(
+      mobile,
+      restrictedRevision,
+      `export const Restricted = () => <button>Print receipts</button>`,
+    );
+    const both = (await preview()).json();
+    const revoked = (await start(owner)).json().id;
+    await database.db
+      .update(gitForgeConnections)
+      .set({
+        baseUrl: "https://git.example",
+        apiTokenEncrypted: encryptRepositoryCredential(
+          { token: "shared-token" },
+          Buffer.alloc(32, 7).toString("base64"),
+        ),
+      })
+      .where(eq(gitForgeConnections.id, forge!.id));
+    forgejoRepositories = [connection!, ...repositories].map((repo, i) => ({
+      id: i + 1,
+      fullName: repo.fullName ?? "store/context",
+      cloneUrl: repo.url!,
+      defaultBranch: "main",
+      permissions: { push: true, admin: true },
+      public: i !== 2,
+    }));
+    const trackedSources = forgejoRepositories.map((repo) => ({
+      workspaceId,
+      baseUrl: "https://git.example",
+      provider: "forgejo" as const,
+      url: repo.cloneUrl,
+      externalRepositoryId: repo.id,
+    }));
+    await database.db.insert(repositoryAccessSources).values(trackedSources);
+    expect((await decide(mobileGap, dismissal)).statusCode).toBe(404);
+    expect((await get("gaps", viewer)).json()).toEqual(triaged);
+    const permitted = await preview();
+    expect(permitted.statusCode, permitted.body).toBe(200);
+    expect(permitted.json().repositories).toEqual([
+      expect.objectContaining({ name: "store/web" }),
+    ]);
+    expect(permitted.body).not.toContain("store/mobile");
+    expect((await start(owner, { previewId: both.previewId })).statusCode).toBe(
+      409,
+    );
+    expect(
+      (
+        await start(owner, {
+          repositoryIds: [mobile.id],
+          previewId: both.previewId,
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(await processScan(revoked)).toMatchObject({
+      status: "partial",
+      errorCode: "repository_unavailable",
+      selection: null,
+    });
+    expect((await act(revoked, "retry")).statusCode).toBe(409);
+    const mixed = await get("gaps", viewer);
+    expect(mixed.body).not.toMatch(/private|store\/mobile/);
+    expect(mixed.json()).toMatchObject({
+      openCount: 8,
+      items: expect.arrayContaining(
+        ["Share lunar eclipses", "Export harmonies", "Archive refunds"].map(
+          (quote, i) =>
+            expect.objectContaining({
+              relatedEvidence: expect.objectContaining({
+                quote,
+                revision: webRevision,
+                code: { line: i + 2, generation: 1 },
+              }),
+            }),
+        ),
+      ),
+    });
+    expect((await scan()).selection.repositories).toEqual(
+      permitted.json().repositories,
+    );
+    expect(
+      (await preview({ repositoryIds: [repositories[1]!.id] })).statusCode,
+    ).toBe(403);
+    await database.db
+      .delete(repositoryAccessSources)
+      .where(eq(repositoryAccessSources.workspaceId, workspaceId));
+    const restored = await get("gaps", viewer);
+    expect(restored.body).not.toContain("Print receipts");
+    expect(restored.json().openCount).toBe(8);
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.connectionId, mobile.id));
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: true })
+      .where(
+        and(
+          eq(applicationIndexRuns.connectionId, mobile.id),
+          eq(applicationIndexRuns.revision, mobileRevision),
+        ),
+      );
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: mobileRevision })
+      .where(eq(repositoryConnections.id, mobile.id));
+    expect((await get("gaps", viewer)).json().openCount).toBe(10);
+    await database.db.insert(repositoryAccessSources).values(trackedSources);
+    const denied = await decide(mobileGap, comment);
+    expect(denied.statusCode).toBe(404);
+    expect(denied.body).not.toMatch(/store\/mobile|Email receipts|Checkout/);
+    expect((await get("gaps", viewer)).json()).toEqual(mixed.json());
+    const webGap = mixed
+      .json()
+      .items.find(
+        (item: { relatedEvidence?: { quote: string } }) =>
+          item.relatedEvidence?.quote === "Archive refunds",
+      );
+    expect((await decide(webGap, comment)).statusCode).toBe(200);
+    expect((await get("gap-assignees")).statusCode).toBe(200);
+    await database.db
+      .delete(repositoryAccessSources)
+      .where(eq(repositoryAccessSources.workspaceId, workspaceId));
+    expect(await gap(mobileGap.id)).toEqual(mobileGap);
+    expect((await decide(mobileGap, comment)).statusCode).toBe(200);
+    expect((await decide(mobileGap, dismissal)).statusCode).toBe(409);
+    await database.db.insert(applicationIndexRuns).values({
+      workspaceId,
+      connectionId: repositories[0]!.id,
+      revision: webRevision,
+      sourceUrl: repositories[0]!.url!,
+      sourceRef: "main",
+      jobId: crypto.randomUUID(),
+      status: "failed",
+      attempts: 2,
+    });
+    expect((await get("gaps", viewer)).json().openCount).toBe(7);
+    const failedIndex = await start(owner, {
+      ...webOnly,
+      previewId: (await preview(webOnly)).json().previewId,
+    });
+    expect(await processScan(failedIndex.json().id)).toMatchObject({
+      status: "partial",
+      errorCode: "repository_unavailable",
+    });
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.connectionId, repositories[0]!.id));
+    expect((await get("gaps", viewer)).json().openCount).toBe(7);
+    const unsupportedRevision = "f".repeat(40);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: unsupportedRevision })
+      .where(eq(repositoryConnections.id, repositories[0]!.id));
+    await indexApp(
+      repositories[0]!,
+      unsupportedRevision,
+      "raise RuntimeError()",
+      "src/main.py",
+    );
+    const unsupported = await start(owner, {
+      ...webOnly,
+      previewId: (await preview(webOnly)).json().previewId,
+    });
+    expect(await processScan(unsupported.json().id)).toMatchObject({
+      status: "partial",
+      errorCode: "repository_unavailable",
+    });
+    await database.db
+      .update(repositoryConnections)
+      .set({ status: "unavailable" })
+      .where(eq(repositoryConnections.id, repositories[1]!.id));
+    expect(await processScan(queuedCode)).toMatchObject({
+      status: "partial",
+      errorCode: "repository_unavailable",
+      selection: null,
+    });
+    expect(
+      (await preview({ repositoryIds: [repositories[1]!.id] })).statusCode,
+    ).toBe(403);
+    expect((await get("gaps", viewer)).json()).toEqual(triaged);
+    await database.db
+      .update(repositoryConnections)
+      .set({ status: "current", sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, repositories[1]!.id));
+    expect((await get("gaps", viewer)).json()).toEqual(triaged);
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.connectionId, mobile.id));
+    await indexApp(
+      { ...mobile, sourceGeneration: 2 },
+      mobileRevision,
+      `export const Replacement = () => <button>Email receipts</button>`,
+    );
+    const replacement = { repositoryIds: [mobile.id], designIds: [] };
+    await scan({
+      ...replacement,
+      previewId: (await preview(replacement)).json().previewId,
+    });
+    expect(await gap(mobileGap.id)).toBeUndefined();
+    expect((await get("gaps")).json().items).toContainEqual(
+      expect.objectContaining({
+        relatedEvidence: expect.objectContaining({
+          quote: "Email receipts",
+          code: { line: 1, generation: 2 },
+        }),
+        activity: [expect.objectContaining({ action: { type: "found" } })],
+      }),
+    );
     await database.db
       .update(repositoryConnections)
       .set({ sourceGeneration: 2 })
@@ -11554,12 +11951,15 @@ integration("walking-skeleton API", () => {
       .update(repositoryRevisions)
       .set({ sourceGeneration: 2 })
       .where(eq(repositoryRevisions.connectionId, connection!.id));
-    await scan();
+    await scan({
+      ...replacement,
+      previewId: (await preview(replacement)).json().previewId,
+    });
     expect(await gap(receipt.id)).toMatchObject({
       status: "open",
       activity: [{ action: { type: "found" } }],
     });
-  }, 120000);
+  }, 210000);
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
     const ownerCookie = await signIn();
