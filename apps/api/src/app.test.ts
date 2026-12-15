@@ -11499,7 +11499,7 @@ integration("walking-skeleton API", () => {
     ).toHaveLength(2);
   });
 
-  test("drafts a cited story privately and records assistance only on explicit save", async () => {
+  test("drafts a cited story and documents privately and records assistance only on explicit save", async () => {
     const headers = { cookie: await signIn(), origin };
     const created = await app.inject({
       method: "POST",
@@ -11508,7 +11508,7 @@ integration("walking-skeleton API", () => {
       payload: {
         name: "Writing",
         slug: "writing",
-        capabilities: ["core", "product"],
+        capabilities: ["core", "product", "design", "delivery"],
       },
     });
     const workspaceId = created.json().id;
@@ -11551,10 +11551,11 @@ integration("walking-skeleton API", () => {
       questions: ["Which currency should appear?"],
       citations: [path],
     };
+    let response: object = suggestion;
     const provider = createServer((_req, res) => {
       const choice = {
         index: 0,
-        delta: { role: "assistant", content: JSON.stringify(suggestion) },
+        delta: { role: "assistant", content: JSON.stringify(response) },
         finish_reason: "stop",
       };
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -11634,6 +11635,99 @@ integration("walking-skeleton API", () => {
       });
       suggestion.citations = ["context/design/private.md"];
       expect((await generate()).statusCode).toBe(502);
+      const documentId = crypto.randomUUID();
+      const document = (type: string) =>
+        app.inject({
+          method: "POST",
+          url: `${base}/changes/draft-document`,
+          headers,
+          payload: {
+            requestId: documentId,
+            baseRevision: pinnedRevision,
+            type,
+            title: "",
+            markdown: "Show refunds in order history.",
+          },
+        });
+      expect((await document("screen")).statusCode).toBe(403);
+      response = {
+        title: "Refunds",
+        sections: [
+          { heading: "Context", quotes: ["Show the refunded amount."] },
+          { heading: "Decision", quotes: ["Show refunds in order history."] },
+          { heading: "Consequences", quotes: ["Customers prefer it."] },
+        ],
+        questions: [],
+      };
+      const decision = await document("decision");
+      expect(decision.statusCode, decision.body).toBe(200);
+      expect(decision.json().markdown).toBe(
+        "## Context\n\nShow the refunded amount.\n\n## Decision\n\nShow refunds in order history.\n\n## Consequences\n",
+      );
+      expect(decision.json().citations).toEqual([path]);
+      expect(decision.json().questions).toHaveLength(1);
+      const expanded = await app.inject({
+        method: "PATCH",
+        url: `${base}/agents/${bot.json().id}`,
+        headers,
+        payload: {
+          allowedCapabilities: ["core", "product", "design", "delivery"],
+        },
+      });
+      expect(expanded.statusCode, expanded.body).toBe(200);
+      for (const type of ["research", "acceptance-evidence"]) {
+        response = {
+          title: "Tests passed",
+          sections: [
+            { heading: "Overview", quotes: ["Show refunds in order history."] },
+            {
+              heading: "Details",
+              quotes: ["All tests passed.", "Five participants preferred it."],
+            },
+          ],
+          questions: [],
+        };
+        const result = await document(type);
+        expect(result.statusCode, result.body).toBe(200);
+        expect(result.json()).toMatchObject({
+          title: "Show refunds in order history.",
+          markdown:
+            "## Overview\n\nShow refunds in order history.\n\n## Details\n",
+          citations: [],
+          questions: [
+            expect.stringMatching(type === "research" ? /observ/i : /verif/i),
+          ],
+        });
+      }
+      expect(await get("drafts")).toMatchObject({
+        drafts: [{ id: requestId }],
+      });
+      const saveDocument = await app.inject({
+        method: "POST",
+        url: `${base}/drafts`,
+        headers,
+        payload: {
+          requestId: documentId,
+          baseRevision: pinnedRevision,
+          path: "context/product/decisions/refunds.md",
+          assistance: decision.json().assistance,
+          artifact: {
+            id: "decision-refunds",
+            type: "decision",
+            title: decision.json().title,
+            status: "proposed",
+            owners: ["product@example.com"],
+            capabilities: ["product"],
+            relationships: [],
+            markdown: decision.json().markdown,
+          },
+        },
+      });
+      expect(saveDocument.statusCode, saveDocument.body).toBe(201);
+      expect(await get(`drafts/${documentId}`)).toMatchObject({
+        assistance: { requester: "admin@example.com", sources: [path] },
+        artifact: { type: "decision", markdown: decision.json().markdown },
+      });
     } finally {
       provider.close();
     }

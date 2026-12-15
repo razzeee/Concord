@@ -810,6 +810,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.draftStoryResponseSchema,
     c.storyNotesSchema,
   ),
+  "POST /changes/draft-document": response(
+    200,
+    c.draftDocumentResponseSchema,
+    c.documentNotesSchema,
+  ),
   "POST /changes/ai-review-input": response(
     201,
     object({ id: string, updatedAt: string }),

@@ -1117,6 +1117,10 @@ export * from './postApiWorkspacesWorkspaceIdChangesAiReviewInputBodyArtifactSta
 export * from './postApiWorkspacesWorkspaceIdChangesAiReviewInputBodyArtifactType';
 export * from './postApiWorkspacesWorkspaceIdChangesAiReviewInputBodyReviewUpdate';
 export * from './postApiWorkspacesWorkspaceIdChangesAiReviewInputBodySavedDraft';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftDocument200Assistance';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftDocumentBody';
+export * from './postApiWorkspacesWorkspaceIdChangesDraftDocumentBodyType';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftStory200Assistance';
 export * from './postApiWorkspacesWorkspaceIdChangesDraftStoryBody';
