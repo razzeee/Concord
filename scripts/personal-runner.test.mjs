@@ -105,6 +105,7 @@ for (const key of ["", "provider-fixture-secret"]) {
     const connectionId = randomUUID();
     const turn = {
       id: randomUUID(),
+      workspaceId: randomUUID(),
       threadId: randomUUID(),
       model: "fixture",
       messages: [{ role: "user", content: "Explain this code" }],
@@ -120,6 +121,14 @@ for (const key of ["", "provider-fixture-secret"]) {
       });
       res.end(
         JSON.stringify({
+          usage: key
+            ? {
+                prompt_tokens: 10,
+                completion_tokens: 0,
+                prompt_tokens_details: { cached_tokens: 3 },
+                cost_usd: 0,
+              }
+            : undefined,
           choices: [
             {
               message: {
@@ -205,6 +214,15 @@ for (const key of ["", "provider-fixture-secret"]) {
       first.text,
       `Explanation ${key ? "[redacted]" : ""} [local path] [redacted]`,
     );
+    assert.deepEqual(first.usage, {
+      workspaceId: turn.workspaceId,
+      revision: 1,
+      inputTokens: key ? 10 : null,
+      outputTokens: key ? 0 : null,
+      cacheReadTokens: key ? 3 : null,
+      cacheWriteTokens: null,
+      costUsd: key ? 0 : null,
+    });
     assert.doesNotMatch(
       JSON.stringify(pulses),
       /provider-fixture-secret|private|fixture-sensitive/,

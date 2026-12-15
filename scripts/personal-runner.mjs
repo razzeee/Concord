@@ -230,7 +230,29 @@ async function infer(device, turn) {
     }),
   });
   if (!response.ok) return null;
-  const message = (await response.json()).choices?.[0]?.message;
+  const { choices, usage } = await response.json();
+  const message = choices?.[0]?.message;
+  if (turn.workspaceId) {
+    const tokens = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null);
+    const details = usage?.prompt_tokens_details;
+    const cost = usage?.cost_usd;
+    const report = {
+      workspaceId: turn.workspaceId,
+      revision: 1,
+      inputTokens: tokens(usage?.prompt_tokens),
+      outputTokens: tokens(usage?.completion_tokens),
+      cacheReadTokens: tokens(
+        details?.cached_tokens ?? usage?.cache_read_input_tokens,
+      ),
+      cacheWriteTokens: tokens(
+        details?.cache_write_tokens ?? usage?.cache_creation_input_tokens,
+      ),
+      costUsd: Number.isFinite(cost) && cost >= 0 ? cost : null,
+    };
+    device.outbox
+      .prepare("UPDATE results SET usage=? WHERE id=?")
+      .run(JSON.stringify(report), turn.id);
+  }
   const text = message?.content;
   const call = message?.tool_calls?.[0];
   if (
@@ -466,13 +488,14 @@ function pulse(device, transport, connectionId, worktree, state) {
   const at = Math.max(Date.now(), lastPulseAt + 1);
   lastPulseAt = at;
   const { model } = state;
-  const result =
+  const pending =
     model &&
     outbox
       .prepare(
-        "SELECT id, text FROM results WHERE model=? AND ready=1 AND acknowledged=0 ORDER BY rowid LIMIT 1",
+        "SELECT id, text, usage FROM results WHERE model=? AND ready=1 AND acknowledged=0 ORDER BY rowid LIMIT 1",
       )
       .get(model);
+  const result = pending && { id: pending.id, text: pending.text };
   state.sent = result?.id;
   const journals = [];
   if (model)
@@ -482,6 +505,7 @@ function pulse(device, transport, connectionId, worktree, state) {
       if (row.id === result?.id) result.parked = JSON.parse(row.parked);
       if (digest(device, row) === row.digest) journals.push(row.digest);
     }
+  if (pending?.usage) result.usage = JSON.parse(pending.usage);
   return {
     id,
     connectionId,
@@ -816,6 +840,14 @@ async function run() {
       AFTER INSERT ON questions BEGIN
         UPDATE results SET ready=1 WHERE id=NEW.id;
       END`);
+    if (
+      !device.outbox
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('results') WHERE name='usage'",
+        )
+        .get()
+    )
+      device.outbox.exec("ALTER TABLE results ADD COLUMN usage TEXT");
     if (
       device.outbox.prepare("SELECT 1 FROM results WHERE acknowledged=0").get()
     )

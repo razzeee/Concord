@@ -2920,6 +2920,13 @@ export const aiUsageCalls = pgTable(
   "ai_usage_calls",
   {
     callId: uuid("call_id").primaryKey(),
+    revision: integer("revision").notNull().default(0),
+    cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }),
+    cacheWriteTokens: bigint("cache_write_tokens", { mode: "number" }),
+    actorId: uuid("actor_id"),
+    runnerId: uuid("runner_id"),
+    runnerGrantId: uuid("runner_grant_id"),
+    reportedAt: timestamp("reported_at", { withTimezone: true }),
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),

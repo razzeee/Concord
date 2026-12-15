@@ -1013,6 +1013,7 @@ export * from './postApiRunnerDevicesConnectBodyResult';
 export * from './postApiRunnerDevicesConnectBodyResultParked';
 export * from './postApiRunnerDevicesConnectBodyResultParkedQuestionsItem';
 export * from './postApiRunnerDevicesConnectBodyResultParkedQuestionsItemOptionsItem';
+export * from './postApiRunnerDevicesConnectBodyResultUsage';
 export * from './postApiRunnerDevicesPair200';
 export * from './postApiRunnerDevicesPairBody';
 export * from './postApiRunnerDevicesWorktreesBody';

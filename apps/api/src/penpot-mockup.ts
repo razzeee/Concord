@@ -713,6 +713,7 @@ export async function createOrIterateStoryPenpotMockup(
             chosenProfile,
             "mockup",
             randomUUID(),
+            input.user.id,
           ),
           provider: chosenProfile.provider,
           model: chosenProfile.model,

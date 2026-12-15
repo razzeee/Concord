@@ -54,6 +54,9 @@ describe("AgentsView review transcripts", () => {
       transcript.begin("Recheck", "inspect private-key");
       const report = {
         callId: randomUUID(),
+        revision: 1,
+        cacheReadTokens: 2,
+        cacheWriteTokens: null,
         provider: identity.provider,
         model: identity.model,
         inputTokens: 25,
@@ -61,11 +64,15 @@ describe("AgentsView review transcripts", () => {
         costUsd: null,
       };
       transcript.usage(report);
-      transcript.usage({ ...report, outputTokens: 6 });
+      transcript.usage({ ...report, revision: 3, outputTokens: 6 });
+      transcript.usage({ ...report, revision: 3, outputTokens: 99 });
+      transcript.usage({ ...report, revision: 2, outputTokens: 88 });
       await rm(path);
       expect(syncReviewTranscripts(root, identity.workspaceId)).toBe(1);
       expect(await readFile(path, "utf8")).toContain("usage checkpoint");
       transcript.response("Bearer abcdefghijkl");
+      transcript.begin("Verification", "Verify the reply");
+      transcript.usage(report);
     });
     const complete = await readFile(path, "utf8");
     expect(complete).toContain("Outcome: completed");
@@ -75,9 +82,25 @@ describe("AgentsView review transcripts", () => {
       .split("\n")
       .map((line) => JSON.parse(line));
     const reports = entries.flatMap((entry) => entry.message?.usage ?? []);
-    expect(reports).toEqual([{ input: 25, output: 6, cost: { total: null } }]);
-    syncReviewTranscripts(root, identity.workspaceId);
-    expect(await readdir(destination)).toEqual([`${identity.runId}.jsonl`]);
+    expect(reports).toEqual([
+      {
+        input: 23,
+        output: 6,
+        cacheRead: 2,
+        cacheWrite: null,
+        cost: { total: null },
+      },
+    ]);
+    const original = reviewTranscript({
+      ...identity,
+      runId: identity.reviewId,
+    });
+    await original.track(async () => original.response("original review"));
+    await rm(destination, { recursive: true });
+    expect(syncReviewTranscripts(root, identity.workspaceId)).toBe(2);
+    expect(
+      await readFile(join(destination, `${identity.reviewId}.jsonl`), "utf8"),
+    ).toContain("original review");
     expect(await readFile(path, "utf8")).toBe(complete);
   });
 

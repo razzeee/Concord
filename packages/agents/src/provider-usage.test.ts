@@ -4,6 +4,7 @@ import { createConfiguredModels } from "./pi-durable.js";
 
 async function configured(provider: string) {
   const calls = new Map<string, ProviderUsageReport>();
+  const dispatched: (ProviderUsageReport | undefined)[] = [];
   const models = await createConfiguredModels({
     provider,
     model: "test",
@@ -15,6 +16,7 @@ async function configured(provider: string) {
   const model = models.getModel(provider, "test")!;
   return {
     calls,
+    dispatched,
     async respond(events: Record<string, unknown>[], retryOnce = false) {
       const body = events
         .map(
@@ -28,6 +30,7 @@ async function configured(provider: string) {
         {
           maxRetries: 1,
           fetch: async () => {
+            dispatched.push([...calls.values()].at(-1));
             if (retryOnce) {
               retryOnce = false;
               return Response.json(
@@ -83,7 +86,7 @@ test("keeps unreported OpenRouter usage distinct from zero and counts actual rep
 });
 
 test("updates one Anthropic call across cumulative deltas and includes cached input once", async () => {
-  const { calls, respond } = await configured("anthropic");
+  const { calls, respond, dispatched } = await configured("anthropic");
   await respond([
     {
       type: "message_start",
@@ -113,7 +116,23 @@ test("updates one Anthropic call across cumulative deltas and includes cached in
     },
     { type: "message_stop" },
   ]);
+  expect(dispatched).toMatchObject([
+    {
+      revision: 0,
+      inputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+    },
+  ]);
   expect([...calls.values()]).toMatchObject([
-    { inputTokens: 17, outputTokens: 7, costUsd: null },
+    {
+      callId: dispatched[0]!.callId,
+      revision: 3,
+      inputTokens: 17,
+      outputTokens: 7,
+      cacheReadTokens: 3,
+      cacheWriteTokens: 4,
+      costUsd: null,
+    },
   ]);
 });
