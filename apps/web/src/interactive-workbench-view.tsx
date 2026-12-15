@@ -2,7 +2,7 @@ import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { omitUndefined } from "@concord/contracts";
+import { omitUndefined, type PatchWorkbenchThread } from "@concord/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -61,6 +61,7 @@ import {
   BotIcon,
   BrainIcon,
   ChevronRightIcon,
+  CircleCheckIcon,
   Code2Icon,
   DownloadIcon,
   ExternalLinkIcon,
@@ -1957,10 +1958,6 @@ export function InteractiveWorkbenchPanel({
           if (variables.data.title !== undefined) {
             setRenameDialogOpen(false);
             toast({ title: `Renamed thread to "${updated.title}".` });
-          } else if (variables.data.status === "archived") {
-            toast({ title: "Thread archived." });
-          } else if (variables.data.status === "active") {
-            toast({ title: "Thread restored." });
           } else if (variables.data.permissionMode !== undefined) {
             toast({
               title: `Switched to ${formatWorkbenchPermissionMode(updated.permissionMode)} mode.`,
@@ -1989,12 +1986,27 @@ export function InteractiveWorkbenchPanel({
       },
     });
 
-  const setThreadStatus = (threadId: string, status: "active" | "archived") => {
-    updateThread.mutate({
-      workspaceId,
-      threadId,
-      data: { status },
-    });
+  const setThreadStatus = (
+    threadId: string,
+    status: NonNullable<PatchWorkbenchThread["status"]>,
+  ) => {
+    const title =
+      status === "archived"
+        ? "Thread archived."
+        : status === "settled"
+          ? "Thread settled."
+          : thread?.status === "settled"
+            ? "Thread reopened."
+            : "Thread restored.";
+    updateThread.mutate(
+      { workspaceId, threadId, data: { status } },
+      {
+        onSuccess: () => {
+          if (status === "settled") setSettledOpen(true);
+          toast({ title });
+        },
+      },
+    );
   };
 
   const [settledOpen, setSettledOpen] = useState(false);
@@ -2466,16 +2478,14 @@ export function InteractiveWorkbenchPanel({
     compact = false,
   ) => {
     const cls = compact ? "h-5 px-1.5 text-3xs" : undefined;
-    if (status === "merged")
+    if (status === "merged" || status === "settled" || status === "archived")
       return (
         <Badge variant="outline" className={cls}>
-          Merged
-        </Badge>
-      );
-    if (status === "archived")
-      return (
-        <Badge variant="outline" className={cls}>
-          Archived
+          {status === "merged"
+            ? "Merged"
+            : status === "settled"
+              ? "Settled"
+              : "Archived"}
         </Badge>
       );
     if (isBusy) {
@@ -2581,6 +2591,8 @@ export function InteractiveWorkbenchPanel({
           />
         ) : t.status === "merged" ? (
           <GitMergeIcon className="size-3 shrink-0 text-muted-foreground" />
+        ) : t.status === "settled" ? (
+          <CircleCheckIcon className="size-3 shrink-0 text-muted-foreground" />
         ) : t.status === "archived" ? (
           <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
         ) : (
@@ -3529,6 +3541,28 @@ export function InteractiveWorkbenchPanel({
                         >
                           <RotateCcwIcon className="size-3.5" />
                           Reset context
+                        </DropdownMenuItem>
+                      ) : null}
+                      {canManageRun && thread.status === "active" ? (
+                        <DropdownMenuItem
+                          disabled={
+                            updateThread.isPending ||
+                            view?.busy ||
+                            view?.compacting ||
+                            Boolean(view?.pendingQuestions.length)
+                          }
+                          onSelect={() => setThreadStatus(thread.id, "settled")}
+                        >
+                          <CircleCheckIcon className="size-3.5" />
+                          Mark as settled
+                        </DropdownMenuItem>
+                      ) : canManageRun && thread.status === "settled" ? (
+                        <DropdownMenuItem
+                          disabled={updateThread.isPending}
+                          onSelect={() => setThreadStatus(thread.id, "active")}
+                        >
+                          <RotateCcwIcon className="size-3.5" />
+                          Reopen thread
                         </DropdownMenuItem>
                       ) : null}
                       {canManageRun && thread.status === "archived" ? (

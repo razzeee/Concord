@@ -10931,8 +10931,28 @@ export function registerPlatformExtensionRoutes(
         throw new ExtensionHttpError(
           409,
           "invalid_state",
-          "Merged threads cannot be archived or restored",
+          "Merged threads cannot change status",
         );
+      }
+
+      if (parsed.data.status === "settled" && thread.status !== "settled") {
+        if (thread.status !== "active")
+          throw new ExtensionHttpError(
+            409,
+            "invalid_state",
+            "Only active threads can be marked as settled",
+          );
+        const live = await readThreadLiveStatus(thread.id, thread.storagePath);
+        if (
+          live.busy ||
+          live.pendingQuestionCount > 0 ||
+          (await readInteractiveRunBusy(thread.storagePath))
+        )
+          throw new ExtensionHttpError(
+            409,
+            "invalid_state",
+            "Finish or stop the current run before marking the thread as settled",
+          );
       }
 
       if (
@@ -11000,35 +11020,56 @@ export function registerPlatformExtensionRoutes(
         await closeInteractiveSession(thread.id);
       }
 
-      const [updated] = await db
-        .update(interactiveThreads)
-        .set({
-          ...(parsed.data.title !== undefined
-            ? { title: parsed.data.title }
-            : {}),
-          ...(parsed.data.status !== undefined
-            ? { status: parsed.data.status }
-            : {}),
-          ...(parsed.data.permissionMode !== undefined
-            ? { permissionMode: parsed.data.permissionMode }
-            : {}),
-          ...modelUpdate,
-          updatedAt: new Date(),
+      const updated = await db
+        .transaction(async (tx) => {
+          const [updated] = await tx
+            .update(interactiveThreads)
+            .set({
+              ...(parsed.data.title !== undefined
+                ? { title: parsed.data.title }
+                : {}),
+              ...(parsed.data.status !== undefined
+                ? { status: parsed.data.status }
+                : {}),
+              ...(parsed.data.permissionMode !== undefined
+                ? { permissionMode: parsed.data.permissionMode }
+                : {}),
+              ...modelUpdate,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(interactiveThreads.id, thread.id),
+                eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                parsed.data.status !== undefined
+                  ? eq(interactiveThreads.status, thread.status)
+                  : undefined,
+                parsed.data.permissionMode !== undefined &&
+                  parsed.data.status !== "active"
+                  ? eq(interactiveThreads.status, "active")
+                  : undefined,
+              ),
+            )
+            .returning();
+
+          if (
+            updated &&
+            updated.status !== thread.status &&
+            parsed.data.status
+          ) {
+            await recordAudit(tx, {
+              workspaceId: ctx.workspaceId,
+              actorId: ctx.user.id,
+              action: "workbench.thread_status_changed",
+              targetType: "interactive_thread",
+              targetId: thread.id,
+              requestId: request.id,
+              outcome: "succeeded",
+              metadata: { oldStatus: thread.status, newStatus: updated.status },
+            });
+          }
+          return updated;
         })
-        .where(
-          and(
-            eq(interactiveThreads.id, thread.id),
-            eq(interactiveThreads.workspaceId, ctx.workspaceId),
-            parsed.data.status !== undefined
-              ? ne(interactiveThreads.status, "merged")
-              : undefined,
-            parsed.data.permissionMode !== undefined &&
-              parsed.data.status !== "active"
-              ? eq(interactiveThreads.status, "active")
-              : undefined,
-          ),
-        )
-        .returning()
         .catch(modelUpdate ? evictUnpersistedModel(thread.id) : undefined);
 
       if (!updated) {

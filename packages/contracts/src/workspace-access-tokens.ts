@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workbenchThreadStatusSchema } from "./delivery.js";
 import { scheduleRunStatusSchema } from "./schedules.js";
 
 const idSchema = z.string().uuid();
@@ -29,10 +30,7 @@ export const workbenchMilestoneSchema = z.strictObject({
   id: idSchema,
   resource: milestoneResourceSchema,
   resourceId: idSchema,
-  state: z.union([
-    z.enum(["active", "merged", "archived"]),
-    scheduleRunStatusSchema,
-  ]),
+  state: z.union([workbenchThreadStatusSchema, scheduleRunStatusSchema]),
   time: z.iso.datetime(),
 });
 
