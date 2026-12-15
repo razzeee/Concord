@@ -13,6 +13,7 @@ COPY packages/acp-bridge ./packages/acp-bridge
 COPY packages/context ./packages/context
 COPY packages/database ./packages/database
 COPY packages/auth ./packages/auth
+COPY packages/git ./packages/git
 COPY packages/policy ./packages/policy
 COPY packages/reporting ./packages/reporting
 RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
