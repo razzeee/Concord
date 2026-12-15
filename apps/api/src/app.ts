@@ -11583,7 +11583,7 @@ export async function createApp(options: AppOptions) {
             const [draft] = retry
               ? await suggestionDrafts(tx, workspaceId, {
                   suggestionId: input.suggestionId,
-                })
+                }).for("update", { of: contextDrafts })
               : [];
             if (
               !row ||
