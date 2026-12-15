@@ -327,17 +327,28 @@ export function registerPublicStories(
       const storyId = idSchema.parse(
         (request.params as { storyId: string }).storyId,
       );
-      const [row] = await db
-        .select({ workspaceId: revisions.workspaceId })
-        .from(revisions)
-        .where(visible(storyId))
-        .limit(1);
-      if (!row) return reply.code(404).send();
-      await db
-        .insert(follows)
-        .values({ storyId, userId: user.id, workspaceId: row.workspaceId })
-        .onConflictDoNothing();
-      return reply.code(204).send();
+      const followed = await db.transaction(async (tx) => {
+        const [workspace] = await tx
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .innerJoin(revisions, eq(workspaces.id, revisions.workspaceId))
+          .where(eq(revisions.storyId, storyId))
+          .limit(1)
+          .for("share", { of: workspaces });
+        if (!workspace) return false;
+        const [revision] = await tx
+          .select({ id: revisions.id })
+          .from(revisions)
+          .where(and(visible(storyId), eq(revisions.workspaceId, workspace.id)))
+          .limit(1);
+        if (!revision) return false;
+        await tx
+          .insert(follows)
+          .values({ storyId, userId: user.id, workspaceId: workspace.id })
+          .onConflictDoNothing();
+        return true;
+      });
+      return reply.code(followed ? 204 : 404).send();
     },
   );
   app.delete(
