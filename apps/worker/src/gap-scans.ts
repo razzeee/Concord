@@ -1,4 +1,5 @@
 import { loadWorkspaceAccess } from "@concord/auth";
+import { storyCoverage } from "@concord/context";
 import { gapScanJobSchema } from "@concord/contracts";
 import {
   contextIndexRuns,
@@ -17,13 +18,6 @@ import { decideWorkspaceAction } from "@concord/policy";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 
 type Database = ReturnType<typeof createDatabase>["db"];
-
-function normalized(text: string) {
-  return text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-}
 
 export async function processGapScan(db: Database, input: unknown) {
   const { scanId } = gapScanJobSchema.parse(input);
@@ -131,9 +125,7 @@ export async function processGapScan(db: Database, input: unknown) {
           if (storyIds.has(to)) linked.add(from);
         }
       }
-      const corpus = stories
-        .map((s) => ` ${normalized(`${s.title} ${s.markdown}`)} `)
-        .join("\n");
+      const covered = storyCoverage(stories);
       const selected = scan.selection && new Set(scan.selection.documentIds);
       for (const requirement of readable) {
         if (
@@ -147,9 +139,7 @@ export async function processGapScan(db: Database, input: unknown) {
         const body = requirement.markdown.trim();
         if (
           !body ||
-          [requirement.title, requirement.stableId, body].some((text) =>
-            corpus.includes(` ${normalized(text)} `),
-          )
+          covered({ ...requirement, stableId: requirement.stableId })
         )
           continue;
         const identity = {
@@ -174,7 +164,7 @@ export async function processGapScan(db: Database, input: unknown) {
           artifactId: requirement.id,
           quote: body.slice(0, 1000),
           reason:
-            "No published story links to this requirement or matches its title, ID or text. A story may describe the outcome in other words. Drafts and pending reviews were not checked.",
+            "No published story links to this requirement or matches its title, ID or text. A story may describe the outcome in other words.",
         });
       }
       await tx

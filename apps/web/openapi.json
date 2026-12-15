@@ -63165,8 +63165,39 @@
                           "status": {
                             "type": "string",
                             "enum": [
-                              "open"
+                              "open",
+                              "in_progress"
                             ]
+                          },
+                          "proposal": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "draft",
+                                  "review"
+                                ]
+                              },
+                              "draftNumber": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "href": {
+                                "type": "string"
+                              },
+                              "revision": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "draftNumber",
+                              "href",
+                              "revision"
+                            ],
+                            "additionalProperties": false
                           },
                           "scope": {
                             "type": "string",

@@ -6,6 +6,7 @@
  */
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemKind';
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemProposal } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemProposal';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemScope } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemScope';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemStatus';
 
@@ -14,6 +15,7 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItem = {
   id: string;
   kind: GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind;
   status: GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus;
+  proposal?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemProposal;
   scope: GetApiWorkspacesWorkspaceIdGaps200ItemsItemScope;
   /**
      * @minimum -9007199254740991
