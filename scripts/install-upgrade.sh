@@ -106,6 +106,13 @@ resume() {
   compose stop worker web api runner
   up runner api web worker
   fixture reopen "$(compose exec -T runner git -C /var/lib/concord-runner/context rev-parse HEAD)"
+  compose exec -T runner sh -eu <<'SH'
+cd "$RUNNER_CHECKOUT_ROOT/context"
+test "$(git rev-list --count HEAD)" = 3
+story=$(git diff --name-only HEAD^ HEAD -- context/product/stories)
+git show "HEAD:$story" | grep -F 'Show itemized refunds'
+git show "HEAD:$story" | grep -Fx -- '- Show the refund date.'
+SH
 }
 release "$previous"
 trap cleanup EXIT
