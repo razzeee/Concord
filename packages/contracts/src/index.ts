@@ -139,11 +139,76 @@ export const runnerLeaseSchema = z.union([
     turn: runnerTurnSchema.optional(),
   }),
 ]);
+export const runnerLimitsSchema = z
+  .strictObject({
+    cpu: z.int().min(1).max(256),
+    memoryMiB: z.int().min(1).max(1048576),
+    diskMiB: z.int().min(1).max(16777216),
+    concurrency: z.int().min(1).max(64),
+    startUtc: z.int().min(0).max(23),
+    endUtc: z.int().min(1).max(24),
+    paused: z.boolean(),
+  })
+  .refine(
+    (l) => l.startUtc !== l.endUtc,
+    "Choose different start and end hours.",
+  );
+export const changeRunnerLimitsSchema = z.strictObject({
+  limits: runnerLimitsSchema,
+  revision: z.int().nonnegative(),
+});
+export type RunnerSettings = z.infer<typeof changeRunnerLimitsSchema>;
+export const defaultRunnerSettings: RunnerSettings = {
+  revision: 0,
+  limits: {
+    cpu: 2,
+    memoryMiB: 1024,
+    diskMiB: 2048,
+    concurrency: 1,
+    startUtc: 0,
+    endUtc: 24,
+    paused: false,
+  },
+};
+export const runnerReservation = {
+  worktree: { cpu: 1, memoryMiB: 256, diskMiB: 512 },
+  turn: { cpu: 1, memoryMiB: 128, diskMiB: 16 },
+};
+const runnerJobSchema = z.enum(["turn", "worktree"]);
+export type RunnerJob = z.infer<typeof runnerJobSchema>;
+const runnerBlockSchema = z.enum([
+  "paused",
+  "hours",
+  "cpu",
+  "memory",
+  "disk",
+  "concurrency",
+]);
+export const runnerWaitMessage = {
+  paused: "The runner is paused.",
+  hours: "The runner is outside its available hours.",
+  cpu: "The runner has no CPU available for this job.",
+  memory: "The runner has too little memory available for this job.",
+  disk: "The runner has too little disk space available for this job.",
+  concurrency: "The runner has reached its concurrent job limit.",
+};
+const runnerFailureSchema = z.object({
+  kind: runnerJobSchema,
+  at: z.iso.datetime(),
+});
+export type RunnerFailure = z.infer<typeof runnerFailureSchema>;
 export const personalRunnersSchema = z.array(
   z.object({
     id: idSchema,
     name: z.string(),
     state: z.enum(["offline", "websocket", "https", "revoked"]),
+    capacity: changeRunnerLimitsSchema
+      .extend({
+        active: z.array(runnerJobSchema),
+        failures: z.array(runnerFailureSchema),
+        blocked: runnerBlockSchema.nullable(),
+      })
+      .optional(),
     organization: z
       .object({
         id: idSchema,
@@ -175,8 +240,13 @@ export const requestRunnerWorktreeSchema = z.strictObject({
 export const runnerWorktreeSchema = z.strictObject({ threadId: idSchema });
 export const claimRunnerWorktreeSchema = runnerWorktreeSchema.extend({
   id: idSchema,
+  tracked: z.literal(true).optional(),
   signature: pairRunnerSchema.shape.signature,
 });
+export const finishRunnerWorktreeSchema = claimRunnerWorktreeSchema
+  .omit({ tracked: true })
+  .extend({ success: z.boolean() })
+  .strict();
 export const personalRunnerPreferenceSchema = z.strictObject({
   runnerId: idSchema.nullable(),
 });
@@ -192,7 +262,9 @@ export const personalRunnerChoicesSchema = z.object({
     }),
   ),
   preferred: idSchema.nullable(),
-  blocked: z.enum(["access", "offline", "capability"]).nullable(),
+  blocked: z
+    .enum(["access", "offline", "capability", ...runnerBlockSchema.options])
+    .nullable(),
 });
 
 export const errorSchema = z.object({

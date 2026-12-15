@@ -11,7 +11,14 @@ import {
 } from "@concord/database";
 import { and, eq, isNull, or, sql, gt } from "drizzle-orm";
 import { authentic } from "./personal-runners.js";
+import {
+  capacityBlock,
+  requireCapacity,
+  reserve,
+  release,
+} from "./runner-capacity.js";
 import type {
+  finishRunnerWorktreeSchema,
   claimRunnerWorktreeSchema,
   personalRunnerGrantSchema,
   personalRunnerPreferenceSchema,
@@ -33,6 +40,8 @@ function eligible(
       owner: sql<string>`coalesce(${organizations.name},${users.name})`,
       worktree: runners.worktree,
       model: runners.model,
+      settings: runners.settings,
+      reservations: runners.reservations,
       connectionId: runners.connectionId,
       organizationId: runners.organizationId,
       online: sql<boolean>`${runners.connectionId} is not null and ${runners.expiresAt} > clock_timestamp()`,
@@ -78,17 +87,16 @@ export async function runnerChoices(
       ),
     )
     .orderBy(users.email, grants.id);
-  const available = (await eligible(db, workspaceId, actorId)).map(
-    ({ id, name, owner, worktree, online }) => ({
-      id,
-      name,
-      owner,
-      worktree,
-      online,
-    }),
-  );
+  const choices = await eligible(db, workspaceId, actorId);
+  const available = choices.map(({ id, name, owner, worktree, online }) => ({
+    id,
+    name,
+    owner,
+    worktree,
+    online,
+  }));
   const preferred = await preferredRunner(db, workspaceId, actorId);
-  const selected = available.find((r) => r.id === preferred);
+  const selected = choices.find((r) => r.id === preferred);
   const blocked = !preferred
     ? null
     : !selected
@@ -97,7 +105,7 @@ export async function runnerChoices(
         ? "offline"
         : !selected.worktree
           ? "capability"
-          : null;
+          : capacityBlock(selected, "worktree");
   return { grants: owned, available, preferred, blocked };
 }
 
@@ -124,6 +132,7 @@ export async function runnerConnection(
   actorId: string,
   runnerId: string,
   model: string,
+  authorizeExisting = false,
 ) {
   const selected = (await eligible(db, workspaceId, actorId)).find(
     (r) => r.id === runnerId,
@@ -147,6 +156,7 @@ export async function runnerConnection(
     )
     .orderBy(grants.id)
     .limit(1);
+  if (grant && !authorizeExisting) requireCapacity(selected, "turn");
   return (
     grant && {
       connectionId: selected.connectionId,
@@ -175,6 +185,12 @@ export async function requestWorktree(
   requestId: string,
 ) {
   if (!(await canPrepare(tx, workspaceId, actorId, runnerId))) return;
+  const [runner] = await tx
+    .select()
+    .from(runners)
+    .where(eq(runners.id, runnerId));
+  if (!runner) return;
+  requireCapacity(runner, "worktree");
   const threadId = crypto.randomUUID();
   const [saved] = await tx
     .update(preferences)
@@ -203,7 +219,12 @@ export async function requestWorktree(
 
 export async function claimWorktree(
   tx: Transaction,
-  { id, threadId, signature }: z.infer<typeof claimRunnerWorktreeSchema>,
+  {
+    id,
+    threadId,
+    signature,
+    tracked,
+  }: z.infer<typeof claimRunnerWorktreeSchema>,
   requestId: string,
   authorize: (actorId: string, workspaceId: string) => Promise<unknown>,
 ) {
@@ -224,7 +245,11 @@ export async function claimWorktree(
     );
   if (
     !pending ||
-    !authentic(pending.key, ["worktree", id, threadId], signature)
+    !authentic(
+      pending.key,
+      [tracked ? "reserve" : "worktree", id, threadId],
+      signature,
+    )
   )
     return false;
   const { actorId, workspaceId } = pending;
@@ -242,6 +267,10 @@ export async function claimWorktree(
     .returning();
   if (!claimed || !(await canPrepare(tx, workspaceId, actorId, id)))
     return false;
+  if (
+    !(await reserve(tx, id, threadId, { kind: "worktree", tracked: !!tracked }))
+  )
+    return false;
   await recordAudit(tx, {
     workspaceId,
     actorId,
@@ -252,6 +281,28 @@ export async function claimWorktree(
     outcome: "succeeded",
     metadata: { threadId },
   });
+  return true;
+}
+
+export async function finishWorktree(
+  tx: Transaction,
+  {
+    id,
+    threadId,
+    success,
+    signature,
+  }: z.infer<typeof finishRunnerWorktreeSchema>,
+) {
+  const [runner] = await tx
+    .select({ key: runners.publicKey })
+    .from(runners)
+    .where(and(eq(runners.id, id), isNull(runners.revokedAt)));
+  if (
+    !runner ||
+    !authentic(runner.key, ["finish", id, threadId, success], signature)
+  )
+    return false;
+  await release(tx, id, threadId, "worktree", success);
   return true;
 }
 

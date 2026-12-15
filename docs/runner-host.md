@@ -36,6 +36,16 @@ node scripts/personal-runner.mjs connect RUNNER_ID
 
 The CLI verifies the signature before it runs the staged script with `--version`. It replaces the installed file in one rename only if the new Linux Personal runner starts, speaks the installed protocol and passes the version checks. If an interruption leaves `scripts/.personal-runner-next.mjs`, confirm no upgrade is running before removing that file. After a rejection, reconnect with the existing CLI. To undo a completed upgrade, stop the CLI, restore the saved script and any previous pin, then reconnect with the same device ID.
 
+### Limit new work
+
+Apply migration `0062_runner_capacity` and update the API first. Finish any checkouts started with an older CLI. Install the matching checkout and dependencies on the device and run `pnpm --filter @concord/agents... build` before you save limits or pause the device. Older clients cannot confirm when a checkout finishes, so Concord refuses their checkout requests once you set limits.
+
+In Account settings, select **Edit limits** on a Personal or Organization runner. Set the daily window in UTC. For example, 22 to 6 allows new work overnight. **Pause** stops new work until you select **Resume**. Active jobs can still finish and report results.
+
+Concord reserves CPU, memory and disk for each active checkout or model turn. The CLI checks local resources before it starts. These checks govern admission. They do not cap a running process or account for disk space that completed checkouts still occupy.
+
+If a result cannot reach Concord, reconnect the same device with its original state directory. The CLI resends saved results. A disconnect alone never frees a slot. If the device lost its state, check the original work before retiring the device. Do not retry an uncertain operation.
+
 ### Prepare a local worktree
 
 In Account settings, choose a workspace under Runners. For a Personal runner, select **Share** on your device and grant access to one member by email or to the entire workspace. Grant yourself access if you plan to use your own device. Participants still need Workbench and repository access.

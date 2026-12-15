@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,6 +9,60 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+
+test("a failed checkout releases its slot without exposing local diagnostics", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "runner-checkout-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const cli = fileURLToPath(new URL("./personal-runner.mjs", import.meta.url));
+  const options = { env: { XDG_STATE_HOME: root, HOME: root }, timeout: 40000 };
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    if (req.method !== "POST" || req.url === "/api/runner-devices/connect")
+      return res.writeHead(403).end();
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    calls.push(JSON.parse(raw));
+    res.writeHead(calls.length === 2 ? 503 : 204).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const id = randomUUID(),
+    threadId = randomUUID();
+  const { privateKey } = generateKeyPairSync("ed25519");
+  const state = join(root, "concord", "runners");
+  mkdirSync(state, { recursive: true });
+  writeFileSync(
+    join(state, id),
+    JSON.stringify({
+      origin: `http://127.0.0.1:${server.address().port}`,
+      localKey: privateKey.export({ type: "pkcs8", format: "pem" }),
+    }),
+  );
+  await assert.rejects(
+    promisify(execFile)(
+      process.execPath,
+      [cli, "prepare", id, threadId, cli],
+      options,
+    ),
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].tracked, true);
+  assert.deepEqual(calls[1], {
+    id,
+    threadId,
+    success: false,
+    signature: sign(
+      null,
+      Buffer.from(JSON.stringify(["finish", id, threadId, false])),
+      privateKey,
+    ).toString("base64url"),
+  });
+  await assert.rejects(
+    promisify(execFile)(process.execPath, [cli, "connect", id], options),
+  );
+  assert.deepEqual(calls.slice(2), [calls[1]]);
+});
 
 for (const key of ["", "provider-fixture-secret"]) {
   test(`read-only turn with ${key ? "provider" : "local"} inference stays on the device`, async (t) => {

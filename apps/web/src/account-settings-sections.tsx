@@ -1,12 +1,14 @@
 import * as concord from "@/api/generated/concord";
 import type {
   GetApiAccountIdentities200Github,
+  GetApiAccountRunners200ItemCapacity,
   PostApiAccountPenpotCredentials200,
 } from "@/api/generated/models";
 import { toast } from "@/components/ui/toast";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AdminUserOidcIdentity, Session } from "@concord/contracts";
+import { runnerWaitMessage, runnerReservation } from "@concord/contracts";
 import {
   KeyRoundIcon,
   LaptopIcon,
@@ -65,6 +67,160 @@ const runnerStatus = {
   offline: "Offline",
   revoked: "Revoked",
 };
+const limitFields = [
+  ["cpu", "CPUs", 1, 256],
+  ["concurrency", "Concurrent jobs", 1, 64],
+  ["memoryMiB", "Memory in MiB", 1, 1048576],
+  ["diskMiB", "Disk in MiB", 1, 16777216],
+  ["startUtc", "Start hour UTC", 0, 23],
+  ["endUtc", "End hour UTC", 1, 24],
+] as const;
+
+function RunnerCapacity({
+  runnerId,
+  capacity,
+  refresh,
+}: {
+  runnerId: string;
+  capacity: GetApiAccountRunners200ItemCapacity;
+  refresh: () => Promise<void>;
+}) {
+  const { limits, active, blocked, failures, revision } = capacity;
+  const [draft, setDraft] = useState<typeof capacity | null>(null);
+  const save = concord.usePostApiAccountRunnersRunnerIdLimits({
+    mutation: {
+      onSuccess: async () => {
+        setDraft(null);
+        await refresh();
+      },
+      onError: refresh,
+    },
+  });
+  const worktrees = active.filter((job) => job === "worktree").length;
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p>
+          Active jobs: {active.length} of {limits.concurrency}
+          {active.length > 0 &&
+            ` · Worktrees: ${worktrees} · Turns: ${active.length - worktrees}`}
+        </p>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={save.isPending}
+            onClick={() => {
+              save.reset();
+              setDraft(draft ? null : capacity);
+            }}
+          >
+            {draft ? "Cancel edit" : "Edit limits"}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={save.isPending || !!draft}
+            onClick={() =>
+              save.mutate({
+                runnerId,
+                data: {
+                  revision,
+                  limits: { ...limits, paused: !limits.paused },
+                },
+              })
+            }
+          >
+            {limits.paused ? "Resume" : "Pause"}
+          </Button>
+        </div>
+      </div>
+      <p className="text-muted-foreground">
+        {limits.cpu} {limits.cpu === 1 ? "CPU" : "CPUs"} · {limits.memoryMiB}{" "}
+        MiB memory · {limits.diskMiB} MiB disk · {limits.startUtc}:00 to{" "}
+        {limits.endUtc}:00 UTC
+      </p>
+      {blocked && (
+        <p role="status">
+          {blocked === "memory" || blocked === "disk"
+            ? "Worktrees must wait. "
+            : ""}
+          {runnerWaitMessage[blocked]}
+        </p>
+      )}
+      {save.error && <p role="alert">{save.error.message}</p>}
+      {draft && (
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            const next = { ...draft.limits };
+            for (const [key] of limitFields)
+              next[key] = Number(fields.get(key));
+            save.mutate({
+              runnerId,
+              data: { limits: next, revision: draft.revision },
+            });
+          }}
+        >
+          <p>
+            Each worktree reserves one CPU,{" "}
+            {runnerReservation.worktree.memoryMiB} MiB of memory and{" "}
+            {runnerReservation.worktree.diskMiB} MiB of disk. A turn reserves
+            one CPU, {runnerReservation.turn.memoryMiB} MiB of memory and{" "}
+            {runnerReservation.turn.diskMiB} MiB of disk.
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            {limitFields.map(([key, label, min, max]) => (
+              <Field key={key}>
+                <FieldLabel htmlFor={`${runnerId}-${key}`}>{label}</FieldLabel>
+                <Input
+                  type="number"
+                  id={`${runnerId}-${key}`}
+                  name={key}
+                  min={min}
+                  max={max}
+                  required
+                  defaultValue={String(draft.limits[key])}
+                />
+              </Field>
+            ))}
+          </div>
+          <p>
+            Use 0 to 24 for all day. Pausing or changing limits lets active jobs
+            finish.
+          </p>
+          {draft.revision !== revision && (
+            <p role="alert">
+              Someone changed these limits. Cancel this edit to see the new
+              values.
+            </p>
+          )}
+          <Button
+            size="sm"
+            type="submit"
+            disabled={save.isPending || draft.revision !== revision}
+          >
+            Save limits
+          </Button>
+        </form>
+      )}
+      {!!failures.length && (
+        <div>
+          <p className="font-medium">Recent failures</p>
+          {failures.map(({ kind, at }) => (
+            <p key={`${kind}-${at}`}>
+              {kind === "turn" ? "Turn" : "Worktree"} failed ·{" "}
+              {new Date(at).toLocaleString()}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AccountRunnersSection() {
   const organizations = concord.useGetApiOrganizations();
   const managed = organizations.data?.organizations.filter(
@@ -312,7 +468,7 @@ export function AccountRunnersSection() {
       ) : null}
       {!runners.isError && runners.data?.length ? (
         <ul className="divide-y border-y">
-          {runners.data.map(({ id, name, state, organization }) => (
+          {runners.data.map(({ id, name, state, organization, capacity }) => (
             <li
               key={id}
               className="flex flex-wrap items-center justify-between gap-3 py-4"
@@ -379,6 +535,28 @@ export function AccountRunnersSection() {
                     Revoke
                   </Button>
                 </div>
+              )}
+              {state === "offline" && confirmId !== id && (
+                <details className="w-full min-w-0 text-sm">
+                  <summary className="cursor-pointer font-medium text-primary">
+                    Reconnect this runner
+                  </summary>
+                  <p className="my-2 text-muted-foreground">
+                    Run this from the Concord directory on the original device,
+                    using the same Linux account.
+                  </p>
+                  <RunnerCommand id={id} />
+                </details>
+              )}
+              {capacity && confirmId !== id && (
+                <RunnerCapacity
+                  runnerId={id}
+                  capacity={capacity}
+                  refresh={async () => {
+                    await runners.refetch();
+                    if (workspaceId) await choices.refetch();
+                  }}
+                />
               )}
               {organization && state !== "revoked" && (
                 <div className="flex w-full flex-col gap-2 text-xs">
@@ -474,18 +652,6 @@ export function AccountRunnersSection() {
                   </Button>
                 </form>
               )}
-              {state === "offline" && confirmId !== id && (
-                <details className="w-full min-w-0 text-sm">
-                  <summary className="cursor-pointer font-medium text-primary">
-                    Reconnect this runner
-                  </summary>
-                  <p className="my-2 text-muted-foreground">
-                    Run this from the Concord directory on the original device,
-                    using the same Linux account.
-                  </p>
-                  <RunnerCommand id={id} />
-                </details>
-              )}
               {access?.grants
                 .filter((g) => g.runnerId === id)
                 .map((g) => (
@@ -526,7 +692,9 @@ export function AccountRunnersSection() {
                   ? "Your preferred runner is offline."
                   : access.blocked === "capability"
                     ? "Your preferred runner cannot prepare worktrees."
-                    : "You no longer have access to your preferred runner."}{" "}
+                    : access.blocked === "access"
+                      ? "You no longer have access to your preferred runner."
+                      : runnerWaitMessage[access.blocked]}{" "}
                 No other runner was selected.
               </AlertDescription>
             </Alert>

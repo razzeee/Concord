@@ -2319,6 +2319,27 @@ StatementSync.prototype.run = function (...args) {
         })
         .toBeDefined();
       expect(JSON.stringify(turn)).toContain("Read-only answer");
+      const capacity = async () =>
+        (
+          await app.inject({
+            url: "/api/account/runners",
+            headers: sessionHeaders,
+          })
+        )
+          .json()
+          .find((r: { id: string }) => r.id === runnerId).capacity;
+      const pause = async (paused: boolean) => {
+        const { limits, revision } = await capacity();
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/account/runners/${runnerId}/limits`,
+          headers: sessionHeaders,
+          payload: { limits: { ...limits, paused }, revision },
+        });
+        expect(response.statusCode, response.body).toBe(204);
+      };
+      expect((await capacity()).active).toEqual(["turn"]);
+      await pause(true);
       const result = {
         id: turn!.id,
         text: "Second reply /home/device/private",
@@ -2334,6 +2355,10 @@ StatementSync.prototype.run = function (...args) {
       );
       const reconnect = await pulse(null);
       expect(reconnect.turn).toBeUndefined();
+      expect(await capacity()).toMatchObject({
+        active: ["turn"],
+        blocked: "paused",
+      });
       expect((await pulse(reconnect.connectionId, result)).acknowledged).toBe(
         result.id,
       );
@@ -2352,6 +2377,16 @@ StatementSync.prototype.run = function (...args) {
       expect(
         (await app.inject({ url: path, headers })).json().view.runFailure,
       ).toBeFalsy();
+      expect(await capacity()).toMatchObject({ active: [], blocked: "paused" });
+      const denied = await app.inject({
+        method: "POST",
+        url: `${path}/messages`,
+        headers,
+        payload: { content: "Wait" },
+      });
+      expect(denied.statusCode, denied.body).toBe(409);
+      expect(denied.body).toContain("paused");
+      await pause(false);
       const another = await app.inject({
         method: "POST",
         url: `${path}/messages`,
@@ -2384,6 +2419,12 @@ StatementSync.prototype.run = function (...args) {
       const refused = await pulse(null, { id: stale!.id, text: "Stale reply" });
       expect(refused.acknowledged).toBeUndefined();
       expect(refused.rejected).toBe(stale!.id);
+      expect((await capacity()).failures).toEqual([
+        { kind: "turn", at: expect.any(String) },
+      ]);
+      expect(JSON.stringify(await capacity())).not.toMatch(
+        /Stale reply|private|\/home\//,
+      );
       if (organizationId)
         await database.db
           .delete(personalRunnerGrants)

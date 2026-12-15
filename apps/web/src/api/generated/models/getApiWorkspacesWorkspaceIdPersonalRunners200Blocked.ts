@@ -12,4 +12,10 @@ export const GetApiWorkspacesWorkspaceIdPersonalRunners200Blocked = {
   access: 'access',
   offline: 'offline',
   capability: 'capability',
+  paused: 'paused',
+  hours: 'hours',
+  cpu: 'cpu',
+  memory: 'memory',
+  disk: 'disk',
+  concurrency: 'concurrency',
 } as const;

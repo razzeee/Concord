@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiAccountRunners200ItemCapacity } from './getApiAccountRunners200ItemCapacity';
 import type { GetApiAccountRunners200ItemOrganization } from './getApiAccountRunners200ItemOrganization';
 import type { GetApiAccountRunners200ItemState } from './getApiAccountRunners200ItemState';
 
@@ -12,5 +13,6 @@ export type GetApiAccountRunners200Item = {
   id: string;
   name: string;
   state: GetApiAccountRunners200ItemState;
+  capacity?: GetApiAccountRunners200ItemCapacity;
   organization?: GetApiAccountRunners200ItemOrganization;
 };

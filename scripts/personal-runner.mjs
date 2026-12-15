@@ -11,14 +11,16 @@ import { lstatSync, readFileSync } from "node:fs";
 import {
   mkdir,
   readFile,
+  readdir,
   realpath,
   writeFile,
   open,
   rename,
   unlink,
   stat,
+  statfs,
 } from "node:fs/promises";
-import { homedir, hostname } from "node:os";
+import { availableParallelism, homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -28,6 +30,7 @@ import {
   pairRunnerSchema,
   questionParametersSchema,
   runnerLeaseSchema,
+  runnerReservation,
   runnerPairingSchema,
   sanitizeRunnerText,
 } from "../packages/contracts/dist/index.js";
@@ -284,7 +287,19 @@ function digest(device, row) {
   }
 }
 
+async function checkResources(kind) {
+  const { cpu, memoryMiB, diskMiB } = runnerReservation[kind];
+  const disk = await statfs(directory);
+  if (
+    availableParallelism() < cpu ||
+    process.availableMemory() < memoryMiB * 1048576 ||
+    disk.bavail * disk.bsize < diskMiB * 1048576
+  )
+    throw new Error("Insufficient runner capacity");
+}
+
 async function runTurn(device, turn) {
+  await checkResources("turn");
   if (!turn.actorId) return { text: await infer(device, turn) };
   const db = device.outbox;
   const resume = turn.resume;
@@ -486,6 +501,40 @@ function pulse(device, transport, connectionId, worktree, state) {
   };
 }
 
+async function reportCheckout(
+  { id, privateKey, origin },
+  threadId,
+  success,
+  marker,
+) {
+  const receipt = await post(origin, "worktrees/finish", {
+    id,
+    threadId,
+    success,
+    signature: signature(privateKey, ["finish", id, threadId, success]),
+  });
+  if (!receipt.ok) throw new Error("Could not confirm worktree completion");
+  await unlink(marker);
+}
+
+async function resendCheckouts(device) {
+  for (const name of await readdir(directory)) {
+    const [id, threadId, status] = name.split(".");
+    if (
+      id !== device.id ||
+      !idSchema.safeParse(threadId).success ||
+      !["finished", "failed"].includes(status)
+    )
+      continue;
+    await reportCheckout(
+      device,
+      threadId,
+      status === "finished",
+      join(directory, name),
+    );
+  }
+}
+
 async function prepare(device, threadId, repository) {
   idSchema.parse(threadId);
   const source = await realpath(repository);
@@ -497,9 +546,29 @@ async function prepare(device, threadId, repository) {
   const response = await post(origin, "worktrees", {
     id,
     threadId,
-    signature: signature(privateKey, ["worktree", id, threadId]),
+    tracked: true,
+    signature: signature(privateKey, ["reserve", id, threadId]),
   });
   if (response.status !== 204) throw new Error("Worktree request denied");
+  let success = false;
+  try {
+    await checkResources("worktree");
+    await checkout(root, path, source);
+    success = true;
+  } finally {
+    const marker = join(
+      directory,
+      `${id}.${threadId}.${success ? "finished" : "failed"}`,
+    );
+    await writeFile(marker, "", { mode: 0o600, flag: "wx" });
+    await reportCheckout(device, threadId, success, marker).catch(() => {
+      console.error("Reconnect this runner to confirm worktree completion.");
+    });
+  }
+  console.log(path);
+}
+
+async function checkout(root, path, source) {
   await mkdir(root, { mode: 0o700, recursive: true });
   await mkdir(path, { mode: 0o700 });
   function git(...args) {
@@ -531,7 +600,6 @@ async function prepare(device, threadId, repository) {
     "HEAD",
   );
   git("checkout", "--detach", "FETCH_HEAD");
-  console.log(path);
 }
 
 function socketSession(device) {
@@ -731,6 +799,9 @@ async function run() {
     `Reconnect with node scripts/personal-runner.mjs connect ${device.id}`,
   );
   for (;;) {
+    await resendCheckouts(device).catch(() =>
+      console.error("A worktree result is still pending."),
+    );
     const result = await socketSession(device);
     if (
       result === "denied" ||

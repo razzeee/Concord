@@ -76,6 +76,7 @@ import {
   beginPairing,
   confirmPairing,
   listPersonalRunners,
+  changeRunnerLimits,
   changeOrganizationRunnerAccess,
   connectRunner,
   revokeRunner,
@@ -85,9 +86,11 @@ import {
   pairRunnerSchema,
   confirmRunnerSchema,
   personalRunnerGrantSchema,
+  changeRunnerLimitsSchema,
   organizationRunnerAccessSchema,
   personalRunnerPreferenceSchema,
   claimRunnerWorktreeSchema,
+  finishRunnerWorktreeSchema,
   requestRunnerWorktreeSchema,
   runnerPulseSchema,
 } from "@concord/contracts";
@@ -98,6 +101,7 @@ import {
   runnerChoices,
   requestWorktree,
   claimWorktree,
+  finishWorktree,
 } from "./personal-runner-access.js";
 import {
   and,
@@ -3337,6 +3341,12 @@ export async function createApp(options: AppOptions) {
 
     const disconnectRunner = registerRunnerSockets(app, db);
     const choicesPath = "/api/workspaces/:workspaceId/personal-runners";
+    app.post("/api/runner-devices/worktrees/finish", async (request, reply) => {
+      const body = finishRunnerWorktreeSchema.parse(request.body);
+      if (!(await db.transaction((tx) => finishWorktree(tx, body))))
+        throw new HttpError(403, "runner_denied", "Worktree result denied");
+      return reply.code(204).send();
+    });
     app.post("/api/runner-devices/worktrees", async (request, reply) => {
       const body = claimRunnerWorktreeSchema.parse(request.body);
       const claimed = await db.transaction((tx) =>
@@ -3425,6 +3435,29 @@ export async function createApp(options: AppOptions) {
     app.post(`${choicesPath}/grants`, updateRunner);
     app.delete(`${choicesPath}/grants/:grantId`, updateRunner);
     app.post(`${choicesPath}/preference`, updateRunner);
+    app.post<{ Params: { runnerId: string } }>(
+      "/api/account/runners/:runnerId/limits",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const result = await changeRunnerLimits(
+          db,
+          user.id,
+          request.id,
+          idSchema.parse(request.params.runnerId),
+          changeRunnerLimitsSchema.parse(request.body),
+        );
+        if (result === "missing")
+          throw new HttpError(404, "runner_not_found", "Runner not found");
+        if (result === "conflict")
+          throw new HttpError(
+            409,
+            "runner_limits_changed",
+            "Runner limits changed. Review the current limits and try again.",
+          );
+        return reply.code(204).send();
+      },
+    );
     app.post<{ Params: { runnerId: string } }>(
       "/api/account/runners/:runnerId/workspaces",
       async (request, reply) => {

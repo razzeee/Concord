@@ -13,6 +13,7 @@ import {
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
 import { hasPersonalRunnerLease } from "./personal-runners.js";
+import { reserve as reserveCapacity } from "./runner-capacity.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
@@ -74,6 +75,26 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
     (
       await app.inject({ url: "/api/account/runners", headers: { cookie } })
     ).json();
+  const limits = {
+    cpu: 2,
+    memoryMiB: 1024,
+    diskMiB: 2048,
+    concurrency: 2,
+    startUtc: 0,
+    endUtc: 24,
+    paused: false,
+  };
+  const configure = (
+    id: string,
+    input: object,
+    session = cookie,
+    revision = 0,
+  ) =>
+    post(
+      `/api/account/runners/${id}/limits`,
+      { limits: input, revision },
+      session,
+    );
   test("only a signed-in owner can confirm a matching, unexpired code once", async () => {
     const { id, code } = await pair();
     expect((await post("/api/account/runners", { code })).statusCode).toBe(401);
@@ -86,7 +107,9 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
         .map((r) => r.statusCode)
         .sort(),
     ).toEqual([204, 404]);
-    expect(await list()).toEqual([{ id, name: "Laptop", state: "offline" }]);
+    expect(await list()).toMatchObject([
+      { id, name: "Laptop", state: "offline" },
+    ]);
     const expired = await pair();
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -135,6 +158,23 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
         headers: { origin, cookie: session },
       });
     expect((await revoke(guest)).statusCode).toBe(404);
+    expect((await configure(id, limits, guest)).statusCode).toBe(404);
+    for (const invalid of [
+      { cpu: 0 },
+      { memoryMiB: -1 },
+      { diskMiB: 0.5 },
+      { concurrency: 0 },
+      { startUtc: 24 },
+      { startUtc: 8, endUtc: 8 },
+    ]) {
+      expect((await configure(id, { ...limits, ...invalid })).statusCode).toBe(
+        400,
+      );
+    }
+    expect((await configure(id, limits)).statusCode).toBe(204);
+    expect((await configure(id, { ...limits, paused: true })).statusCode).toBe(
+      409,
+    );
     expect(
       (
         await app.inject({
@@ -158,7 +198,14 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       false,
     );
     expect((await send(pulse(first))).statusCode).toBe(403);
-    expect(await list()).toContainEqual({ id, name: "Laptop", state: "https" });
+    expect(await list()).toContainEqual(
+      expect.objectContaining({
+        id,
+        name: "Laptop",
+        state: "https",
+        capacity: expect.objectContaining({ limits, revision: 1 }),
+      }),
+    );
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(Date.now() + 31000);
@@ -166,6 +213,7 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
         id,
         name: "Laptop",
         state: "offline",
+        capacity: expect.objectContaining({ limits, revision: 1 }),
       });
       expect(
         await hasPersonalRunnerLease(database.db, owner, id, current),
@@ -290,6 +338,14 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
     expect((await prepare(threadId)).statusCode).toBe(204);
     expect((await prepare(threadId)).statusCode).toBe(403);
     const pending = await requestCopy();
+    expect((await configure(id, { ...limits, paused: true })).statusCode).toBe(
+      204,
+    );
+    await reconnect(id, privateKey, true);
+    expect((await choices()).blocked).toBe("paused");
+    expect((await prepare(pending)).statusCode).toBe(409);
+    expect((await configure(id, limits, cookie, 1)).statusCode).toBe(204);
+    expect((await choices()).blocked).toBeNull();
     const grantId = (await choices(cookie)).grants[0].id;
     const remove = (session: string) =>
       app.inject({
@@ -379,6 +435,7 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
     await membership("admin", null);
     expect((await register()).statusCode).toBe(204);
     await membership(null, "admin");
+    expect((await configure(id, limits, session)).statusCode).toBe(404);
     expect(
       (
         await app.inject({
@@ -408,6 +465,7 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       id,
       name: "Laptop",
       state: "https",
+      capacity: expect.any(Object),
       organization: { id: organizationId, name: "Studio", workspaces: [] },
     });
     expect(
@@ -444,7 +502,7 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       Buffer.from(JSON.stringify(["https", id, null, at, "worktree"])),
       privateKey,
     ).toString("base64url");
-    await post("/api/runner-devices/connect", {
+    const connection = await post("/api/runner-devices/connect", {
       id,
       connectionId: null,
       at,
@@ -505,6 +563,82 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
           privateKey,
         ).toString("base64url"),
       });
+    const saved = async () =>
+      (await list()).find((r: { id: string }) => r.id === id).capacity;
+    let revision = 0;
+    const set = async (change: Partial<typeof limits>) => {
+      expect(
+        (await configure(id, { ...limits, ...change }, cookie, revision++))
+          .statusCode,
+      ).toBe(204);
+    };
+    const reserve = (threadId: string) =>
+      post("/api/runner-devices/worktrees", {
+        id,
+        threadId,
+        tracked: true,
+        signature: sign(
+          null,
+          Buffer.from(JSON.stringify(["reserve", id, threadId])),
+          privateKey,
+        ).toString("base64url"),
+      });
+    const finish = (threadId: string, success: boolean) =>
+      post("/api/runner-devices/worktrees/finish", {
+        id,
+        threadId,
+        success,
+        signature: sign(
+          null,
+          Buffer.from(JSON.stringify(["finish", id, threadId, success])),
+          privateKey,
+        ).toString("base64url"),
+      });
+    const a = await ticket(first);
+    const b = await ticket(second);
+    for (const [change, reason] of [
+      [{ memoryMiB: 1 }, "memory"],
+      [{ diskMiB: 1 }, "disk"],
+      [
+        {
+          startUtc: (new Date().getUTCHours() + 2) % 24,
+          endUtc: (new Date().getUTCHours() + 3) % 24 || 24,
+        },
+        "hours",
+      ],
+    ] as const) {
+      await set(change);
+      expect((await reserve(a)).statusCode).toBe(409);
+      expect((await saved()).blocked).toBe(reason);
+    }
+    await set({ cpu: 1 });
+    const claims = await Promise.all([reserve(a), reserve(b)]);
+    expect(claims.map((c) => c.statusCode).sort()).toEqual([204, 409]);
+    const [running, waiting] = claims[0]!.statusCode === 204 ? [a, b] : [b, a];
+    expect(await saved()).toMatchObject({
+      blocked: "cpu",
+      active: ["worktree"],
+    });
+    await set({ concurrency: 1 });
+    expect((await saved()).blocked).toBe("concurrency");
+    await set({ paused: true });
+    expect((await reserve(waiting)).statusCode).toBe(409);
+    expect((await finish(running, true)).statusCode).toBe(204);
+    expect((await reserve(waiting)).statusCode).toBe(409);
+    await set({});
+    expect((await reserve(waiting)).statusCode).toBe(204);
+    expect((await finish(waiting, false)).statusCode).toBe(204);
+    expect((await finish(waiting, false)).statusCode).toBe(204);
+    expect((await saved()).failures).toEqual([
+      { kind: "worktree", at: expect.any(String) },
+    ]);
+    const parallel = [await ticket(first), await ticket(second)];
+    expect(
+      (await Promise.all(parallel.map(reserve))).map((r) => r.statusCode),
+    ).toEqual([204, 204]);
+    expect((await saved()).active).toEqual(["worktree", "worktree"]);
+    for (const job of parallel)
+      expect((await finish(job, true)).statusCode).toBe(204);
     const pending = await ticket(first);
     const other = await ticket(second);
     const createdByUserId = (
@@ -581,8 +715,18 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
     ).grantId;
     expect((await change(second, grantId)).statusCode).toBe(404);
     expect((await change(first, grantId)).statusCode).toBe(204);
+    await expect(
+      database.db.transaction((tx) =>
+        reserveCapacity(tx, id, crypto.randomUUID(), {
+          kind: "turn",
+          connectionId: connection.json().connectionId,
+          grantId,
+        }),
+      ),
+    ).rejects.toMatchObject({ statusCode: 403 });
     expect((await use(first, "worktrees")).statusCode).toBe(403);
-    expect((await claim(other)).statusCode).toBe(204);
+    expect((await claim(other)).statusCode).toBe(409);
+    expect((await reserve(other)).statusCode).toBe(204);
     expect((await change(first)).statusCode).toBe(204);
     expect((await claim(pending)).statusCode).toBe(403);
   });
@@ -615,6 +759,7 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       id,
       name: "Laptop",
       state: "websocket",
+      capacity: expect.any(Object),
     });
     const lost = once(current, "close");
     await app.close();
@@ -624,6 +769,7 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       id,
       name: "Laptop",
       state: "offline",
+      capacity: expect.any(Object),
     });
     url = await app.listen({ host: "127.0.0.1", port: 0 });
     const blocked = await connect();
