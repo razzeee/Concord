@@ -1,6 +1,8 @@
 import type { ArtifactStatus } from "@concord/contracts";
+import type { StoryOrder } from "@/story-order";
 
 export type ProductNavigationContext = {
+  sort?: StoryOrder;
   product?: true;
   q?: string;
   owner?: string;

@@ -7395,9 +7395,20 @@ export async function createApp(options: AppOptions) {
         return artifactCollectionSchema.parse({
           ...context.metadata,
           filters,
-          artifacts: artifacts.map((artifact) =>
-            publicIndexedArtifact(artifact, edges.links, edges.relationships),
-          ),
+          artifacts: artifacts.map((artifact) => ({
+            ...publicIndexedArtifact(
+              artifact,
+              edges.links,
+              edges.relationships,
+            ),
+            ...(artifact.storyCreatedAt &&
+              artifact.storyUpdatedAt && {
+                storyDates: {
+                  createdAt: artifact.storyCreatedAt.toISOString(),
+                  updatedAt: artifact.storyUpdatedAt.toISOString(),
+                },
+              }),
+          })),
         });
       },
     );

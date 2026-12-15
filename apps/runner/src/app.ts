@@ -1,7 +1,8 @@
 import { reportException } from "@concord/reporting/node";
 import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmod,
   lstat,
@@ -613,6 +614,66 @@ async function ensureRevision(
   }
 }
 
+async function readStoryDates(
+  mirror: string,
+  revision: string,
+  paths: Set<string>,
+) {
+  const child = spawn(
+    "git",
+    [
+      "--git-dir",
+      mirror,
+      "log",
+      "--first-parent",
+      "--no-renames",
+      "--format=%ct",
+      "--name-status",
+      "-z",
+      "--diff-filter=AMT",
+      revision,
+      "--",
+      "context/product/stories/",
+    ],
+    { env: gitEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const closed = once(child, "close");
+  const dates = new Map<string, { createdAt: string; updatedAt: string }>();
+  const updated = new Map<string, string>();
+  let timestamp = "";
+  let status = "";
+  let remainder = "";
+  try {
+    for await (const chunk of child.stdout.setEncoding("utf8")) {
+      const fields = (remainder + chunk).split("\0");
+      remainder = fields.pop()!;
+      for (const field of fields) {
+        if (!status) {
+          const value = field.trim();
+          if (/^\d+$/.test(value))
+            timestamp = new Date(Number(value) * 1000).toISOString();
+          else status = value;
+          continue;
+        }
+        if (paths.has(field) && !dates.has(field)) {
+          if (!updated.has(field)) updated.set(field, timestamp);
+          if (status === "A")
+            dates.set(field, {
+              createdAt: timestamp,
+              updatedAt: updated.get(field)!,
+            });
+        }
+        status = "";
+      }
+    }
+  } finally {
+    if (!child.stdout.readableEnded) child.kill();
+  }
+  const [code] = await closed;
+  if (code !== 0) throw new RepositoryError("repository_unavailable");
+  return dates;
+}
+
 async function readContextSnapshot(
   root: string,
   url: string,
@@ -620,6 +681,7 @@ async function readContextSnapshot(
   credential?: RepositoryCredential,
   guidanceRepositoryId?: string,
   attachmentPaths?: string[],
+  includeStoryDates?: boolean,
 ) {
   const mirror = guidanceRepositoryId
     ? await ensureApplicationMirror(root, guidanceRepositoryId, url)
@@ -695,6 +757,14 @@ async function readContextSnapshot(
     });
   if (entries.length > repositorySnapshotLimits.maxFiles)
     throw new RepositoryError("snapshot_too_large");
+  const dates =
+    includeStoryDates && !guidanceRepositoryId
+      ? await readStoryDates(
+          mirror,
+          revision,
+          new Set(entries.map((entry) => entry.path)),
+        ).catch(() => undefined)
+      : undefined;
   let totalBytes = 0;
   const files = [];
   for (const entry of entries) {
@@ -713,7 +783,12 @@ async function readContextSnapshot(
     )
       throw new RepositoryError("snapshot_too_large");
     if (content.includes("\0")) throw new RepositoryError("invalid_snapshot");
-    files.push({ path: entry.path, content });
+    const storyDates = dates?.get(entry.path);
+    files.push({
+      path: entry.path,
+      content,
+      ...(storyDates && { storyDates }),
+    });
   }
   return { revision, files };
 }
@@ -1025,6 +1100,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
         input.credential,
         input.guidanceRepositoryId,
         input.attachmentPaths,
+        input.includeStoryDates,
       ),
     );
   });
