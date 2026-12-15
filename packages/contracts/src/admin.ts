@@ -2,6 +2,36 @@ import { z } from "zod";
 
 const uuidSchema = z.string().uuid();
 
+const reportReason = z.string().trim().min(1).max(2000);
+const target = z.enum(["account", "workspace", "contribution"]);
+export const submitReportSchema = z.strictObject({
+  target,
+  revision: uuidSchema,
+  contributor: z.int().nonnegative().optional(),
+  reason: reportReason,
+});
+export const reportDecisionSchema = z.strictObject({
+  outcome: z.enum(["upheld", "dismissed"]),
+  reason: reportReason,
+});
+export const abuseReportSchema = z.object({
+  id: uuidSchema,
+  reporterId: uuidSchema,
+  target,
+  targetId: uuidSchema,
+  publicUrl: z.string().nullable(),
+  revision: uuidSchema,
+  reason: reportReason,
+  createdAt: z.string().datetime(),
+  decision: reportDecisionSchema
+    .extend({
+      actorId: uuidSchema,
+      decidedAt: z.string().datetime(),
+    })
+    .nullable(),
+});
+export type AbuseReport = z.infer<typeof abuseReportSchema>;
+
 export const invitationPolicySchema = z
   .object({
     paused: z.boolean(),

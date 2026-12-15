@@ -28,6 +28,67 @@ async function mockSession(page: Page, isAdministrator: boolean) {
   return user;
 }
 
+test("private abuse reports require reasons from both participants", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({
+    colorScheme: info.project.name === "narrow" ? "dark" : "light",
+  });
+  const reporter = await mockSession(page, false);
+  const revision = "20000000-0000-4000-8000-000000000003";
+  await page.route("**/api/reports", (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      target: "account",
+      revision,
+      contributor: 0,
+      reason: "Repeated spam",
+    });
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`/report/${revision}/0`);
+  const send = page.getByRole("button", { name: "Send report" });
+  await expect(send).toBeDisabled();
+  await page.getByLabel("Reason").fill("Repeated spam");
+  await send.click();
+  await expect(page.getByText("Report sent")).toBeVisible();
+  await page.goto("/admin/reports");
+  await expect(page).toHaveURL(/\/$/);
+  await mockSession(page, true);
+  const report = {
+    id: revision,
+    reporterId: reporter.id,
+    target: "account",
+    targetId: "20000000-0000-4000-8000-000000000002",
+    reason: "Repeated spam",
+    revision,
+    publicUrl: null,
+    createdAt: new Date().toISOString(),
+  };
+  let decision: object | null = null;
+  await page.route("**/api/admin/reports", (route) =>
+    route.fulfill({ json: [{ ...report, decision }] }),
+  );
+  await page.route(`**/api/admin/reports/${revision}/decision`, (route) => {
+    const body = route.request().postDataJSON();
+    expect(body).toEqual({ outcome: "upheld", reason: "Confirmed spam" });
+    decision = {
+      ...body,
+      actorId: report.targetId,
+      decidedAt: new Date().toISOString(),
+    };
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/admin/users");
+  await page.getByRole("link", { name: "Reports" }).click();
+  await expect(page.getByText("Repeated spam")).toBeVisible();
+  const uphold = page.getByRole("button", { name: "Uphold" });
+  await expect(uphold).toBeDisabled();
+  await page.getByLabel("Decision reason").fill("Confirmed spam");
+  await uphold.click();
+  await expect(page.getByText("Confirmed spam")).toBeVisible();
+  await expect(uphold).toHaveCount(0);
+});
+
 test("administrators give a reason to suspend and restore a user", async ({
   page,
 }) => {

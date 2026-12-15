@@ -583,6 +583,7 @@ export async function createApp(options: AppOptions) {
           };
           return;
         }
+        const reporting = route.url === "/api/reports";
         const pairing =
           route.url === "/api/runner-devices/pair" ||
           route.url === "/api/account/runners";
@@ -595,6 +596,7 @@ export async function createApp(options: AppOptions) {
           route.config = { ...route.config, rateLimit: { max: 120 } };
         } else if (
           recovery ||
+          reporting ||
           pairing ||
           invitation ||
           /\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork|retry))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|code-reviews\/run|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(
@@ -604,7 +606,7 @@ export async function createApp(options: AppOptions) {
           route.config = {
             ...route.config,
             rateLimit: {
-              max: recovery || invitation || pairing ? 10 : 20,
+              max: recovery || invitation || pairing || reporting ? 10 : 20,
               ...(recovery && {
                 hook: "preHandler",
                 allowList: (request: FastifyRequest) =>
@@ -744,6 +746,7 @@ export async function createApp(options: AppOptions) {
     function isBlockedWhileImpersonating(method: string, routeUrl: string) {
       const isRead = method === "GET" || method === "HEAD";
       return (
+        routeUrl === "/api/reports" ||
         (!isRead && routeUrl.startsWith("/api/account/")) ||
         routeUrl.endsWith("/git-forge/personal") ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
@@ -797,13 +800,18 @@ export async function createApp(options: AppOptions) {
     });
 
     app.setErrorHandler((error, request, reply) => {
+      const privateReport =
+        request.routeOptions.url === "/api/reports" ||
+        request.routeOptions.url?.startsWith("/api/admin/reports");
       const remoteCatalog =
         request.routeOptions.url?.endsWith("/disclosures") ||
         request.routeOptions.url?.endsWith("/schedules/:scheduleId/webhook") ||
         request.routeOptions.url?.startsWith("/api/webhooks/schedules/") ||
         request.routeOptions.url?.endsWith("/web-search") ||
         request.routeOptions.url?.includes("/remote-connections");
-      if (remoteCatalog) request.log.error("Remote catalog request failed");
+      if (privateReport) request.log.error("Private report request failed");
+      else if (remoteCatalog)
+        request.log.error("Remote catalog request failed");
       else if (
         request.routeOptions.url === "/api/webhooks/penpot/:webhookId/:secret"
       )
@@ -837,7 +845,7 @@ export async function createApp(options: AppOptions) {
                 typeof knownError.statusCode === "number"
               ? knownError.statusCode
               : 500;
-      if (status >= 500 && !remoteCatalog)
+      if (status >= 500 && !remoteCatalog && !privateReport)
         reportException(error, { requestId: request.id });
       const code =
         "errorCode" in knownError && typeof knownError.errorCode === "string"
