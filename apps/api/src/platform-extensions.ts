@@ -8391,7 +8391,17 @@ export function registerPlatformExtensionRoutes(
               authorizeExisting,
             );
           const lease = await connection(!!answered);
-          if (!lease) throw runnerUnavailable();
+          const pinned = thread.toolAuthorities.find(
+            (source) => source.runner,
+          )?.runner;
+          if (
+            !lease ||
+            (pinned &&
+              (pinned.id !== runnerId ||
+                pinned.grantId !== lease.grantId ||
+                pinned.model !== model))
+          )
+            throw runnerUnavailable();
           return dispatchRunnerTurn(
             db,
             runnerId,
@@ -18461,6 +18471,18 @@ export function registerPlatformExtensionRoutes(
     workspaceId,
     source,
   ) => {
+    if (source.runner && !source.operation && !source.threadId) {
+      const { id, grantId, model } = source.runner;
+      const lease = await runnerConnection(
+        db,
+        workspaceId,
+        source.userId,
+        id,
+        model,
+        true,
+      );
+      return lease?.grantId === grantId;
+    }
     if (!source.threadId || !source.operation) return false;
     try {
       const thread = await findWorkspaceThread(workspaceId, source.threadId);

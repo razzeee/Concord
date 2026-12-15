@@ -3246,6 +3246,7 @@ export const storyDesignLinks = pgTable(
 );
 
 export type ToolAuthority = {
+  runner?: { id: string; grantId: string; model: string };
   clarificationSource?: string;
   userId: string;
   profileId: string;

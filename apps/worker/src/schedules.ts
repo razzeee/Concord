@@ -29,7 +29,6 @@ export interface SweepDueSchedulesResult {
   skipped: number;
   missed: number;
   failed: number;
-  advancedOnly: number;
 }
 
 function nextFutureRecurringTick(
@@ -112,7 +111,6 @@ export async function sweepDueSchedules(
   let skipped = 0;
   let missed = 0;
   let failed = 0;
-  let advancedOnly = 0;
 
   await db.transaction(async (tx) => {
     const lockedIdsResult = await tx.execute(sql`
@@ -177,19 +175,10 @@ export async function sweepDueSchedules(
               now,
             );
 
-      if (recovery.action === "advance_only_missed_recurring") {
-        await tx
-          .update(workspaceSchedules)
-          .set({
-            nextRunAt: recovery.nextRunAt,
-            updatedAt: now,
-          })
-          .where(eq(workspaceSchedules.id, schedule.id));
-        advancedOnly += 1;
-        continue;
-      }
-
-      if (recovery.action === "missed") {
+      if (
+        recovery.action === "missed" ||
+        recovery.action === "advance_only_missed_recurring"
+      ) {
         await tx.insert(workspaceScheduleRuns).values({
           id: crypto.randomUUID(),
           workspaceId: schedule.workspaceId,
@@ -197,7 +186,10 @@ export async function sweepDueSchedules(
           triggerSource: "scheduled",
           scheduledFor,
           status: "missed",
-          statusReason: recovery.reason,
+          statusReason:
+            recovery.action === "missed"
+              ? recovery.reason
+              : "Missed during downtime. The Schedule will resume at its next regular time.",
           finishedAt: now,
           createdAt: now,
           updatedAt: now,
@@ -205,8 +197,8 @@ export async function sweepDueSchedules(
         await tx
           .update(workspaceSchedules)
           .set({
-            status: "completed",
-            nextRunAt: null,
+            status: recovery.action === "missed" ? "completed" : "active",
+            nextRunAt: recovery.action === "missed" ? null : recovery.nextRunAt,
             updatedAt: now,
           })
           .where(eq(workspaceSchedules.id, schedule.id));
@@ -402,7 +394,7 @@ export async function sweepDueSchedules(
     }
   }
 
-  return { claimed, dispatched, skipped, missed, failed, advancedOnly };
+  return { claimed, dispatched, skipped, missed, failed };
 }
 
 export function createHttpScheduleRunDispatcher(

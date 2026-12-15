@@ -1242,6 +1242,15 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(conflictRes.statusCode).toBe(409);
     expect(conflictRes.json().error.code).toBe("schedule_conflict");
 
+    const queuedId = randomUUID();
+    await database.db.insert(workspaceScheduleRuns).values({
+      id: queuedId,
+      workspaceId,
+      scheduleId: created.id,
+      triggerSource: "scheduled",
+      scheduledFor: new Date(),
+      status: "queued",
+    });
     const pauseRes = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/schedules/${created.id}/pause`,
@@ -1259,6 +1268,17 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(resumeRes.statusCode).toBe(200);
     expect(resumeRes.json().status).toBe("active");
     expect(resumeRes.json().nextRunAt).toBeTruthy();
+    const replay = await app.inject({
+      method: "POST",
+      url: `/api/internal/schedules/runs/${queuedId}/execute`,
+      headers: { authorization: `Bearer ${internalToken}` },
+      payload: {},
+    });
+    expect(replay.json().run).toMatchObject({
+      status: "missed",
+      threadId: null,
+      statusReason: expect.stringContaining("paused"),
+    });
 
     const audits = await database.db
       .select()
@@ -1457,6 +1477,17 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect(existsSync(linked!.interactive_threads.worktreePath)).toBe(true);
       expect(linked!.interactive_threads.applicationSourceGeneration).toBe(1);
       expect(existsSync(linked!.interactive_threads.storagePath)).toBe(true);
+      const retry = await app.inject({
+        method: "POST",
+        url: `/api/internal/schedules/runs/${linked!.workspace_schedule_runs.id}/execute`,
+        headers: { authorization: `Bearer ${internalToken}` },
+        payload: {},
+      });
+      expect(retry.json().run).toMatchObject({
+        status: "waiting_for_attention",
+        statusReason: expect.stringContaining("unconfirmed"),
+      });
+      expect(submit).toHaveBeenCalledOnce();
     } finally {
       checkout.mockRestore();
       open.mockRestore();
@@ -1844,22 +1875,31 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       status: "running",
     });
     expect(submitSpy).toHaveBeenCalledOnce();
+    expect(submitSpy).toHaveBeenCalledWith(schedule.prompt, "follow-up", {
+      id: engineerUserId,
+      requestId: run2.id,
+    });
     submitSpy.mockClear();
     await database.db
       .update(workspaceScheduleRuns)
       .set({ status: "queued" })
       .where(eq(workspaceScheduleRuns.id, run2.id));
-    expect((await dispatch(runId)).json().run.status).toBe("running");
-    expect((await dispatch(runId)).json().run.status).toBe("running");
-    expect(submitSpy).toHaveBeenCalledTimes(1);
-    expect(submitSpy).toHaveBeenCalledWith(schedule.prompt, "follow-up", {
-      id: engineerUserId,
-      requestId: run2.id,
-    });
+    for (const attempt of [await dispatch(runId), await dispatch(runId)]) {
+      expect(attempt.json().run).toMatchObject({
+        status: "waiting_for_attention",
+        statusReason: expect.stringContaining("unconfirmed"),
+        threadId: run2.threadId,
+      });
+    }
+    expect(submitSpy).not.toHaveBeenCalled();
     expect(workbench.createSessionWorktree).toHaveBeenCalledTimes(
       createCount + 1,
     );
     submitSpy.mockRestore();
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "running", statusReason: null })
+      .where(eq(workspaceScheduleRuns.id, run2.id));
 
     await database.db
       .update(interactiveThreads)
