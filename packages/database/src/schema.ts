@@ -553,8 +553,11 @@ export const documentSuggestions = pgTable(
     id: uuid("id").defaultRandom().notNull().unique(),
     reviewerId: uuid("reviewer_id").references(() => users.id),
     publisherId: uuid("publisher_id").references(() => users.id),
-    acceptedChange:
-      jsonb("accepted_change").$type<NonNullable<ReviewSuggestion["change"]>>(),
+    acceptedChange: jsonb("accepted_change").$type<
+      NonNullable<ReviewSuggestion["change"]> & {
+        source?: ReviewSuggestion["pin"]["source"];
+      }
+    >(),
     reviewedHead: uuid("reviewed_head"),
     feedback: text("feedback"),
     revision: uuid("revision")

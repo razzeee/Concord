@@ -4605,7 +4605,31 @@ export async function processContextDraftPublication(
 ) {
   const data = contextDraftPublicationJobSchema.parse(input);
   const operationKey = `context-draft-publish:${data.operationId}`;
+  const preparedKey = `${operationKey}:prepared`;
   const draftLock = `draft:${data.draftId}`;
+  async function retryAfterDenial(
+    tx: Transaction,
+    phase: "before_prepare" | "before_write",
+  ) {
+    if (!data.suggestionId) return {};
+    const [previous] = await tx
+      .select({ payload: sessionEvents.payload })
+      .from(sessionEvents)
+      .where(eq(sessionEvents.operationKey, preparedKey));
+    const confirmedPreWrite =
+      phase === "before_prepare"
+        ? !previous
+        : previous?.payload.repeated === false;
+    if (!confirmedPreWrite) return {};
+    const retryRequestId = crypto.randomUUID();
+    await tx.insert(sessionEvents).values({
+      workspaceId: data.workspaceId,
+      type: "suggestion.publication_retry_available",
+      operationKey: `suggestion-publication-retry:${retryRequestId}`,
+      payload: { suggestionId: data.suggestionId, draftId: data.draftId },
+    });
+    return { retryRequestId };
+  }
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
     const [completed] = await tx
@@ -4700,7 +4724,20 @@ export async function processContextDraftPublication(
         data.workspaceId,
         { writeUrl: connection.url, encryptionKey },
       ));
-    if (valid)
+    if (valid) {
+      if (data.suggestionId)
+        await tx
+          .insert(sessionEvents)
+          .values({
+            workspaceId: data.workspaceId,
+            type: "context_draft.publication_prepared",
+            operationKey: preparedKey,
+            payload: { repeated: false },
+          })
+          .onConflictDoUpdate({
+            target: sessionEvents.operationKey,
+            set: { payload: { repeated: true } },
+          });
       return {
         draft,
         connection,
@@ -4712,6 +4749,7 @@ export async function processContextDraftPublication(
         author,
         capabilities: access!.capabilities as Capability[],
       };
+    }
     const reason =
       decision.outcome !== "allow"
         ? decision.reason
@@ -4725,7 +4763,11 @@ export async function processContextDraftPublication(
               !draftSourceMatches(draft, connection)
             ? "stale_base"
             : "superseded";
-    if (draft?.publicationOperationId === data.operationId)
+    const active =
+      draft?.status === "publishing" &&
+      draft.publicationOperationId === data.operationId;
+    const retry = active ? await retryAfterDenial(tx, "before_prepare") : {};
+    if (active && draft)
       await tx
         .update(contextDrafts)
         .set({
@@ -4753,6 +4795,7 @@ export async function processContextDraftPublication(
           draftId: data.draftId,
           operationId: data.operationId,
           reason,
+          ...retry,
         },
       })
       .onConflictDoNothing({ target: sessionEvents.operationKey });
@@ -4924,6 +4967,11 @@ export async function processContextDraftPublication(
                 connection.currentRevision === prepared.draft.baseRevision
               ? "repository_change_pending"
               : "superseded";
+        const retry =
+          draft?.status === "publishing" &&
+          draft.publicationOperationId === data.operationId
+            ? await retryAfterDenial(tx, "before_write")
+            : {};
         await tx
           .update(contextDrafts)
           .set({
@@ -4952,6 +5000,7 @@ export async function processContextDraftPublication(
               draftId: data.draftId,
               operationId: data.operationId,
               reason,
+              ...retry,
             },
           })
           .onConflictDoNothing({ target: sessionEvents.operationKey });

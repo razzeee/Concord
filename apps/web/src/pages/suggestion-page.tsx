@@ -27,8 +27,14 @@ export default function SuggestionPage({ revision }: { revision: string }) {
       enabled: !!account && !account.impersonation,
       gcTime: 0,
       retry: false,
-      refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
+      refetchInterval: ({ state }) => {
+        const proposal = state.data?.proposal;
+        return proposal?.status === "submitted" ||
+          (proposal?.status === "accepted" &&
+            proposal.publication !== "published")
+          ? 15000
+          : false;
+      },
     },
   });
   return (
@@ -45,16 +51,22 @@ export default function SuggestionPage({ revision }: { revision: string }) {
         </p>
       ) : account.impersonation ? (
         <p>Stop impersonating this user to suggest a change.</p>
-      ) : suggestion.isError ? (
-        <p role="alert">Could not open this public revision.</p>
-      ) : suggestion.data ? (
-        <Editor
-          key={account.user.id}
-          document={suggestion.data}
-          name={account.user.name}
-          queryKey={queryKey}
-        />
-      ) : null}
+      ) : (
+        <>
+          {suggestion.isError ? (
+            <p role="alert">Could not open this public revision.</p>
+          ) : null}
+          {suggestion.data ? (
+            <Editor
+              key={`${account.user.id}:${revision}`}
+              document={suggestion.data}
+              name={account.user.name}
+              queryKey={queryKey}
+              unavailable={suggestion.isError}
+            />
+          ) : null}
+        </>
+      )}
     </main>
   );
 }
@@ -63,10 +75,12 @@ function Editor({
   document,
   name,
   queryKey,
+  unavailable,
 }: {
   document: DocumentSuggestion;
   name: string;
   queryKey: readonly unknown[];
+  unavailable: boolean;
 }) {
   const { revision, proposal, mode, original, lastSubmission } = document;
   const [text, setText] = useState(proposal?.text ?? original);
@@ -78,7 +92,8 @@ function Editor({
   const edit = concord.usePostApiAccountSuggestionsRevision({
     mutation: {
       gcTime: 0,
-      onSuccess: (updated) => {
+      onSuccess: async (updated) => {
+        await cache.cancelQueries({ queryKey, exact: true });
         cache.setQueryData(queryKey, updated);
         setEditing(updated.proposal?.status === "draft");
         setPreview(false);
@@ -98,6 +113,7 @@ function Editor({
     declined: "Declined",
   };
   const canWithdraw = proposal && proposal.status !== "withdrawn";
+  if (unavailable) return null;
   return (
     <>
       <a
@@ -234,7 +250,13 @@ function Editor({
               </>
             )
           ) : (
-            <Button disabled={busy} onClick={() => setEditing(true)}>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setText(proposal?.text ?? original);
+                setEditing(true);
+              }}
+            >
               Revise
             </Button>
           ))}
