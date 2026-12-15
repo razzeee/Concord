@@ -541,12 +541,16 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
       const result = guests
         ? commandResultSchema.parse(
             JSON.parse(
-              execFileSync(process.execPath, ["../../tests/guest/signed.mjs"], {
-                env: { ...process.env, CONCORD_ARTIFACT_DIR: dir },
-                input: JSON.stringify(body),
-                encoding: "utf8",
-                timeout: 90000,
-              }),
+              execFileSync(
+                process.execPath,
+                [join(import.meta.dirname, "../../../tests/guest/signed.mjs")],
+                {
+                  env: { ...process.env, CONCORD_ARTIFACT_DIR: dir },
+                  input: JSON.stringify(body),
+                  encoding: "utf8",
+                  timeout: 90000,
+                },
+              ),
             ),
           )
         : await fixtureResult();

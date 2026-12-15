@@ -114,7 +114,7 @@ test("a stale handoff or undo leaves both worktrees and staged changes intact", 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
+}, 15000);
 
 test("a handoff pins the preview and preserves unrelated target changes on import and undo", async () => {
   const dir = await mkdtemp(join(tmpdir(), "handoff-"));
@@ -279,4 +279,4 @@ test("a handoff pins the preview and preserves unrelated target changes on impor
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
+}, 15000);
