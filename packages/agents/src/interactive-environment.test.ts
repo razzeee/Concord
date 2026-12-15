@@ -1943,6 +1943,10 @@ test("snapshot stays bounded to the watch window and entries() pages full histor
   try {
     session = await openInteractivePiSession(config);
     const total = 65;
+    let latest: Awaited<ReturnType<typeof session.snapshot>> | undefined;
+    const stop = await session.subscribe((view) => {
+      latest = view;
+    });
     for (let i = 1; i <= total; i += 1) {
       await session.conversation.submit(
         {
@@ -1957,6 +1961,13 @@ test("snapshot stays bounded to the watch window and entries() pages full histor
     }
 
     const snap = await session.snapshot();
+    await vi.waitFor(() =>
+      expect(latest?.items.at(-1)?.text).toBe("Message 65"),
+    );
+    await stop();
+    expect(latest?.hasEarlier).toBe(snap.hasEarlier);
+    expect(latest?.beforeEntryId).toBe(snap.beforeEntryId);
+    expect(latest?.items).toEqual(snap.items);
     expect(snap.items).toHaveLength(50);
     expect(snap.hasEarlier).toBe(true);
     expect(snap.beforeEntryId).toBeTruthy();
