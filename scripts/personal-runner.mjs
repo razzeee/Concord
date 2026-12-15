@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -104,15 +104,70 @@ async function load(id) {
 }
 
 let lastPulseAt = 0;
-function pulse({ id, privateKey }, transport, connectionId) {
+function pulse({ id, privateKey }, transport, connectionId, worktree) {
   const at = Math.max(Date.now(), lastPulseAt + 1);
   lastPulseAt = at;
   return {
     id,
     connectionId,
     at,
-    signature: signature(privateKey, [transport, id, connectionId, at]),
+    ...(worktree ? { worktree: true } : {}),
+    signature: signature(privateKey, [
+      transport,
+      id,
+      connectionId,
+      at,
+      ...(worktree ? ["worktree"] : []),
+    ]),
   };
+}
+
+async function prepare(device, threadId, repository) {
+  idSchema.parse(threadId);
+  const source = await realpath(repository);
+  const { origin, id, privateKey } = device;
+  const root = join(directory, "worktrees", id);
+  const path = join(root, threadId);
+  if (path.startsWith(`${source}/`))
+    throw new Error("Choose a separate worktree root");
+  const response = await post(origin, "worktrees", {
+    id,
+    threadId,
+    signature: signature(privateKey, ["worktree", id, threadId]),
+  });
+  if (response.status !== 204) throw new Error("Worktree request denied");
+  await mkdir(root, { mode: 0o700, recursive: true });
+  await mkdir(path, { mode: 0o700 });
+  function git(...args) {
+    const result = spawnSync(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", ...args],
+      {
+        cwd: path,
+        timeout: 120000,
+        stdio: "ignore",
+        env: {
+          PATH: process.env.PATH,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_ALLOW_PROTOCOL: "file",
+          GIT_TERMINAL_PROMPT: "0",
+        },
+      },
+    );
+    if (result.status !== 0) throw new Error("Could not create the worktree");
+  }
+  git("init", "--template=");
+  git(
+    "fetch",
+    "--depth=1",
+    "--no-tags",
+    "--no-recurse-submodules",
+    source,
+    "HEAD",
+  );
+  git("checkout", "--detach", "FETCH_HEAD");
+  console.log(path);
 }
 
 function socketSession(device) {
@@ -123,10 +178,13 @@ function socketSession(device) {
     );
     let timer = setTimeout(finish, 8000);
     let connectionId = null;
+    let worktree = false;
     function send() {
       clearTimeout(timer);
       timer = setTimeout(finish, 8000);
-      socket.send(JSON.stringify(pulse(device, "websocket", connectionId)));
+      socket.send(
+        JSON.stringify(pulse(device, "websocket", connectionId, worktree)),
+      );
     }
     socket.onopen = send;
     socket.onmessage = (event) => {
@@ -136,6 +194,11 @@ function socketSession(device) {
         if (lease.state === "connected") {
           if (!connectionId) console.log("Connected via WebSocket");
           connectionId = lease.connectionId;
+          if (!worktree && device.git && lease.acceptsWorktree) {
+            worktree = true;
+            timer = setTimeout(send, 10);
+            return;
+          }
         }
         timer = setTimeout(send, connectionId ? 10000 : 2000);
       } catch {
@@ -159,11 +222,12 @@ function socketSession(device) {
 
 async function poll(device) {
   let connectionId = null;
+  let worktree = false;
   for (;;) {
     const response = await post(
       device.origin,
       "connect",
-      pulse(device, "https", connectionId),
+      pulse(device, "https", connectionId, worktree),
     );
     if (response.status === 403) {
       if (!connectionId) return "denied";
@@ -175,6 +239,11 @@ async function poll(device) {
     if (lease.state === "connected") {
       if (!connectionId) console.log("Connected via HTTPS");
       connectionId = lease.connectionId;
+      if (!worktree && device.git && lease.acceptsWorktree) {
+        worktree = true;
+        await delay(10);
+        continue;
+      }
     }
     await delay(connectionId ? 10000 : 2000);
   }
@@ -183,17 +252,35 @@ async function poll(device) {
 async function run() {
   const [action, value, name] = process.argv.slice(2);
   if (
+    process.platform === "linux" &&
+    action === "prepare" &&
+    value &&
+    name &&
+    process.argv[5]
+  ) {
+    try {
+      await prepare(await load(value), name, process.argv[5]);
+      return 0;
+    } catch {
+      console.error(
+        "Could not prepare the worktree. Check access, the local repository and disk space, then request a new worktree.",
+      );
+    }
+    return;
+  }
+  if (
     process.platform !== "linux" ||
     !value ||
     !["pair", "connect"].includes(action)
   ) {
     console.error(
-      "Linux: node scripts/personal-runner.mjs pair HTTPS_ORIGIN [NAME] | connect RUNNER_ID",
+      "Linux: node scripts/personal-runner.mjs pair HTTPS_ORIGIN [NAME] | connect RUNNER_ID | prepare RUNNER_ID THREAD_ID PATH",
     );
     return;
   }
   const device =
     action === "pair" ? await pair(value, name) : await load(value);
+  device.git = spawnSync("git", ["--version"], { timeout: 2000 }).status === 0;
   console.log(
     `Reconnect with node scripts/personal-runner.mjs connect ${device.id}`,
   );
@@ -211,9 +298,9 @@ async function run() {
     await delay(5000);
   }
 }
-await run().catch(() =>
-  console.error(
-    "Could not open this Runner. Check the HTTPS origin, device ID and local key storage.",
-  ),
-);
-process.exitCode = 1;
+process.exitCode =
+  (await run().catch(() =>
+    console.error(
+      "Could not open this Runner. Check the HTTPS origin, device ID and local key storage.",
+    ),
+  )) ?? 1;

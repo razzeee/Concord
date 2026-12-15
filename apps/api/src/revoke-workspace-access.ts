@@ -28,6 +28,12 @@ export async function revokeWorkspaceAccess(
   if (userId !== null)
     await tx.execute(sql`
     delete from personal_git_accounts where ${scope} and user_id=${userId}`);
+  const runnerAccess = sql`(${member} or runner_id in (select id from personal_runners where owner_id=${userId}))`;
+  await tx.execute(sql`
+    delete from personal_runner_grants where ${scope} and ${runnerAccess}`);
+  await tx.execute(sql`
+    update personal_runner_preferences set thread_id=null,expires_at=null
+    where ${scope} and ${runnerAccess}`);
   await tx.execute(sql`
     update workspace_access_tokens set revoked_at=now(), revoked_by_user_id=${actorId}
     where ${scope} and ${member} and revoked_at is null`);

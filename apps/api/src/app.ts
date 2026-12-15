@@ -82,10 +82,20 @@ import {
 import {
   pairRunnerSchema,
   confirmRunnerSchema,
+  personalRunnerGrantSchema,
+  personalRunnerPreferenceSchema,
+  claimRunnerWorktreeSchema,
+  requestRunnerWorktreeSchema,
   runnerPulseSchema,
 } from "@concord/contracts";
 import { isLastOrganizationOwner } from "./organization-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
+import {
+  changeRunnerAccess,
+  runnerChoices,
+  requestWorktree,
+  claimWorktree,
+} from "./personal-runner-access.js";
 import {
   and,
   arrayContained,
@@ -678,7 +688,7 @@ export async function createApp(options: AppOptions) {
         routeUrl.endsWith("/git-forge/personal") ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
         (!isRead &&
-          /^\/api\/workspaces\/[^/]+\/(?:mcp\/tokens|access-tokens)(?:\/|$)/.test(
+          /^\/api\/workspaces\/[^/]+\/(?:mcp\/tokens|access-tokens|personal-runners)(?:\/|$)/.test(
             routeUrl,
           )) ||
         routeUrl === "/api/auth/oidc/start" ||
@@ -3292,6 +3302,92 @@ export async function createApp(options: AppOptions) {
     });
 
     const disconnectRunner = registerRunnerSockets(app, db);
+    const choicesPath = "/api/workspaces/:workspaceId/personal-runners";
+    app.post("/api/runner-devices/worktrees", async (request, reply) => {
+      const body = claimRunnerWorktreeSchema.parse(request.body);
+      const claimed = await db.transaction((tx) =>
+        claimWorktree(tx, body, request.id, (actorId, workspaceId) =>
+          authorizeWorkspace(tx, actorId, workspaceId, "engineering.use"),
+        ),
+      );
+      if (!claimed)
+        throw new HttpError(403, "runner_denied", "Worktree request denied");
+      return reply.code(204).send();
+    });
+    app.post<{ Params: { workspaceId: string } }>(
+      `${choicesPath}/worktrees`,
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params;
+        const { runnerId } = requestRunnerWorktreeSchema.parse(request.body);
+        const ticket = await db.transaction(async (tx) => {
+          await authorizeWorkspace(tx, user.id, workspaceId, "engineering.use");
+          return requestWorktree(
+            tx,
+            workspaceId,
+            user.id,
+            runnerId,
+            request.id,
+          );
+        });
+        if (!ticket)
+          throw new HttpError(
+            403,
+            "runner_unavailable",
+            "Check access to your preferred runner. No other runner was selected.",
+          );
+        return ticket;
+      },
+    );
+    app.get<{ Params: { workspaceId: string } }>(
+      choicesPath,
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params;
+        await authorizeWorkspace(db, user.id, workspaceId, "engineering.use");
+        return runnerChoices(db, workspaceId, user.id);
+      },
+    );
+    async function updateRunner(request: FastifyRequest, reply: FastifyReply) {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId, grantId } = request.params as {
+        workspaceId: string;
+        grantId?: string;
+      };
+      const preference = request.routeOptions.url?.endsWith("/preference");
+      const change = grantId
+        ? { grantId: idSchema.parse(grantId) }
+        : preference
+          ? personalRunnerPreferenceSchema.parse(request.body)
+          : personalRunnerGrantSchema.parse(request.body);
+      const updated = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
+        );
+        await authorizeWorkspace(tx, user.id, workspaceId, "engineering.use");
+        return changeRunnerAccess(tx, workspaceId, user.id, request.id, change);
+      });
+      if (!updated) {
+        if (preference)
+          throw new HttpError(
+            403,
+            "runner_unavailable",
+            "Check your access and the runner connection. No other runner was selected.",
+          );
+        throw new HttpError(
+          404,
+          "grant_not_found",
+          "Check the runner and workspace member.",
+        );
+      }
+      return reply.code(204).send();
+    }
+    app.post(`${choicesPath}/grants`, updateRunner);
+    app.delete(`${choicesPath}/grants/:grantId`, updateRunner);
+    app.post(`${choicesPath}/preference`, updateRunner);
     app.delete<{ Params: { runnerId: string } }>(
       "/api/account/runners/:runnerId",
       async (request, reply) => {

@@ -331,6 +331,10 @@ export const publicContracts: Record<string, HttpContract> = {
     c.pairRunnerSchema,
   ),
   "POST /api/account/runners": { ...noContent, body: c.confirmRunnerSchema },
+  "POST /api/runner-devices/worktrees": {
+    ...noContent,
+    body: c.claimRunnerWorktreeSchema,
+  },
   "GET /api/account/runners": read(c.personalRunnersSchema),
   "DELETE /api/account/runners/:runnerId": noContent,
   "POST /api/runner-devices/connect": response(
@@ -499,6 +503,21 @@ export const publicContracts: Record<string, HttpContract> = {
 };
 
 export const workspaceContracts: Record<string, HttpContract> = {
+  "GET /personal-runners": read(c.personalRunnerChoicesSchema),
+  "POST /personal-runners/worktrees": response(
+    200,
+    c.runnerWorktreeSchema,
+    c.requestRunnerWorktreeSchema,
+  ),
+  "POST /personal-runners/grants": {
+    ...noContent,
+    body: c.personalRunnerGrantSchema,
+  },
+  "DELETE /personal-runners/grants/:grantId": noContent,
+  "POST /personal-runners/preference": {
+    ...noContent,
+    body: c.personalRunnerPreferenceSchema,
+  },
   "PATCH /": response(200, c.workspaceSchema, c.updateWorkspaceSchema),
   "DELETE /": response(200, c.ownedWorkspaceSchema),
   "POST /recover": response(200, c.ownedWorkspaceSchema),
