@@ -1288,7 +1288,7 @@ describe.skipIf(!url)(
           : await app.listen({ host: "127.0.0.1", port: 0 });
         const { stdout } = await execFileAsync(
           "bash",
-          ["../../tests/guest/review.sh"],
+          [join(import.meta.dirname, "../../../tests/guest/review.sh")],
           {
             timeout: 150000,
             env: {
