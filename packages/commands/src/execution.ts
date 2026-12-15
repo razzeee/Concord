@@ -193,7 +193,7 @@ async function authority(
         ),
       );
     const [thread] = await (lockAccess ? query.for("share") : query);
-    if (!thread) return null;
+    if (!thread || thread.personalRunnerId) return null;
     if (execution.reviewId) {
       const [approval] = await tx
         .select()
