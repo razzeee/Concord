@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import {
   createPrivateKey,
+  createHash,
   createPublicKey,
   generateKeyPairSync,
   sign,
   verify,
 } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import {
   mkdir,
   readFile,
@@ -25,6 +26,7 @@ import WebSocket from "ws";
 import {
   idSchema,
   pairRunnerSchema,
+  questionParametersSchema,
   runnerLeaseSchema,
   runnerPairingSchema,
   sanitizeRunnerText,
@@ -189,6 +191,11 @@ async function load(id) {
   };
 }
 
+function clean(text) {
+  const key = process.env.CONCORD_RUNNER_MODEL_KEY;
+  return sanitizeRunnerText(key ? text.replaceAll(key, "[redacted]") : text);
+}
+
 async function infer(device, turn) {
   const key = process.env.CONCORD_RUNNER_MODEL_KEY;
   const response = await fetch(device.endpoint, {
@@ -199,11 +206,41 @@ async function infer(device, turn) {
       "content-type": "application/json",
       ...(key ? { authorization: `Bearer ${key}` } : {}),
     },
-    body: JSON.stringify({ model: device.model, messages: turn.messages }),
+    body: JSON.stringify({
+      model: device.model,
+      messages: turn.messages,
+      ...(turn.actorId
+        ? {
+            tools: [
+              {
+                type: "function",
+                function: {
+                  name: "question",
+                  description: "Ask the participant a Structured question.",
+                  parameters: questionParametersSchema.toJSONSchema(),
+                },
+              },
+            ],
+          }
+        : {}),
+    }),
   });
   if (!response.ok) return null;
   const message = (await response.json()).choices?.[0]?.message;
   const text = message?.content;
+  const call = message?.tool_calls?.[0];
+  if (
+    turn.actorId &&
+    !message?.function_call &&
+    message.tool_calls?.length === 1 &&
+    call?.type === "function" &&
+    call.function?.name === "question"
+  ) {
+    const args = JSON.parse(call.function.arguments, (_, v) =>
+      typeof v === "string" ? clean(v) : v,
+    );
+    return { id: turn.id, ...questionParametersSchema.parse(args) };
+  }
   if (
     message?.tool_calls ||
     message?.function_call ||
@@ -212,7 +249,167 @@ async function infer(device, turn) {
     text.length > 64000
   )
     return null;
-  return sanitizeRunnerText(key ? text.replaceAll(key, "[redacted]") : text);
+  return clean(text);
+}
+
+function journalPath(device, threadId, operation) {
+  return join(
+    directory,
+    "journals",
+    device.id,
+    idSchema.parse(threadId),
+    idSchema.parse(operation),
+  );
+}
+
+function digest(device, row) {
+  const path = journalPath(device, row.thread, row.operation);
+  try {
+    const file = join(path, "session.sqlite");
+    if (lstatSync(`${file}-wal`, { throwIfNoEntry: false })?.size) return;
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          device.id,
+          row.thread,
+          row.operation,
+          row.task,
+          row.prefix,
+        ]),
+      )
+      .update(readFileSync(file))
+      .digest("hex");
+  } catch {
+    return;
+  }
+}
+
+async function runTurn(device, turn) {
+  if (!turn.actorId) return { text: await infer(device, turn) };
+  const { openInteractivePiSession } =
+    await import("../packages/agents/dist/interactive.js");
+  const db = device.outbox;
+  const resume = turn.resume;
+  const previous =
+    resume &&
+    db
+      .prepare(
+        "SELECT * FROM questions WHERE thread=? AND digest=? AND consumed=0",
+      )
+      .get(turn.threadId, resume.digest);
+  if (resume && (!previous || digest(device, previous) !== resume.digest))
+    throw new Error("Missing journal");
+  const operation = previous?.operation ?? turn.id;
+  const storageDir = journalPath(device, turn.threadId, operation);
+  if (!previous) await mkdir(storageDir, { recursive: true, mode: 0o700 });
+  else if (
+    !db
+      .prepare("UPDATE questions SET consumed=1 WHERE digest=? AND consumed=0")
+      .run(resume.digest).changes
+  )
+    throw new Error("Already answered");
+  const prefix = previous?.prefix ?? JSON.stringify(turn.messages.slice(0, -1));
+  let called = false;
+  const handle = await openInteractivePiSession({
+    provider: "openai",
+    model: device.model,
+    worktreeDir: storageDir,
+    storageDir,
+    async runnerTurn(actor, messages, _signal, answered) {
+      if (actor.kind !== "user" || actor.userId !== turn.actorId)
+        throw new Error("Unmatched participant");
+      if (called || Boolean(previous) !== Boolean(answered))
+        throw new Error("Unexpected inference");
+      called = true;
+      if (answered) {
+        if (answered.id !== previous.id) throw new Error("Unexpected question");
+        messages = answered.messages.map((message) => {
+          if (message.role === "user")
+            return { role: "user", content: message.content };
+          if (message.role === "toolResult" && message.toolName === "question")
+            return {
+              role: "tool",
+              tool_call_id: message.toolCallId,
+              content: message.content[0].text,
+            };
+          const call = message.content.find(
+            (block) => block.type === "toolCall",
+          );
+          if (call?.name !== "question") throw new Error("Unexpected tool");
+          return {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: call.id,
+                type: "function",
+                function: {
+                  name: "question",
+                  arguments: JSON.stringify(call.arguments),
+                },
+              },
+            ],
+          };
+        });
+      }
+      const result = await infer(device, {
+        ...turn,
+        messages: [...JSON.parse(prefix), ...messages],
+      });
+      if (!result) throw new Error("Invalid model response");
+      return result;
+    },
+  });
+  let pending;
+  try {
+    if (previous) {
+      if (
+        (await handle.respond(previous.task, resume.response)) !== "delivered"
+      )
+        throw new Error("Closed question");
+    } else
+      await handle.submit(turn.messages.at(-1).content, "follow-up", {
+        id: turn.actorId,
+        requestId: turn.id,
+      });
+    const deadline = Date.now() + 85000;
+    for (;;) {
+      if (Date.now() > deadline) throw new Error("Runner timed out");
+      const view = await handle.snapshot();
+      pending = view.pendingQuestions[0];
+      if (pending && called) break;
+      if (!view.busy && called) {
+        const last = view.items.at(-1);
+        if (last?.kind === "assistant" && last.text)
+          return { text: clean(last.text) };
+        throw new Error("No answer");
+      }
+      await delay(50);
+    }
+  } finally {
+    await handle.close();
+  }
+  const row = {
+    thread: turn.threadId,
+    operation,
+    task: pending.taskId,
+    prefix,
+  };
+  const hash = digest(device, row);
+  if (!hash) throw new Error("Missing checkpoint");
+  const parked = { questions: pending.questions, digest: hash };
+  db.prepare(
+    "INSERT INTO questions (id,thread,operation,task,prefix,digest,parked) VALUES (?,?,?,?,?,?,?)",
+  ).run(
+    turn.id,
+    row.thread,
+    operation,
+    row.task,
+    prefix,
+    hash,
+    JSON.stringify(parked),
+  );
+  return { text: null };
 }
 
 function acceptTurn(device, lease, state) {
@@ -239,9 +436,9 @@ function acceptTurn(device, lease, state) {
       .run(turn.id, turn.model).changes
   )
     return;
-  void infer(device, turn)
-    .catch(() => null)
-    .then((text) => {
+  void runTurn(device, turn)
+    .catch(() => ({ text: null }))
+    .then(({ text }) => {
       db.prepare("UPDATE results SET ready=1, text=? WHERE id=?").run(
         text,
         turn.id,
@@ -250,13 +447,8 @@ function acceptTurn(device, lease, state) {
 }
 
 let lastPulseAt = 0;
-function pulse(
-  { id, privateKey, outbox },
-  transport,
-  connectionId,
-  worktree,
-  state,
-) {
+function pulse(device, transport, connectionId, worktree, state) {
+  const { id, privateKey, outbox } = device;
   const at = Math.max(Date.now(), lastPulseAt + 1);
   lastPulseAt = at;
   const { model } = state;
@@ -268,12 +460,21 @@ function pulse(
       )
       .get(model);
   state.sent = result?.id;
+  const journals = [];
+  if (model)
+    for (const row of outbox
+      .prepare("SELECT * FROM questions WHERE consumed=0")
+      .all()) {
+      if (row.id === result?.id) result.parked = JSON.parse(row.parked);
+      if (digest(device, row) === row.digest) journals.push(row.digest);
+    }
   return {
     id,
     connectionId,
     at,
     model,
     result,
+    ...(journals.length ? { journals } : {}),
     ...(worktree ? { worktree: true } : {}),
     signature: signature(privateKey, [
       transport,
@@ -282,6 +483,7 @@ function pulse(
       at,
       ...(worktree ? ["worktree"] : []),
       ...(model ? [model, result ?? null] : []),
+      ...(journals.length ? [journals] : []),
     ]),
   };
 }
@@ -494,6 +696,10 @@ async function run() {
     const path = join(directory, `${device.id}.sqlite`);
     await (await open(path, "a", 0o600)).close();
     device.outbox = new DatabaseSync(path);
+    device.outbox.exec(`CREATE TABLE IF NOT EXISTS questions (
+      id TEXT PRIMARY KEY, thread TEXT NOT NULL, operation TEXT NOT NULL, task TEXT NOT NULL,
+      prefix TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, parked TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+    )`);
     device.outbox.exec(`CREATE TABLE IF NOT EXISTS results (
       id TEXT PRIMARY KEY, model TEXT NOT NULL, text TEXT,
       ready INTEGER NOT NULL DEFAULT 0, acknowledged INTEGER NOT NULL DEFAULT 0

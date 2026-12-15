@@ -15,9 +15,9 @@ import {
   type createDatabase,
   type interactiveThreads,
 } from "@concord/database";
-import { and, desc, eq, gt, isNotNull, isNull, lt } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lt } from "drizzle-orm";
 import { getActiveWorkbenchProfileId } from "./interactive-workbench.js";
-import { hasPendingTurn } from "./runner-turns.js";
+import { hasPendingTurn, latestRunnerEvent } from "./runner-turns.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Thread = typeof interactiveThreads.$inferSelect;
@@ -64,17 +64,14 @@ export async function retainedHistory(
   db: Database,
   thread: Thread,
 ): Promise<InteractiveThreadView | null> {
-  const [checkpoint] = thread.personalRunnerId
-    ? await db
-        .select()
-        .from(runnerEvents)
-        .where(eq(runnerEvents.threadId, thread.id))
-        .orderBy(desc(runnerEvents.entryId))
-        .limit(1)
-    : await db
-        .select()
-        .from(questions)
-        .where(eq(questions.threadId, thread.id));
+  const checkpoint = thread.personalRunnerId
+    ? await latestRunnerEvent(db, thread.id)
+    : (
+        await db
+          .select()
+          .from(questions)
+          .where(eq(questions.threadId, thread.id))
+      )[0];
   if (!checkpoint) return null;
   let missing =
     (await readWorkbenchCheckpoint(thread.storagePath, checkpoint.entryId)) !==
@@ -82,7 +79,7 @@ export async function retainedHistory(
   let offline = false;
   if (!missing) {
     if ("items" in checkpoint) return null;
-    if (checkpoint.accepted) {
+    if (checkpoint.accepted && !checkpoint.parked) {
       if (!checkpoint.result || getActiveWorkbenchProfileId(thread.id))
         return null;
       const page = await readInteractiveEntryContext(
@@ -100,9 +97,12 @@ export async function retainedHistory(
       )
         return null;
       missing = true;
-    } else if (hasPendingTurn(checkpoint.runnerId, checkpoint.id)) {
+    } else if (
+      checkpoint.parked ||
+      hasPendingTurn(checkpoint.runnerId, checkpoint.id)
+    ) {
       const [online] = await db
-        .select({ id: personalRunners.id })
+        .select({ journals: personalRunners.journals })
         .from(personalRunners)
         .where(
           and(
@@ -113,8 +113,14 @@ export async function retainedHistory(
             eq(personalRunners.model, checkpoint.model),
           ),
         );
-      if (online) return null;
-      offline = true;
+      if (
+        online &&
+        (!checkpoint.parked ||
+          online.journals?.includes(checkpoint.parked.digest))
+      )
+        return null;
+      offline = !online;
+      missing = !!checkpoint.parked;
     }
   }
   const items: InteractiveTranscriptItem[] = [];
@@ -128,6 +134,12 @@ export async function retainedHistory(
       .orderBy(runnerEvents.entryId);
     for (const event of events) {
       items.push(event.prompt);
+      if (event.parked)
+        items.push({
+          id: event.id,
+          kind: "system",
+          text: event.parked.questions.map((q) => q.question).join("\n"),
+        });
       if (event.accepted && event.result)
         items.push({ id: event.id, kind: "assistant", text: event.result });
       if (!event.accepted) uncertain = true;

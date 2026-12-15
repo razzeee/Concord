@@ -16,6 +16,11 @@ export type PostApiRunnerDevicesConnectBody = {
      * @maxLength 160
      */
   model?: string;
+  /**
+     * @maxItems 1024
+     * @items.pattern ^[a-f0-9]{64}$
+     */
+  journals?: string[];
   result?: PostApiRunnerDevicesConnectBodyResult;
   /**
      * @maximum 9007199254740991

@@ -389,6 +389,7 @@ export async function connectRunner(
     worktree,
     model,
     result,
+    journals,
   }: z.infer<typeof runnerPulseSchema>,
   transport: "websocket" | "https",
 ): Promise<z.infer<typeof runnerLeaseSchema> | undefined> {
@@ -406,6 +407,7 @@ export async function connectRunner(
         at,
         ...(worktree ? ["worktree"] : []),
         ...(model ? [model, result ?? null] : []),
+        ...(journals ? [journals] : []),
       ],
       signature,
     )
@@ -435,6 +437,7 @@ export async function connectRunner(
       connectionId: next,
       worktree: worktree ?? false,
       model: model ?? null,
+      journals: journals ?? null,
       transport,
       lastSignedAt: at,
       expiresAt: new Date(Date.now() + 30000),
@@ -455,7 +458,14 @@ export async function connectRunner(
     )
     .returning({ id: runners.id });
   if (!updated) return;
-  const exchange = await exchangeRunnerTurn(db, id, next, model, result);
+  const exchange = await exchangeRunnerTurn(
+    db,
+    id,
+    next,
+    model,
+    result,
+    journals,
+  );
   return {
     state: "connected",
     connectionId: next,

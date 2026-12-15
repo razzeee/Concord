@@ -3,6 +3,7 @@ import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   OrganizationRole,
   InteractiveTranscriptItem,
+  RunnerQuestion,
   CodeReviewFinding,
   PrGuide,
   RemoteConnection,
@@ -226,6 +227,7 @@ export const personalRunners = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     connectionId: uuid("connection_id"),
+    journals: jsonb("journals").$type<string[]>(),
     worktree: boolean("worktree").notNull().default(false),
     model: text("model"),
     transport: text("transport").$type<"websocket" | "https">(),
@@ -576,6 +578,9 @@ export const runnerEvents = pgTable(
     model: text("model").notNull(),
     journalIdentity: text("journal_identity").notNull(),
     prompt: jsonb("prompt").$type<InteractiveTranscriptItem>().notNull(),
+    parked: jsonb("parked").$type<
+      RunnerQuestion & { grantId: string; actorId: string }
+    >(),
     accepted: boolean("accepted").notNull().default(false),
     result: text("result"),
   },

@@ -2,14 +2,27 @@ import {
   contentText,
   createAssistantMessageEventStream,
   type AssistantMessage,
+  type Context,
   type ProviderStreams,
 } from "@earendil-works/pi-ai";
-import type { runnerTurnSchema } from "@concord/contracts";
+import {
+  questionResponseSchema,
+  type RunnerQuestion,
+  type runnerTurnSchema,
+  type QuestionResponse,
+} from "@concord/contracts";
+export type RunnerReply =
+  string | { id: string; questions: RunnerQuestion["questions"] };
 
 export type RunnerCompletion = (
   messages: ReturnType<typeof runnerTurnSchema.parse>["messages"],
   signal: AbortSignal,
-) => Promise<string>;
+  answered?: {
+    id: string;
+    response: QuestionResponse;
+    messages: Context["messages"];
+  },
+) => Promise<RunnerReply>;
 
 export function runnerStreams(complete: RunnerCompletion): ProviderStreams {
   const stream: ProviderStreams["stream"] = (model, context, options) => {
@@ -30,9 +43,50 @@ export function runnerStreams(complete: RunnerCompletion): ProviderStreams {
         ? [{ role, content: contentText(content) }]
         : [],
     );
-    void complete(messages, options?.signal ?? AbortSignal.timeout(90000)).then(
+    const last = context.messages.at(-1);
+    const answered =
+      last?.role === "toolResult" && last.toolName === "question"
+        ? {
+            id: last.toolCallId,
+            messages: context.messages.filter(
+              (message) => message.role !== "system",
+            ),
+            response: questionResponseSchema.parse(
+              JSON.parse(contentText(last.content)),
+            ),
+          }
+        : undefined;
+    void complete(
+      messages,
+      options?.signal ?? AbortSignal.timeout(90000),
+      answered,
+    ).then(
       (text) => {
         output.push({ type: "start", partial });
+        if (typeof text !== "string") {
+          const toolCall = {
+            type: "toolCall" as const,
+            id: text.id,
+            name: "question",
+            arguments: JSON.parse(
+              JSON.stringify({ questions: text.questions }),
+            ),
+          };
+          partial.content.push(toolCall);
+          output.push({ type: "toolcall_start", partial, contentIndex: 0 });
+          output.push({
+            type: "toolcall_end",
+            partial,
+            contentIndex: 0,
+            toolCall,
+          });
+          output.push({
+            type: "done",
+            reason: "toolUse",
+            message: { ...partial, stopReason: "toolUse" },
+          });
+          return;
+        }
         const block = { type: "text" as const, text: "" };
         partial.content.push(block);
         output.push({ type: "text_start", partial, contentIndex: 0 });

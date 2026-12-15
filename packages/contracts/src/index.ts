@@ -11,7 +11,10 @@ import {
   repositorySnapshotLimits,
 } from "./repository-guidance.js";
 import { workbenchProfileRestrictionSchema } from "./delivery.js";
-import { questionResponseSchema } from "./workbench-question.js";
+import {
+  questionResponseSchema,
+  questionParametersSchema,
+} from "./workbench-question.js";
 import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
 import {
   workbenchMessageAttachmentIdsSchema,
@@ -77,28 +80,47 @@ export function sanitizeRunnerText(text: string) {
     )
     .slice(0, 64000);
 }
-export const runnerTurnSchema = z.object({
-  id: idSchema,
-  threadId: idSchema,
-  model: runnerModelSchema,
-  messages: z
-    .array(
-      z.object({
-        role: z.enum(["user", "assistant"]),
-        content: z.string().max(200000),
-      }),
-    )
-    .min(1)
-    .max(256),
+const journalDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const runnerQuestionSchema = questionParametersSchema.extend({
+  digest: journalDigest,
 });
+export type RunnerQuestion = z.infer<typeof runnerQuestionSchema>;
+export const runnerTurnSchema = z
+  .object({
+    id: idSchema,
+    threadId: idSchema,
+    model: runnerModelSchema,
+    actorId: idSchema.optional(),
+    resume: z
+      .object({ digest: journalDigest, response: questionResponseSchema })
+      .optional(),
+    messages: z
+      .array(
+        z.object({
+          role: z.enum(["user", "assistant"]),
+          content: z.string().max(200000),
+        }),
+      )
+      .max(256),
+  })
+  .refine((turn) =>
+    turn.resume
+      ? !!turn.actorId && !turn.messages.length
+      : turn.messages.length > 0,
+  );
 export const runnerPulseSchema = z
   .object({
     id: idSchema,
     connectionId: idSchema.nullable(),
     worktree: z.literal(true).optional(),
     model: runnerModelSchema.optional(),
+    journals: z.array(journalDigest).max(1024).optional(),
     result: z
-      .object({ id: idSchema, text: z.string().min(1).max(64000).nullable() })
+      .object({
+        id: idSchema,
+        text: z.string().min(1).max(64000).nullable(),
+        parked: runnerQuestionSchema.optional(),
+      })
       .strict()
       .optional(),
     at: z.number().int().positive(),

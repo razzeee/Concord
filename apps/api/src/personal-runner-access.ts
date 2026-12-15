@@ -34,6 +34,7 @@ function eligible(
       worktree: runners.worktree,
       model: runners.model,
       connectionId: runners.connectionId,
+      organizationId: runners.organizationId,
       online: sql<boolean>`${runners.connectionId} is not null and ${runners.expiresAt} > clock_timestamp()`,
     })
     .from(grants)
@@ -146,7 +147,13 @@ export async function runnerConnection(
     )
     .orderBy(grants.id)
     .limit(1);
-  return grant && { connectionId: selected.connectionId, grantId: grant.id };
+  return (
+    grant && {
+      connectionId: selected.connectionId,
+      grantId: grant.id,
+      personal: !selected.organizationId,
+    }
+  );
 }
 
 async function canPrepare(
