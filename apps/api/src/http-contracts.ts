@@ -314,16 +314,7 @@ export const publicContracts: Record<string, HttpContract> = {
     z.null(),
     c.requestSignupSchema,
   ),
-  "POST /api/auth/signup/verify": response(
-    204,
-    z.null(),
-    c.acceptInvitationSchema,
-  ),
-  "POST /api/auth/invitations/accept": response(
-    204,
-    z.null(),
-    c.acceptInvitationSchema,
-  ),
+  "POST /api/auth/signup/verify": response(204, z.null(), c.verifySignupSchema),
   "POST /api/auth/login": response(200, c.sessionSchema, c.loginSchema),
   "GET /api/auth/options": read(c.loginOptionsSchema),
   "GET /api/auth/oidc/start": {
@@ -465,14 +456,12 @@ export const publicContracts: Record<string, HttpContract> = {
     c.workspaceSchema,
     c.createWorkspaceSchema,
   ),
-  "POST /api/admin/invitations": response(204, z.null(), c.inviteUserSchema),
-  "GET /api/admin/invitations": read(c.invitationOverviewSchema),
+  "GET /api/admin/invitations": read(c.invitationPolicySchema),
   "PUT /api/admin/invitations/policy": response(
     204,
     z.null(),
     c.invitationPolicySchema,
   ),
-  "DELETE /api/admin/invitations/:invitationId": noContent,
   "GET /api/admin/auth/registration": read(c.registrationPolicySchema),
   "GET /api/admin/auth/signup": read(c.invitationPolicySchema),
   "PUT /api/admin/auth/signup": response(

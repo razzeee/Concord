@@ -51,16 +51,6 @@ export const invitationPolicySchema = z
   })
   .strict();
 
-export const invitationOverviewSchema = invitationPolicySchema.extend({
-  pending: z.array(
-    z.object({
-      id: uuidSchema,
-      email: z.string(),
-      createdAt: z.string().datetime(),
-    }),
-  ),
-});
-
 export const normalizedEmailSchema = z
   .string()
   .trim()
@@ -125,8 +115,7 @@ export const createAdminUserSchema = z
   })
   .strict();
 
-export const inviteUserSchema = createAdminUserSchema.pick({ email: true });
-export const acceptInvitationSchema = createAdminUserSchema
+export const verifySignupSchema = createAdminUserSchema
   .omit({ isAdministrator: true })
   .extend({ token: z.string().regex(/^[\w-]{43}$/) });
 
@@ -189,11 +178,7 @@ export const oidcEmailDomainSchema = z
     "Email domain must be a valid domain name such as company.com",
   );
 
-export const registrationModeSchema = z.enum([
-  "closed",
-  "invitation-only",
-  "public",
-]);
+export const registrationModeSchema = z.enum(["closed", "public"]);
 export const signupOptionsSchema = z.object({
   version: z.string().nullable(),
   oidc: z.boolean().optional(),
@@ -201,7 +186,8 @@ export const signupOptionsSchema = z.object({
 export const oidcStartSchema = z.object({
   signup: z.string().min(1).max(100).optional(),
 });
-export const requestSignupSchema = inviteUserSchema.extend({
+export const requestSignupSchema = z.strictObject({
+  email: normalizedEmailSchema,
   version: z.string().min(1).max(100),
 });
 

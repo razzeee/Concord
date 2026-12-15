@@ -35,14 +35,14 @@ test("visitors can find operator policies and report abuse throughout registrati
   await page.getByRole("button", { name: "Create an account" }).click();
   await expect(page.getByText("Send verification link")).toBeVisible();
   await checkLinks();
-  for (const fragment of ["verify", "invite"]) {
-    await page.goto(`/login#${fragment}=fixture`);
-    await page.reload();
-    await expect(
-      page.getByRole("button", { name: "Create account" }),
-    ).toBeVisible();
-    await checkLinks();
-  }
+  await page.goto("/login#verify=fixture");
+  await expect(
+    page.getByRole("button", { name: "Create account" }),
+  ).toBeVisible();
+  await checkLinks();
+  await page.goto("/login#invite=fixture");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await checkLinks();
 });
 
 test("the login page offers single sign-on only when enabled and keeps password sign-in available", async ({

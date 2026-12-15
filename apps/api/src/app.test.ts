@@ -288,7 +288,7 @@ integration("walking-skeleton API", () => {
         expect((await restarted.inject({ url, headers })).json()).toMatchObject(
           {
             source: "environment",
-            mode: registrationMode === "invalid" ? "closed" : registrationMode,
+            mode: registrationMode === "public" ? "public" : "closed",
           },
         );
         expect(
@@ -297,7 +297,7 @@ integration("walking-skeleton API", () => {
               method: "PUT",
               url,
               headers,
-              payload: { mode: "invitation-only", revision: 0 },
+              payload: { mode: "public", revision: 0 },
             })
           ).statusCode,
         ).toBe(409);
@@ -331,7 +331,7 @@ integration("walking-skeleton API", () => {
               method: "PUT",
               url,
               headers: member,
-              payload: { mode: "invitation-only", revision: 0 },
+              payload: { mode: "public", revision: 0 },
             })
           ).statusCode,
         ).toBe(403);
@@ -401,15 +401,16 @@ integration("walking-skeleton API", () => {
     const save = (mode: string, revision: number) =>
       app.inject({ method: "PUT", url, headers, payload: { mode, revision } });
     expect((await save("invalid", 0)).statusCode).toBe(400);
-    expect((await save("invitation-only", 0)).json()).toMatchObject({
-      mode: "invitation-only",
+    expect((await save("invitation-only", 0)).statusCode).toBe(400);
+    expect((await save("public", 0)).json()).toMatchObject({
+      mode: "public",
       revision: 1,
     });
     expect((await save("closed", 0)).statusCode).toBe(409);
-    expect((await read()).json().mode).toBe("invitation-only");
+    expect((await read()).json().mode).toBe("public");
     await expectNoSignup();
     expect((await save("closed", 1)).json().mode).toBe("closed");
-    expect((await save("invitation-only", 1)).statusCode).toBe(409);
+    expect((await save("public", 1)).statusCode).toBe(409);
     expect((await read()).json().mode).toBe("closed");
   });
 

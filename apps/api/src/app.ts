@@ -593,17 +593,15 @@ export async function createApp(options: AppOptions) {
         const recovery =
           methods.includes("PATCH") && route.url === "/api/admin/users/:userId";
         if (!methods.includes("POST") && !recovery) return;
+        const signup = route.url.startsWith("/api/auth/signup/");
         if (
           route.url === "/api/workspaces/:workspaceId/member-options" ||
           route.url === "/api/auth/login" ||
-          route.url.startsWith("/api/auth/signup/") ||
-          route.url === "/api/auth/invitations/accept"
+          signup
         ) {
           route.config = {
             ...route.config,
-            rateLimit: {
-              max: route.url === "/api/auth/invitations/accept" ? 10 : 60,
-            },
+            rateLimit: { max: signup ? 10 : 60 },
           };
           return;
         }
@@ -614,7 +612,6 @@ export async function createApp(options: AppOptions) {
           route.url === "/api/runner-devices/pair" ||
           route.url === "/api/account/runners";
         const invitation =
-          route.url === "/api/admin/invitations" ||
           route.url === "/api/workspaces/:workspaceId/invitations" ||
           route.url ===
             "/api/workspaces/:workspaceId/invitations/:invitationId/accept";
@@ -3850,9 +3847,6 @@ export async function createApp(options: AppOptions) {
         await revokeWorkspaceAccess(tx, null, user.id, user.id);
         await tx.execute(
           sql`delete from workspace_invitations where invited_by=${user.id} or user_id=${user.id}`,
-        );
-        await tx.execute(
-          sql`delete from account_invitations where invited_by=${user.id}`,
         );
         await tx.execute(
           sql`delete from organization_memberships where user_id=${user.id}`,

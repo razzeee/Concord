@@ -10,6 +10,5 @@ export type PutApiAdminAuthRegistrationBodyMode = typeof PutApiAdminAuthRegistra
 
 export const PutApiAdminAuthRegistrationBodyMode = {
   closed: 'closed',
-  'invitation-only': 'invitation-only',
   public: 'public',
 } as const;

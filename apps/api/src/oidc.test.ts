@@ -385,9 +385,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
   },
 );
 
-describe
-  .skipIf(!process.env.TEST_DATABASE_URL)
-  .each(["closed", "invitation-only", "public"])(
+describe.skipIf(!process.env.TEST_DATABASE_URL).each(["closed", "public"])(
   "DB-configured OIDC provider with JIT auto-provisioning and %s registration",
   (registrationMode) => {
     const database = createDatabase(

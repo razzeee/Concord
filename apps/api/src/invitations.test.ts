@@ -15,7 +15,7 @@ import { sql } from "drizzle-orm";
 import { createApp } from "./app.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
-describe.skipIf(!databaseUrl)("Account invitations", () => {
+describe.skipIf(!databaseUrl)("Registration and workspace invitations", () => {
   const database = createDatabase(databaseUrl ?? "postgres://localhost/unused");
   const origin = "https://concord.example.org";
   const email = "guest@example.org";
@@ -98,9 +98,9 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
     await bootstrapAdministrator(database.db, admin, password);
     cookie = await login(admin);
   });
-  test("temporary limits isolate sign-in, invitation mail, mailbox verification and administrator password recovery", async () => {
-    await mode("invitation-only");
-    await invite();
+  test("temporary limits isolate sign-in, signup mail, mailbox verification and administrator password recovery", async () => {
+    await mode("public");
+    const { version } = await signupOptions();
     const accounts = (
       await app.inject({ url: "/api/admin/users", headers: { cookie } })
     ).json();
@@ -129,28 +129,25 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
       expect((await fail(admin)).statusCode).toBe(429);
       expect((await fail(email)).statusCode).toBe(429);
       for (let i = 0; i < 10; i++) {
-        expect((await invite(admin)).statusCode).toBe(204);
-        expect((await accept("other@example.org")).statusCode).toBe(400);
+        expect((await signup(version)).statusCode).toBe(204);
+        expect((await verify("other@example.org")).statusCode).toBe(400);
         expect((await reset()).statusCode).toBe(200);
       }
-      expect((await invite()).statusCode).toBe(429);
-      expect(mail).toHaveLength(1);
-      expect((await accept()).statusCode).toBe(429);
+      expect((await signup(version)).statusCode).toBe(429);
+      expect(mail).toHaveLength(10);
+      expect((await verify()).statusCode).toBe(429);
       expect((await reset()).statusCode).toBe(429);
       vi.setSystemTime(Date.now() + 16 * 60000);
       expect((await fail(email)).statusCode).toBe(401);
       expect((await fail(email)).statusCode).toBe(401);
       expect((await reset()).statusCode).toBe(200);
-      expect((await invite()).statusCode).toBe(204);
-      expect((await accept()).statusCode).toBe(204);
+      expect((await signup(version)).statusCode).toBe(204);
+      expect((await verify()).statusCode).toBe(204);
     } finally {
       vi.useRealTimers();
     }
   });
-  function invite(address = email, session = cookie) {
-    return post("/api/admin/invitations", { email: address }, session);
-  }
-  async function mode(mode: string, revision = 0) {
+  async function mode(mode: "closed" | "public", revision = 0) {
     const response = await app.inject({
       method: "PUT",
       url: "/api/admin/auth/registration",
@@ -159,25 +156,114 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
     });
     expect(response.statusCode).toBe(200);
   }
-  test("only an administrator in invitation mode can mail a private link to an unregistered address", async () => {
-    expect((await invite()).statusCode).toBe(403);
-    await mode("invitation-only");
-    expect((await invite(email, "")).statusCode).toBe(401);
-    const known = await invite(admin.toUpperCase());
-    expect(mail).toHaveLength(0);
-    const sent = await invite();
-    expect(sent.statusCode).toBe(204);
-    expect([known.statusCode, known.body]).toEqual([
-      sent.statusCode,
-      sent.body,
-    ]);
-    expect(mail).toHaveLength(1);
-    expect(mail[0]).toContain(`To: ${email}`);
-    expect(logs + sent.body).not.toContain(token());
-  });
   async function signupOptions() {
     return (await app.inject({ url: "/api/auth/signup" })).json();
   }
+  test("account invitation routes are unavailable even with public signup enabled", async () => {
+    await mode("public");
+    const url = "/api/admin/invitations";
+    expect((await post(url, { email }, cookie)).statusCode).toBe(404);
+    const revoke = await app.inject({
+      method: "DELETE",
+      url: `${url}/${crypto.randomUUID()}`,
+      headers: { origin, cookie },
+    });
+    expect(revoke.statusCode).toBe(404);
+    expect(mail).toHaveLength(0);
+    expect((await signup((await signupOptions()).version)).statusCode).toBe(
+      204,
+    );
+    const accept = await post("/api/auth/invitations/accept", {
+      token: token(),
+      email,
+      name: "Guest",
+      password,
+    });
+    expect(accept.statusCode).toBe(404);
+    expect(accept.headers["set-cookie"]).toBeUndefined();
+    expect((await verify()).statusCode).toBe(204);
+  });
+  test("closed registration allows workspace invitations only for active accounts without sending mail", async () => {
+    expect(await signupOptions()).toEqual({ version: null });
+    const workspace = await post(
+      "/api/workspaces",
+      {
+        name: "Garden",
+        slug: "garden",
+        capabilities: ["core", "product"],
+      },
+      cookie,
+    );
+    const url = `/api/workspaces/${workspace.json().id}/invitations`;
+    const invite = () => post(url, { email, roles: ["product_owner"] }, cookie);
+    expect((await invite()).statusCode).toBe(204);
+    const account = await post(
+      "/api/admin/users",
+      { email, name: "Guest", password },
+      cookie,
+    );
+    expect(account.statusCode).toBe(201);
+    const setDeactivated = (deactivated: boolean) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/admin/users/${account.json().id}`,
+        headers: { origin, cookie },
+        payload: { deactivated },
+      });
+    expect((await setDeactivated(true)).statusCode).toBe(200);
+    expect((await invite()).statusCode).toBe(204);
+    expect((await setDeactivated(false)).statusCode).toBe(200);
+    const guest = await login(email);
+    const list = async () =>
+      (
+        await app.inject({
+          url: "/api/workspace-invitations",
+          headers: { cookie: guest },
+        })
+      ).json();
+    expect(await list()).toEqual([]);
+    expect((await invite()).statusCode).toBe(204);
+    const [invitation] = await list();
+    expect(
+      (await post(`${url}/${invitation.id}/accept`, {}, guest)).statusCode,
+    ).toBe(204);
+    expect(mail).toHaveLength(0);
+  });
+  test("only administrators can read and update the workspace invitation policy", async () => {
+    await mode("public");
+    expect((await signup((await signupOptions()).version)).statusCode).toBe(
+      204,
+    );
+    expect((await verify()).statusCode).toBe(204);
+    const guest = await login(email);
+    const policy = await invitationPolicy();
+    expect(policy.statusCode).toBe(200);
+    const { revision } = policy.json();
+    expect(policy.json()).toEqual({ paused: false, revision });
+    expect((await invitationPolicy("")).statusCode).toBe(401);
+    expect((await invitationPolicy(guest)).statusCode).toBe(403);
+    expect((await pause(true, revision, "")).statusCode).toBe(401);
+    expect((await pause(true, revision, guest)).statusCode).toBe(403);
+    expect((await pause(true, revision)).statusCode).toBe(204);
+    expect((await invitationPolicy()).json()).toEqual({
+      paused: true,
+      revision: revision + 1,
+    });
+    expect((await pause(false, revision)).statusCode).toBe(409);
+    expect((await pause(false, revision + 1)).statusCode).toBe(204);
+  });
+  test("failed signup delivery leaves the verification link unusable", async () => {
+    await mode("public");
+    rejectMail = true;
+    try {
+      const failed = await signup((await signupOptions()).version);
+      expect(failed.statusCode).toBe(503);
+      expect(logs + failed.body).not.toContain(token());
+      expect((await verify()).statusCode).toBe(400);
+    } finally {
+      rejectMail = false;
+    }
+  });
   test("deployment shutdown invalidates pending requests even after reopening", async () => {
     await mode("public");
     const { version } = await signupOptions();
@@ -203,7 +289,7 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
   }
   function verify(address = email) {
     return post("/api/auth/signup/verify", {
-      token: token("verify"),
+      token: token(),
       email: address,
       name: "Guest",
       password,
@@ -222,7 +308,6 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
       (await post("/api/auth/login", { email, password })).statusCode,
     ).toBe(401);
     expect((await verify(admin)).statusCode).toBe(400);
-    expect((await accept(email, token("verify"))).statusCode).toBe(400);
     const results = await Promise.all([verify(), verify()]);
     expect(results.map((r) => r.statusCode).sort()).toEqual([204, 400]);
     expect(results.every((r) => !r.headers["set-cookie"])).toBe(true);
@@ -234,19 +319,19 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
     expect(
       (await app.inject({ url: "/api/workspaces", headers })).json(),
     ).toEqual([]);
-    expect(logs).not.toContain(token("verify"));
+    expect(logs).not.toContain(token());
   });
-  function token(kind = "invite") {
+  function token() {
     const value = mail
       .at(-1)
       ?.replace(/=\r\n/g, "")
       .replaceAll("=3D", "=")
-      .split(`https://concord.example.org/login#${kind}=`)[1]
+      .split(`${origin}/login#verify=`)[1]
       ?.match(/^[\w-]{43}/)?.[0];
-    if (!value) throw new Error("Missing invitation link");
+    if (!value) throw new Error("Missing verification link");
     return value;
   }
-  test("stopping public signup invalidates forms, deliveries and in-flight verification independently of invitations", async () => {
+  test("stopping public signup invalidates forms, deliveries and in-flight verification independently of workspace invitations", async () => {
     await mode("public");
     const { version } = await signupOptions();
     const url = "/api/admin/auth/signup";
@@ -261,15 +346,11 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
         payload: { paused, revision },
       });
     expect((await stop(true, revision, "")).statusCode).toBe(401);
-    const invites = (await pending()).json();
+    const invites = (await invitationPolicy()).json();
     expect((await pause(true, invites.revision)).statusCode).toBe(204);
     expect((await signup(version)).statusCode).toBe(204);
     expect((await pause(false, invites.revision + 1)).statusCode).toBe(204);
-    const denied = await pauseDuringWrite(
-      verify,
-      () => stop(true, revision),
-      sql`lock table signup_verifications in share mode`,
-    );
+    const denied = await pauseDuringVerification(() => stop(true, revision));
     expect(denied.statusCode).toBe(403);
     expect(denied.headers["set-cookie"]).toBeUndefined();
     expect(await signupOptions()).toEqual({ version: null });
@@ -279,7 +360,7 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
     expect((await verify()).statusCode).toBe(403);
     expect((await signup(version)).statusCode).toBe(403);
     duringDelivery = async () => {
-      await mode("invitation-only", 1);
+      await mode("closed", 1);
       await mode("public", 2);
     };
     expect((await signup((await signupOptions()).version)).statusCode).toBe(
@@ -294,52 +375,15 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
     ).toBe(401);
     cookie = await login(admin);
     expect((await stop(true, revision + 2)).statusCode).toBe(204);
-    expect((await invite()).statusCode).toBe(204);
-    expect((await accept()).statusCode).toBe(204);
+    expect((await invitationPolicy()).json().paused).toBe(false);
     expect((await stop(false, revision + 3)).statusCode).toBe(204);
   });
-  function accept(address = email, secret = token()) {
-    return post("/api/auth/invitations/accept", {
-      token: secret,
-      name: "Guest",
-      email: address,
-      password,
-    });
-  }
-  function pending(session = cookie) {
+  function invitationPolicy(session = cookie) {
     return app.inject({
       url: "/api/admin/invitations",
       headers: { cookie: session },
     });
   }
-  test("administrators can revoke a single link without disclosing or invalidating another", async () => {
-    await mode("invitation-only");
-    await invite();
-    const first = token();
-    const list = await pending();
-    expect(list.statusCode).toBe(200);
-    expect(list.json().pending).toMatchObject([{ email }]);
-    const { id } = list.json().pending[0];
-    await invite();
-    const revoke = (session: string) =>
-      app.inject({
-        method: "DELETE",
-        url: `/api/admin/invitations/${id}`,
-        headers: { origin, cookie: session },
-      });
-    expect((await revoke("")).statusCode).toBe(401);
-    expect((await revoke(cookie)).statusCode).toBe(204);
-    expect((await pending()).json().pending).toHaveLength(1);
-    const denied = await accept(email, first);
-    expect(denied.statusCode).toBe(400);
-    expect(denied.headers["set-cookie"]).toBeUndefined();
-    expect((await accept()).statusCode).toBe(204);
-    const guest = await login(email);
-    expect((await pending(guest)).statusCode).toBe(403);
-    expect((await revoke(guest)).statusCode).toBe(403);
-    expect(logs + list.body).not.toContain(first);
-    expect(logs).not.toContain(token());
-  });
   function pause(paused: boolean, revision: number, session = cookie) {
     return app.inject({
       method: "PUT",
@@ -348,14 +392,10 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
       payload: { paused, revision },
     });
   }
-  async function pauseDuringWrite(
-    send: () => ReturnType<typeof post>,
-    stop: () => ReturnType<typeof pause>,
-    lock = sql`lock table account_invitations in share mode`,
-  ) {
+  async function pauseDuringVerification(stop: () => ReturnType<typeof pause>) {
     const started = await database.db.transaction(async (tx) => {
-      await tx.execute(lock);
-      const request = send().then((result) => result);
+      await tx.execute(sql`lock table signup_verifications in share mode`);
+      const request = verify().then((result) => result);
       await vi.waitFor(
         async () => {
           const blocked = await tx.execute(
@@ -374,109 +414,4 @@ describe.skipIf(!databaseUrl)("Account invitations", () => {
     });
     return started.request;
   }
-  test("a stop can commit while a delivered invitation waits to be stored", async () => {
-    await mode("invitation-only");
-    const { revision } = (await pending()).json();
-    expect(
-      (await pauseDuringWrite(invite, () => pause(true, revision))).statusCode,
-    ).toBe(403);
-    expect((await pause(false, revision + 1)).statusCode).toBe(204);
-    expect((await accept()).statusCode).toBe(400);
-    expect((await pending()).json().pending).toHaveLength(0);
-  });
-  test("a pause interrupts delivery and redemption but leaves sign-in and individual revocations intact", async () => {
-    await mode("invitation-only");
-    await invite();
-    const first = token();
-    const { pending: links, revision } = (await pending()).json();
-    expect((await pause(true, revision, "")).statusCode).toBe(401);
-    await app.inject({
-      method: "DELETE",
-      url: `/api/admin/invitations/${links[0].id}`,
-      headers: { origin, cookie },
-    });
-    await invite();
-    const denied = await pauseDuringWrite(accept, () => pause(true, revision));
-    expect(denied.statusCode).toBe(403);
-    expect(denied.headers["set-cookie"]).toBeUndefined();
-    await app.close();
-    await startApp();
-    expect(
-      (await post("/api/auth/login", { email, password })).statusCode,
-    ).toBe(401);
-    expect((await invite()).statusCode).toBe(403);
-    expect((await accept()).statusCode).toBe(403);
-    expect(mail).toHaveLength(2);
-    cookie = await login(admin);
-    expect((await pending()).json().paused).toBe(true);
-    expect((await pause(false, revision)).statusCode).toBe(409);
-    expect((await pause(false, revision + 1)).statusCode).toBe(204);
-    expect((await accept(email, first)).statusCode).toBe(400);
-    duringDelivery = async () => {
-      await pause(true, revision + 2);
-      await pause(false, revision + 3);
-    };
-    expect((await invite()).statusCode).toBe(403);
-    expect((await accept()).statusCode).toBe(400);
-    duringDelivery = undefined;
-    expect((await invite()).statusCode).toBe(204);
-    expect((await accept()).statusCode).toBe(204);
-    expect(
-      (await pause(true, revision + 4, await login(email))).statusCode,
-    ).toBe(403);
-  });
-  test("the mailbox link creates one unprivileged account even when redeemed concurrently", async () => {
-    await mode("invitation-only");
-    await invite();
-    expect((await accept("other@example.org")).statusCode).toBe(400);
-    await mode("closed", 1);
-    expect((await accept()).statusCode).toBe(403);
-    await mode("invitation-only", 2);
-    const results = await Promise.all([accept(), accept(email.toUpperCase())]);
-    expect(results.map((r) => r.statusCode).sort()).toEqual([204, 400]);
-    expect((await accept()).statusCode).toBe(400);
-    const headers = { cookie: await login(email) };
-    expect(
-      (await app.inject({ url: "/api/session", headers })).json(),
-    ).toMatchObject({ user: { email, isAdministrator: false } });
-    expect(
-      (await app.inject({ url: "/api/workspaces", headers })).json(),
-    ).toEqual([]);
-    expect(
-      (await invite("another@example.org", headers.cookie)).statusCode,
-    ).toBe(403);
-    expect(mail).toHaveLength(1);
-    expect(logs).not.toContain(token());
-  });
-  test("a failed delivery and an invitation aged seven days cannot create accounts", async () => {
-    await mode("invitation-only");
-    rejectMail = true;
-    const failed = await invite();
-    rejectMail = false;
-    expect(failed.statusCode).toBe(503);
-    expect(logs + failed.body).not.toContain(token());
-    expect((await accept()).statusCode).toBe(400);
-    expect((await invite()).statusCode).toBe(204);
-    await database.db.execute(
-      sql`update account_invitations set created_at=clock_timestamp()-interval '168 hours'`,
-    );
-    expect((await accept()).statusCode).toBe(400);
-    const accounts = await app.inject({
-      url: "/api/admin/users",
-      headers: { cookie },
-    });
-    expect(accounts.json().users).toHaveLength(1);
-  });
-  test("ending the administrator session during delivery leaves the link unusable", async () => {
-    await mode("invitation-only");
-    duringDelivery = async () => {
-      await app.inject({
-        method: "POST",
-        url: "/api/auth/logout",
-        headers: { origin, cookie },
-      });
-    };
-    expect((await invite()).statusCode).toBe(401);
-    expect((await accept()).statusCode).toBe(400);
-  });
 });
