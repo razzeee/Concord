@@ -12,6 +12,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { prepareAgentsViewArchive } from "./agentsview-archive.js";
+import { hasPendingTurn, latestRunnerEvent } from "./runner-turns.js";
+import * as runnerAccess from "./personal-runner-access.js";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +39,7 @@ import { readInteractivePendingQuestions } from "@concord/agents/interactive";
 import {
   commandLimits,
   commandRequestSchema,
+  defaultRunnerSettings,
   runnerTurnSchema,
   workbenchReportPageSchema,
 } from "@concord/contracts";
@@ -2107,8 +2110,41 @@ StatementSync.prototype.run = function (...args) {
         .where(eq(personalRunnerGrants.runnerId, runnerId));
       await database.db.insert(personalRunnerGrants).values(originalGrant!);
       expect(calls).toHaveLength(1);
-      const response = await answer();
-      expect(response.statusCode, response.body).toBe(200);
+      const pause = async (paused: boolean) =>
+        database.db
+          .update(personalRunners)
+          .set({
+            settings: {
+              revision: paused ? 1 : 2,
+              limits: { ...defaultRunnerSettings.limits, paused },
+            },
+          })
+          .where(eq(personalRunners.id, runnerId));
+      const check = runnerAccess.runnerConnection;
+      const admission = vi
+        .spyOn(runnerAccess, "runnerConnection")
+        .mockImplementationOnce(async (...args) => {
+          const lease = await check(...args);
+          await pause(true);
+          return lease;
+        });
+      try {
+        const response = await answer();
+        expect(response.statusCode, response.body).toBe(200);
+        await expect
+          .poll(
+            async () => {
+              const event = await latestRunnerEvent(database.db, id);
+              return event && hasPendingTurn(runnerId, event.id);
+            },
+            { timeout: 5000 },
+          )
+          .toBe(true);
+        expect(calls).toHaveLength(1);
+      } finally {
+        admission.mockRestore();
+        await pause(false);
+      }
       expect([404, 409]).toContain((await answer()).statusCode);
       await expect
         .poll(async () => JSON.stringify((await view()).items), {
@@ -2311,14 +2347,6 @@ StatementSync.prototype.run = function (...args) {
         },
       });
       expect(followup.statusCode, followup.body).toBe(202);
-      let turn: z.infer<typeof runnerTurnSchema> | undefined;
-      await expect
-        .poll(async () => {
-          turn = (await pulse(connected.connectionId)).turn;
-          return turn;
-        })
-        .toBeDefined();
-      expect(JSON.stringify(turn)).toContain("Read-only answer");
       const capacity = async () =>
         (
           await app.inject({
@@ -2338,10 +2366,27 @@ StatementSync.prototype.run = function (...args) {
         });
         expect(response.statusCode, response.body).toBe(204);
       };
+      await expect
+        .poll(async () => {
+          const event = await latestRunnerEvent(database.db, id);
+          return event && hasPendingTurn(runnerId, event.id);
+        })
+        .toBe(true);
+      const submitted = await latestRunnerEvent(database.db, id);
+      await pause(true);
+      expect((await pulse(connected.connectionId)).turn).toBeUndefined();
+      expect((await capacity()).active).toEqual([]);
+      await pause(false);
+      const turn = runnerTurnSchema.parse(
+        (await pulse(connected.connectionId)).turn,
+      );
+      expect(turn.id).toBe(submitted!.id);
+      expect(JSON.stringify(turn)).toContain("Read-only answer");
+      expect((await pulse(connected.connectionId)).turn).toBeUndefined();
       expect((await capacity()).active).toEqual(["turn"]);
       await pause(true);
       const result = {
-        id: turn!.id,
+        id: turn.id,
         text: "Second reply /home/device/private",
       };
       await database.db

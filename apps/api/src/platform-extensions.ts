@@ -8376,7 +8376,7 @@ export function registerPlatformExtensionRoutes(
               model,
               authorizeExisting,
             );
-          const lease = await connection();
+          const lease = await connection(!!answered);
           if (!lease) throw runnerUnavailable();
           return dispatchRunnerTurn(
             db,

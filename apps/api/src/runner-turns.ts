@@ -207,6 +207,7 @@ export async function exchangeRunnerTurn(
       if (!admitted) return;
     } catch (error) {
       if (!(error instanceof ExtensionHttpError)) throw error;
+      if (error.errorCode === "runner_capacity") return;
       entry.finish(null);
       return;
     }
