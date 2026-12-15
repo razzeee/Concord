@@ -10,4 +10,7 @@ export type GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind = typeof GetApiWorks
 
 export const GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind = {
   missing: 'missing',
+  unlinked: 'unlinked',
+  incomplete: 'incomplete',
+  inconsistent: 'inconsistent',
 } as const;

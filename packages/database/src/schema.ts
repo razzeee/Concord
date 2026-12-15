@@ -7,6 +7,7 @@ import {
 import type {
   GapScanSelection,
   PublicationPreview,
+  GapAssessment,
   OrganizationRole,
   RunnerSettings,
   RunnerJob,
@@ -1583,6 +1584,7 @@ export const gapEvidence = pgTable(
       .references(() => indexedContextArtifacts.id, { onDelete: "cascade" }),
     quote: text("quote").notNull(),
     reason: text("reason").notNull(),
+    assessment: jsonb("assessment").$type<GapAssessment>(),
   },
   (table) => [primaryKey({ columns: [table.gapId, table.scanId] })],
 );

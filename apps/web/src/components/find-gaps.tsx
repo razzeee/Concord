@@ -56,9 +56,10 @@ export function FindGaps({ workspaceId, documents, title }: Props) {
         <DialogHeader>
           <DialogTitle>Find gaps</DialogTitle>
           <DialogDescription>
-            Check selected requirements against all published stories. This scan
-            records repository and design revisions but does not compare them
-            yet.
+            Check selected documents against published context for missing
+            documents, incomplete criteria, conflicting rules and missing links.
+            This scan records repository and design revisions but does not
+            compare them yet.
           </DialogDescription>
         </DialogHeader>
         {initial.isPending && <p role="status">Checking sources...</p>}

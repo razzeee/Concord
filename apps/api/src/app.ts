@@ -214,6 +214,7 @@ import {
   projectScopeSchema,
   idSchema,
   startGapScanSchema,
+  missingStoryAssessment,
   loginSchema,
   publishContextDraftSchema,
   repositoryConnectionSchema,
@@ -8051,7 +8052,8 @@ export async function createApp(options: AppOptions) {
       const rows = await db
         .selectDistinctOn([gaps.id], {
           id: gaps.id,
-          kind: sql<string>`'missing'`,
+          assessment: gapEvidence.assessment,
+          discrepancy: gaps.discrepancy,
           status: gaps.status,
           markdown: indexedContextArtifacts.markdown,
           scope: gapScans.scope,
@@ -8085,20 +8087,24 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .orderBy(gaps.id, desc(gapScans.createdAt));
-      const proposals = rows.length
+      const proposals = rows.some((row) => row.discrepancy === "missing-story")
         ? await gapProposals(user.id, context.connection)
         : [];
-      const items = rows.map(({ markdown, ...item }) => {
-        const match = proposals.find(
-          ({ covers, relationships }) =>
-            relationships.some(
-              (edge) => edge.target === item.evidence.stableId,
-            ) || covers({ ...item.evidence, markdown }),
-        );
-        return match
-          ? { ...item, status: "in_progress", proposal: match.proposal }
-          : item;
-      });
+      const items = rows.map(
+        ({ markdown, discrepancy, assessment, ...row }) => {
+          const item = { ...row, ...(assessment ?? missingStoryAssessment) };
+          if (discrepancy !== "missing-story") return item;
+          const match = proposals.find(
+            ({ covers, relationships }) =>
+              relationships.some(
+                (edge) => edge.target === item.evidence.stableId,
+              ) || covers({ ...item.evidence, markdown }),
+          );
+          return match
+            ? { ...item, status: "in_progress", proposal: match.proposal }
+            : item;
+        },
+      );
       return {
         items,
         openCount: items.filter((item) => item.status === "open").length,
