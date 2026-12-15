@@ -7159,6 +7159,17 @@ integration("walking-skeleton API", () => {
     expect(exposed.json().documents[0].contributors).toMatchObject([
       { name: "Sam" },
     ]);
+    expect(
+      (await deleteAccount(visitor.cookie, "visitor@example.test")).statusCode,
+    ).toBe(204);
+    expect((await list()).json()).toMatchObject([
+      {
+        contributor: "Ghost",
+        reviewer: "Ada",
+        publisher: receipt.publisher,
+        publication: "published",
+      },
+    ]);
   });
 
   test("document suggestions compare intervening public revisions and reject a superseded acceptance", async () => {
@@ -7389,6 +7400,154 @@ integration("walking-skeleton API", () => {
       text: post.text,
       posted: false,
     });
+  });
+
+  test("public attribution keeps links and reply positions through suspension, reinstatement and deletion", async () => {
+    const { policy, edit, load, headers, visitor, id, revision, base, url } =
+      await suggestionFixture();
+    const reader = { origin, cookie: await signIn("reader@example.test") };
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "reader@example.test"));
+    const discussion = `/api/discussions/${id}`;
+    const read = (session = reader) =>
+      app.inject({ url: discussion, headers: session });
+    const moderate = async (change: object) =>
+      app.inject({
+        method: "POST",
+        url: `${discussion}/moderation`,
+        headers,
+        payload: {
+          version: (await read(headers)).json().moderation.version,
+          reason: "Community guidelines",
+          change,
+        },
+      });
+    const post = (text: string, replyTo?: string) =>
+      app.inject({
+        method: "POST",
+        url: discussion,
+        headers: visitor,
+        payload: { text, replyTo },
+      });
+    await policy("immediate");
+    const proposal = {
+      action: "submit",
+      version: 0,
+      text: "Send receipts by email.",
+      mode: "immediate",
+    };
+    const withdrawn = "Old payment instructions.";
+    expect(
+      (await edit({ ...proposal, text: withdrawn })).json().proposal.posted,
+    ).toBe(true);
+    expect(
+      (await edit({ action: "withdraw", version: 1 })).json().proposal.posted,
+    ).toBe(false);
+    expect(
+      (await edit({ ...proposal, version: 2 })).json().proposal.posted,
+    ).toBe(true);
+    expect(
+      (
+        await edit({ action: "save", version: 3, text: "Private draft." })
+      ).json().proposal.status,
+    ).toBe("draft");
+    await moderate({ action: "policy", policy: "immediate" });
+    await post("Can I pay by card?");
+    await post("Hidden question.");
+    const [root, hidden] = (await read(headers)).json().moderation.queue;
+    await moderate({ action: "hide", commentId: hidden.id });
+    expect((await post("Do you accept debit cards?", root.id)).statusCode).toBe(
+      201,
+    );
+    expect((await post("Forbidden reply", hidden.id)).statusCode).toBe(404);
+    const comments = (await read()).json().comments;
+    expect(comments).toMatchObject([
+      { id: root.id, author: "Sam", text: "Can I pay by card?" },
+      { replyTo: root.id, author: "Sam", text: "Do you accept debit cards?" },
+    ]);
+    const page = `${url}?revision=${revision}`;
+    const original = (await app.inject(page)).body;
+    expect(original).toContain(`id="comment-${root.id}"`);
+    expect(original).toContain(`id="comment-${comments[1].id}"`);
+    expect(original).toContain(`href="#comment-${root.id}"`);
+    expect(original).toMatch(
+      /id="proposal-([\da-f-]+)"[^<]*<a href="[^"]+#proposal-\1"/,
+    );
+    expect(original).toContain(`href="${url}#comment-${root.id}"`);
+    expect(original).toContain(`href="${url}#comment-${comments[1].id}"`);
+    expect(original).toContain(`href="${page}#proposal-`);
+    expect(original).toContain("Submitted by Sam");
+    expect(original).toContain(proposal.text);
+    const verify = async (author: string) => {
+      const html = (await app.inject(page)).body;
+      const response = await read();
+      expect(html).toBe(original.replaceAll("Sam", author));
+      expect(response.json().comments).toEqual(
+        comments.map((comment: object) => ({ ...comment, author })),
+      );
+      const personal = await load(reader);
+      for (const body of [html, response.body, personal.body]) {
+        expect(body).not.toContain(withdrawn);
+        expect(body).not.toMatch(
+          /Hidden question|Private draft|visitor@example.test/,
+        );
+        expect(body).not.toContain(root.authorId);
+      }
+      expect(personal.json().proposal).toBeNull();
+    };
+    await verify("Sam");
+    for (const suspended of [true, false]) {
+      const change = await app.inject({
+        method: "PATCH",
+        url: `/api/admin/users/${root.authorId}`,
+        headers,
+        payload: { suspension: { suspended, reason: "Account review" } },
+      });
+      expect(change.statusCode).toBe(200);
+      await verify("Sam");
+    }
+    const email = "visitor@example.test";
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { origin },
+      payload: { email, password },
+    });
+    expect(
+      (await deleteAccount(`concord_session=${login.cookies[0]!.value}`, email))
+        .statusCode,
+    ).toBe(204);
+    await verify("Ghost");
+    expect((await load()).statusCode).toBe(401);
+    expect(
+      (await moderate({ action: "hide", commentId: root.id })).statusCode,
+    ).toBe(204);
+    for (const body of [(await app.inject(page)).body, (await read()).body]) {
+      expect(body).not.toContain(root.id);
+      expect(body).not.toContain(root.text);
+      expect(body).toContain(comments[1].text);
+    }
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${id}/${revision}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    for (const response of [
+      await app.inject(page),
+      await read(),
+      await load(reader),
+    ]) {
+      expect(response.statusCode).toBe(404);
+      expect(response.body).not.toMatch(
+        /receipts|card|Hidden question|Private draft/,
+      );
+    }
   });
 
   test("public discussion and document suggestions share withdrawal but not posting rules", async () => {
@@ -8309,9 +8468,10 @@ integration("walking-skeleton API", () => {
     const { preview, publish, story, workspaceId } = await publicationFixture();
     const email = "contributor@example.test";
     const cookie = await signIn(email);
+    const avatarDataUrl = "data:image/png;base64,YXZhdGFy";
     const [author] = await database.db
       .update(users)
-      .set({ name: "Original author" })
+      .set({ name: "Original author", avatarDataUrl })
       .where(eq(users.email, email))
       .returning();
     await database.db
@@ -8328,11 +8488,17 @@ integration("walking-skeleton API", () => {
         confirm: true,
       })
     ).json();
-    expect((await app.inject(url)).body).toContain("Original author");
+    const original = (await app.inject(url)).body;
+    expect(original).toContain("Original author");
+    expect(original).toContain(avatarDataUrl);
+    expect(original).toContain("Report account: Original author");
     expect((await deleteAccount(cookie, email)).statusCode).toBe(204);
     const page = await app.inject(url);
     expect(page.body).toContain("Ghost");
     expect(page.body).not.toContain("Original author");
+    expect(page.body).not.toContain(avatarDataUrl);
+    expect(page.body).not.toContain("Report account:");
+    expect(page.body).not.toContain(author!.id);
   });
 
   test("anonymous publication previews only selected parents' pinned images and rejects changed bytes", async () => {

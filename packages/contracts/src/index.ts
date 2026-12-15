@@ -1579,6 +1579,7 @@ export const commentPolicySchema = z.enum([
   "immediate",
 ]);
 export const postCommentSchema = z.strictObject({
+  replyTo: idSchema.optional(),
   text: z.string().trim().min(1).max(4000),
 });
 export const commentDecisionSchema = z.union([
@@ -1598,6 +1599,7 @@ export const moderateDiscussionSchema = z.strictObject({
 export type CommentDecision = z.infer<typeof commentDecisionSchema>;
 export const storyCommentSchema = z.object({
   id: idSchema,
+  replyTo: idSchema.optional(),
   author: z.string(),
   text: z.string(),
   createdAt: z.string(),

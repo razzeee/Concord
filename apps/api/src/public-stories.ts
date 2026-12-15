@@ -72,7 +72,7 @@ function page(
   row: Revision,
   comparison: Revision | undefined,
   history: Pick<Revision, "id" | "publishedAt">[],
-  posts: { name: string; text: string }[],
+  posts: { id: string; name: string; text: string }[],
   comments: Awaited<ReturnType<typeof visibleComments>>,
 ) {
   const url = path(row.storyId);
@@ -84,9 +84,9 @@ function page(
   <style>html{color-scheme:light dark}body{font:1.1rem/1.6 system-ui;max-inline-size:44rem;margin:3rem auto;padding-inline:1rem;overflow-wrap:anywhere}h1{line-height:1.2}p{white-space:pre-wrap}img{display:block;max-inline-size:100%}span{display:inline-flex;align-items:center;gap:.5rem}section{border-block-start:1px solid GrayText;padding-block:1rem}</style>
   <main>${comparison ? `<h2>Compared with</h2>${article(comparison)}<hr><h2>Selected revision</h2>` : ""}${article(row)}
   <p><a href="/suggest/${row.id}">Suggest a change</a></p>
-  ${posts.length ? `<h2>Suggested changes</h2>${posts.map((post) => `<section>Submitted by ${escape(post.name)}<p>${escape(post.text)}</p></section>`).join("")}` : ""}
+  ${posts.length ? `<h2>Suggested changes</h2>${posts.map((post) => `<section id="proposal-${post.id}">Submitted by ${escape(post.name)} · <a href="${url}?revision=${row.id}#proposal-${post.id}">Link to proposal</a><p>${escape(post.text)}</p></section>`).join("")}` : ""}
   <nav><h2>Public revisions</h2><a href="${url}">Latest revision</a><ul>${entries.join("")}</ul></nav>
-  <section><h2>Discussion</h2>${comments.map((c) => `<article><strong>${escape(c.author)}</strong> · ${c.createdAt.slice(0, 10)}<p>${escape(c.text)}</p></article>`).join("")}<a href="/discussion/${row.storyId}">Join discussion</a></section></main></html>`;
+  <section><h2>Discussion</h2>${comments.map((c) => `<article id="comment-${c.id}"><strong>${escape(c.author)}</strong> · <a href="${url}#comment-${c.id}">${c.createdAt.slice(0, 10)}</a>${c.replyTo ? ` · <a href="#comment-${c.replyTo}">In reply to</a>` : ""}<p>${escape(c.text)}</p></article>`).join("")}<a href="/discussion/${row.storyId}">Join discussion</a></section></main></html>`;
 }
 
 export function protect(reply: FastifyReply) {
@@ -390,6 +390,7 @@ export function registerPublicStories(
     }
     const latest = db
       .selectDistinctOn([suggestions.contributorId], {
+        id: suggestions.id,
         contributorId: suggestions.contributorId,
         text: suggestions.text,
         posted: suggestions.posted,
@@ -403,6 +404,7 @@ export function registerPublicStories(
       .as("latest");
     const posts = await db
       .select({
+        id: latest.id,
         name: users.name,
         deletedAt: users.deletedAt,
         text: latest.text,
@@ -410,13 +412,14 @@ export function registerPublicStories(
       .from(latest)
       .innerJoin(users, eq(users.id, latest.contributorId))
       .where(eq(latest.posted, true))
-      .orderBy(desc(latest.createdAt));
+      .orderBy(desc(latest.createdAt), latest.id);
     return reply.type("text/html; charset=utf-8").send(
       page(
         row,
         comparison,
         history,
-        posts.map(({ name, deletedAt, text }) => ({
+        posts.map(({ id, name, deletedAt, text }) => ({
+          id,
           name: deletedAt
             ? "Ghost"
             : name.includes("@") || containsSecret(name)
