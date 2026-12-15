@@ -1,6 +1,6 @@
 import { loadWorkspaceAccess } from "@concord/auth";
 import { storyCoverage } from "@concord/context";
-import { gapScanJobSchema } from "@concord/contracts";
+import { gapScanJobSchema, missingStoryAssessment } from "@concord/contracts";
 import {
   contextIndexRuns,
   type createDatabase,
@@ -15,7 +15,8 @@ import {
   repositoryConnections,
 } from "@concord/database";
 import { decideWorkspaceAction } from "@concord/policy";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { currentDocument, documentGaps } from "./document-gaps.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -55,7 +56,7 @@ export async function processGapScan(db: Database, input: unknown) {
       )
         return fail("access_denied");
       const [source] = await tx
-        .select({ id: contextIndexRuns.id })
+        .select({ revision: contextIndexRuns.revision })
         .from(contextIndexRuns)
         .innerJoin(
           repositoryConnections,
@@ -94,12 +95,7 @@ export async function processGapScan(db: Database, input: unknown) {
       const artifacts = await tx
         .select()
         .from(indexedContextArtifacts)
-        .where(
-          and(
-            eq(indexedContextArtifacts.runId, runId),
-            inArray(indexedContextArtifacts.type, ["requirement", "story"]),
-          ),
-        )
+        .where(eq(indexedContextArtifacts.runId, runId))
         .orderBy(asc(indexedContextArtifacts.stableId));
       const readable = artifacts.filter(
         (a) =>
@@ -111,6 +107,7 @@ export async function processGapScan(db: Database, input: unknown) {
         return fail("incomplete_coverage");
       const storyIds = new Set(stories.map((s) => s.id));
       const linked = new Set<string>();
+      const connections = new Map<string, Set<string>>();
       for (const table of [indexedContextLinks, indexedContextRelationships]) {
         const edges = await tx
           .select({
@@ -121,18 +118,33 @@ export async function processGapScan(db: Database, input: unknown) {
           .where(eq(table.runId, runId));
         for (const { from, to } of edges) {
           if (!to) continue;
+          for (const [left, right] of [
+            [from, to],
+            [to, from],
+          ] as const) {
+            const targets = connections.get(left) ?? new Set<string>();
+            targets.add(right);
+            connections.set(left, targets);
+          }
           if (storyIds.has(from)) linked.add(to);
           if (storyIds.has(to)) linked.add(from);
         }
       }
       const covered = storyCoverage(stories);
       const selected = scan.selection && new Set(scan.selection.documentIds);
+      const findings = documentGaps(
+        readable,
+        artifacts,
+        connections,
+        scan.capabilities,
+        source.revision,
+        selected,
+      );
       for (const requirement of readable) {
         if (
           requirement.type !== "requirement" ||
           (selected && !selected.has(requirement.id)) ||
-          !requirement.stableId ||
-          !requirement.title ||
+          !currentDocument(requirement) ||
           linked.has(requirement.id)
         )
           continue;
@@ -142,11 +154,18 @@ export async function processGapScan(db: Database, input: unknown) {
           covered({ ...requirement, stableId: requirement.stableId })
         )
           continue;
-        const identity = {
-          workspaceId,
+        findings.push({
           subject: requirement.stableId,
           discrepancy: "missing-story",
-        };
+          artifactId: requirement.id,
+          quote: body.slice(0, 1000),
+          assessment: missingStoryAssessment,
+          reason:
+            "No published story links to this requirement or matches its title, ID or text.",
+        });
+      }
+      for (const { subject, discrepancy, ...evidence } of findings) {
+        const identity = { workspaceId, subject, discrepancy };
         await tx.insert(gaps).values(identity).onConflictDoNothing();
         const [gap] = await tx
           .select({ id: gaps.id })
@@ -161,10 +180,7 @@ export async function processGapScan(db: Database, input: unknown) {
         await tx.insert(gapEvidence).values({
           gapId: gap!.id,
           scanId,
-          artifactId: requirement.id,
-          quote: body.slice(0, 1000),
-          reason:
-            "No published story links to this requirement or matches its title, ID or text. A story may describe the outcome in other words.",
+          ...evidence,
         });
       }
       await tx

@@ -8,8 +8,8 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Exercise missing documents, incomplete criteria, inconsistent rules and unlinked knowledge. Show each claim with positive evidence and the scope checked.
-- [ ] Show High, Medium or Low impact with reasons separately from uncertainty. A conflict names both sources without selecting a winner. Unsupported ideas never appear as gaps.
-- [ ] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.
+- [x] Exercise missing documents, incomplete criteria, inconsistent rules and unlinked knowledge. Show each claim with positive evidence and the scope checked.
+- [x] Show High, Medium or Low impact with reasons separately from uncertainty. A conflict names both sources without selecting a winner. Unsupported ideas never appear as gaps.
+- [x] Cover these outcomes with local automated checks through the existing browser or public API and worker flows. Use deterministic fixtures for external services.

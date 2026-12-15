@@ -39,9 +39,34 @@ export const gapScanSchema = z.object({
   errorCode: z.string().nullable(),
 });
 
-export const gapSchema = z.object({
+const citationSchema = z.object({
+  stableId: z.string(),
+  title: z.string(),
+  path: z.string(),
+  quote: z.string(),
+  revision: z.string(),
+});
+
+export const gapAssessmentSchema = z.object({
+  kind: z.enum(["missing", "unlinked", "incomplete", "inconsistent"]),
+  relatedEvidence: citationSchema.optional(),
+  impact: z.enum(["High", "Medium", "Low"]),
+  impactReason: z.string(),
+  uncertainty: z.string(),
+  actions: z.array(z.string()),
+});
+export type GapAssessment = z.infer<typeof gapAssessmentSchema>;
+
+export const missingStoryAssessment: GapAssessment = {
+  kind: "missing",
+  impact: "Medium",
+  impactReason: "Delivery planning may overlook the required outcome.",
+  uncertainty: "A story may describe the outcome in other words.",
+  actions: ["Draft a story", "Link an existing story"],
+};
+
+export const gapSchema = gapAssessmentSchema.extend({
   id: z.uuid(),
-  kind: z.literal("missing"),
   status: z.enum(["open", "in_progress"]),
   proposal: z
     .object({
@@ -54,13 +79,7 @@ export const gapSchema = z.object({
   scope: z.literal("published"),
   storyCount: z.number().int(),
   reason: z.string(),
-  evidence: z.object({
-    stableId: z.string(),
-    title: z.string(),
-    path: z.string(),
-    quote: z.string(),
-    revision: z.string(),
-  }),
+  evidence: citationSchema,
 });
 
 export const gapCollectionSchema = z.object({

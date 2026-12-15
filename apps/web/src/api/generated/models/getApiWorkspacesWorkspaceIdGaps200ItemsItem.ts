@@ -5,15 +5,22 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemEvidence';
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemImpact } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemImpact';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemKind';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemProposal } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemProposal';
+import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemScope } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemScope';
 import type { GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus } from './getApiWorkspacesWorkspaceIdGaps200ItemsItemStatus';
 
 export type GetApiWorkspacesWorkspaceIdGaps200ItemsItem = {
+  kind: GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind;
+  relatedEvidence?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence;
+  impact: GetApiWorkspacesWorkspaceIdGaps200ItemsItemImpact;
+  impactReason: string;
+  uncertainty: string;
+  actions: string[];
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
-  kind: GetApiWorkspacesWorkspaceIdGaps200ItemsItemKind;
   status: GetApiWorkspacesWorkspaceIdGaps200ItemsItemStatus;
   proposal?: GetApiWorkspacesWorkspaceIdGaps200ItemsItemProposal;
   scope: GetApiWorkspacesWorkspaceIdGaps200ItemsItemScope;
