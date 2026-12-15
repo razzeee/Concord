@@ -551,16 +551,22 @@ async function checkRegistration() {
     await pause("/admin/auth/signup", true);
     assert.equal((await anonymous("/auth/signup")).version, null);
     await stale(403);
-    await admin(
-      invitations,
-      { email: recipient.email, userId: recipient.id, roles: ["viewer"] },
-      204,
-    );
-    const [pending] = await outsider("/workspace-invitations");
-    assert.ok(pending);
+    const inviteViewer = async () => {
+      await admin(
+        invitations,
+        { email: recipient.email, userId: recipient.id, roles: ["viewer"] },
+        204,
+      );
+      const inbox = await outsider("/workspace-invitations");
+      assert.equal(inbox.length, 1);
+      return inbox[0].id;
+    };
+    const accept = (id, status) =>
+      outsider(`${invitations}/${id}/accept`, {}, status);
+    const pending = await inviteViewer();
     assert.equal(mail.length, 1);
     await pause("/admin/invitations", true, "/admin/invitations/policy");
-    await outsider(`${invitations}/${pending.id}/accept`, {}, 403);
+    await accept(pending, 403);
     assert.deepEqual(await outsider("/workspaces"), []);
     await pause("/admin/auth/signup", false);
     await stale(403);
@@ -572,6 +578,13 @@ async function checkRegistration() {
         [email],
       );
       assert.ok(result.rowCount > 0);
+      const invitation = await pool.query(
+        `update workspace_invitations
+         set created_at = clock_timestamp() - interval '168 hours'
+         where id = $1 and user_id = $2`,
+        [pending, recipient.id],
+      );
+      assert.equal(invitation.rowCount, 1);
     } finally {
       await pool.end();
     }
@@ -588,7 +601,13 @@ async function checkRegistration() {
     assert.equal((await login(visitor, "visitor")).isAdministrator, false);
     assert.deepEqual(await visitor("/workspaces"), []);
     await pause("/admin/invitations", false, "/admin/invitations/policy");
+    assert.deepEqual(await outsider("/workspace-invitations"), []);
+    await accept(pending, 404);
+    const replacement = await inviteViewer();
+    await accept(pending, 404);
+    assert.deepEqual(await outsider("/workspaces"), []);
     await admin(`${invitations}/revoke`, { email: recipient.email }, 204);
+    await accept(replacement, 404);
     assert.deepEqual(await outsider("/workspace-invitations"), []);
     assert.deepEqual(await workspaceAccess(member), access[1]);
     assert.equal(mail.length, 3);
