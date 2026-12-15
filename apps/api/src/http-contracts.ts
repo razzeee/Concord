@@ -348,6 +348,10 @@ export const publicContracts: Record<string, HttpContract> = {
     body: c.claimRunnerWorktreeSchema,
   },
   "GET /api/account/runners": read(c.personalRunnersSchema),
+  "POST /api/account/runners/:runnerId/workspaces": {
+    ...noContent,
+    body: c.organizationRunnerAccessSchema,
+  },
   "DELETE /api/account/runners/:runnerId": noContent,
   "POST /api/runner-devices/connect": response(
     200,

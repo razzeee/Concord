@@ -1,13 +1,38 @@
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { recordAudit } from "@concord/audit";
+import { loadWorkspaceAccess } from "@concord/auth";
 import {
   personalRunners as runners,
+  organizations,
+  organizationMemberships,
+  workspaceOwners,
+  workspaces,
+  interactiveThreads as threads,
+  workspaceSchedules as schedules,
+  workspaceScheduleRuns as runs,
+  personalRunnerGrants as grants,
+  personalRunnerPreferences as preferences,
   users,
   type createDatabase,
 } from "@concord/database";
-import { and, eq, exists, gt, isNull, lt } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  gt,
+  isNull,
+  isNotNull,
+  lt,
+  or,
+  sql,
+  inArray,
+} from "drizzle-orm";
+import { canManageOrganization, decideWorkspaceAction } from "@concord/policy";
 import {
   type pairRunnerSchema,
+  type confirmRunnerSchema,
+  ACTIVE_SCHEDULE_RUN_STATUSES,
+  type organizationRunnerAccessSchema,
   runnerPulseSchema,
   type runnerLeaseSchema,
 } from "@concord/contracts";
@@ -17,6 +42,23 @@ import type { z } from "zod";
 import { exchangeRunnerTurn } from "./runner-turns.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+async function managedOrganizations(tx: Transaction, userId: string) {
+  const rows = await tx
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      role: organizationMemberships.role,
+    })
+    .from(organizationMemberships)
+    .innerJoin(
+      organizations,
+      eq(organizations.id, organizationMemberships.organizationId),
+    )
+    .where(eq(organizationMemberships.userId, userId))
+    .for("share");
+  return rows.filter((row) => canManageOrganization(row.role));
+}
 function digest(code: string) {
   return createHash("sha256").update(code).digest("hex");
 }
@@ -40,7 +82,9 @@ export async function beginPairing(
   const code = randomBytes(16).toString("hex");
   await db
     .delete(runners)
-    .where(and(isNull(runners.ownerId), lt(runners.expiresAt, new Date())));
+    .where(
+      and(isNotNull(runners.pairingHash), lt(runners.expiresAt, new Date())),
+    );
   const [runner] = await db
     .insert(runners)
     .values({
@@ -58,15 +102,27 @@ export async function confirmPairing(
   db: Database,
   actorId: string,
   requestId: string,
-  code: string,
+  { code, organizationId }: z.infer<typeof confirmRunnerSchema>,
 ) {
   return db.transaction(async (tx) => {
+    if (
+      organizationId &&
+      !(await managedOrganizations(tx, actorId)).some(
+        (o) => o.id === organizationId,
+      )
+    )
+      return false;
     const [runner] = await tx
       .update(runners)
-      .set({ ownerId: actorId, pairingHash: null })
+      .set({
+        ownerId: organizationId ? null : actorId,
+        organizationId,
+        pairingHash: null,
+      })
       .where(
         and(
           eq(runners.pairingHash, digest(code)),
+          isNull(runners.organizationId),
           isNull(runners.ownerId),
           gt(runners.expiresAt, new Date()),
         ),
@@ -77,41 +133,248 @@ export async function confirmPairing(
       workspaceId: null,
       actorId,
       requestId,
-      targetType: "personal_runner",
+      targetType: organizationId ? "organization_runner" : "personal_runner",
       targetId: runner.id,
       action: "runner.paired",
       outcome: "succeeded",
-      metadata: {},
+      metadata: { organizationId },
     });
     return true;
   });
 }
 
+export async function changeOrganizationRunnerAccess(
+  db: Database,
+  actorId: string,
+  requestId: string,
+  runnerId: string,
+  { workspaceId, grantId }: z.infer<typeof organizationRunnerAccessSchema>,
+) {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
+    );
+    const managed = await managedOrganizations(tx, actorId);
+    const [owned] = await tx
+      .select({ organizationId: runners.organizationId })
+      .from(runners)
+      .innerJoin(
+        workspaceOwners,
+        eq(workspaceOwners.organizationId, runners.organizationId),
+      )
+      .innerJoin(workspaces, eq(workspaces.id, workspaceOwners.workspaceId))
+      .where(
+        and(
+          eq(runners.id, runnerId),
+          eq(workspaces.id, workspaceId),
+          isNull(runners.revokedAt),
+          grantId ? undefined : isNull(workspaces.archivedAt),
+          inArray(
+            runners.organizationId,
+            managed.map((o) => o.id),
+          ),
+        ),
+      )
+      .for("share");
+    if (!owned) return false;
+    if (grantId) {
+      const [removed] = await tx
+        .delete(grants)
+        .where(
+          and(
+            eq(grants.id, grantId),
+            eq(grants.runnerId, runnerId),
+            eq(grants.workspaceId, workspaceId),
+          ),
+        )
+        .returning();
+      if (!removed) return false;
+      await tx
+        .update(preferences)
+        .set({ threadId: null, expiresAt: null })
+        .where(
+          and(
+            eq(preferences.runnerId, runnerId),
+            eq(preferences.workspaceId, workspaceId),
+          ),
+        );
+    } else {
+      await tx
+        .insert(grants)
+        .values({ workspaceId, runnerId })
+        .onConflictDoNothing();
+    }
+    await recordAudit(tx, {
+      workspaceId,
+      actorId,
+      requestId,
+      targetType: "organization_runner",
+      targetId: runnerId,
+      action: grantId ? "runner.access_revoked" : "runner.access_granted",
+      outcome: "succeeded",
+      metadata: owned,
+    });
+    return true;
+  });
+}
+
+async function affectedSchedules(
+  tx: Transaction,
+  userId: string,
+  grantIds: string[],
+) {
+  const names = new Map<string, string[]>();
+  if (!grantIds.length) return names;
+  const active = await tx
+    .selectDistinct({
+      grantId: grants.id,
+      workspaceId: grants.workspaceId,
+      id: schedules.id,
+      name: schedules.name,
+    })
+    .from(grants)
+    .innerJoin(
+      threads,
+      and(
+        eq(threads.personalRunnerId, grants.runnerId),
+        eq(threads.workspaceId, grants.workspaceId),
+      ),
+    )
+    .innerJoin(
+      runs,
+      and(
+        eq(runs.threadId, threads.id),
+        eq(runs.id, threads.scheduleRunId),
+        eq(runs.workspaceId, grants.workspaceId),
+      ),
+    )
+    .innerJoin(
+      schedules,
+      and(
+        eq(schedules.id, runs.scheduleId),
+        eq(schedules.id, threads.scheduleId),
+        eq(schedules.workspaceId, grants.workspaceId),
+      ),
+    )
+    .where(
+      and(
+        inArray(grants.id, grantIds),
+        inArray(runs.status, [...ACTIVE_SCHEDULE_RUN_STATUSES]),
+      ),
+    )
+    .orderBy(schedules.name);
+  for (const workspaceId of new Set(active.map((a) => a.workspaceId))) {
+    const access = await loadWorkspaceAccess(tx, userId, workspaceId);
+    if (
+      !access ||
+      decideWorkspaceAction(
+        access.roles,
+        access.capabilities,
+        "workspace.view",
+        access.archived,
+      ).outcome !== "allow"
+    )
+      continue;
+    for (const row of active.filter((a) => a.workspaceId === workspaceId)) {
+      names.set(row.grantId, [...(names.get(row.grantId) ?? []), row.name]);
+    }
+  }
+  return names;
+}
+
 export async function listPersonalRunners(db: Database, userId: string) {
-  const rows = await db
-    .select()
-    .from(runners)
-    .where(eq(runners.ownerId, userId))
-    .orderBy(runners.name, runners.id);
-  return rows.map(({ id, name, revokedAt, expiresAt, transport }) => ({
-    id,
-    name,
-    state: revokedAt
-      ? "revoked"
-      : transport && expiresAt.getTime() > Date.now()
-        ? transport
-        : "offline",
-  }));
+  return db.transaction(async (tx) => {
+    const managed = await managedOrganizations(tx, userId);
+    const rows = await tx
+      .select()
+      .from(runners)
+      .where(
+        or(
+          eq(runners.ownerId, userId),
+          inArray(
+            runners.organizationId,
+            managed.map((o) => o.id),
+          ),
+        ),
+      )
+      .orderBy(runners.name, runners.id);
+    const access = await tx
+      .select({
+        runnerId: runners.id,
+        id: workspaces.id,
+        name: workspaces.name,
+        grantId: grants.id,
+      })
+      .from(runners)
+      .innerJoin(
+        workspaceOwners,
+        eq(workspaceOwners.organizationId, runners.organizationId),
+      )
+      .innerJoin(workspaces, eq(workspaces.id, workspaceOwners.workspaceId))
+      .leftJoin(
+        grants,
+        and(
+          eq(grants.workspaceId, workspaces.id),
+          eq(grants.runnerId, runners.id),
+        ),
+      )
+      .where(
+        and(
+          inArray(
+            runners.organizationId,
+            managed.map((o) => o.id),
+          ),
+          isNull(runners.revokedAt),
+          or(isNull(workspaces.archivedAt), isNotNull(grants.id)),
+        ),
+      )
+      .orderBy(workspaces.name, workspaces.id);
+    const affected = await affectedSchedules(
+      tx,
+      userId,
+      access.flatMap((w) => (w.grantId ? [w.grantId] : [])),
+    );
+    return rows.map(
+      ({ id, name, revokedAt, expiresAt, transport, organizationId }) => ({
+        id,
+        name,
+        organization: organizationId
+          ? {
+              id: organizationId,
+              name: managed.find((o) => o.id === organizationId)!.name,
+              workspaces: access
+                .filter((w) => w.runnerId === id)
+                .map(({ id, name, grantId }) => ({
+                  id,
+                  name,
+                  grantId,
+                  schedules: grantId ? (affected.get(grantId) ?? []) : [],
+                })),
+            }
+          : undefined,
+        state: revokedAt
+          ? "revoked"
+          : transport && expiresAt.getTime() > Date.now()
+            ? transport
+            : "offline",
+      }),
+    );
+  });
 }
 
 function active(db: Database) {
   return and(
     isNull(runners.revokedAt),
-    exists(
-      db
-        .select({ id: users.id })
-        .from(users)
-        .where(and(eq(users.id, runners.ownerId), isNull(users.deactivatedAt))),
+    or(
+      isNotNull(runners.organizationId),
+      exists(
+        db
+          .select({ id: users.id })
+          .from(users)
+          .where(
+            and(eq(users.id, runners.ownerId), isNull(users.deactivatedAt)),
+          ),
+      ),
     ),
   );
 }
@@ -149,7 +412,7 @@ export async function connectRunner(
   )
     return;
   if (result && !model) return;
-  if (!runner.ownerId) {
+  if (!runner.ownerId && !runner.organizationId) {
     const [pending] = await db
       .update(runners)
       .set({ lastSignedAt: at })
@@ -157,6 +420,7 @@ export async function connectRunner(
         and(
           eq(runners.id, id),
           isNull(runners.ownerId),
+          isNull(runners.organizationId),
           gt(runners.expiresAt, new Date()),
           lt(runners.lastSignedAt, at),
         ),
@@ -229,27 +493,38 @@ export async function revokeRunner(
   id: string,
 ) {
   return db.transaction(async (tx) => {
+    const managed = await managedOrganizations(tx, actorId);
     const [runner] = await tx
       .update(runners)
       .set({ revokedAt: new Date(), connectionId: null, transport: null })
       .where(
         and(
           eq(runners.id, id),
-          eq(runners.ownerId, actorId),
+          or(
+            eq(runners.ownerId, actorId),
+            inArray(
+              runners.organizationId,
+              managed.map((o) => o.id),
+            ),
+          ),
           isNull(runners.revokedAt),
         ),
       )
-      .returning({ id: runners.id });
+      .returning({ id: runners.id, organizationId: runners.organizationId });
     if (!runner) return false;
     await recordAudit(tx, {
       workspaceId: null,
       actorId,
       requestId,
-      targetType: "personal_runner",
+      targetType: runner.organizationId
+        ? "organization_runner"
+        : "personal_runner",
       targetId: id,
       action: "runner.revoked",
       outcome: "succeeded",
-      metadata: {},
+      metadata: runner.organizationId
+        ? { organizationId: runner.organizationId }
+        : {},
     });
     return true;
   });

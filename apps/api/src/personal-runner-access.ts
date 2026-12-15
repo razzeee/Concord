@@ -5,6 +5,8 @@ import {
   personalRunnerPreferences as preferences,
   personalRunners as runners,
   users,
+  organizations,
+  workspaceOwners,
   workspaceMemberships,
 } from "@concord/database";
 import { and, eq, isNull, or, sql, gt } from "drizzle-orm";
@@ -28,7 +30,7 @@ function eligible(
     .selectDistinct({
       id: runners.id,
       name: runners.name,
-      owner: users.name,
+      owner: sql<string>`coalesce(${organizations.name},${users.name})`,
       worktree: runners.worktree,
       model: runners.model,
       connectionId: runners.connectionId,
@@ -36,10 +38,19 @@ function eligible(
     })
     .from(grants)
     .innerJoin(runners, eq(grants.runnerId, runners.id))
-    .innerJoin(users, eq(users.id, runners.ownerId))
+    .leftJoin(users, eq(users.id, runners.ownerId))
+    .leftJoin(organizations, eq(organizations.id, runners.organizationId))
+    .leftJoin(
+      workspaceOwners,
+      eq(workspaceOwners.workspaceId, grants.workspaceId),
+    )
     .where(
       and(
         eq(grants.workspaceId, workspaceId),
+        or(
+          eq(runners.ownerId, users.id),
+          eq(runners.organizationId, workspaceOwners.organizationId),
+        ),
         or(isNull(grants.userId), eq(grants.userId, actorId)),
         isNull(users.deactivatedAt),
         isNull(runners.revokedAt),

@@ -2,7 +2,14 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import WebSocket from "ws";
 import { bootstrapAdministrator } from "@concord/auth";
-import { createDatabase, migrateDatabase } from "@concord/database";
+import {
+  createDatabase,
+  migrateDatabase,
+  workspaceAgentProfiles,
+  workspaceSchedules,
+  workspaceScheduleRuns,
+  interactiveThreads,
+} from "@concord/database";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
 import { hasPersonalRunnerLease } from "./personal-runners.js";
@@ -340,6 +347,244 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       (await post(`${url}/preference`, { runnerId: null }, guest)).statusCode,
     ).toBe(204);
     expect(await choices()).toMatchObject({ preferred: null, blocked: null });
+  });
+  test("an Organization runner stays under organization control after its registrant leaves", async () => {
+    const { id, code, privateKey } = await pair();
+    const { id: organizationId } = (
+      await post("/api/organizations", { name: "Studio" }, cookie)
+    ).json();
+    const admin = {
+      email: "registrant@example.com",
+      password: "acceptance-password",
+    };
+    await post("/api/admin/users", { ...admin, name: "Registrant" }, cookie);
+    const session = String(
+      (await post("/api/auth/login", admin)).headers["set-cookie"],
+    ).split(";")[0]!;
+    const register = () =>
+      post("/api/account/runners", { code, organizationId }, session);
+    expect((await register()).statusCode).toBe(404);
+    const membership = async (
+      role: string | null,
+      expectedRole: string | null,
+    ) => {
+      const response = await app.inject({
+        method: "PUT",
+        url: `/api/organizations/${organizationId}/members`,
+        headers: { cookie, origin },
+        payload: { email: admin.email, role, expectedRole },
+      });
+      expect(response.statusCode).toBeLessThan(300);
+    };
+    await membership("admin", null);
+    expect((await register()).statusCode).toBe(204);
+    await membership(null, "admin");
+    expect(
+      (
+        await app.inject({
+          url: "/api/account/runners",
+          headers: { cookie: session },
+        })
+      ).json(),
+    ).toEqual([]);
+    const at = Date.now();
+    const signature = sign(
+      null,
+      Buffer.from(JSON.stringify(["https", id, null, at, "worktree"])),
+      privateKey,
+    ).toString("base64url");
+    expect(
+      (
+        await post("/api/runner-devices/connect", {
+          id,
+          connectionId: null,
+          at,
+          signature,
+          worktree: true,
+        })
+      ).json().state,
+    ).toBe("connected");
+    expect(await list()).toContainEqual({
+      id,
+      name: "Laptop",
+      state: "https",
+      organization: { id: organizationId, name: "Studio", workspaces: [] },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/account/runners/${id}`,
+          headers: { cookie: session, origin },
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/account/runners/${id}`,
+          headers: { cookie, origin },
+        })
+      ).statusCode,
+    ).toBe(204);
+  });
+  test("Organization grants isolate dispatch and cancel only the revoked workspace's pending work", async () => {
+    const { id, code, privateKey } = await pair();
+    const { id: organizationId } = (
+      await post("/api/organizations", { name: "Workshop" }, cookie)
+    ).json();
+    expect(
+      (await post("/api/account/runners", { code, organizationId }, cookie))
+        .statusCode,
+    ).toBe(204);
+    const at = Date.now();
+    const signature = sign(
+      null,
+      Buffer.from(JSON.stringify(["https", id, null, at, "worktree"])),
+      privateKey,
+    ).toString("base64url");
+    await post("/api/runner-devices/connect", {
+      id,
+      connectionId: null,
+      at,
+      signature,
+      worktree: true,
+    });
+    const create = async (name: string, org?: string) =>
+      (
+        await post(
+          "/api/workspaces",
+          {
+            name,
+            slug: `pilot-${crypto.randomUUID()}`,
+            capabilities: ["core"],
+            organizationId: org,
+          },
+          cookie,
+        )
+      ).json().id as string;
+    const first = await create("First", organizationId);
+    const second = await create("Second", organizationId);
+    const outside = await create("Outside");
+    for (const workspace of [first, second]) {
+      const assigned = await post(
+        `/api/workspaces/${workspace}/members`,
+        { email: "owner@example.com", roles: ["engineer"] },
+        cookie,
+      );
+      expect(assigned.statusCode, assigned.body).toBeLessThan(300);
+    }
+    const change = (workspaceId: string, grantId: string | null = null) =>
+      post(
+        `/api/account/runners/${id}/workspaces`,
+        { workspaceId, grantId },
+        cookie,
+      );
+    const use = (workspaceId: string, action = "preference") =>
+      post(
+        `/api/workspaces/${workspaceId}/personal-runners/${action}`,
+        { runnerId: id },
+        cookie,
+      );
+    expect((await change(first)).statusCode).toBe(204);
+    expect((await change(outside)).statusCode).toBe(404);
+    expect((await use(first)).statusCode).toBe(204);
+    expect((await use(second)).statusCode).toBe(403);
+    expect((await change(second)).statusCode).toBe(204);
+    expect((await use(second)).statusCode).toBe(204);
+    const ticket = async (workspaceId: string) =>
+      (await use(workspaceId, "worktrees")).json().threadId as string;
+    const claim = (threadId: string) =>
+      post("/api/runner-devices/worktrees", {
+        id,
+        threadId,
+        signature: sign(
+          null,
+          Buffer.from(JSON.stringify(["worktree", id, threadId])),
+          privateKey,
+        ).toString("base64url"),
+      });
+    const pending = await ticket(first);
+    const other = await ticket(second);
+    const createdByUserId = (
+      await app.inject({ url: "/api/session", headers: { cookie } })
+    ).json().user.id;
+    const agentProfileId = crypto.randomUUID();
+    await database.db.insert(workspaceAgentProfiles).values({
+      id: agentProfileId,
+      workspaceId: first,
+      createdByUserId,
+      name: "Reporter",
+      scope: "workspace_bot",
+      provider: "local",
+      model: "local",
+      encryptedCredential: "private-credential",
+    });
+    for (const status of ["running", "failed"] as const) {
+      const scheduleId = crypto.randomUUID(),
+        scheduleRunId = crypto.randomUUID(),
+        threadId = crypto.randomUUID();
+      await database.db.insert(workspaceSchedules).values({
+        id: scheduleId,
+        workspaceId: first,
+        agentProfileId,
+        name: `Report ${status}`,
+        prompt: "private prompt",
+        triggerKind: "once",
+        timezone: "UTC",
+        createdByUserId,
+      });
+      await database.db.insert(interactiveThreads).values({
+        id: threadId,
+        workspaceId: first,
+        createdByUserId,
+        agentProfileId,
+        title: "Report",
+        branch: threadId,
+        worktreePath: "private",
+        storagePath: "private",
+        scheduleId,
+        scheduleRunId,
+        startedBySchedule: true,
+        personalRunnerId: id,
+        number: status === "running" ? 1 : 2,
+      });
+      await database.db.insert(workspaceScheduleRuns).values({
+        id: scheduleRunId,
+        workspaceId: first,
+        scheduleId,
+        threadId,
+        status,
+        triggerSource: "scheduled",
+        scheduledFor: new Date(),
+      });
+    }
+    const runner = (await list()).find((r: { id: string }) => r.id === id);
+    expect(runner.organization.workspaces).toEqual([
+      {
+        id: first,
+        name: "First",
+        grantId: expect.any(String),
+        schedules: ["Report running"],
+      },
+      {
+        id: second,
+        name: "Second",
+        grantId: expect.any(String),
+        schedules: [],
+      },
+    ]);
+    expect(JSON.stringify(runner)).not.toContain("private");
+    const grantId = runner.organization.workspaces.find(
+      (w: { id: string }) => w.id === first,
+    ).grantId;
+    expect((await change(second, grantId)).statusCode).toBe(404);
+    expect((await change(first, grantId)).statusCode).toBe(204);
+    expect((await use(first, "worktrees")).statusCode).toBe(403);
+    expect((await claim(other)).statusCode).toBe(204);
+    expect((await change(first)).statusCode).toBe(204);
+    expect((await claim(pending)).statusCode).toBe(403);
   });
   test("outbound sockets close on replacement and owner revocation", async () => {
     const { id, code, privateKey } = await pair();

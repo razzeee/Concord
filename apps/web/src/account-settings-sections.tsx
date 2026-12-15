@@ -66,6 +66,10 @@ const runnerStatus = {
   revoked: "Revoked",
 };
 export function AccountRunnersSection() {
+  const organizations = concord.useGetApiOrganizations();
+  const managed = organizations.data?.organizations.filter(
+    (o) => o.role !== "member",
+  );
   const workspaces = concord.useGetApiWorkspaces();
   const eligible = workspaces.data?.filter(
     (w) => !w.archivedAt && w.actions.includes("engineering.use"),
@@ -105,6 +109,16 @@ export function AccountRunnersSection() {
   const runners = concord.useGetApiAccountRunners({
     query: { refetchInterval: 5000 },
   });
+  const shareWorkspace = concord.usePostApiAccountRunnersRunnerIdWorkspaces({
+    mutation: {
+      onError: mutation.onError,
+      onSuccess: async () => {
+        setError(null);
+        await runners.refetch();
+        if (workspaceId) await choices.refetch();
+      },
+    },
+  });
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,7 +141,7 @@ export function AccountRunnersSection() {
     >
       <div className="flex flex-col gap-1.5">
         <h2 id="account-runners-heading" className="text-xl font-semibold">
-          Personal runners
+          Runners
         </h2>
         <p className="text-sm leading-6 text-muted-foreground">
           Connect a Linux device you control. Pairing alone doesn’t grant
@@ -185,11 +199,16 @@ export function AccountRunnersSection() {
             onSubmit={async (event) => {
               event.preventDefault();
               const form = event.currentTarget;
-              const code = String(new FormData(form).get("code")).trim();
+              const data = new FormData(form);
+              const code = String(data.get("code")).trim();
+              const organizationId = String(data.get("organizationId") ?? "");
               setError(null);
               setPairing(true);
               try {
-                await concord.postApiAccountRunners({ code });
+                await concord.postApiAccountRunners({
+                  code,
+                  ...(organizationId ? { organizationId } : {}),
+                });
                 form.reset();
                 toast({ title: "Runner paired" });
                 await runners.refetch();
@@ -205,6 +224,24 @@ export function AccountRunnersSection() {
             }}
           >
             <FieldGroup className="min-w-0 flex-row flex-wrap items-end gap-2.5">
+              {managed?.length ? (
+                <Field data-disabled={pairing}>
+                  <FieldLabel htmlFor="runner-owner">Runner owner</FieldLabel>
+                  <NativeSelect
+                    id="runner-owner"
+                    name="organizationId"
+                    className="w-full"
+                    disabled={pairing}
+                  >
+                    <NativeSelectOption value="">My account</NativeSelectOption>
+                    {managed.map((o) => (
+                      <NativeSelectOption key={o.id} value={o.id}>
+                        {o.name} · {o.id.slice(0, 8)}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              ) : null}
               <Field className="min-w-40 flex-1" data-disabled={pairing}>
                 <FieldLabel htmlFor="runner-code" className="sr-only">
                   Pairing code
@@ -273,9 +310,9 @@ export function AccountRunnersSection() {
           <AlertDescription>{error ?? runners.error?.message}</AlertDescription>
         </Alert>
       ) : null}
-      {runners.data?.length ? (
+      {!runners.isError && runners.data?.length ? (
         <ul className="divide-y border-y">
-          {runners.data.map(({ id, name, state }) => (
+          {runners.data.map(({ id, name, state, organization }) => (
             <li
               key={id}
               className="flex flex-wrap items-center justify-between gap-3 py-4"
@@ -290,13 +327,11 @@ export function AccountRunnersSection() {
                     </span>
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {!runners.isError &&
-                      (state === "websocket" || state === "https") && (
-                        <span className="me-1.5 inline-block size-2 rounded-full bg-success" />
-                      )}
-                    {runners.isError
-                      ? "Status unavailable"
-                      : runnerStatus[state]}
+                    {(state === "websocket" || state === "https") && (
+                      <span className="me-1.5 inline-block size-2 rounded-full bg-success" />
+                    )}
+                    {organization ? `${organization.name} · ` : "Personal · "}
+                    {runnerStatus[state]}
                   </p>
                 </div>
               </div>
@@ -320,7 +355,7 @@ export function AccountRunnersSection() {
                 </div>
               ) : (
                 <div className="flex gap-2">
-                  {access && (
+                  {access && !organization && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -343,6 +378,50 @@ export function AccountRunnersSection() {
                   >
                     Revoke
                   </Button>
+                </div>
+              )}
+              {organization && state !== "revoked" && (
+                <div className="flex w-full flex-col gap-2 text-xs">
+                  <p className="text-muted-foreground wrap-anywhere">
+                    {organization.workspaces.length
+                      ? "Grant access to everyone with Workbench access in a workspace."
+                      : "This organization has no available workspaces."}
+                  </p>
+                  {organization.workspaces.map((w) => (
+                    <div
+                      key={w.id}
+                      className="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1 wrap-anywhere">
+                        <p>
+                          {w.name} · {w.id.slice(0, 8)}
+                        </p>
+                        {w.grantId && (
+                          <p className="text-muted-foreground">
+                            Shared with the entire workspace
+                          </p>
+                        )}
+                        {w.schedules.length > 0 && (
+                          <p>
+                            Schedules with active Runs: {w.schedules.join(", ")}
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={shareWorkspace.isPending}
+                        onClick={() =>
+                          shareWorkspace.mutate({
+                            runnerId: id,
+                            data: { workspaceId: w.id, grantId: w.grantId },
+                          })
+                        }
+                      >
+                        {w.grantId ? "Remove access" : "Grant access"}
+                      </Button>
+                    </div>
+                  ))}
                 </div>
               )}
               {access && sharing === id && state !== "revoked" && (

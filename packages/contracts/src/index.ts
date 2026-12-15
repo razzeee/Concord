@@ -52,10 +52,13 @@ export const pairRunnerSchema = z
     signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
   })
   .strict();
-export const confirmRunnerSchema = z
+const pairingCodeSchema = z
   .object({ code: z.string().regex(/^[a-f0-9]{32}$/) })
   .strict();
-export const runnerPairingSchema = confirmRunnerSchema.extend({ id: idSchema });
+export const confirmRunnerSchema = pairingCodeSchema.extend({
+  organizationId: idSchema.optional(),
+});
+export const runnerPairingSchema = pairingCodeSchema.extend({ id: idSchema });
 const runnerModelSchema = z.string().min(1).max(160);
 export function sanitizeRunnerText(text: string) {
   return text
@@ -119,9 +122,27 @@ export const personalRunnersSchema = z.array(
     id: idSchema,
     name: z.string(),
     state: z.enum(["offline", "websocket", "https", "revoked"]),
+    organization: z
+      .object({
+        id: idSchema,
+        name: z.string(),
+        workspaces: z.array(
+          z.object({
+            id: idSchema,
+            name: z.string(),
+            grantId: idSchema.nullable(),
+            schedules: z.array(z.string()),
+          }),
+        ),
+      })
+      .optional(),
   }),
 );
 
+export const organizationRunnerAccessSchema = z.strictObject({
+  workspaceId: idSchema,
+  grantId: idSchema.nullable(),
+});
 export const personalRunnerGrantSchema = z.strictObject({
   runnerId: idSchema,
   email: z.string().email().nullable(),

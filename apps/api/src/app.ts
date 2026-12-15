@@ -76,6 +76,7 @@ import {
   beginPairing,
   confirmPairing,
   listPersonalRunners,
+  changeOrganizationRunnerAccess,
   connectRunner,
   revokeRunner,
   registerRunnerSockets,
@@ -84,6 +85,7 @@ import {
   pairRunnerSchema,
   confirmRunnerSchema,
   personalRunnerGrantSchema,
+  organizationRunnerAccessSchema,
   personalRunnerPreferenceSchema,
   claimRunnerWorktreeSchema,
   requestRunnerWorktreeSchema,
@@ -3354,6 +3356,9 @@ export async function createApp(options: AppOptions) {
         const { workspaceId } = request.params;
         const { runnerId } = requestRunnerWorktreeSchema.parse(request.body);
         const ticket = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
+          );
           await authorizeWorkspace(tx, user.id, workspaceId, "engineering.use");
           return requestWorktree(
             tx,
@@ -3420,6 +3425,30 @@ export async function createApp(options: AppOptions) {
     app.post(`${choicesPath}/grants`, updateRunner);
     app.delete(`${choicesPath}/grants/:grantId`, updateRunner);
     app.post(`${choicesPath}/preference`, updateRunner);
+    app.post<{ Params: { runnerId: string } }>(
+      "/api/account/runners/:runnerId/workspaces",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const runnerId = idSchema.parse(request.params.runnerId);
+        const input = organizationRunnerAccessSchema.parse(request.body);
+        if (
+          !(await changeOrganizationRunnerAccess(
+            db,
+            user.id,
+            request.id,
+            runnerId,
+            input,
+          ))
+        )
+          throw new HttpError(
+            404,
+            "grant_not_found",
+            "Check the runner and workspace.",
+          );
+        return reply.code(204).send();
+      },
+    );
     app.delete<{ Params: { runnerId: string } }>(
       "/api/account/runners/:runnerId",
       async (request, reply) => {
@@ -3458,7 +3487,7 @@ export async function createApp(options: AppOptions) {
           db,
           user.id,
           request.id,
-          confirmRunnerSchema.parse(request.body).code,
+          confirmRunnerSchema.parse(request.body),
         ))
       )
         throw new HttpError(

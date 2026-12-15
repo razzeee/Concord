@@ -50,6 +50,9 @@ import {
   indexedContextArtifacts,
   interactiveThreads,
   migrateDatabase,
+  organizations,
+  organizationMemberships,
+  workspaceOwners,
   personalRunnerGrants,
   personalRunnerPreferences,
   personalRunners,
@@ -202,6 +205,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
   function startApi() {
     return createApp({
       databaseUrl: url!,
+      rateLimitEnabled: false,
       webOrigin: "http://web.test",
       publicApiUrl: "https://api.test",
       cookieSecure: false,
@@ -1864,8 +1868,25 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     }
   }, 15_000);
 
-  test("ACP prompts stay on the selected read-only Runner after a preference change", async () => {
+  test.each(["Personal", "Organization"] as const)(
+    "ACP prompts stay on the selected read-only %s runner after a preference change",
+    exerciseSelectedRunner,
+    20000,
+  );
+  async function exerciseSelectedRunner(kind: "Personal" | "Organization") {
     const runnerId = randomUUID();
+    const organizationId = kind === "Organization" ? randomUUID() : null;
+    if (organizationId) {
+      await database.db
+        .insert(organizations)
+        .values({ id: organizationId, name: "Studio" });
+      await database.db
+        .insert(organizationMemberships)
+        .values({ organizationId, userId: ownerUserId, role: "owner" });
+      await database.db
+        .insert(workspaceOwners)
+        .values({ workspaceId, organizationId });
+    }
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const state = join(tempDir, "concord", "runners");
     await mkdir(state, { recursive: true });
@@ -1879,12 +1900,18 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     await database.db.insert(personalRunners).values({
       id: runnerId,
       name: "Laptop",
-      ownerId: ownerUserId,
+      ownerId: organizationId ? null : ownerUserId,
+      organizationId,
       publicKey: publicKey.export({ format: "jwk" }).x!,
       expiresAt: new Date(),
     });
     const grant = { workspaceId, runnerId, userId: ownerUserId };
-    await database.db.insert(personalRunnerGrants).values(grant);
+    const grantId = randomUUID();
+    await database.db.insert(personalRunnerGrants).values({
+      id: grantId,
+      ...grant,
+      userId: organizationId ? null : ownerUserId,
+    });
     const calls: string[] = [];
     const model = createServer(async (req, res) => {
       let raw = "";
@@ -2129,12 +2156,27 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         })
         .toBeDefined();
       expect((await pulse(null, result)).acknowledged).toBe(result.id);
-      await database.db
-        .delete(personalRunnerGrants)
-        .where(eq(personalRunnerGrants.runnerId, runnerId));
+      if (organizationId) {
+        for (const current of [grantId, null]) {
+          const change = await app.inject({
+            method: "POST",
+            url: `/api/account/runners/${runnerId}/workspaces`,
+            headers: sessionHeaders,
+            payload: { workspaceId, grantId: current },
+          });
+          expect(change.statusCode, change.body).toBe(204);
+        }
+      } else
+        await database.db
+          .delete(personalRunnerGrants)
+          .where(eq(personalRunnerGrants.runnerId, runnerId));
       const refused = await pulse(null, { id: stale!.id, text: "Stale reply" });
       expect(refused.acknowledged).toBeUndefined();
       expect(refused.rejected).toBe(stale!.id);
+      if (organizationId)
+        await database.db
+          .delete(personalRunnerGrants)
+          .where(eq(personalRunnerGrants.runnerId, runnerId));
       await closeInteractiveSession(id);
       const [row] = await database.db
         .select()
@@ -2202,11 +2244,19 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       await driver.close();
       cli.kill();
       model.close();
+      if (organizationId) {
+        await database.db
+          .delete(workspaceOwners)
+          .where(eq(workspaceOwners.organizationId, organizationId));
+        await database.db
+          .delete(organizations)
+          .where(eq(organizations.id, organizationId));
+      }
       await database.db
         .delete(personalRunnerPreferences)
         .where(eq(personalRunnerPreferences.runnerId, runnerId));
     }
-  }, 20000);
+  }
 
   test("answers a parked question through HTTP after reopening the thread journal", async () => {
     llmMode = "question";
