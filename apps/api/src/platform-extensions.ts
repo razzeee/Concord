@@ -235,10 +235,8 @@ import {
   workbenchMessageRequestIdSchema,
   workbenchNonNegativeIntParamSchema,
   workbenchMessageLinkSchema,
-  workbenchImportInputSchema,
   workbenchSearchQuerySchema,
   workbenchThreadEntriesQuerySchema,
-  changeThreadToolSchema,
   workbenchPermissionModeSchema,
   workbenchSkillSummarySchema,
   workspaceAccessTokenSchema,
@@ -417,9 +415,6 @@ import {
   readInteractiveModelContext,
   readInteractiveSubmissionId,
   readInteractiveEntryContext,
-  readInteractiveSearchBatch,
-  appendWorkbenchImport,
-  workbenchSearchEntry,
   readInteractiveRunBusy,
   MAX_MCP_TOOL_OUTPUT_BYTES,
   redactToolSecrets,
@@ -11516,15 +11511,6 @@ export function registerPlatformExtensionRoutes(
               .where(eq(users.id, id))
               .then((rows) => rows[0] ?? null)
           : null;
-      const canEdit =
-        current.status === "active" &&
-        (!ctx.patScopes || ctx.patScopes.includes("workbench:write")) &&
-        decideWorkspaceAction(
-          ctx.access.roles,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome === "allow";
       return {
         version: current.toolVersion,
         changedBy: await changedBy(current.toolsChangedBy),
@@ -11533,13 +11519,9 @@ export function registerPlatformExtensionRoutes(
           name: profile.name,
           version: profile.toolVersion,
           changedBy: await changedBy(profile.toolsChangedBy),
-          canEdit:
-            canEdit &&
-            !ctx.patId &&
-            (profile.scope === "user_agent" ||
-              canManageWorkspaceBots(ctx.access)),
+          canEdit: false,
         },
-        canEdit,
+        canEdit: false,
         tools: [
           ...(handle.tools ?? []).filter(
             (tool) => !tool.name.startsWith("remote_"),
@@ -11572,145 +11554,6 @@ export function registerPlatformExtensionRoutes(
       };
     });
   });
-  app.patch(toolPath, async (request, reply) => {
-    const access = await requireEngineeringThread(
-      request,
-      reply,
-      "Your role cannot change thread tools.",
-      "workbench:write",
-    );
-    if (!access) return;
-    const { ctx, thread } = access;
-    const { version, name, disabled, profileId } = changeThreadToolSchema.parse(
-      request.body,
-    );
-    await readThreadSession(ctx, thread, async (handle, current) => {
-      assertThreadActive(current);
-      if (profileId && (ctx.patId || profileId !== current.agentProfileId))
-        throw new ExtensionHttpError(
-          403,
-          "role_forbidden",
-          "Choose the current profile in Workbench.",
-        );
-      const profile = profileId
-        ? await findManageableAgentProfile(ctx, profileId, "update")
-        : null;
-      const target = profile ?? current;
-      if (target.toolVersion !== version)
-        throw new ExtensionHttpError(
-          409,
-          "thread_tools_changed",
-          "Someone changed the tools. Review the current settings and try again.",
-        );
-      if (
-        !target.disabledTools.includes(name) &&
-        !(name.startsWith("remote_")
-          ? !(
-              await threadToolRestrictions(current, {
-                kind: "user",
-                userId: ctx.user.id,
-                ...(ctx.patId ? { patId: ctx.patId } : {}),
-              })
-            )(name)
-          : handle.tools?.some((tool) => tool.name === name)) &&
-        !(
-          name.startsWith("skill:") &&
-          (await threadSkills(current)).some(
-            (skill) => `skill:${skill.id}` === name,
-          )
-        )
-      )
-        throw new ExtensionHttpError(
-          400,
-          "unknown_tool",
-          "Choose a tool from this thread.",
-        );
-      const tools = new Set(target.disabledTools);
-      if (disabled) tools.add(name);
-      else tools.delete(name);
-      await db.transaction(async (tx) => {
-        const access = await requireCurrentEngineeringAccess(
-          tx,
-          ctx,
-          request.cookies[sessionCookieName],
-        );
-        if (
-          profile?.scope === "workspace_bot" &&
-          !canManageWorkspaceBots(access)
-        )
-          throw new ExtensionHttpError(
-            403,
-            "role_forbidden",
-            "Only workspace admins can update workspace bots.",
-          );
-        const changes = {
-          disabledTools: [...tools],
-          toolVersion: version + 1,
-          toolsChangedBy: ctx.user.id,
-          updatedAt: new Date(),
-        };
-        const [updated] = profile
-          ? await tx
-              .update(workspaceAgentProfiles)
-              .set(changes)
-              .where(
-                and(
-                  eq(workspaceAgentProfiles.id, profile.id),
-                  eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-                  eq(workspaceAgentProfiles.toolVersion, version),
-                ),
-              )
-              .returning({ id: workspaceAgentProfiles.id })
-          : await tx
-              .update(interactiveThreads)
-              .set(changes)
-              .where(
-                and(
-                  eq(interactiveThreads.id, current.id),
-                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
-                  eq(interactiveThreads.status, "active"),
-                  eq(interactiveThreads.toolVersion, version),
-                ),
-              )
-              .returning({ id: interactiveThreads.id });
-        if (!updated)
-          throw new ExtensionHttpError(
-            409,
-            "thread_tools_changed",
-            "Someone changed the tools. Review the current settings and try again.",
-          );
-        await recordAudit(tx, {
-          workspaceId: ctx.workspaceId,
-          actorId: ctx.user.id,
-          action: profile
-            ? "agent_profile.tools_changed"
-            : "workbench.tools_changed",
-          targetType: profile ? "agent_profile" : "interactive_thread",
-          targetId: target.id,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: { name, disabled, version: version + 1 },
-        });
-      });
-    });
-    if (threadUpdateListeners.size) {
-      const affected = await db.execute<{ id: string }>(sql`
-        with recursive affected(id) as (
-          select id from interactive_threads
-          where workspace_id = ${ctx.workspaceId} and (
-            ${profileId ? sql`agent_profile_id = ${profileId} or tool_authorities @> ${JSON.stringify([{ profileId }])}::jsonb` : sql`id = ${thread.id}`}
-          )
-          union
-          select t.id from interactive_threads t join affected a
-            on t.tool_authorities @> jsonb_build_array(jsonb_build_object('threadId', a.id))
-          where t.workspace_id = ${ctx.workspaceId}
-        ) select id from affected
-      `);
-      for (const { id } of affected.rows) notifyThreadUpdated(id);
-    }
-    return reply.code(204).send();
-  });
-
   async function requireEngineeringThread(
     request: FastifyRequest,
     reply: FastifyReply,
@@ -13212,210 +13055,6 @@ export function registerPlatformExtensionRoutes(
       items,
     };
   }
-
-  app.post(
-    "/api/workspaces/:workspaceId/workbench/threads/:threadId/imports",
-    async (request, reply) => {
-      const access = await requireEngineeringThread(
-        request,
-        reply,
-        "Engineering permission required.",
-        "workbench:write",
-      );
-      if (!access) return;
-      const { ctx, thread } = access;
-      const { sourceThreadId, messages, digest } =
-        workbenchImportInputSchema.parse(request.body);
-      if (sameThread(sourceThreadId, thread.id))
-        throw new ExtensionHttpError(
-          400,
-          "invalid_source",
-          "Choose another thread.",
-        );
-      const [first, second] = [sourceThreadId.toLowerCase(), thread.id].sort();
-      const slug = await loadWorkspaceSlug(ctx.workspaceId);
-      reply.header("Cache-Control", "private, no-store");
-      const result = await withThreadMutation(first!, () =>
-        withThreadMutation(second!, async () => {
-          const current = await checkJournalProfiles(ctx, thread);
-          assertThreadActive(current);
-          if (digest && !hasWaitJournal(current.storagePath))
-            throw new ExtensionHttpError(
-              409,
-              "missing_journal",
-              "The target journal is unavailable.",
-            );
-          await checkJournalProfiles(
-            ctx,
-            await findWorkspaceThread(ctx.workspaceId, sourceThreadId),
-          );
-          return db.transaction(async (tx) => {
-            const cookie = request.cookies[sessionCookieName];
-            await requireCurrentEngineeringAccess(tx, ctx, cookie);
-            if (ctx.patId)
-              await requireCurrentWorkspaceActor(
-                tx,
-                ctx,
-                cookie,
-                "workbench:read",
-              );
-            const target = await requireCurrentJournalAccess(
-              tx,
-              ctx,
-              thread.id,
-            );
-            assertThreadActive(target);
-            const source = await requireCurrentJournalAccess(
-              tx,
-              ctx,
-              sourceThreadId,
-            );
-            const profileIds = (row: typeof source) => [
-              ...new Set([
-                row.agentProfileId,
-                getActiveWorkbenchProfileId(row.id) ?? row.agentProfileId,
-              ]),
-            ];
-            const profiles = await tx
-              .select({
-                id: workspaceAgentProfiles.id,
-                scope: workspaceAgentProfiles.scope,
-              })
-              .from(workspaceAgentProfiles)
-              .where(
-                inArray(workspaceAgentProfiles.id, [
-                  ...profileIds(source),
-                  ...profileIds(target),
-                ]),
-              );
-            const personal = new Set(
-              profiles.filter((p) => p.scope === "user_agent").map((p) => p.id),
-            );
-            if (
-              profileIds(source).some((id) => personal.has(id)) &&
-              !profileIds(target).every((id) => personal.has(id))
-            )
-              throw new ExtensionHttpError(
-                403,
-                "private_source",
-                "Participants in this thread cannot read the source.",
-              );
-            const batch = await readInteractiveSearchBatch(
-              source.storagePath,
-              { lastEntryId: 0, beforeEntryId: null, complete: false },
-              200,
-              legacyWorkbenchQuestionAttribution(db, source.id),
-            );
-            if (!batch)
-              throw new ExtensionHttpError(
-                409,
-                "missing_journal",
-                "The source journal is unavailable.",
-              );
-            const items = batch.items.flatMap((item) => {
-              if (item.kind !== "user" && item.kind !== "assistant") return [];
-              const entry = workbenchSearchEntry(
-                item,
-                source.startedBySchedule,
-              );
-              if (
-                !entry ||
-                (messages.length && !messages.includes(entry.linkId))
-              )
-                return [];
-              const text = redactToolSecrets(entry.text);
-              return [
-                {
-                  linkId: entry.linkId,
-                  speaker: redactToolSecrets(entry.speaker),
-                  text: text.length > 800 ? `${text.slice(0, 800)}…` : text,
-                  finding: Boolean(item.findingId),
-                },
-              ];
-            });
-            const url = formatWorkbenchThreadUrl(slug, source.number);
-            const summary = messages.length
-              ? [
-                  `Excerpts from thread #${source.number}:`,
-                  ...items.map(
-                    (item) =>
-                      `${item.finding ? "Finding by " : ""}${item.speaker}:\n${item.text}\n${url}?message=${item.linkId}`,
-                  ),
-                ].join("\n\n")
-              : "";
-            const revision = createHash("sha256")
-              .update(
-                JSON.stringify([
-                  ctx.user.id,
-                  target.id,
-                  profileIds(target),
-                  source.id,
-                  profileIds(source),
-                  batch.journalIdentity,
-                  messages,
-                  summary,
-                ]),
-              )
-              .digest("hex");
-            if (
-              (messages.length && messages.length !== items.length) ||
-              (digest && (!messages.length || digest !== revision))
-            )
-              throw new ExtensionHttpError(
-                409,
-                "stale_import",
-                "The selection changed. Preview it again.",
-              );
-            const handle = digest
-              ? await getOrOpenInteractiveSession(target.id, () =>
-                  resolveInteractiveContext(
-                    ctx.workspaceId,
-                    ctx.user.id,
-                    target,
-                  ),
-                )
-              : undefined;
-            if (
-              handle &&
-              (await appendWorkbenchImport(
-                handle,
-                actorFromUser(ctx.user),
-                summary,
-                revision,
-              ))
-            ) {
-              await tx
-                .update(interactiveThreads)
-                .set({ updatedAt: new Date() })
-                .where(eq(interactiveThreads.id, target.id));
-              await recordAudit(tx, {
-                workspaceId: ctx.workspaceId,
-                actorId: ctx.user.id,
-                action: "workbench.import",
-                targetType: "interactive_thread",
-                targetId: target.id,
-                requestId: request.id,
-                outcome: "succeeded",
-                metadata: {
-                  sourceThreadId,
-                  count: items.length,
-                  digest: revision,
-                },
-              });
-            }
-            return {
-              items,
-              summary,
-              digest: revision,
-              imported: Boolean(handle),
-            };
-          });
-        }),
-      );
-      if (result.imported) notifyThreadUpdated(thread.id);
-      return result;
-    },
-  );
 
   const stackPath =
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/pr-stack";

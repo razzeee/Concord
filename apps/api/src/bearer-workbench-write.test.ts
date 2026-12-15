@@ -2112,6 +2112,20 @@ describe.skipIf(!url)(
         });
         expect(started.isError, started.text).toBe(false);
         id = JSON.parse(started.text).id;
+        const child = (await workbench.getCachedInteractiveSession(id!))!;
+        await vi.waitFor(
+          async () => {
+            const view = await child.snapshot();
+            expect(view.busy).toBe(false);
+            expect(view.items).toContainEqual(
+              expect.objectContaining({
+                kind: "assistant",
+                text: "Acknowledged.",
+              }),
+            );
+          },
+          { timeout: 5000 },
+        );
         await send(parent, "tool_search", {
           query: "wait_for_workbench_thread",
         });
@@ -2378,23 +2392,11 @@ describe.skipIf(!url)(
           expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
             false,
           );
-          const change = await app.inject({
-            method: "PATCH",
-            url: `${root}/${parent}/tools`,
-            headers,
-            payload: { name, version: 0, disabled: true },
-          });
-          expect(change.statusCode, change.body).toBe(204);
+          await setThreadRestrictions(parent, [name]);
           expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
             true,
           );
-          const restore = await app.inject({
-            method: "PATCH",
-            url: `${root}/${parent}/tools`,
-            headers,
-            payload: { name, version: 1, disabled: false },
-          });
-          expect(restore.statusCode, restore.body).toBe(204);
+          await setThreadRestrictions(parent, []);
           await send(id!, "tool_search", { query: name }, teammateCookie);
           expect((await send(id!, name, {}, teammateCookie)).isError).toBe(
             false,
@@ -2434,6 +2436,20 @@ describe.skipIf(!url)(
       20000,
     );
 
+    function setThreadRestrictions(id: string, disabledTools: string[]) {
+      return database.db
+        .update(interactiveThreads)
+        .set({ disabledTools })
+        .where(eq(interactiveThreads.id, id));
+    }
+
+    function setProfileRestrictions(id: string, disabledTools: string[]) {
+      return database.db
+        .update(workspaceAgentProfiles)
+        .set({ disabledTools })
+        .where(eq(workspaceAgentProfiles.id, id));
+    }
+
     test("a shared skill restriction covers discovery, explicit mentions and cached skill calls", async () => {
       const base = `/api/workspaces/${workspaceId}`;
       const headers = { cookie: engineerCookie, origin: "http://web.test" };
@@ -2459,57 +2475,14 @@ describe.skipIf(!url)(
       const handle = (await workbench.getCachedInteractiveSession(id))!;
       const skills = async () =>
         (await app.inject({ url: `${path}/skills`, headers })).json();
-      const change = (version: number, disabled: boolean, profileId?: string) =>
-        app.inject({
-          method: "PATCH",
-          url: `${path}/tools`,
-          headers: {
-            ...headers,
-            cookie: profileId ? _ownerCookie : teammateCookie,
-          },
-          payload: {
-            name: "skill:invoice-review",
-            version,
-            disabled,
-            profileId,
-          },
-        });
+      const restriction = ["skill:invoice-review"];
       const skill = expect.objectContaining({ id: "invoice-review" });
       try {
         expect(await skills()).toContainEqual(skill);
-        expect((await change(0, true)).statusCode).toBe(204);
+        await setThreadRestrictions(id, restriction);
         expect(await skills()).not.toContainEqual(skill);
-        expect((await change(0, false)).statusCode).toBe(409);
-        const address = app.server.listening
-          ? `http://127.0.0.1:${app.addresses()[0]!.port}`
-          : await app.listen({ host: "127.0.0.1", port: 0 });
-        const stream = await fetch(`${address}${path}/stream`, {
-          headers,
-          signal: AbortSignal.timeout(5000),
-        });
-        const reader = stream
-          .body!.pipeThrough(new TextDecoderStream())
-          .getReader();
-        try {
-          expect((await change(0, true, secondBotProfileId)).statusCode).toBe(
-            204,
-          );
-          let events = "";
-          while (!events.includes("event: thread_updated")) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            events += chunk.value;
-          }
-          expect(events).toContain("event: thread_updated");
-          const settings = await app.inject({ url: `${path}/tools`, headers });
-          expect(settings.json()).toMatchObject({
-            changedBy: { id: teammateId },
-            profile: { changedBy: { id: ownerId }, canEdit: false },
-          });
-        } finally {
-          await reader.cancel();
-        }
-        expect((await change(1, false)).statusCode).toBe(204);
+        await setProfileRestrictions(secondBotProfileId, restriction);
+        await setThreadRestrictions(id, []);
         expect(await skills()).not.toContainEqual(skill);
         guestCalls.push({
           name: "skill",
@@ -2536,12 +2509,11 @@ describe.skipIf(!url)(
         expect(lastModelInput).not.toContain(
           "Check the original invoice number.",
         );
-        expect((await change(1, false, secondBotProfileId)).statusCode).toBe(
-          204,
-        );
+        await setProfileRestrictions(secondBotProfileId, []);
         expect(await skills()).toContainEqual(skill);
       } finally {
         guestCalls.length = 0;
+        await setProfileRestrictions(secondBotProfileId, []);
         await workbench.closeInteractiveSession(id);
         await app.inject({
           method: "DELETE",
@@ -2551,7 +2523,7 @@ describe.skipIf(!url)(
       }
     });
 
-    test("participants restrict a shared thread without overwriting newer tool choices", async () => {
+    test("Workbench tool inventories are read-only and context imports are unavailable", async () => {
       const root = `/api/workspaces/${workspaceId}/workbench/threads`;
       const headers = { cookie: engineerCookie, origin: "http://web.test" };
       const start = async () => {
@@ -2602,13 +2574,6 @@ describe.skipIf(!url)(
         return response.json();
       };
       const name = "workspace_overview";
-      const change = (version: number, disabled: boolean) =>
-        app.inject({
-          method: "PATCH",
-          url,
-          headers: { ...headers, cookie: teammateCookie },
-          payload: { version, name, disabled },
-        });
       const inherited = {
         name,
         source: "Concord",
@@ -2624,30 +2589,33 @@ describe.skipIf(!url)(
           reason: "Design disabled",
         }),
       );
-      const forbidden = await app.inject({
-        method: "PATCH",
-        url,
-        headers: { authorization: `Bearer ${readToken}` },
-        payload: { name, version: 0, disabled: true },
-      });
-      expect(forbidden.statusCode).toBe(403);
-      expect((await change(0, true)).statusCode).toBe(204);
       expect(await read()).toMatchObject({
-        version: 1,
-        changedBy: { id: teammateId },
-        tools: expect.arrayContaining([
-          expect.objectContaining({
-            name,
-            disabled: true,
-            reason: "Disabled in this thread",
-          }),
-        ]),
+        canEdit: false,
+        profile: { canEdit: false },
       });
-      expect((await change(0, false)).statusCode).toBe(409);
-      expect((await read(await start())).tools).toContainEqual(
-        expect.objectContaining(inherited),
-      );
-      expect((await change(1, false)).statusCode).toBe(204);
+      const sourceThreadId = (await start()).split("/").at(-1);
+      for (const actor of [
+        headers,
+        { ...headers, cookie: _ownerCookie },
+        { authorization: `Bearer ${writeToken}` },
+      ]) {
+        for (const profileId of [undefined, _botProfileId]) {
+          const change = await app.inject({
+            method: "PATCH",
+            url,
+            headers: actor,
+            payload: { name, version: 0, disabled: true, profileId },
+          });
+          expect(change.statusCode).toBe(404);
+        }
+        const importContext = await app.inject({
+          method: "POST",
+          url: `${thread}/imports`,
+          headers: actor,
+          payload: { sourceThreadId, messages: [] },
+        });
+        expect(importContext.statusCode).toBe(404);
+      }
       expect((await read()).tools).toContainEqual(
         expect.objectContaining(inherited),
       );
@@ -2711,15 +2679,6 @@ describe.skipIf(!url)(
         const { id } = started.json();
         const name = "workspace_overview";
         const call = threadCall(id);
-        const restrict = async (disabled: boolean, version: number) => {
-          const response = await app.inject({
-            method: "PATCH",
-            url: `${root}/${id}/tools`,
-            headers: { ...headers, cookie: teammateCookie },
-            payload: { name, version, disabled },
-          });
-          expect(response.statusCode, response.body).toBe(204);
-        };
         try {
           expect((await call("tool_search", { query: name })).text).toContain(
             name,
@@ -2729,7 +2688,7 @@ describe.skipIf(!url)(
           });
           expect(JSON.parse(lastModelInput).tools).toContainEqual(declaration);
           expect((await call(name, {})).isError).toBe(false);
-          await restrict(true, 0);
+          await setThreadRestrictions(id, [name]);
           for (const token of [undefined, writeToken]) {
             expect((await call(name, {}, token)).isError).toBe(true);
             expect(JSON.parse(lastModelInput).tools).not.toContainEqual(
@@ -2748,36 +2707,15 @@ describe.skipIf(!url)(
               (await call("tool_search", { query: name }, token)).text,
             ).not.toContain(name);
           }
-          await restrict(false, 1);
+          await setThreadRestrictions(id, []);
           expect((await call(name, {}, writeToken)).isError).toBe(false);
-          const profileChange = (
-            cookie: string,
-            version: number,
-            disabled: boolean,
-          ) =>
-            app.inject({
-              method: "PATCH",
-              url: `${root}/${id}/tools`,
-              headers: { ...headers, cookie },
-              payload: { name, version, disabled, profileId: _botProfileId },
-            });
-          expect(
-            (await profileChange(engineerCookie, 0, true)).statusCode,
-          ).toBe(403);
-          expect((await profileChange(_ownerCookie, 0, true)).statusCode).toBe(
-            204,
-          );
+          await setProfileRestrictions(_botProfileId, [name]);
           try {
-            expect(
-              (await profileChange(_ownerCookie, 0, false)).statusCode,
-            ).toBe(409);
-            await restrict(true, 2);
-            await restrict(false, 3);
+            await setThreadRestrictions(id, [name]);
+            await setThreadRestrictions(id, []);
             expect((await call(name, {}, writeToken)).isError).toBe(true);
           } finally {
-            expect(
-              (await profileChange(_ownerCookie, 1, false)).statusCode,
-            ).toBe(204);
+            await setProfileRestrictions(_botProfileId, []);
           }
         } finally {
           guestCalls.length = 0;
@@ -3433,22 +3371,11 @@ describe.skipIf(!url)(
           .delete(workspaces)
           .where(eq(workspaces.id, other!.id));
       }
-      const url = `${base}/workbench/threads/${id}/tools`;
-      const { profile } = (await app.inject({ url, headers })).json();
-      const restrict = (disabled: boolean, version: number) =>
-        app.inject({
-          method: "PATCH",
-          url,
-          headers,
-          payload: { name, version, disabled, profileId: _botProfileId },
-        });
-      expect((await restrict(true, profile.version)).statusCode).toBe(204);
+      await setProfileRestrictions(_botProfileId, [name]);
       try {
         await verifyDenied(id, name, args);
       } finally {
-        expect((await restrict(false, profile.version + 1)).statusCode).toBe(
-          204,
-        );
+        await setProfileRestrictions(_botProfileId, []);
       }
       const archive = (archivedAt: Date | null) =>
         database.db
@@ -4377,18 +4304,9 @@ describe.skipIf(!url)(
             });
           } else {
             if (revocation === "profile") {
-              const change = await app.inject({
-                method: "PATCH",
-                url: `${root}/${id}/tools`,
-                headers,
-                payload: {
-                  profileId: engineerPersonalProfileId,
-                  version: 0,
-                  name: "question",
-                  disabled: true,
-                },
-              });
-              expect(change.statusCode, change.body).toBe(204);
+              await setProfileRestrictions(engineerPersonalProfileId, [
+                "question",
+              ]);
             } else {
               const revoke = await app.inject({
                 method: "DELETE",
@@ -4441,17 +4359,7 @@ describe.skipIf(!url)(
               .set({ archivedAt: null })
               .where(eq(workspaces.id, workspaceId));
           if (revocation === "profile")
-            await app.inject({
-              method: "PATCH",
-              url: `${root}/${id}/tools`,
-              headers,
-              payload: {
-                profileId: engineerPersonalProfileId,
-                version: 1,
-                name: "question",
-                disabled: false,
-              },
-            });
+            await setProfileRestrictions(engineerPersonalProfileId, []);
           guestCalls.length = 0;
           await workbench.closeInteractiveSession(id);
         }

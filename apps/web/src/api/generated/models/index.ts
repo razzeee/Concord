@@ -893,7 +893,6 @@ export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Permiss
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody';
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyPermissionMode';
 export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyStatus';
-export * from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody';
 export * from './postApiAccountDeleteBody';
 export * from './postApiAccountPasswordBody';
 export * from './postApiAccountPenpotCredentials200';
@@ -1729,9 +1728,6 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody';
-export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports200';
-export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports200ItemsItem';
-export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyFinding';

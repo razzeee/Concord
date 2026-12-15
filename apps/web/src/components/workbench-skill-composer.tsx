@@ -30,7 +30,6 @@ import {
   InputGroupTextarea,
 } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
-import { ThreadTools } from "@/components/thread-tools";
 import {
   Tooltip,
   TooltipContent,
@@ -182,7 +181,6 @@ export function WorkbenchSkillComposer({
   isCompacting = false,
   modelPicker,
   permissionModePicker,
-  addContext,
   onSend,
   onAbort,
   onCompact,
@@ -208,7 +206,6 @@ export function WorkbenchSkillComposer({
   isCompacting?: boolean;
   modelPicker: ReactNode;
   permissionModePicker?: ReactNode;
-  addContext?: ReactNode;
   onSend: (input: { content: string; mode: "steer" | "follow-up" }) => void;
   onAbort: () => void;
   onCompact?: (instructions?: string) => void;
@@ -284,20 +281,6 @@ export function WorkbenchSkillComposer({
     setDismissedTriggerKey(null);
     setMenuHighlight(0);
     focusAt(replaced.cursor);
-  };
-
-  const openSkillPicker = () => {
-    const el = textareaRef.current;
-    const pos = el ? (el.selectionStart ?? value.length) : value.length;
-    const needsSpace = pos > 0 && !/\s/.test(value[pos - 1]!);
-    const insertion = needsSpace ? " $" : "$";
-    const nextText = `${value.slice(0, pos)}${insertion}${value.slice(pos)}`;
-    const nextCursor = pos + insertion.length;
-    onChange(nextText);
-    setCursor(nextCursor);
-    setDismissedTriggerKey(null);
-    setMenuHighlight(0);
-    focusAt(nextCursor);
   };
 
   const submit = (mode: "steer" | "follow-up") => {
@@ -562,9 +545,6 @@ export function WorkbenchSkillComposer({
           <div className="flex flex-wrap items-center gap-2">
             {modelPicker}
             {permissionModePicker}
-            {threadId && (
-              <ThreadTools workspaceId={workspaceId} threadId={threadId} />
-            )}
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -591,31 +571,6 @@ export function WorkbenchSkillComposer({
                 Attach files or images (up to 50 MB per file)
               </TooltipContent>
             </Tooltip>
-            {addContext}
-            {skills.length > 0 ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <InputGroupButton
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={isSubmitting}
-                      onClick={openSkillPicker}
-                      aria-label="Insert skill"
-                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                    />
-                  }
-                >
-                  <BookOpenIcon className="size-3.5" />
-                  Skills
-                  <span className="font-mono text-3xs opacity-70">
-                    {skills.length}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>Invoke a skill ($ or /)</TooltipContent>
-              </Tooltip>
-            ) : null}
             <InputGroupText className="font-mono text-2xs">
               {dragActive
                 ? "Drop files to attach"

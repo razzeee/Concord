@@ -47,7 +47,6 @@ import { RelativeTime } from "@/components/relative-time";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { ForgeIssueLinks } from "./forge-issue-links";
 import { WorkbenchPrStack } from "./workbench-pr-stack";
-import { WorkbenchImport } from "./workbench-import";
 import {
   formatFindingFixPrompt,
   findingForDiff,
@@ -4466,18 +4465,6 @@ export function InteractiveWorkbenchPanel({
                     isCompacting={compactThread.isPending}
                     modelPicker={modelPicker}
                     permissionModePicker={permissionModePicker}
-                    addContext={
-                      <WorkbenchImport
-                        workspaceId={workspaceId}
-                        threadId={thread.id}
-                        sources={threads.filter(
-                          (source) =>
-                            source.id !== thread.id &&
-                            !source.profileRestriction,
-                        )}
-                        onImported={() => void detailQuery.refetch()}
-                      />
-                    }
                     onSend={submitSendMessage}
                     onAbort={() =>
                       abortRun.mutate({ workspaceId, threadId: activeId ?? "" })

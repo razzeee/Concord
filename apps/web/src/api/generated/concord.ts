@@ -182,7 +182,6 @@ import type {
   PatchApiWorkspacesWorkspaceIdSkillsSkillIdBody,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody,
-  PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody,
   PostApiAccountDeleteBody,
   PostApiAccountPasswordBody,
   PostApiAccountPenpotCredentials200,
@@ -388,8 +387,6 @@ import type {
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait200,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody,
-  PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports200,
-  PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages202,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack200,
@@ -8091,77 +8088,6 @@ export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools<TDat
 
 
 
-export const getPatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsUrl = (workspaceId: string,
-    threadId: string,) => {
-
-
-
-
-  return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/tools`
-}
-
-export const patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools = async (workspaceId: string,
-    threadId: string,
-    patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody: PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
-
-  return concordFetch<void>(getPatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsUrl(workspaceId,threadId),
-  {
-    ...options,
-    method: 'PATCH',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody)
-  }
-);}
-
-
-
-
-
-export const getPatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationKey = () => ['patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools'] as const;
-
-export const getPatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools>>, TError,PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools>>, TError,PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationVariables, TContext> => {
-
-const mutationKey = getPatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools>>, PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationVariables> = (props) => {
-          const {workspaceId,threadId,data} = props ?? {};
-
-          return  patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools(workspaceId,threadId,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationResult = NonNullable<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools>>>
-    export type PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationBody = PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody
-    export type PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationError = ErrorType<ApiError>
-    export type PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationVariables = {workspaceId: string;threadId: string;data: PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsBody}
-
-    export const usePatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools>>, TError,PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools>>,
-        TError,
-        PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationVariables,
-        TContext
-      > => {
-      return useMutation(getPatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsMutationOptions(options), queryClient);
-    }
-
 export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesUrl = (workspaceId: string,
     threadId: string,
     params?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesParams,) => {
@@ -9081,77 +9007,6 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespondMutationOptions(options), queryClient);
-    }
-
-export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsUrl = (workspaceId: string,
-    threadId: string,) => {
-
-
-
-
-  return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/imports`
-}
-
-export const postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports = async (workspaceId: string,
-    threadId: string,
-    postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsBody: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports200> => {
-
-  return concordFetch<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports200>(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsUrl(workspaceId,threadId),
-  {
-    ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsBody)
-  }
-);}
-
-
-
-
-
-export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationKey = () => ['postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports'] as const;
-
-export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationVariables, TContext> => {
-
-const mutationKey = getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports>>, PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationVariables> = (props) => {
-          const {workspaceId,threadId,data} = props ?? {};
-
-          return  postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports(workspaceId,threadId,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports>>>
-    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationBody = PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsBody
-    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationError = ErrorType<ApiError>
-    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationVariables = {workspaceId: string;threadId: string;data: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsBody}
-
-    export const usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImports>>,
-        TError,
-        PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationVariables,
-        TContext
-      > => {
-      return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdImportsMutationOptions(options), queryClient);
     }
 
 export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStackUrl = (workspaceId: string,
