@@ -109,10 +109,11 @@ integration("Forgejo provider integration", () => {
     ]);
   });
 
-  it("creates one pull request on retry and recovers it after merge", async () => {
+  it("recovers one pull request to a protected branch after a lost reply and after merge", async () => {
     const fullName = process.env.FORGEJO_CONTEXT_REPOSITORY_FULL_NAME!;
     const operationId = `integration-${randomUUID()}`;
     const head = `concord/${operationId}`;
+    const base = `review-${operationId}`;
     const api = async (
       method: "GET" | "POST",
       path: string,
@@ -140,8 +141,20 @@ integration("Forgejo provider integration", () => {
     };
 
     await api("POST", "branches", {
-      new_branch_name: head,
+      new_branch_name: base,
       old_branch_name: "main",
+    });
+    await api("POST", "branch_protections", {
+      rule_name: base,
+      enable_push: false,
+    });
+    expect(await (await api("GET", `branches/${base}`)).json()).toMatchObject({
+      protected: true,
+      effective_branch_protection_name: base,
+    });
+    await api("POST", "branches", {
+      new_branch_name: head,
+      old_branch_name: base,
     });
     await api("POST", `contents/ticket-08-${operationId}.md`, {
       branch: head,
@@ -152,12 +165,19 @@ integration("Forgejo provider integration", () => {
     });
 
     const providerMethods: string[] = [];
+    let dropped = false;
     const provider = createForgejoProvider(
       url!,
       token!,
       async (input, init) => {
         providerMethods.push(init?.method ?? "GET");
-        return fetch(input, init);
+        const response = await fetch(input, init);
+        if (init?.method === "POST" && response.ok && !dropped) {
+          dropped = true;
+          await response.body?.cancel();
+          throw new Error("Lost Forgejo reply");
+        }
+        return response;
       },
     );
     const input = {
@@ -165,10 +185,14 @@ integration("Forgejo provider integration", () => {
       title: `Ticket 08 integration ${operationId}`,
       body: "Created by the Concord Forgejo integration test.",
       head,
-      base: "main",
+      base,
       operationId,
     };
 
+    await expect(provider.ensurePullRequest(input)).rejects.toMatchObject({
+      code: "git_forge_unavailable",
+    });
+    expect(dropped).toBe(true);
     const created = await provider.ensurePullRequest(input);
     const retried = await provider.ensurePullRequest(input);
 
@@ -178,7 +202,7 @@ integration("Forgejo provider integration", () => {
       merged: false,
       mergeRevision: null,
       head: { ref: head },
-      base: { ref: "main" },
+      base: { ref: base },
     });
     expect(providerMethods.filter((method) => method === "POST")).toHaveLength(
       1,
@@ -200,7 +224,7 @@ integration("Forgejo provider integration", () => {
           const pullBase = value.base as Record<string, unknown> | undefined;
           return (
             pullHead?.ref === head &&
-            pullBase?.ref === "main" &&
+            pullBase?.ref === base &&
             typeof value.body === "string" &&
             value.body.includes(`<!-- concord-operation:${operationId} -->`)
           );
