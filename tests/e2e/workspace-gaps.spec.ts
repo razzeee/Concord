@@ -301,7 +301,146 @@ async function workspaceGaps(page: Page) {
     };
     return route.fulfill({ json: responses[path] ?? [] });
   });
-  return { evidence, gap, code, manual, alex, decisions, designEvidence };
+  return {
+    evidence,
+    gap,
+    code,
+    manual,
+    alex,
+    decisions,
+    designEvidence,
+    items,
+  };
+}
+
+test("withdraw confirmed drafts when a gap changes or becomes inaccessible", async ({
+  page,
+}) => {
+  const { items, gap, code } = await workspaceGaps(page);
+  await page.goto("/atlas/gaps");
+  for (const title of [gap.evidence.title, code.evidence.title])
+    await page.getByRole("checkbox", { name: `Select ${title}` }).check();
+  await page.getByRole("button", { name: "Preview drafts" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("checkbox").nth(0).check();
+  await dialog.getByRole("checkbox").nth(1).check();
+  await expect(
+    dialog.getByRole("button", { name: "Save 2 drafts" }),
+  ).toBeEnabled();
+  gap.version = "b".repeat(64);
+  items.splice(items.indexOf(code), 1);
+  await expect(dialog).toContainText("Skipped: The gap changed.");
+  await expect(dialog).toContainText("Skipped: Access is no longer available.");
+  await expect(dialog).not.toContainText(code.relatedEvidence.title);
+  await expect(
+    dialog.getByRole("button", { name: "Save 0 drafts" }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
+});
+
+test("save only confirmed gap drafts and retry only the failed save", async ({
+  page,
+}) => {
+  await workspaceGaps(page);
+  const saves: string[] = [];
+  let requestId: string | undefined;
+  await page.route("**/drafts", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const body = route.request().postDataJSON();
+    saves.push(body.gap.id);
+    if (body.gap.id === "mobile") {
+      if (!requestId) {
+        requestId = body.requestId;
+        return route.fulfill({ status: 503 });
+      }
+      expect(body.requestId).toBe(requestId);
+    }
+    return route.fulfill({ status: 201, json: { number: saves.length } });
+  });
+  await page.goto("/atlas/gaps");
+  for (const title of [
+    "Refund deadline",
+    "Mobile refund policy",
+    "Order policy 1",
+  ])
+    await page
+      .getByRole("checkbox", { name: `Select ${title}`, exact: true })
+      .check();
+  const preview = page.getByRole("button", { name: "Preview drafts" });
+  await page
+    .getByRole("checkbox", { name: "Select Mobile refund policy" })
+    .scrollIntoViewIfNeeded();
+  await expect(preview).toBeInViewport();
+  await preview.click();
+  await expect(page.getByLabel("Proposed text")).toHaveCount(3);
+  await page.getByLabel("Include draft").nth(0).check();
+  await page.getByLabel("Include draft").nth(1).check();
+  expect(saves).toEqual([]);
+  await page.getByRole("button", { name: "Save 2 drafts" }).click();
+  await expect(page.getByText("Draft saved")).toHaveCount(1);
+  await page.getByRole("button", { name: "Retry failed" }).click();
+  await expect(page.getByText("Draft saved")).toHaveCount(2);
+  expect(saves).toEqual(["refund", "mobile", "mobile"]);
+});
+
+for (const action of ["Dismiss", "Resolve"] as const) {
+  test(`${action} selected gaps and withhold stale and restricted evidence`, async ({
+    page,
+  }) => {
+    const { gap, code } = await workspaceGaps(page);
+    const changed: string[] = [];
+    await page.route("**/gaps/*/actions", (route) => {
+      const id = route.request().url().split("/").at(-2)!;
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({
+        version: gap.version,
+        action:
+          action === "Dismiss"
+            ? { type: "dismiss", reason: "Already covered." }
+            : { type: "resolve" },
+      });
+      if (id === gap.id) return route.fulfill({ status: 409 });
+      if (id === code.id)
+        return route.fulfill({
+          status: 403,
+          json: { error: { message: code.relatedEvidence.quote } },
+        });
+      changed.push(id);
+      return route.fulfill({ json: { id } });
+    });
+    await page.goto("/atlas/gaps");
+    for (const title of [
+      "Refund deadline",
+      "Mobile refund policy",
+      "Order policy 1",
+      "Order policy 2",
+    ])
+      await page
+        .getByRole("checkbox", { name: `Select ${title}`, exact: true })
+        .check();
+    await page.getByRole("button", { name: action, exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    if (action === "Dismiss")
+      await dialog.getByLabel("Reason for dismissal").fill("Already covered.");
+    expect(changed).toEqual([]);
+    await dialog.getByRole("button", { name: `${action} 4 gaps` }).click();
+    await expect(dialog).toContainText("Skipped: The gap or document changed.");
+    await expect(dialog).toContainText(
+      "Skipped: Access is no longer available.",
+    );
+    await expect(dialog).not.toContainText(code.evidence.title);
+    await expect(dialog).not.toContainText(code.relatedEvidence.quote);
+    await expect(
+      dialog.getByText(action === "Dismiss" ? "Dismissed" : "Resolved", {
+        exact: true,
+      }),
+    ).toHaveCount(2);
+    expect(changed).toEqual(["order-0", "order-1"]);
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  });
 }
 
 test("review a correction before saving linked work", async ({
