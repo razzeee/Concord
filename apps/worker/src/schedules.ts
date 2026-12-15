@@ -9,6 +9,7 @@ import {
   workspaceScheduleRuns,
   workspaceSchedules,
   workspaces,
+  workspaceAvailable,
 } from "@concord/database";
 import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
 import {
@@ -140,7 +141,12 @@ export async function sweepDueSchedules(
       const [workspace] = await tx
         .select()
         .from(workspaces)
-        .where(eq(workspaces.id, schedule.workspaceId))
+        .where(
+          and(
+            eq(workspaces.id, schedule.workspaceId),
+            workspaceAvailable(workspaces.id),
+          ),
+        )
         .limit(1);
       if (!workspace || workspace.archivedAt !== null) {
         await recordFailureAndMaybeAutoPause(

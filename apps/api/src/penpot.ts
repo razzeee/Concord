@@ -47,6 +47,7 @@ import {
   storyDesignLinks,
   userPenpotAccounts,
   workspaces,
+  workspaceAvailable,
 } from "@concord/database";
 import {
   decryptRepositoryCredential,
@@ -696,7 +697,12 @@ export function registerPenpotRoutes(
           const [connection] = await tx
             .select()
             .from(penpotConnections)
-            .where(eq(penpotConnections.webhookId, params.webhookId))
+            .where(
+              and(
+                eq(penpotConnections.webhookId, params.webhookId),
+                workspaceAvailable(penpotConnections.workspaceId),
+              ),
+            )
             .for("update");
           const supplied = createHash("sha256").update(params.secret).digest();
           const expected = Buffer.from(

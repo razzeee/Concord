@@ -1228,7 +1228,7 @@ integration("workspace worker durability", () => {
     ]);
   });
 
-  test.each(["membership", "suspension"])(
+  test.each(["membership", "suspension", "workspace suspension"])(
     "%s revocation stops in-flight analysis results without interrupting the same revision in another workspace",
     async (reason) => {
       const first = await createQueuedAnalysis();
@@ -1268,7 +1268,12 @@ integration("workspace worker durability", () => {
               role: "assistant",
               message: "Before removal",
             };
-            if (reason === "suspension")
+            if (reason === "workspace suspension")
+              await database.db
+                .update(workspaces)
+                .set({ suspended: true })
+                .where(eq(workspaces.id, workspaceId));
+            else if (reason === "suspension")
               await database.db
                 .update(users)
                 .set({ suspended: true, deactivatedAt: new Date() })
@@ -3557,30 +3562,70 @@ integration("workspace worker durability", () => {
     return { payload, command, sender };
   }
 
-  test("deleted workspace jobs stay blocked while cancellation can still reach the runner", async () => {
-    const workspaceId = crypto.randomUUID();
-    await database.db.execute(
-      sql`insert into workspace_deletions(workspace_id,deleted_at) values (${workspaceId},now())`,
-    );
-    await database.db.insert(jobOutbox).values(
-      [
-        "workspace-created",
-        "command-execute",
-        "command-cancel",
-        "command-source-reconcile",
-      ].map((queue) => ({
-        queue,
-        payload: { workspaceId },
-      })),
-    );
-    const sender = { send: vi.fn().mockResolvedValue("job") };
-    await dispatchOutbox(database.db, sender, true);
-    expect(
-      sender.send.mock.calls
-        .filter(([, payload]) => payload.workspaceId === workspaceId)
-        .map(([name]) => name)
-        .sort(),
-    ).toEqual(["command-cancel", "command-source-reconcile"]);
+  test.each(["deleted", "suspended"])(
+    "%s workspace jobs stay blocked while cancellation can still reach the runner",
+    async (state) => {
+      if (state === "suspended")
+        await database.db
+          .update(workspaces)
+          .set({ suspended: true })
+          .where(eq(workspaces.id, workspaceId));
+      else
+        await database.db.execute(
+          sql`insert into workspace_deletions(workspace_id,deleted_at) values (${workspaceId},now())`,
+        );
+      await database.db.insert(jobOutbox).values(
+        [
+          "workspace-created",
+          "command-execute",
+          "command-cancel",
+          "command-source-reconcile",
+        ].map((queue) => ({
+          queue,
+          payload: { workspaceId },
+        })),
+      );
+      const sender = { send: vi.fn().mockResolvedValue("job") };
+      await dispatchOutbox(database.db, sender, true);
+      expect(
+        sender.send.mock.calls
+          .filter(([, payload]) => payload.workspaceId === workspaceId)
+          .map(([name]) => name)
+          .sort(),
+      ).toEqual(["command-cancel", "command-source-reconcile"]);
+    },
+  );
+
+  test("workspace suspension blocks a Workbench command between dispatch and runner claim", async () => {
+    const { payload } = await queuedWorkbenchCommand();
+    const claims = vi.fn(async (body: WorkbenchExecutionRequest) => {
+      await database.db
+        .update(workspaces)
+        .set({ suspended: true })
+        .where(eq(workspaces.id, workspaceId));
+      const authority = await verifyExecutionAuthority(
+        database.db,
+        body.policyDecisionId,
+        body.executionOperationId,
+        commandBodyDigest(JSON.stringify(body)),
+        true,
+      );
+      expect(authority).toBeNull();
+      throw new Error("claim denied");
+    });
+    await expect(
+      processCommandExecution(database.db, payload, {
+        available: vi.fn(),
+        execute: vi.fn(),
+        cancel: vi.fn(),
+        prepare: vi.fn(),
+        failPreparation: vi.fn(),
+        workbenchAvailable: async () => true,
+        executeWorkbench: claims,
+        recoverWorkbench: vi.fn(),
+      }),
+    ).rejects.toThrow("claim denied");
+    expect(claims).toHaveBeenCalledOnce();
   });
 
   test("a lost Workbench response recovers the original receipt without another execution request", async () => {

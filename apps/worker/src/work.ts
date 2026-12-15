@@ -44,13 +44,13 @@ function withJobReporting<J extends Job<unknown>>(
             "workspaceId" in data &&
             typeof data.workspaceId === "string"
           ) {
-            const deleted = await boss
+            const blocked = await boss
               .getDb()
               .executeSql(
-                "select 1 from workspace_deletions where workspace_id=$1",
+                "select 1 from blocked_workspaces where workspace_id=$1",
                 [data.workspaceId],
               );
-            if (deleted.rows.length) throw new Error("workspace_deleted");
+            if (blocked.rows.length) throw new Error("workspace_unavailable");
           }
         }
       }

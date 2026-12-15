@@ -160,6 +160,7 @@ import {
   workspaceProvisioning,
   workspaceImports,
   workspaces,
+  workspaceAvailable,
 } from "@concord/database";
 import {
   decryptRepositoryCredential,
@@ -2339,6 +2340,7 @@ const checkableContextBranch = and(
   ),
   sql`${repositoryConnections.currentRevision} is not null`,
   isNull(workspaces.archivedAt),
+  workspaceAvailable(workspaces.id),
 );
 
 async function checkContextBranch(
@@ -3167,9 +3169,11 @@ async function isWorkspaceArchived(
   const [workspace] = await executor
     .select({ archivedAt: workspaces.archivedAt })
     .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
+    .where(
+      and(eq(workspaces.id, workspaceId), workspaceAvailable(workspaces.id)),
+    )
     .limit(1);
-  return Boolean(workspace?.archivedAt);
+  return !workspace || Boolean(workspace.archivedAt);
 }
 
 async function processForgejoReviewWebhookDelivery(
@@ -6811,7 +6815,7 @@ async function admitBackground(tx: Transaction, lane: string[]) {
       from job_outbox p
       left join workspace_owners o on o.workspace_id::text = p.payload->>'workspaceId'
       where p.dispatched_at is null and p.available_at <= now() and p.queue in (${queues})
-        and not exists (select 1 from workspace_deletions d where d.workspace_id::text=p.payload->>'workspaceId')
+        and not exists (select 1 from blocked_workspaces d where d.workspace_id::text=lower(p.payload->>'workspaceId'))
         and (p.queue <> 'workspace-import' or p.id::text = p.payload->>'importId')
       order by 1, p.created_at, p.id
     )
@@ -6841,7 +6845,7 @@ export async function dispatchOutbox(
           or(
             inArray(jobOutbox.queue, cleanupQueues),
             sql`not exists (
-              select 1 from workspace_deletions d where d.workspace_id::text=lower(${jobOutbox.payload}->>'workspaceId'))`,
+              select 1 from blocked_workspaces d where d.workspace_id::text=lower(${jobOutbox.payload}->>'workspaceId'))`,
           ),
           fairDispatch
             ? or(

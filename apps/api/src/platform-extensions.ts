@@ -312,6 +312,7 @@ import {
   workspaceSchedules,
   workspaceScheduleRuns,
   workspaces,
+  workspaceAvailable,
   webSearchSettings,
   loadEnabledAgentProfiles,
 } from "@concord/database";
@@ -1636,6 +1637,7 @@ export function registerPlatformExtensionRoutes(
             isNull(repositoryConnections.pendingUrl),
             isNull(repositoryConnections.deletedAt),
             isNull(workspaces.archivedAt),
+            workspaceAvailable(workspaces.id),
             eq(workspaces.contextPublicationMode, mode),
           ),
         )

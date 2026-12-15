@@ -1,8 +1,10 @@
 import {
   type createDatabase,
   interactiveThreads,
+  workspaceScheduleRuns,
   workbenchWatches,
 } from "@concord/database";
+import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
 import { and, eq, inArray, isNull, isNotNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { cancelPendingCommands } from "@concord/commands";
@@ -15,8 +17,8 @@ type Transaction = Parameters<
 
 export async function revokeWorkspaceAccess(
   tx: Transaction,
-  ...[workspaceId, userId, actorId]:
-    [string | null, string, string] | [string, null, string]
+  ...[workspaceId, userId, actorId, suspension]:
+    [string | null, string, string] | [string, null, string, "suspension"?]
 ) {
   const member = userId === null ? sql`true` : sql`user_id=${userId}`;
   const scope =
@@ -82,11 +84,23 @@ export async function revokeWorkspaceAccess(
       next_run_at=null, updated_at=now()
     where ${scope} and ${userId === null ? sql`true` : sql`created_by_user_id=${userId}`} and status='active'`);
   if (userId === null)
-    await tx.execute(sql`
-      update workspace_schedule_runs r set status='cancelled', status_reason='Workspace deleted',
-        finished_at=now(), updated_at=now()
-      from workspace_schedules s where s.workspace_id=${workspaceId}
-        and r.schedule_id=s.id and r.status='queued'`);
+    await tx
+      .update(workspaceScheduleRuns)
+      .set({
+        status: "cancelled",
+        statusReason: suspension ? "Workspace suspended" : "Workspace deleted",
+        finishedAt: sql`now()`,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(workspaceScheduleRuns.workspaceId, workspaceId),
+          inArray(
+            workspaceScheduleRuns.status,
+            suspension ? [...ACTIVE_SCHEDULE_RUN_STATUSES] : ["queued"],
+          ),
+        ),
+      );
   if (workspaceId === null) {
     await tx.execute(sql`
       update workspace_schedule_runs r set status='cancelled', status_reason='Workspace access changed',

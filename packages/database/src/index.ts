@@ -1,7 +1,11 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema.js";
-import { and, isNull, sql } from "drizzle-orm";
+import { and, isNull, sql, type SQLWrapper } from "drizzle-orm";
+
+export function workspaceAvailable(id: SQLWrapper) {
+  return sql`not exists (select from blocked_workspaces b where b.workspace_id=${id})`;
+}
 
 export function publicStoryVisible() {
   const { publicStoryRevisions: revisions, workspaces } = schema;

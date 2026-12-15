@@ -20,6 +20,7 @@ import {
   users,
   webhookReceipts,
   workspaceAgentProfiles,
+  workspaceAvailable,
   workspaceScheduleRuns,
   workspaceSchedules,
 } from "@concord/database";
@@ -173,6 +174,7 @@ export async function deliverWebhook(
 ) {
   return db.transaction(async (tx) => {
     const target = and(
+      workspaceAvailable(workspaceSchedules.workspaceId),
       eq(workspaceSchedules.workspaceId, workspaceId),
       eq(workspaceSchedules.id, scheduleId),
     );

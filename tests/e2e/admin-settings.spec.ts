@@ -89,6 +89,54 @@ test("private abuse reports require reasons from both participants", async ({
   await expect(uphold).toHaveCount(0);
 });
 
+test("administrators suspend and restore a workspace from Reports", async ({
+  page,
+}, info) => {
+  await page.emulateMedia({
+    colorScheme: info.project.name === "desktop" ? "light" : "dark",
+  });
+  await mockSession(page, true);
+  const workspace = {
+    scope: "workspace",
+    name: "Garden",
+    id: "20000000-0000-4000-8000-000000000003",
+    suspended: false,
+  };
+  await page.route("**/api/admin/reports", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/admin/suspensions", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: [workspace] });
+    expect(route.request().postDataJSON()).toEqual({
+      scope: workspace.scope,
+      id: workspace.id,
+      suspended: !workspace.suspended,
+      reason: workspace.suspended ? "Appeal accepted" : "Repeated spam",
+    });
+    workspace.suspended = !workspace.suspended;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/admin/reports");
+  await expect(page.getByText("No reports yet.")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Manage suspensions" })
+    .click({ timeout: 5000 });
+  await expect(page.getByText("Garden")).toBeVisible();
+  const suspend = page.getByRole("button", { name: "Suspend workspace" });
+  await suspend.click();
+  const reason = page.getByLabel("Reason");
+  const confirm = page.getByRole("button", { name: "Confirm suspension" });
+  await expect(confirm).toBeDisabled();
+  await reason.fill("Repeated spam");
+  await confirm.click();
+  await page.getByRole("button", { name: "Restore workspace" }).click();
+  await expect(reason).toHaveValue("");
+  await reason.fill("Appeal accepted");
+  await page.getByRole("button", { name: "Confirm restoration" }).click();
+  await expect(suspend).toBeVisible();
+});
+
 test("administrators give a reason to suspend and restore a user", async ({
   page,
 }) => {

@@ -17,6 +17,7 @@ import {
   adminUserOidcIdentitySchema,
   adminUserSchema,
   adminUsersResponseSchema,
+  changeSuspensionSchema,
   createAdminUserSchema,
   inviteUserSchema,
   invitationOverviewSchema,
@@ -37,6 +38,9 @@ import {
 } from "@concord/contracts";
 import {
   abuseReports,
+  organizations,
+  workspaces,
+  workspaceOwners,
   publicStoryRevisions,
   publicStoryVisible,
   oidcIdentities,
@@ -118,6 +122,15 @@ export function registerAdminRoutes(
     webOrigin: string;
     cookieSecure: boolean;
     repositoryEncryptionKey: string;
+  },
+  moderation: {
+    withdraw: (
+      tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+      workspaceId: string,
+      actorId: string,
+      requestId: string,
+    ) => Promise<void>;
+    stop: (workspaceIds: string[], actorId: string) => Promise<void>;
   },
 ) {
   const callbackUrl = oidcCallbackUrl(options.webOrigin);
@@ -730,6 +743,107 @@ export function registerAdminRoutes(
         });
       }
     });
+    return reply.code(204).send();
+  });
+
+  app.get("/api/admin/suspensions", async (request, reply) => {
+    if (!(await requireAdministrator(request, reply))) return;
+    reply.header("Cache-Control", "private, no-store");
+    const result = await db.execute(sql`
+      select 'organization' as scope,id,name,suspended,null::uuid as "organizationId" from organizations
+      union all
+      select 'workspace',w.id,w.name,w.suspended,o.organization_id from workspaces w
+      left join workspace_owners o on o.workspace_id=w.id
+      where not exists (select from workspace_deletions where workspace_id=w.id)
+      order by name,id`);
+    return result.rows;
+  });
+
+  app.post("/api/admin/suspensions", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const { scope, id, suspended, reason } = changeSuspensionSchema.parse(
+      request.body,
+    );
+    const affected = await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
+      );
+      const session = await getSessionContext(
+        tx,
+        request.cookies[sessionCookieName],
+        { forShare: true },
+      );
+      if (
+        !session?.user.isAdministrator ||
+        session.impersonation ||
+        session.user.id !== actor.id
+      )
+        throw new AdminHttpError(
+          403,
+          "role_forbidden",
+          "Administrator access is required",
+        );
+      const table = scope === "organization" ? organizations : workspaces;
+      const [changed] = await tx
+        .update(table)
+        .set({ suspended })
+        .where(
+          and(
+            eq(table.id, id),
+            eq(table.suspended, !suspended),
+            scope === "workspace"
+              ? sql`not exists (select from workspace_deletions where workspace_id=${table.id})`
+              : undefined,
+          ),
+        )
+        .returning({ id: table.id });
+      if (!changed)
+        throw new AdminHttpError(
+          409,
+          "scope_changed",
+          "Check the current suspension status",
+        );
+      const ids =
+        scope === "workspace"
+          ? [id]
+          : (
+              await tx
+                .select({ id: workspaces.id })
+                .from(workspaces)
+                .innerJoin(
+                  workspaceOwners,
+                  eq(workspaceOwners.workspaceId, workspaces.id),
+                )
+                .where(eq(workspaceOwners.organizationId, id))
+                .orderBy(workspaces.id)
+                .for("update")
+            ).map((row) => row.id);
+      if (suspended) {
+        for (const workspaceId of ids) {
+          await revokeWorkspaceAccess(
+            tx,
+            workspaceId,
+            null,
+            actor.id,
+            "suspension",
+          );
+          await moderation.withdraw(tx, workspaceId, actor.id, request.id);
+        }
+      }
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: actor.id,
+        action: `admin.${scope}_${suspended ? "suspended" : "restored"}`,
+        targetType: scope,
+        targetId: id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { reason, workspaceCount: ids.length },
+      });
+      return ids;
+    });
+    if (suspended) await moderation.stop(affected, actor.id);
     return reply.code(204).send();
   });
 
