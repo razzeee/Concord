@@ -5,6 +5,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
 }, info) => {
   const id = "10000000-0000-4000-8000-000000000042";
   const base = `/api/workspaces/${id}`;
+  const source = { connectionId: id, generation: 1 };
   const publication = {
     id: "checkout",
     revision: "one",
@@ -17,10 +18,12 @@ test("an admin previews, publishes and withdraws a Story", async ({
   let version = 1;
   let publishing = false;
   let projectPublished = false;
+  let reviewUnavailable = false;
   const projectLink = { revision: "two", url: "/api/public/projects/billing" };
   const responses: Record<string, unknown> = {
     "/api/session": {
       user: {
+        id: "ada",
         name: "Ada",
         email: "ada@example.test",
         themePreference: "system",
@@ -61,12 +64,24 @@ test("an admin previews, publishes and withdraws a Story", async ({
       if (request.method() === "POST") {
         const input = request.postDataJSON();
         decision = input.decision;
+        expect(input).toMatchObject({
+          baseRevision: "source",
+          latest: "new",
+          source,
+        });
         if (decision === "changes_requested")
-          expect(input.feedback).toBe("Which address?");
+          expect(input).toMatchObject({
+            id: "proposal-1",
+            feedback: "Which address?",
+          });
         if (decision === "accepted")
-          expect(input.markdown).toBe("Send a receipt.");
+          expect(input).toMatchObject({
+            id: "proposal-2",
+            markdown: "Send a receipt.",
+          });
         return route.fulfill({ status: 204 });
       }
+      if (reviewUnavailable) return route.fulfill({ status: 503 });
       return route.fulfill({
         json: [
           {
@@ -81,6 +96,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
               id: `proposal-${version}`,
               baseRevision: "source",
               latest: "new",
+              source,
             },
             status: decision,
             reviewer: decision === "submitted" ? null : "Ada",
@@ -228,6 +244,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
     reducedMotion: "reduce",
     colorScheme: info.project.name === "narrow" ? "dark" : "light",
   });
+  await page.clock.install();
   await page.goto("/billing/settings");
   const suggestions = page.getByLabel("Suggested edits");
   await expect(suggestions).toHaveValue("disabled");
@@ -238,7 +255,21 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(
     page.getByText("Pay by card.", { exact: true }).first(),
   ).toBeVisible();
-  await page.getByLabel("Feedback for the contributor").fill("Which address?");
+  const feedback = page.getByLabel("Feedback for the contributor");
+  const markdown = page.getByLabel("Reviewed Markdown");
+  await feedback.fill("Which address?");
+  await markdown.fill("Unsaved review");
+  reviewUnavailable = true;
+  await page.clock.fastForward(15000);
+  await expect(page.getByText(/Could not load suggestions/)).toBeVisible();
+  await expect(markdown).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Request changes" }),
+  ).toHaveCount(0);
+  reviewUnavailable = false;
+  await page.clock.fastForward(15000);
+  await expect(feedback).toHaveValue("Which address?");
+  await expect(markdown).toHaveValue("Unsaved review");
   await page.getByRole("button", { name: "Request changes" }).click();
   await expect(page.getByText(/Changes requested by/)).toBeVisible();
   await page.getByRole("button", { name: "Hide suggestions" }).click();
@@ -342,6 +373,7 @@ test("a nonmember previews, revises and withdraws a suggestion", async ({
   await page.emulateMedia({
     colorScheme: info.project.name === "narrow" ? "dark" : "light",
   });
+  await page.clock.install();
   await page.route("**/api/**", (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -403,15 +435,83 @@ test("a nonmember previews, revises and withdraws a suggestion", async ({
   await button("Preview changes").click();
   await button("Submit proposal").click();
   await expect(page.getByText("Submitted by Sam")).toBeVisible();
-  requested = true;
-  await page.reload();
-  await expect(page.getByText("Include a printable option.")).toBeVisible();
-  requested = false;
   await button("Revise").click();
   await text.fill("Offer a printable receipt.");
+  requested = true;
+  await page.clock.fastForward(15000);
+  await expect(page.getByText("Include a printable option.")).toBeVisible();
+  await expect(text).toHaveValue("Offer a printable receipt.");
+  requested = false;
   await button("Preview changes").click();
   await button("Submit proposal").click();
   await expect(page.getByText("Offer a printable receipt.")).toBeVisible();
   await button("Withdraw proposal").click();
   await expect(page.getByText("Withdrawn by Sam")).toBeVisible();
+});
+
+test("a Product reviewer can open Suggested changes without workspace setup access", async ({
+  page,
+}, info) => {
+  const narrow = info.project.name === "narrow";
+  await page.emulateMedia({ colorScheme: narrow ? "dark" : "light" });
+  const id = "10000000-0000-4000-8000-000000000042";
+  const responses: Record<string, unknown> = {
+    "/api/session": { user: { id: "ada", name: "Ada" } },
+    "/api/workspaces": [
+      {
+        id,
+        slug: "billing",
+        name: "Billing",
+        actions: ["workspace.view", "product.use"],
+        capabilities: ["core", "product"],
+        roles: ["product_owner"],
+      },
+    ],
+    [`/api/workspaces/${id}/suggestions`]: [
+      {
+        title: "Checkout",
+        contributor: "Sam",
+        status: "submitted",
+        version: 1,
+        original: "Pay now.",
+        latest: "Pay by card.",
+        current: "Pay by card.",
+        text: "Send a receipt.",
+        pin: {
+          id: "proposal-1",
+          baseRevision: "source",
+          latest: "new",
+          source: { connectionId: id, generation: 1 },
+        },
+      },
+    ],
+  };
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (!path.startsWith("/api/")) return route.continue();
+    if (path.endsWith("/events"))
+      return route.fulfill({ contentType: "text/event-stream", body: "" });
+    return route.fulfill({ json: responses[path] ?? [] });
+  });
+  await page.goto("/billing/product");
+  if (narrow)
+    await page
+      .getByRole("button", { name: "Workspace navigation: Stories" })
+      .click();
+  const nav = page.getByRole("navigation", { name: "Workspace", exact: true });
+  await expect(
+    nav.getByRole("link", { name: "Settings", exact: true }),
+  ).toHaveCount(0);
+  await nav.getByRole("link", { name: "Suggested changes" }).click();
+  const heading = page.getByRole("heading", { name: "Suggested changes" });
+  await expect(heading).toBeVisible();
+  await expect(page.getByLabel("Reviewed Markdown")).toHaveValue(
+    "Pay by card.",
+  );
+  await page.goBack();
+  await expect(heading).not.toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Suggested changes");
+  await page.getByRole("option", { name: "Suggested changes" }).click();
+  await expect(heading).toBeVisible();
 });

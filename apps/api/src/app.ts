@@ -17,6 +17,10 @@ import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
 import { containsSecret, publicationPreview } from "./publication-preview.js";
 import {
+  reviewedSuggestionDraft,
+  suggestionRetryRequestId,
+} from "./suggestion-publication.js";
+import {
   projectSummary,
   registerPublicProjects,
   visibleProject,
@@ -7465,6 +7469,49 @@ export async function createApp(options: AppOptions) {
     );
 
     registerPublicStories(app, db, requireUser);
+    const reviewSource = (
+      connection: Pick<
+        typeof repositoryConnections.$inferSelect,
+        "id" | "sourceGeneration"
+      >,
+    ) => ({
+      connectionId: connection.id,
+      generation: connection.sourceGeneration,
+    });
+    const acceptanceIsStale = (
+      suggestion: typeof suggestions.$inferSelect,
+      revision: string,
+      latest: string,
+      source: ReturnType<typeof reviewSource>,
+    ) =>
+      !!suggestion.acceptedChange &&
+      (suggestion.reviewedHead !== latest ||
+        suggestion.acceptedChange.baseRevision !== revision ||
+        !isDeepStrictEqual(suggestion.acceptedChange.source, source));
+    const suggestionDrafts = (
+      tx: SqlExecutor,
+      workspaceId: string,
+      filter: { suggestionId?: string; draftId?: string } = {},
+    ) =>
+      tx
+        .select({
+          suggestionId: suggestions.id,
+          id: contextDrafts.id,
+          status: contextDrafts.status,
+          retryRequestId: suggestionRetryRequestId,
+        })
+        .from(contextDrafts)
+        .innerJoin(suggestions, reviewedSuggestionDraft)
+        .where(
+          and(
+            eq(contextDrafts.workspaceId, workspaceId),
+            filter.suggestionId
+              ? eq(suggestions.id, filter.suggestionId)
+              : undefined,
+            filter.draftId ? eq(contextDrafts.id, filter.draftId) : undefined,
+          ),
+        );
+
     async function submissions(tx: SqlExecutor, workspaceId: string) {
       const rows = await tx
         .selectDistinctOn([suggestions.revision, suggestions.contributorId], {
@@ -7544,34 +7591,32 @@ export async function createApp(options: AppOptions) {
           id
             ? (actors.find((a) => a.id === id && !a.deleted)?.name ?? "Ghost")
             : null;
-        const drafts = await db
-          .select({ id: contextDrafts.id, status: contextDrafts.status })
-          .from(contextDrafts)
-          .where(
-            and(
-              eq(contextDrafts.workspaceId, workspaceId),
-              eq(contextDrafts.publicationOperationId, contextDrafts.id),
-              inArray(
-                contextDrafts.id,
-                rows.flatMap(({ suggestion: s }) =>
-                  s.acceptedChange ? [s.acceptedChange.requestId] : [],
-                ),
-              ),
-            ),
-          );
+        const drafts = await suggestionDrafts(db, workspaceId);
+        const pinSource = reviewSource(source.connection);
         return rows.map(({ suggestion, base, name, deleted, head }) => {
           const story = source.artifacts.find(
             (a) => a.id === base.stableId && a.type === "story",
           );
+          const draft = drafts.find((d) => d.suggestionId === suggestion.id);
+          const canReview = !suggestion.publisherId || !!draft?.retryRequestId;
           const stale =
-            !!suggestion.acceptedChange &&
-            (suggestion.reviewedHead !== head.id ||
-              suggestion.acceptedChange.baseRevision !== source.revision);
+            canReview &&
+            acceptanceIsStale(suggestion, source.revision, head.id, pinSource);
+          const change =
+            !stale && canReview && suggestion.acceptedChange
+              ? contextChangeSchema.strip().parse({
+                  ...suggestion.acceptedChange,
+                  requestId:
+                    draft?.retryRequestId ??
+                    suggestion.acceptedChange.requestId,
+                })
+              : null;
           return {
             pin: {
               id: suggestion.id,
               baseRevision: source.revision,
               latest: head.id,
+              source: pinSource,
             },
             title: base.title,
             original: base.text,
@@ -7581,13 +7626,8 @@ export async function createApp(options: AppOptions) {
             disabled: policy.mode === "disabled",
             reviewer: actor(suggestion.reviewerId),
             publisher: actor(suggestion.publisherId),
-            publication:
-              drafts.find((d) => d.id === suggestion.acceptedChange?.requestId)
-                ?.status ?? null,
-            change:
-              stale || suggestion.publisherId
-                ? null
-                : suggestion.acceptedChange,
+            publication: draft?.status ?? null,
+            change,
             publicationMode: workspace!.mode,
             stale,
             status: suggestion.status,
@@ -7604,6 +7644,12 @@ export async function createApp(options: AppOptions) {
         409,
         "suggestion_changed",
         "Reload and compare the latest suggestion and story.",
+      );
+    const publishFromSuggestions = () =>
+      new HttpError(
+        409,
+        "publish_from_suggestions",
+        "Open Suggested changes to check publication for this draft.",
       );
     app.post(
       "/api/workspaces/:workspaceId/suggestions",
@@ -7644,21 +7690,31 @@ export async function createApp(options: AppOptions) {
             !row ||
             row.head.id !== input.latest ||
             connection?.currentRevision !== input.baseRevision ||
-            connection.status !== "current"
+            connection.status !== "current" ||
+            connection.pendingUrl ||
+            !isDeepStrictEqual(input.source, reviewSource(connection))
           )
             throw changedSuggestion();
-          const previous = row.suggestion.acceptedChange;
+          const [draft] = row.suggestion.publisherId
+            ? await suggestionDrafts(tx, workspaceId, {
+                suggestionId: input.id,
+              })
+            : [];
           if (
             row.suggestion.status !== "submitted" &&
             !(
-              previous &&
-              !row.suggestion.publisherId &&
-              (previous.baseRevision !== input.baseRevision ||
-                row.suggestion.reviewedHead !== input.latest)
+              (!row.suggestion.publisherId || draft?.retryRequestId) &&
+              acceptanceIsStale(
+                row.suggestion,
+                input.baseRevision,
+                input.latest,
+                input.source,
+              )
             )
           )
             throw changedSuggestion();
-          let acceptedChange = null;
+          let acceptedChange: typeof suggestions.$inferSelect.acceptedChange =
+            null;
           if (input.decision === "accepted") {
             if ((await suggestionPolicy(tx, workspaceId)).mode === "disabled")
               throw changedSuggestion();
@@ -7670,18 +7726,35 @@ export async function createApp(options: AppOptions) {
               !story ||
               !artifact ||
               source?.revision !== input.baseRevision ||
-              source.connection.id !== connection.id ||
+              !isDeepStrictEqual(
+                reviewSource(source.connection),
+                input.source,
+              ) ||
               input.markdown === artifact.markdown ||
               !input.markdown.includes(row.suggestion.text)
             )
               throw changedSuggestion();
-            acceptedChange = contextChangeSchema.parse({
+            const change = contextChangeSchema.parse({
               requestId: randomUUID(),
               existing: true,
               path: story.path,
               baseRevision: input.baseRevision,
               artifact: { ...artifact, markdown: input.markdown },
             });
+            const base = source.files.find((file) => file.path === story.path);
+            const errors = validateContextDraft(
+              source.files,
+              change.path,
+              renderContextArtifact(base?.content ?? "", change.artifact),
+              source.capabilities,
+            );
+            if (errors.length)
+              throw new HttpError(
+                422,
+                "validation_failed",
+                errors.map((error) => error.message).join(" "),
+              );
+            acceptedChange = { ...change, source: input.source };
           }
           await tx
             .update(suggestions)
@@ -7689,6 +7762,7 @@ export async function createApp(options: AppOptions) {
               status: input.decision,
               feedback,
               reviewerId: user.id,
+              publisherId: null,
               posted: !!acceptedChange,
               acceptedChange,
               reviewedHead: input.latest,
@@ -11483,7 +11557,24 @@ export async function createApp(options: AppOptions) {
             .where(
               sql`${suggestions.acceptedChange}->>'requestId' = ${input.requestId}`,
             );
-          if (reserved?.id !== input.suggestionId) throw changedSuggestion();
+          const [retry] = await tx
+            .select({
+              draftId: sql<string>`${sessionEvents.payload}->>'draftId'`,
+              suggestionId: sql<string>`${sessionEvents.payload}->>'suggestionId'`,
+            })
+            .from(sessionEvents)
+            .where(
+              eq(
+                sessionEvents.operationKey,
+                `suggestion-publication-retry:${input.requestId}`,
+              ),
+            );
+          if ((retry?.suggestionId ?? reserved?.id) !== input.suggestionId)
+            throw changedSuggestion();
+          if (retry)
+            await tx.execute(
+              sql`select pg_advisory_xact_lock(hashtext(${`draft:${retry.draftId}`}))`,
+            );
           if (input.suggestionId) {
             await tx
               .select({ id: workspaces.id })
@@ -11494,12 +11585,25 @@ export async function createApp(options: AppOptions) {
               (r) => r.suggestion.id === input.suggestionId,
             );
             const accepted = row?.suggestion.acceptedChange;
+            const [draft] = retry
+              ? await suggestionDrafts(tx, workspaceId, {
+                  suggestionId: input.suggestionId,
+                }).for("update", { of: contextDrafts })
+              : [];
             if (
               !row ||
               !accepted ||
-              row.suggestion.publisherId ||
-              row.head.id !== row.suggestion.reviewedHead ||
-              accepted.requestId !== input.requestId ||
+              (retry
+                ? draft?.id !== retry.draftId ||
+                  draft.retryRequestId !== input.requestId
+                : row.suggestion.publisherId ||
+                  accepted.requestId !== input.requestId) ||
+              acceptanceIsStale(
+                row.suggestion,
+                change.baseRevision,
+                row.head.id,
+                reviewSource(prepared.source.connection),
+              ) ||
               accepted.path !== input.path ||
               accepted.baseRevision !== input.baseRevision ||
               !isDeepStrictEqual(accepted.artifact, input.artifact) ||
@@ -11578,7 +11682,13 @@ export async function createApp(options: AppOptions) {
               input.artifact,
             );
           let record;
-          if (input.savedDraft) {
+          if (retry) {
+            [record] = await tx
+              .update(contextDrafts)
+              .set({ ...publishing, lastSavedByUserId: user.id })
+              .where(eq(contextDrafts.id, retry.draftId))
+              .returning();
+          } else if (input.savedDraft) {
             const draft = await loadDraft(
               user.id,
               workspaceId,
@@ -11596,6 +11706,12 @@ export async function createApp(options: AppOptions) {
                 "draft_changed",
                 "Compare the latest shared draft before submitting.",
               );
+            if (
+              change.renderedMarkdown === draft.renderedMarkdown &&
+              (await suggestionDrafts(tx, workspaceId, { draftId: draft.id }))
+                .length
+            )
+              throw publishFromSuggestions();
             [record] = await tx
               .update(contextDrafts)
               .set({ ...publishing, lastSavedByUserId: user.id })
@@ -11621,6 +11737,7 @@ export async function createApp(options: AppOptions) {
               requestedByUserId: user.id,
               action,
               publicationMode: input.publicationMode,
+              ...(input.suggestionId && { suggestionId: input.suggestionId }),
               ...(input.reviewUpdate && { reviewUpdate: input.reviewUpdate }),
             },
           });
@@ -12549,6 +12666,11 @@ export async function createApp(options: AppOptions) {
               "draft_changed",
               "The draft changed while publication was being prepared; review the latest preview",
             );
+          if (
+            (await suggestionDrafts(tx, workspaceId, { draftId: current.id }))
+              .length
+          )
+            throw publishFromSuggestions();
           const connection = await lockDraftSource(tx, current.connectionId);
           if (
             connection?.currentRevision !== current.baseRevision ||

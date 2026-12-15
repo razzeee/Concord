@@ -1518,21 +1518,23 @@ export const changeSuggestionPolicySchema = suggestionPolicySchema
   .strict();
 export type SuggestionPolicy = z.infer<typeof suggestionPolicySchema>;
 const suggestionVersion = z.number().int().nonnegative();
-const suggestionText = z
-  .string()
-  .trim()
-  .min(1)
-  .max(20000)
-  .refine(
-    (value) =>
-      !/[<`]|~~~|^\s*(?:#!|---\s*$)|(?:javascript|vbscript|data)\s*:/im.test(
-        value,
-      ) &&
-      !/\p{Cc}/u.test(
-        value.replaceAll("\n", "").replaceAll("\r", "").replaceAll("\t", ""),
-      ),
-    "Suggest plain text without markup or executable content.",
-  );
+const plainSuggestionText = (maxLength: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(maxLength)
+    .refine(
+      (value) =>
+        !/[<`]|~~~|^\s*(?:#!|---\s*$)|(?:javascript|vbscript|data)\s*:/im.test(
+          value,
+        ) &&
+        !/\p{Cc}/u.test(
+          value.replaceAll("\n", "").replaceAll("\r", "").replaceAll("\t", ""),
+        ),
+      "Suggest plain text without markup or executable content.",
+    );
+const suggestionText = plainSuggestionText(20000);
 export const editSuggestionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("save"),
@@ -2055,6 +2057,12 @@ const suggestionPin = z.object({
   id: idSchema,
   baseRevision: runnerCheckoutSchema.shape.revision,
   latest: idSchema,
+  source: z
+    .object({
+      connectionId: idSchema,
+      generation: z.number().int().positive(),
+    })
+    .strict(),
 });
 export const decideSuggestionSchema = z.discriminatedUnion("decision", [
   suggestionPin
@@ -2066,7 +2074,7 @@ export const decideSuggestionSchema = z.discriminatedUnion("decision", [
   suggestionPin
     .extend({
       decision: z.literal("changes_requested"),
-      feedback: suggestionText.pipe(z.string().max(1000)),
+      feedback: plainSuggestionText(1000),
     })
     .strict(),
   suggestionPin.extend({ decision: z.literal("declined") }).strict(),
@@ -2284,6 +2292,7 @@ export const contextDraftPublicationJobSchema = z
   .object({
     workspaceId: idSchema,
     draftId: idSchema,
+    suggestionId: idSchema.optional(),
     reviewUpdate: contextChangeSchema.shape.reviewUpdate,
     publicationMode: contextPublicationModeSchema.optional(),
     operationId: idSchema,

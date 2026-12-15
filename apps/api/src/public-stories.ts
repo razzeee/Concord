@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { containsSecret } from "./publication-preview.js";
+import { reviewedSuggestionDraft } from "./suggestion-publication.js";
 import { visibleComments } from "./discussions.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
@@ -179,8 +180,7 @@ export function registerPublicStories(
             publication: sql<"pending" | "published" | null>`(
             select case when ${contextDrafts.status}='published' then 'published'
               when ${contextDrafts.status} in ('publishing','reviewing') then 'pending' end
-            from ${contextDrafts} where ${contextDrafts.id}=(${suggestions.acceptedChange}->>'requestId')::uuid
-            and ${contextDrafts.publicationOperationId}=${contextDrafts.id}
+            from ${contextDrafts} where ${reviewedSuggestionDraft}
           )`,
           })
           .from(suggestions)
