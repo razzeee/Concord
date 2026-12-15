@@ -1,5 +1,6 @@
 import { crc32 } from "node:zlib";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { createServer } from "node:http";
 import sharp from "sharp";
 import type { RepositorySnapshotReader } from "@concord/git";
@@ -9263,7 +9264,9 @@ integration("walking-skeleton API", () => {
     });
   });
 
-  test("published gap scans share cited discrepancies without editing context", async () => {
+  test("published gap scans share cited discrepancies without editing context", async ({
+    onTestFinished,
+  }) => {
     const owner = await signIn();
     const viewer = await signIn("viewer@example.com");
     const outsider = await signIn("outsider@example.com");
@@ -9314,7 +9317,7 @@ integration("walking-skeleton API", () => {
         jobId: "published",
         status: "completed",
         current: true,
-        artifactCount: 6,
+        artifactCount: 8,
       })
       .returning();
     const quote = "Customers must be able to download receipts.";
@@ -9323,7 +9326,7 @@ integration("walking-skeleton API", () => {
     const deadline = "Customers must request refunds within 30 days.";
     const confirmation = "Customers must receive a confirmation email.";
     const criterion = "Customers must request refunds within 60 days.";
-    const [requirement, , , refund, request] = await database.db
+    const [requirement, , , refund, request, , sky, music] = await database.db
       .insert(indexedContextArtifacts)
       .values(
         (
@@ -9359,6 +9362,13 @@ integration("walking-skeleton API", () => {
               "Rewards",
               "Maybe add a rewards program.",
             ],
+            [
+              "persona",
+              "observer",
+              "Observer",
+              "Astronomers track lunar eclipses.",
+            ],
+            ["persona", "choir", "Choir", "Singers rehearse harmonies."],
           ] as const
         ).map(([type, id, title, markdown]) => ({
           runId: run!.id,
@@ -9424,7 +9434,7 @@ integration("walking-skeleton API", () => {
     });
     expect(result.json()).not.toHaveProperty("cost");
     const processScan = async (id: string) => {
-      execFileSync(
+      await promisify(execFile)(
         process.execPath,
         [
           "--import",
@@ -9437,7 +9447,7 @@ integration("walking-skeleton API", () => {
         import {processGapScan} from "../worker/src/gap-scans.ts";
         const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
         const [job]=await db.select().from(jobOutbox).where(eq(jobOutbox.id,process.argv[1]));
-        await processGapScan(db,job.payload);
+        await processGapScan(db,job.payload,Buffer.alloc(32,7).toString("base64"));
         await pool.end();
       `,
           id,
@@ -9519,7 +9529,7 @@ integration("walking-skeleton API", () => {
       )
       .returning();
     const all = (await preview()).json();
-    expect(all.documentCount).toBe(6);
+    expect(all.documentCount).toBe(8);
     expect(all.repositories).toHaveLength(2);
     expect(all.designs).toEqual([
       { id: design!.id, name: "Checkout", snapshotId: snapshot!.id },
@@ -9655,12 +9665,150 @@ integration("walking-skeleton API", () => {
       ]),
     });
     expect((await get("gaps", viewer)).json()).toEqual(gaps);
-    await scan();
+    const prompts: string[] = [];
+    const lunar = {
+      title: "Plan an observation",
+      description: "Suggest a reminder before a lunar eclipse.",
+    };
+    const choir = {
+      title: "Rehearse one part",
+      description: "Let singers isolate a harmony.",
+    };
+    let response: object | undefined;
+    const provider = createServer(async (req, res) => {
+      let prompt = "";
+      for await (const chunk of req) prompt += chunk;
+      prompts.push(prompt);
+      const source = prompt.includes("lunar") ? sky! : music!;
+      const content = JSON.stringify(
+        response ?? {
+          ideas: [
+            {
+              ...(source === sky ? lunar : choir),
+              sourceId: source.id,
+              quote: source.markdown,
+            },
+          ],
+        },
+      );
+      const choice = {
+        index: 0,
+        delta: { role: "assistant", content },
+        finish_reason: "stop",
+      };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({ id: "idea", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [choice], usage: { prompt_tokens: 12, completion_tokens: 10, total_tokens: 22 } })}\n\ndata: [DONE]\n\n`,
+      );
+    });
+    await new Promise<void>((resolve) =>
+      provider.listen(0, "127.0.0.1", resolve),
+    );
+    onTestFinished(() => {
+      provider.close();
+    });
+    const bot = await start(
+      owner,
+      {
+        scope: "workspace_bot",
+        name: "Ideas",
+        provider: "openai",
+        model: "test-model",
+        allowedCapabilities: ["core", "product"],
+        baseUrl: `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`,
+        credential: "fixture",
+      },
+      "agents",
+    );
+    expect(bot.statusCode, bot.body).toBe(201);
+    const ideasScope = { documentIds: [sky!.id], includeIdeas: true };
+    const ideasPreview = await preview(ideasScope);
+    expect(ideasPreview.statusCode, ideasPreview.body).toBe(200);
+    const { previewId } = ideasPreview.json();
+    expect(
+      (await start(owner, { documentIds: ideasScope.documentIds, previewId }))
+        .statusCode,
+    ).toBe(409);
+    const explored = await scan({ ...ideasScope, previewId });
+    expect(explored.ideas).toEqual([
+      {
+        sourceTitle: "Observer",
+        ...lunar,
+      },
+    ]);
+    expect(
+      (await get(`gap-scans/${explored.id}`, viewer)).json().ideas,
+    ).toEqual([]);
+    expect((await scan()).ideas).toEqual([]);
+    expect((await get(`gap-scans/${explored.id}`)).json().ideas).toEqual(
+      explored.ideas,
+    );
+    expect((await processScan(explored.id)).ideas).toEqual(explored.ideas);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(sky!.markdown);
+    expect(prompts[0]).not.toMatch(/harmonies|receipts|refunds/i);
+    expect(
+      (await get(`ai-usage?scope=workspace_bot&runId=${explored.id}`)).json(),
+    ).toMatchObject({ totals: { calls: 1 }, runs: [{ kind: "authoring" }] });
+    const next = { documentIds: [music!.id], includeIdeas: true };
+    const second = await scan({
+      ...next,
+      previewId: (await preview(next)).json().previewId,
+    });
+    expect(second.ideas).toEqual([{ sourceTitle: "Choir", ...choir }]);
+    expect(prompts[1]).not.toContain("lunar");
+    response = { ideas: [] };
+    expect(await scan({ ...ideasScope, previewId })).toMatchObject({
+      ideas: [],
+      ideasUnavailable: false,
+    });
+    response = {
+      ideas: [
+        {
+          ...lunar,
+          sourceId: sky!.id,
+          quote: "Observers requested reminders.",
+        },
+      ],
+    };
+    expect(await scan({ ...ideasScope, previewId })).toMatchObject({
+      ideas: [],
+      ideasUnavailable: true,
+    });
+    const disable = await app.inject({
+      method: "PATCH",
+      url: `${url}/agents/${bot.json().id}`,
+      headers: { cookie: owner, origin },
+      payload: { allowedCapabilities: ["core"] },
+    });
+    expect(disable.statusCode, disable.body).toBe(200);
+    expect(await scan({ ...ideasScope, previewId })).toMatchObject({
+      ideas: [],
+      ideasUnavailable: true,
+    });
+    expect(prompts).toHaveLength(4);
     expect((await get("gaps")).json()).toEqual(gaps);
     expect(await sources()).toEqual(before);
     expect((await start(viewer)).statusCode).toBe(403);
     expect((await start(outsider)).statusCode).toBe(404);
     expect((await get("gaps", outsider)).statusCode).toBe(404);
+    const [idea] = explored.ideas;
+    const ideaDraft = await start(
+      owner,
+      {
+        requestId: crypto.randomUUID(),
+        artifact: {
+          title: idea.title,
+          status: "proposed",
+          owners: ["po@example.com"],
+          relationships: [],
+          markdown: `## Description\n\n${idea.description}\n\n## Acceptance criteria\n`,
+        },
+      },
+      "stories/drafts",
+    );
+    expect(ideaDraft.statusCode, ideaDraft.body).toBe(201);
+    expect((await get("gaps")).json()).toEqual(gaps);
     const saved = await app.inject({
       method: "POST",
       url: `${url}/stories/drafts`,
@@ -9780,7 +9928,7 @@ integration("walking-skeleton API", () => {
       items: [],
       openCount: 0,
     });
-  }, 30000);
+  }, 60000);
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
     const ownerCookie = await signIn();

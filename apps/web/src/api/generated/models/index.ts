@@ -442,6 +442,7 @@ export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemRelatedEvidence';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemScope';
 export * from './getApiWorkspacesWorkspaceIdGaps200ItemsItemStatus';
 export * from './getApiWorkspacesWorkspaceIdGapScansScanId200';
+export * from './getApiWorkspacesWorkspaceIdGapScansScanId200IdeasItem';
 export * from './getApiWorkspacesWorkspaceIdGapScansScanId200Scope';
 export * from './getApiWorkspacesWorkspaceIdGapScansScanId200Selection';
 export * from './getApiWorkspacesWorkspaceIdGapScansScanId200SelectionDesignsItem';
@@ -1464,6 +1465,7 @@ export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolveBodyArtifactRel
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolveBodyArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdDraftsDraftIdResolveBodyArtifactType';
 export * from './postApiWorkspacesWorkspaceIdGapScans202';
+export * from './postApiWorkspacesWorkspaceIdGapScans202IdeasItem';
 export * from './postApiWorkspacesWorkspaceIdGapScans202Scope';
 export * from './postApiWorkspacesWorkspaceIdGapScans202Selection';
 export * from './postApiWorkspacesWorkspaceIdGapScans202SelectionDesignsItem';

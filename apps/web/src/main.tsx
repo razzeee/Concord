@@ -1216,6 +1216,7 @@ declare module "@tanstack/react-router" {
     router: typeof router;
   }
   interface HistoryState {
+    productIdea?: concord.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["ideas"][number];
     browserCheckDraft?: string;
     openPublishedStory?: boolean;
   }
@@ -6363,6 +6364,9 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { editId } = newStoryRoute.useParams();
   const search = newStoryRoute.useSearch();
+  const idea = useLocation({
+    select: (location) => location.state.productIdea,
+  });
   const { data: workspace } = useWorkspace(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
   const user = session.data?.user.email;
@@ -6419,12 +6423,12 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           : {
               id: `story-${editId}`,
               type: "story",
-              title: "",
+              title: idea?.title ?? "",
               status: "proposed",
               owners: [user],
               capabilities: ["product"],
               relationships: [],
-              markdown: "## Description\n\n## Acceptance criteria\n",
+              markdown: `## Description\n\n${idea ? `${idea.description}\n\n` : ""}## Acceptance criteria\n`,
             });
   const initialChange = initialArtifact && {
     requestId: editId,

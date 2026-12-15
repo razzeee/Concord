@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ErrorAlert, useWorkspace } from "@/lib/page-primitives";
+import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 
 type Props = {
   workspaceId: string;
@@ -91,6 +92,7 @@ function Scope({
   const [input, setInput] = useState({
     ...(label !== undefined && { documentIds: initial.documentIds }),
     focus: "",
+    includeIdeas: false,
     repositoryIds: initial.repositories.map((r) => r.id),
     designIds: initial.designs.map((d) => d.id),
   });
@@ -108,7 +110,11 @@ function Scope({
   if (start.isSuccess)
     return (
       <>
-        <p role="status">Scan queued</p>
+        {input.includeIdeas ? (
+          <ProductIdeas workspaceId={workspaceId} scanId={start.data.id} />
+        ) : (
+          <p role="status">Scan queued</p>
+        )}
         <DialogFooter>
           <Button onClick={close}>Done</Button>
         </DialogFooter>
@@ -179,6 +185,15 @@ function Scope({
             </fieldset>
           );
         })}
+        <label className="flex items-center gap-2">
+          <Checkbox
+            checked={input.includeIdeas}
+            onCheckedChange={(includeIdeas) =>
+              setInput({ ...input, includeIdeas: includeIdeas === true })
+            }
+          />
+          Include product ideas
+        </label>
         <p role="status" className="text-muted-foreground tabular-nums">
           {preview
             ? `${preview.documentCount} document${preview.documentCount === 1 ? "" : "s"}, ${preview.repositories.length} ${preview.repositories.length === 1 ? "repository" : "repositories"}, ${preview.designs.length} design${preview.designs.length === 1 ? "" : "s"}`
@@ -207,5 +222,71 @@ function Scope({
         </Button>
       </DialogFooter>
     </>
+  );
+}
+
+function ProductIdeas({
+  workspaceId,
+  scanId,
+}: {
+  workspaceId: string;
+  scanId: string;
+}) {
+  const scan = concord.useGetApiWorkspacesWorkspaceIdGapScansScanId(
+    workspaceId,
+    scanId,
+    {
+      query: {
+        refetchInterval: ({ state }) =>
+          state.data?.status === "queued" ? 1500 : false,
+      },
+    },
+  );
+  if (scan.error) return <ErrorAlert message={scan.error.message} />;
+  if (!scan.data || scan.data.status === "queued")
+    return <p role="status">Waiting for scan results...</p>;
+  if (scan.data.status === "failed")
+    return (
+      <ErrorAlert message="Scan failed. Check your sources and try again." />
+    );
+  return (
+    <section className="grid gap-3">
+      <h3 className="font-medium">Product ideas</h3>
+      <p className="text-muted-foreground" role="status">
+        {scan.data.ideasUnavailable
+          ? "Product ideas are unavailable. You can still review the gaps."
+          : scan.data.ideas.length
+            ? "These suggestions stay in this scan and do not count as gaps."
+            : "No product ideas for this scan."}
+      </p>
+      {scan.data.ideas.map((idea, index) => (
+        <Idea key={index} workspaceId={workspaceId} idea={idea} />
+      ))}
+    </section>
+  );
+}
+
+function Idea({
+  workspaceId,
+  idea,
+}: {
+  workspaceId: string;
+  idea: concord.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["ideas"][number];
+}) {
+  const draft = useCreateStoryDraft(workspaceId, idea);
+  return (
+    <div className="grid gap-2 border-t pt-3 wrap-anywhere">
+      <h4 className="font-medium">{idea.title}</h4>
+      <p className="text-muted-foreground">Based on {idea.sourceTitle}</p>
+      <p>{idea.description}</p>
+      <Button
+        variant="outline"
+        className="justify-self-start"
+        disabled={draft.isPending}
+        onClick={draft.create}
+      >
+        Preview story
+      </Button>
+    </div>
   );
 }

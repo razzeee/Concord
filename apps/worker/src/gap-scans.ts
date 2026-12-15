@@ -17,14 +17,19 @@ import {
 import { decideWorkspaceAction } from "@concord/policy";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { currentDocument, documentGaps } from "./document-gaps.js";
+import { suggestProductIdeas } from "./product-ideas.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
-export async function processGapScan(db: Database, input: unknown) {
+export async function processGapScan(
+  db: Database,
+  input: unknown,
+  encryptionKey?: string,
+) {
   const { scanId } = gapScanJobSchema.parse(input);
   const queued = and(eq(gapScans.id, scanId), eq(gapScans.status, "queued"));
-  try {
-    await db.transaction(async (tx) => {
+  function run(ideaResult?: typeof gapScans.$inferSelect.ideaResult) {
+    return db.transaction(async (tx) => {
       const [scan] = await tx
         .select()
         .from(gapScans)
@@ -105,6 +110,15 @@ export async function processGapScan(db: Database, input: unknown) {
       const stories = readable.filter((a) => a.type === "story");
       if (stories.length !== artifacts.filter((a) => a.type === "story").length)
         return fail("incomplete_coverage");
+      const selected = scan.selection && new Set(scan.selection.documentIds);
+      if (scan.selection?.includeIdeas && !scan.ideaResult && selected) {
+        await tx
+          .update(gapScans)
+          .set({ ideaResult: { ideas: null } })
+          .where(queued);
+        const subjects = readable.filter((a) => selected.has(a.id));
+        return () => suggestProductIdeas(db, scan, subjects, encryptionKey);
+      }
       const storyIds = new Set(stories.map((s) => s.id));
       const linked = new Set<string>();
       const connections = new Map<string, Set<string>>();
@@ -131,7 +145,6 @@ export async function processGapScan(db: Database, input: unknown) {
         }
       }
       const covered = storyCoverage(stories);
-      const selected = scan.selection && new Set(scan.selection.documentIds);
       const findings = documentGaps(
         readable,
         artifacts,
@@ -187,11 +200,16 @@ export async function processGapScan(db: Database, input: unknown) {
         .update(gapScans)
         .set({
           status: "completed",
+          ideaResult,
           storyCount: stories.length,
           completedAt: new Date(),
         })
         .where(queued);
     });
+  }
+  try {
+    const generate = await run();
+    if (generate) await run({ ideas: await generate() });
   } catch (error) {
     await db
       .update(gapScans)

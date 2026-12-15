@@ -63047,6 +63047,9 @@
                   "focus": {
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "includeIdeas": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -63095,6 +63098,9 @@
                     },
                     "focus": {
                       "type": "string"
+                    },
+                    "includeIdeas": {
+                      "type": "boolean"
                     },
                     "repositories": {
                       "type": "array",
@@ -63291,6 +63297,9 @@
                     "type": "string",
                     "maxLength": 500
                   },
+                  "includeIdeas": {
+                    "type": "boolean"
+                  },
                   "previewId": {
                     "type": "string",
                     "minLength": 64,
@@ -63359,6 +63368,9 @@
                             },
                             "focus": {
                               "type": "string"
+                            },
+                            "includeIdeas": {
+                              "type": "boolean"
                             },
                             "repositories": {
                               "type": "array",
@@ -63434,6 +63446,36 @@
                         }
                       ]
                     },
+                    "ideas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1500
+                          },
+                          "sourceTitle": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "description",
+                          "sourceTitle"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "ideasUnavailable": {
+                      "type": "boolean"
+                    },
                     "revision": {
                       "type": "string"
                     },
@@ -63468,6 +63510,7 @@
                     "id",
                     "scope",
                     "selection",
+                    "ideas",
                     "revision",
                     "status",
                     "storyCount",
@@ -63629,6 +63672,9 @@
                             "focus": {
                               "type": "string"
                             },
+                            "includeIdeas": {
+                              "type": "boolean"
+                            },
                             "repositories": {
                               "type": "array",
                               "items": {
@@ -63703,6 +63749,36 @@
                         }
                       ]
                     },
+                    "ideas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1500
+                          },
+                          "sourceTitle": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "description",
+                          "sourceTitle"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "ideasUnavailable": {
+                      "type": "boolean"
+                    },
                     "revision": {
                       "type": "string"
                     },
@@ -63737,6 +63813,7 @@
                     "id",
                     "scope",
                     "selection",
+                    "ideas",
                     "revision",
                     "status",
                     "storyCount",
