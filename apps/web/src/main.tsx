@@ -1510,57 +1510,31 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
     <Link
       to="/$workspaceSlug"
       params={{ workspaceSlug: workspace.slug }}
-      className="group block no-underline"
+      className="group flex items-center gap-3 rounded-md bg-card p-4 text-card-foreground no-underline ring-1 ring-border transition-colors hover:ring-primary/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
-      <Card
-        className={`h-full transition-colors group-hover:border-primary/50 ${archived ? "border-border/70 bg-card/60 opacity-85 group-hover:opacity-100" : ""}`}
+      <span
+        aria-hidden="true"
+        className={`grid size-11 shrink-0 place-items-center rounded-md text-xl font-semibold uppercase ${archived ? "bg-muted text-muted-foreground" : "bg-primary/10 text-primary"}`}
       >
-        <CardHeader>
-          <CardTitle className="flex items-center justify-between gap-2 text-lg font-semibold group-hover:text-primary">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate">{workspace.name}</span>
-              {archived ? (
-                <Badge variant="outline" className="shrink-0">
-                  Archived
-                </Badge>
-              ) : null}
+        {Array.from(workspace.name)[0]}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-base font-semibold wrap-anywhere group-hover:text-primary">
+          {workspace.organizationName ? (
+            <span className="font-normal text-muted-foreground">
+              {workspace.organizationName} /{" "}
             </span>
-            <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-          </CardTitle>
-          <CardDescription>
-            {workspace.organizationName ? (
-              <span className="block truncate">
-                {workspace.organizationName}:{" "}
-                {workspace.organizationRole ? (
-                  `Inherited access as ${workspace.organizationRole}`
-                ) : (
-                  <span>Outside collaborator</span>
-                )}
-              </span>
-            ) : null}
-            <span className="capitalize">
-              {workspace.organizationName && !workspace.inheritedOnly
-                ? "Direct assignment: "
-                : null}
-              {workspace.roles.join(", ").replaceAll("_", " ")}
-            </span>
-            {archived
-              ? " · Read-only"
-              : `, ${workspace.contextPublicationMode === "forge_review" ? "pull request review required" : "direct publish"}`}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul aria-label="Capabilities" className="flex flex-wrap gap-1.5">
-            {workspace.capabilities.map((capability) => (
-              <li key={capability}>
-                <Badge variant="secondary" className="capitalize">
-                  {capability}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        </CardContent>
-      </Card>
+          ) : null}
+          {workspace.name}
+        </div>
+        <p className="text-sm text-muted-foreground capitalize">
+          {workspace.capabilities.join(", ")}
+        </p>
+        {archived ? (
+          <p className="text-sm text-muted-foreground">Archived, read-only</p>
+        ) : null}
+      </div>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
     </Link>
   );
 }
@@ -1636,14 +1610,8 @@ function WorkspaceList({
   );
   return (
     <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
-      <section className="flex flex-col items-start justify-between gap-4 pb-8 sm:flex-row sm:items-end">
-        <div className="flex flex-col gap-1.5">
-          <h1 className={displayTitle}>Workspaces</h1>
-          <p className="text-sm text-muted-foreground">
-            Open a workspace to manage stories, designs, code, and agent
-            threads.
-          </p>
-        </div>
+      <section className="flex flex-col items-start justify-between gap-4 pb-6 sm:flex-row sm:items-center">
+        <h1 className={displayTitle}>Workspaces</h1>
         <div className="flex flex-wrap gap-2">
           <OrganizationsDialog />
           {canCreate ? (
@@ -1715,8 +1683,8 @@ function WorkspaceList({
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {workspaces.isPending ? (
           <>
-            <Skeleton className="h-36 rounded-xl" />
-            <Skeleton className="h-36 rounded-xl" />
+            <Skeleton className="h-19 rounded-md" />
+            <Skeleton className="h-19 rounded-md" />
           </>
         ) : null}
         {activeWorkspaces.map((workspace) => (

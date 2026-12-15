@@ -121,7 +121,9 @@ test("Owners and Admins manage an organization while Members read its workspaces
   await admin.reload();
   await expect(row.getByText("Outside collaborator")).toBeVisible();
   await member.goto("/");
-  await expect(member.getByText("Outside collaborator")).toBeVisible();
+  const workspace = member.getByRole("link", { name: new RegExp(name) });
+  await expect(workspace).toBeVisible();
+  await expect(workspace).not.toContainText("Outside collaborator");
   await row.getByRole("button", { name: "Remove" }).click();
   await admin
     .getByRole("button", { name: "Remove member", exact: true })
