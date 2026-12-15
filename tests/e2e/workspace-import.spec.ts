@@ -29,6 +29,123 @@ function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
 }
 
 test.describe("Workspace Import", () => {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`authors open editors directly and import from empty Stories in ${colorScheme}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.route(
+        (url) => url.pathname.startsWith("/api/"),
+        (route) => {
+          const path = new URL(route.request().url()).pathname;
+          if (path === `${BASE}/events`)
+            return route.fulfill({
+              contentType: "text/event-stream",
+              body: "",
+            });
+          const responses: Record<string, unknown> = {
+            "/api/session": {
+              user: {
+                id: WORKSPACE_ID,
+                name: "Author",
+                email: "author@example.com",
+              },
+            },
+            "/api/account/theme": { themePreference: "system" },
+            "/api/workspaces": [createWorkspacePayload("product_owner")],
+            [`${BASE}/repositories`]: [
+              {
+                kind: "context",
+                url: "https://git.example/acme/context.git",
+                revision: "a".repeat(40),
+                status: "current",
+              },
+            ],
+            [`${BASE}/artifacts`]: {
+              artifacts: [],
+              sourceStatus: "current",
+              indexStatus: "current",
+            },
+            [`${BASE}/penpot/sources`]: { sources: [] },
+            [`${BASE}/prompts`]: { prompts: [] },
+            [`${BASE}/stories/drafts`]: { drafts: [] },
+            [`${BASE}/drafts`]: { drafts: [] },
+            [`${BASE}/imports`]: { imports: [] },
+            [`${BASE}/analysis-sessions`]: { sessions: [] },
+            [`${BASE}/pull-requests`]: { pullRequests: [] },
+          };
+          return route.fulfill({ json: responses[path] ?? [] });
+        },
+      );
+      const overview = "/acme-product";
+      const stories = `${overview}/product`;
+      await page.goto(stories);
+      await expect(page.getByText("No stories yet")).toBeVisible();
+      const emptyImport = page.getByRole("link", { name: "Import stories" });
+      await expect(emptyImport).toBeVisible();
+      await emptyImport.click();
+      await expect(page).toHaveURL(/\/repositories\/import$/);
+      await page.goBack();
+      await expect(page.getByText("No stories yet")).toBeVisible();
+      const createStory = page.getByRole("button", {
+        name: "New story",
+        exact: true,
+      });
+      await expect(createStory).toHaveCount(2);
+      await createStory.first().focus();
+      await page.keyboard.press("Tab");
+      await expect(
+        page.getByRole("button", { name: "More story actions" }),
+      ).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(
+        page.getByRole("menuitem", { name: "Import stories" }),
+      ).toBeFocused();
+      await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(/\/repositories\/import$/);
+      await page.goBack();
+      await expect(emptyImport).toBeVisible();
+      async function runCommand(name: string) {
+        await page.keyboard.press("Control+k");
+        await page.getByRole("combobox", { name: /Search pages/ }).fill(name);
+        await expect(
+          page.getByRole("option", { name, exact: true }),
+        ).toBeEnabled();
+        await page.keyboard.press("Enter");
+      }
+      await runCommand("Import stories");
+      await expect(page).toHaveURL(/\/repositories\/import$/);
+      for (const [name, list, action] of [
+        [
+          "New document",
+          `${overview}/artifacts`,
+          page.getByRole("link", { name: "New document", exact: true }),
+        ],
+        ["New story", stories, createStory],
+      ] as const) {
+        const editor =
+          name === "New story"
+            ? page.getByLabel("Acceptance criteria", { exact: true })
+            : page.getByLabel(/document type/i);
+        await page.goto(overview);
+        await expect(action).toBeVisible();
+        await expect(action).toBeInViewport({ ratio: 1 });
+        await action.click();
+        await expect(editor).toBeEditable();
+        await page.goto(list);
+        for (const entry of [action.first(), action.last()]) {
+          await expect(action).toHaveCount(2);
+          await entry.click();
+          await expect(editor).toBeEditable();
+          await page.goBack();
+        }
+        await runCommand(name);
+        await expect(editor).toBeEditable();
+      }
+    });
+  }
+
   test("recovers a reloaded Story review and follows direct publication through context indexing", async ({
     page,
   }) => {
@@ -620,8 +737,11 @@ test.describe("Workspace Import", () => {
     await expect(title).toHaveCount(0);
     releaseWorkspace();
     await expect(
-      page.getByRole("link", { name: "Back to workspaces" }),
+      page.getByRole("heading", { name: "404 Page not found" }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Go to workspaces" }),
+    ).toHaveAttribute("href", "/");
   });
 
   test("verifies entry points (Overview callout + dismiss, Sources, Stories, Cmd+K) and RBAC section gating", async ({
@@ -725,7 +845,21 @@ test.describe("Workspace Import", () => {
     await expect(page).toHaveURL(/\/repositories$/);
 
     await page.goto(`/acme-product/product`);
-    await page.getByRole("link", { name: /Import stories/i }).click();
+    const more = page.getByRole("button", { name: "More story actions" });
+    await expect(more).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "New story" }),
+    ).toBeDisabled();
+    await more.press("ArrowDown");
+    const importStories = page.getByRole("menuitem", {
+      name: "Import stories",
+    });
+    await expect(importStories).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(importStories).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/repositories\/import$/);
     await expect(
       page.getByText("Import Stories", { exact: true }),
@@ -770,9 +904,33 @@ test.describe("Workspace Import", () => {
 
     role = "viewer";
     await page.goto("/acme-product");
+    await expect(
+      page.getByRole("heading", { name: "Acme Product" }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "New document" })).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("button", { name: "New story" })).toHaveCount(
+      0,
+    );
     await workspaceNavigation(page);
     await expect(
       navigation.getByRole("link", { name: "Sources", exact: true }),
+    ).toHaveCount(0);
+    await page.goto("/acme-product/product");
+    await expect(page.getByText("No stories yet")).toBeVisible();
+    await expect(more).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "New story" })).toHaveCount(
+      0,
+    );
+    await page.keyboard.press("Control+k");
+    await expect(
+      page.getByRole("option", { name: "Stories", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("option", {
+        name: /New story|New document|Import stories/,
+      }),
     ).toHaveCount(0);
   });
 
