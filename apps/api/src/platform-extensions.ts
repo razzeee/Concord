@@ -208,6 +208,8 @@ import {
   createAgentSkillSchema,
   commitShaSchema,
   storyMockupRequestSchema,
+  bulkStoryEditSchema,
+  type ContextPublicationMode,
   workbenchStorySelectionSchema,
   createCodeReviewSchema,
   createdMcpTokenSchema,
@@ -475,6 +477,10 @@ import {
   parseContextSnapshot,
   renderContextArtifact,
 } from "@concord/context";
+import {
+  applyStoryEdit,
+  editableArtifactFields,
+} from "@concord/context/editable";
 import {
   compareRequirement,
   requirementVersions,
@@ -1287,13 +1293,8 @@ export function registerPlatformExtensionRoutes(
     return (await guidanceSnapshot(repo, repo.url, revision)).files;
   }
 
-  async function guidanceSnapshot(
-    repo: typeof repositoryConnections.$inferSelect,
-    url: string,
-    pin?: string | null,
-  ) {
-    const ref = repo.ref || repo.defaultBranch || "main";
-    const auth = repo.credentialEncrypted
+  function repositoryAuth(repo: typeof repositoryConnections.$inferSelect) {
+    return repo.credentialEncrypted
       ? {
           credential: decryptRepositoryCredential(
             repo.credentialEncrypted,
@@ -1301,6 +1302,15 @@ export function registerPlatformExtensionRoutes(
           ),
         }
       : {};
+  }
+
+  async function guidanceSnapshot(
+    repo: typeof repositoryConnections.$inferSelect,
+    url: string,
+    pin?: string | null,
+  ) {
+    const ref = repo.ref || repo.defaultBranch || "main";
+    const auth = repositoryAuth(repo);
     const revision =
       pin ??
       (options.skillResolver
@@ -1443,10 +1453,7 @@ export function registerPlatformExtensionRoutes(
     );
   }
 
-  async function contextSkillCatalog(
-    ctx: WorkspaceActorContext,
-    access: "read" | "write" = "write",
-  ) {
+  async function contextRepository(ctx: WorkspaceActorContext) {
     const [row] = await db
       .select({
         repo: repositoryConnections,
@@ -1465,6 +1472,14 @@ export function registerPlatformExtensionRoutes(
         ),
       )
       .limit(1);
+    return row;
+  }
+
+  async function contextSkillCatalog(
+    ctx: WorkspaceActorContext,
+    access: "read" | "write" = "write",
+  ) {
+    const row = await contextRepository(ctx);
     if (!row?.repo.url) {
       if (row?.repo.pendingUrl && access === "write")
         throw new ExtensionHttpError(
@@ -1496,172 +1511,25 @@ export function registerPlatformExtensionRoutes(
           "guidance_snapshot_too_large",
           "These skill changes exceed the repository guidance size limits.",
         );
-      const publishBatch = options.skillPublisher;
-      if (!revision || !publishBatch)
+      if (!revision)
         throw new ExtensionHttpError(
           409,
           "context_repository_not_ready",
           "Synchronize the context repository before saving skills.",
         );
-      const review =
-        mode === "forge_review"
-          ? await deliveryRepository(ctx.workspaceId, {
-              repositoryKind: "context",
-              connectionId: repo.id,
-              sourceGeneration: repo.sourceGeneration,
-            })
-          : null;
-      if (mode === "forge_review" && !review)
-        throw new ExtensionHttpError(
-          409,
-          "forge_review_unavailable",
-          "Connect a Git forge to submit skills for review.",
-        );
-      const operationId = crypto.randomUUID();
-      const branch = `concord/skills-${operationId}`;
-      const reviewUrl = await db.transaction(async (tx) => {
-        const [current] = await tx
-          .select({ id: repositoryConnections.id })
-          .from(repositoryConnections)
-          .innerJoin(
-            workspaces,
-            eq(workspaces.id, repositoryConnections.workspaceId),
-          )
-          .where(
-            and(
-              eq(repositoryConnections.id, repo.id),
-              eq(repositoryConnections.sourceGeneration, repo.sourceGeneration),
-              eq(repositoryConnections.generation, repo.generation),
-              isNull(repositoryConnections.pendingUrl),
-              isNull(repositoryConnections.deletedAt),
-              isNull(workspaces.archivedAt),
-              eq(workspaces.contextPublicationMode, mode),
-            ),
-          )
-          .for("update");
-        if (!current)
-          throw new ExtensionHttpError(
-            409,
-            "skill_repository_changed",
-            "Workspace publication settings changed. Reload the skills and retry.",
-          );
-        if (
-          !(await verifyRepositoryAccess(tx, ctx.user.id, ctx.workspaceId, {
-            writeUrl: url,
-          }))
-        )
-          throw new ExtensionHttpError(
-            404,
-            "not_found",
-            "Repository was not found",
-          );
-        let published;
-        try {
-          published = await publishBatch({
-            url,
-            ref,
-            baseRevision: revision,
-            operationId,
-            branch,
-            advanceSource: !review,
-            message,
-            authorName: ctx.user.name,
-            authorEmail: ctx.user.email,
-            ...auth,
-            files: [...catalog.writes].map(([path, content]) => ({
-              path,
-              content,
-            })),
-            removeSkills: catalog.removals,
-          });
-        } catch (error) {
-          if (
-            error instanceof RepositoryPublicationError &&
-            error.code === "stale_base"
-          )
-            throw new ExtensionHttpError(
-              409,
-              "skill_repository_changed",
-              "The context repository changed. Reload the skills and retry.",
-            );
-          throw error;
-        }
-        const pr = review
-          ? await runForgeOp(
-              "skill_review_unavailable",
-              () =>
-                `Skill changes are on branch ${branch}. The pull request could not be confirmed.`,
-              () =>
-                forgeProviderFor(
-                  review.forge,
-                  options.encryptionKey,
-                ).ensurePullRequest({
-                  fullName: review.fullName,
-                  operationId,
-                  title: message,
-                  body: "Apply these workspace skill changes after review.",
-                  base: ref.replace(/^refs\/heads\//, ""),
-                  head: branch,
-                }),
-            )
-          : null;
-        if (!pr) {
-          await retireAdoptedSkills(
-            tx,
-            ctx.workspaceId,
-            [...catalog.writes].map(([path, content]) => ({ path, content })),
-          );
-          const now = new Date();
-          const generation = repo.generation + 1;
-          await tx
-            .update(repositoryConnections)
-            .set({
-              currentRevision: published.revision,
-              generation,
-              sourceTimestamp: now,
-              synchronizedAt: now,
-              status: "current",
-              errorCode: null,
-              updatedAt: now,
-            })
-            .where(eq(repositoryConnections.id, repo.id));
-          await tx.insert(repositoryRevisions).values({
-            connectionId: repo.id,
-            operationId,
-            revision: published.revision,
-            url,
-            ref,
-            sourceGeneration: repo.sourceGeneration,
-            sourceTimestamp: now,
-            synchronizedAt: now,
-          });
-          await enqueueRepositoryReindex(
-            tx,
-            { ...repo, generation },
-            published.revision,
-            true,
-            ctx.user.id,
-            "workspace.setup",
-          );
-        }
-        await recordAudit(tx, {
-          workspaceId: ctx.workspaceId,
-          actorId: ctx.user.id,
-          action: pr ? "agent_skill.review_requested" : "agent_skill.published",
-          targetType: "repository_connection",
-          targetId: repo.id,
-          requestId: reply.request.id,
-          outcome: "succeeded",
-          metadata: {
-            revision: published.revision,
-            operationId,
-            paths: [...catalog.writes.keys(), ...catalog.removals],
-            pullRequest: pr?.number ?? null,
-            pullRequestUrl: pr?.url ?? null,
-            sourceGeneration: repo.sourceGeneration,
-          },
-        });
-        return pr?.url;
+      const { reviewUrl } = await publishContextBatch(ctx, reply, repo, {
+        subject: "skills",
+        mode,
+        url,
+        ref,
+        auth,
+        revision,
+        message,
+        files: [...catalog.writes].map(([path, content]) => ({
+          path,
+          content,
+        })),
+        removeSkills: catalog.removals,
       });
       if (!reviewUrl) return false;
       reply.code(202).send({ ...result, reviewUrl });
@@ -1678,6 +1546,225 @@ export function registerPlatformExtensionRoutes(
       return entry.skill;
     }
     return { catalog, publish, files, skillById };
+  }
+
+  async function publishContextBatch(
+    ctx: WorkspaceActorContext,
+    reply: FastifyReply,
+    repo: typeof repositoryConnections.$inferSelect,
+    {
+      subject,
+      mode,
+      url,
+      ref,
+      auth,
+      revision,
+      message,
+      files,
+      removeSkills,
+    }: {
+      subject: "stories" | "skills";
+      mode: ContextPublicationMode;
+      url: string;
+      ref: string;
+      auth: ReturnType<typeof repositoryAuth>;
+      revision: string;
+      message: string;
+      files: { path: string; content: string }[];
+      removeSkills?: string[];
+    },
+  ) {
+    const publishBatch = options.skillPublisher;
+    if (!publishBatch)
+      throw new ExtensionHttpError(
+        409,
+        "context_repository_not_ready",
+        "Context publication is unavailable.",
+      );
+    const skills = subject === "skills";
+    const review =
+      mode === "forge_review"
+        ? await deliveryRepository(ctx.workspaceId, {
+            repositoryKind: "context",
+            connectionId: repo.id,
+            sourceGeneration: repo.sourceGeneration,
+          })
+        : null;
+    if (mode === "forge_review" && !review)
+      throw new ExtensionHttpError(
+        409,
+        "forge_review_unavailable",
+        `Connect a Git forge to submit ${subject} for review.`,
+      );
+    const operationId = crypto.randomUUID();
+    const branch = `concord/${subject}-${operationId}`;
+    return db.transaction(async (tx) => {
+      if (!skills) {
+        const access = await loadWorkspaceAccess(
+          tx,
+          ctx.user.id,
+          ctx.workspaceId,
+          { forUpdate: true },
+        );
+        if (
+          !access ||
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            "product.use",
+            access.archived,
+          ).outcome !== "allow"
+        )
+          throw new ExtensionHttpError(
+            403,
+            "role_forbidden",
+            "You cannot edit stories in this workspace.",
+          );
+      }
+      const [current] = await tx
+        .select({ id: repositoryConnections.id })
+        .from(repositoryConnections)
+        .innerJoin(
+          workspaces,
+          eq(workspaces.id, repositoryConnections.workspaceId),
+        )
+        .where(
+          and(
+            eq(repositoryConnections.id, repo.id),
+            eq(repositoryConnections.sourceGeneration, repo.sourceGeneration),
+            eq(repositoryConnections.generation, repo.generation),
+            isNull(repositoryConnections.pendingUrl),
+            isNull(repositoryConnections.deletedAt),
+            isNull(workspaces.archivedAt),
+            eq(workspaces.contextPublicationMode, mode),
+          ),
+        )
+        .for("update");
+      if (!current)
+        throw new ExtensionHttpError(
+          409,
+          skills ? "skill_repository_changed" : "stale_base",
+          `Workspace publication settings changed. Reload the ${subject} and retry.`,
+        );
+      if (
+        !(await verifyRepositoryAccess(tx, ctx.user.id, ctx.workspaceId, {
+          writeUrl: url,
+        }))
+      )
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Repository was not found",
+        );
+      let published;
+      try {
+        published = await publishBatch({
+          url,
+          ref,
+          baseRevision: revision,
+          operationId,
+          branch,
+          advanceSource: !review,
+          message,
+          authorName: ctx.user.name,
+          authorEmail: ctx.user.email,
+          ...auth,
+          files,
+          ...(removeSkills && { removeSkills }),
+        });
+      } catch (error) {
+        if (
+          error instanceof RepositoryPublicationError &&
+          error.code === "stale_base"
+        )
+          throw new ExtensionHttpError(
+            409,
+            skills ? "skill_repository_changed" : "stale_base",
+            `The context repository changed. Reload the ${subject} and retry.`,
+          );
+        throw error;
+      }
+      const pr = review
+        ? await runForgeOp(
+            skills ? "skill_review_unavailable" : "story_review_unavailable",
+            () =>
+              `Changes are on branch ${branch}. The pull request could not be confirmed.`,
+            () =>
+              forgeProviderFor(
+                review.forge,
+                options.encryptionKey,
+              ).ensurePullRequest({
+                fullName: review.fullName,
+                operationId,
+                title: message,
+                body: skills
+                  ? "Apply these workspace skill changes after review."
+                  : "Review the changes to the selected stories.",
+                base: ref.replace(/^refs\/heads\//, ""),
+                head: branch,
+              }),
+          )
+        : null;
+      if (!pr) {
+        if (skills) await retireAdoptedSkills(tx, ctx.workspaceId, files);
+        const now = new Date();
+        const generation = repo.generation + 1;
+        await tx
+          .update(repositoryConnections)
+          .set({
+            currentRevision: published.revision,
+            generation,
+            sourceTimestamp: now,
+            synchronizedAt: now,
+            status: "current",
+            errorCode: null,
+            updatedAt: now,
+          })
+          .where(eq(repositoryConnections.id, repo.id));
+        await tx.insert(repositoryRevisions).values({
+          connectionId: repo.id,
+          operationId,
+          revision: published.revision,
+          url,
+          ref,
+          sourceGeneration: repo.sourceGeneration,
+          sourceTimestamp: now,
+          synchronizedAt: now,
+        });
+        await enqueueRepositoryReindex(
+          tx,
+          { ...repo, generation },
+          published.revision,
+          true,
+          ctx.user.id,
+          skills ? "workspace.setup" : "product.use",
+        );
+      }
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: skills
+          ? pr
+            ? "agent_skill.review_requested"
+            : "agent_skill.published"
+          : pr
+            ? "story.review_requested"
+            : "story.published",
+        targetType: "repository_connection",
+        targetId: repo.id,
+        requestId: reply.request.id,
+        outcome: "succeeded",
+        metadata: {
+          revision: published.revision,
+          operationId,
+          paths: [...files.map((file) => file.path), ...(removeSkills ?? [])],
+          pullRequest: pr?.number ?? null,
+          pullRequestUrl: pr?.url ?? null,
+          sourceGeneration: repo.sourceGeneration,
+        },
+      });
+      return { revision: published.revision, reviewUrl: pr?.url ?? null };
+    });
   }
 
   app.get("/api/workspaces/:workspaceId/skills", async (request, reply) => {
@@ -5365,7 +5452,133 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  // ==================== 2D. DELETE PUBLISHED STORY ====================
+  app.post(
+    "/api/workspaces/:workspaceId/stories/bulk-edit",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (
+        decideWorkspaceAction(
+          ctx.access.roles,
+          ctx.access.capabilities,
+          "product.use",
+          ctx.access.archived,
+        ).outcome !== "allow"
+      )
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "You cannot edit stories in this workspace.",
+        );
+      const { paths, changes, baseRevision, publicationMode } =
+        bulkStoryEditSchema.parse(request.body);
+      const row = await contextRepository(ctx);
+      if (
+        !row?.repo.url ||
+        row.repo.pendingUrl ||
+        row.repo.currentRevision !== baseRevision ||
+        row.mode !== publicationMode
+      )
+        throw new ExtensionHttpError(
+          409,
+          "stale_base",
+          "The repository or publication settings changed. Reload the stories and try again.",
+        );
+      const { repo } = row;
+      const url = row.repo.url;
+      const auth = repositoryAuth(repo);
+      if (!options.repositorySnapshotReader)
+        throw new ExtensionHttpError(
+          503,
+          "repository_reader_unavailable",
+          "The published stories are unavailable.",
+        );
+      const snapshot = await options.repositorySnapshotReader({
+        url,
+        revision: baseRevision,
+        ...auth,
+      });
+      if (snapshot.revision !== baseRevision)
+        throw new ExtensionHttpError(
+          409,
+          "stale_base",
+          "The repository returned a different revision.",
+        );
+      const capabilities = ctx.access.capabilities as Capability[];
+      const { artifacts } = parseContextSnapshot(snapshot.files, capabilities);
+      const byPath = new Map(artifacts.map((item) => [item.path, item]));
+      const content = new Map(
+        snapshot.files.map((file) => [file.path, file.content]),
+      );
+      if (
+        changes.feature &&
+        !artifacts.some(
+          (item) =>
+            item.authoritative &&
+            item.type === "feature" &&
+            item.id === changes.feature,
+        )
+      )
+        throw new ExtensionHttpError(
+          400,
+          "invalid_feature",
+          "Choose a published feature.",
+        );
+      const writes = new Map<string, string>();
+      for (const path of new Set(paths)) {
+        const story = byPath.get(path);
+        const original = editableArtifactFields(story);
+        if (
+          !path.startsWith("context/product/stories/") ||
+          !story?.authoritative ||
+          story.type !== "story" ||
+          !original
+        )
+          throw new ExtensionHttpError(
+            409,
+            "invalid_story",
+            "Choose published stories from the current revision.",
+          );
+        const edited = applyStoryEdit(original, changes);
+        if (edited !== original)
+          writes.set(path, renderContextArtifact(content.get(path)!, edited));
+      }
+      if (!writes.size)
+        throw new ExtensionHttpError(
+          400,
+          "no_changes",
+          "Choose a change for at least one story.",
+        );
+      const proposed = parseContextSnapshot(
+        snapshot.files.map((file) => ({
+          path: file.path,
+          content: writes.get(file.path) ?? file.content,
+        })),
+        capabilities,
+      );
+      for (const item of proposed.artifacts) {
+        if (writes.has(item.path) && !item.authoritative)
+          throw new ExtensionHttpError(
+            400,
+            "invalid_story",
+            `${item.path}: ${item.errors[0]?.message}`,
+          );
+      }
+      return publishContextBatch(ctx, reply, repo, {
+        subject: "stories",
+        mode: publicationMode,
+        url,
+        ref: repo.ref || repo.defaultBranch || "main",
+        auth,
+        revision: baseRevision,
+        message:
+          writes.size === 1
+            ? "Update 1 story"
+            : `Update ${writes.size} stories`,
+        files: [...writes].map(([path, content]) => ({ path, content })),
+      });
+    },
+  );
 
   app.post(
     "/api/workspaces/:workspaceId/stories/delete",

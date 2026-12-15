@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { selectComboboxOption } from "./combobox";
 
-test("bulk edits create separate drafts and report concurrent draft changes", async ({
+test("bulk edits publish one batch and report concurrent draft changes", async ({
   page,
 }) => {
   const workspaceId = "11111111-2222-4333-8444-555555555555";
@@ -47,15 +47,23 @@ test("bulk edits create separate drafts and report concurrent draft changes", as
     createdAt: daysAgo(6 - index),
     updatedAt: daysAgo(index + 1),
   }));
-  const created: unknown[] = [];
+  const batches: unknown[] = [];
+  let review = false;
   const updated: unknown[] = [];
   await page.route("/api/**", async (route) => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
     if (pathname === `${base}/drafts` && request.method() === "POST") {
-      created.push(request.postDataJSON());
-      if (created.length === 2) return route.abort("connectionreset");
-      return route.fulfill({ json: drafts[created.length === 1 ? 0 : 1] });
+      throw new Error("Published stories must not create drafts");
+    }
+    if (pathname === `${base}/stories/bulk-edit`) {
+      batches.push(request.postDataJSON());
+      return route.fulfill({
+        json: {
+          revision: "b".repeat(40),
+          reviewUrl: review ? "https://example.com/reviews/1" : null,
+        },
+      });
     }
     if (request.method() === "PATCH") {
       updated.push(request.postDataJSON());
@@ -77,6 +85,7 @@ test("bulk edits create separate drafts and report concurrent draft changes", as
           id: workspaceId,
           slug: "atlas",
           name: "Atlas",
+          contextPublicationMode: review ? "forge_review" : "direct",
           archivedAt: null,
           actions: ["workspace.view", "product.use"],
           roles: ["product_owner"],
@@ -138,12 +147,12 @@ test("bulk edits create separate drafts and report concurrent draft changes", as
   await button("Edit selected (3)").click();
   const dialog = page.getByRole("dialog");
   await expect(
-    dialog.getByRole("button", { name: "Save drafts" }),
+    dialog.getByRole("button", { name: "Publish changes" }),
   ).toBeDisabled();
   await dialog.getByLabel("Artifact status").selectOption("approved");
-  await expect(button("Save 2 drafts")).toBeEnabled();
+  await expect(button("Publish 2 stories")).toBeEnabled();
   await dialog.getByRole("button", { name: "Cancel" }).click();
-  expect(created).toHaveLength(0);
+  expect(batches).toHaveLength(0);
   await button("Deselect all").click();
   await expect(button("Edit selected (0)")).toBeDisabled();
   await page.getByRole("checkbox", { name: "Select Email receipts" }).click();
@@ -155,31 +164,34 @@ test("bulk edits create separate drafts and report concurrent draft changes", as
   await selectComboboxOption(dialog.getByLabel("Parent feature"), "payments");
   await dialog.getByRole("button", { name: /Sam Lee/ }).click();
   await expect(dialog.getByText("View payment history")).toHaveCount(0);
-  await button("Save 2 drafts").click();
-  await expect(dialog).toContainText("Saved 1 of 2 drafts");
-  expect(created).toHaveLength(2);
-  await button("Retry failed saves").click();
+  await button("Publish 2 stories").click();
   await expect(dialog).toBeHidden();
-  expect(created).toHaveLength(3);
-  expect(created[1]).toMatchObject({ requestId: expect.any(String) });
-  expect(created[2]).toEqual(created[1]);
-  for (const [index, story] of stories.slice(0, 2).entries()) {
-    expect(created[index]).toMatchObject({
-      existing: true,
-      path: story.path,
+  const paths = stories.slice(0, 2).map((story) => story.path);
+  expect(batches).toEqual([
+    {
       baseRevision: revision,
-      artifact: {
-        id: story.id,
-        markdown: story.markdown,
+      publicationMode: "direct",
+      paths,
+      changes: {
         owners: [user.email],
         status: "approved",
-        relationships: [
-          ...story.relationships,
-          { type: "part-of", target: "payments" },
-        ],
+        feature: "payments",
       },
-    });
-  }
+    },
+  ]);
+  review = true;
+  await page.reload();
+  await button("Select stories").click();
+  await button("Select all").click();
+  await button("Edit selected (3)").click();
+  await dialog.getByLabel("Artifact status").selectOption("approved");
+  await button("Request review").click();
+  await expect(
+    dialog.getByRole("link", { name: "Open review" }),
+  ).toHaveAttribute("href", "https://example.com/reviews/1");
+  expect(batches).toHaveLength(2);
+  expect(batches[1]).toMatchObject({ publicationMode: "forge_review", paths });
+  await button("Done").click();
   await page.getByRole("tab", { name: /Drafts/ }).click();
   await expect(sort).toHaveValue("updated");
   await sort.selectOption("newest");

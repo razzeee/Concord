@@ -1,8 +1,35 @@
 import {
   idSchema,
+  type BulkStoryEdit,
   type ContextArtifact,
   type DraftArtifactInput,
 } from "@concord/contracts";
+
+export function applyStoryEdit(
+  original: DraftArtifactInput,
+  { status, owners, feature }: BulkStoryEdit["changes"],
+) {
+  let artifact = original;
+  if (status && status !== original.status) artifact = { ...artifact, status };
+  if (
+    owners &&
+    (owners.length !== original.owners.length ||
+      owners.some((owner, index) => owner !== original.owners[index]))
+  )
+    artifact = { ...artifact, owners };
+  if (feature !== undefined) {
+    const parent = original.relationships.find((r) => r.type === "part-of");
+    if ((parent?.target ?? null) !== feature) {
+      const relationships = original.relationships.filter(
+        (r) => r.type !== "part-of",
+      );
+      if (feature !== null)
+        relationships.push({ type: "part-of", target: feature });
+      artifact = { ...artifact, relationships };
+    }
+  }
+  return artifact;
+}
 
 export function editableArtifactFields(
   parsed: ContextArtifact | undefined,

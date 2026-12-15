@@ -395,6 +395,8 @@ import type {
   PostApiWorkspacesWorkspaceIdSkillsSyncLock200,
   PostApiWorkspacesWorkspaceIdSkillsSyncLock202,
   PostApiWorkspacesWorkspaceIdSkillsSyncLockBody,
+  PostApiWorkspacesWorkspaceIdStoriesBulkEdit200,
+  PostApiWorkspacesWorkspaceIdStoriesBulkEditBody,
   PostApiWorkspacesWorkspaceIdStoriesDelete200,
   PostApiWorkspacesWorkspaceIdStoriesDeleteBody,
   PostApiWorkspacesWorkspaceIdStoriesDrafts201,
@@ -5142,6 +5144,75 @@ export const usePostApiWorkspacesWorkspaceIdStoriesImplement = <TError = ErrorTy
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdStoriesImplementMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdStoriesBulkEditUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/bulk-edit`
+}
+
+export const postApiWorkspacesWorkspaceIdStoriesBulkEdit = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdStoriesBulkEditBody: PostApiWorkspacesWorkspaceIdStoriesBulkEditBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdStoriesBulkEdit200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdStoriesBulkEdit200>(getPostApiWorkspacesWorkspaceIdStoriesBulkEditUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdStoriesBulkEditBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesBulkEditMutationKey = () => ['postApiWorkspacesWorkspaceIdStoriesBulkEdit'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdStoriesBulkEditMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesBulkEdit>>, TError,PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesBulkEdit>>, TError,PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdStoriesBulkEditMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesBulkEdit>>, PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdStoriesBulkEdit(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesBulkEdit>>>
+    export type PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationBody = PostApiWorkspacesWorkspaceIdStoriesBulkEditBody
+    export type PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdStoriesBulkEditBody}
+
+    export const usePostApiWorkspacesWorkspaceIdStoriesBulkEdit = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesBulkEdit>>, TError,PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesBulkEdit>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdStoriesBulkEditMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdStoriesBulkEditMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdStoriesDeleteUrl = (workspaceId: string,) => {
