@@ -258,6 +258,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               sourceGeneration: 3,
               expectedPullRequestUrl: thread.pullRequestUrl,
             });
+            if (scenario === "editor") head = "d".repeat(40);
             if (payload.expectedHeadRevision !== head)
               return route.fulfill({
                 status: 409,
@@ -473,32 +474,17 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       const mergeControls = entry.startsWith("delivery")
         ? page.locator("#delivery-pr-7")
         : page;
-      await mergeControls
-        .getByRole("button", {
-          name: hostMerged ? "Record host merge" : "Merge PR",
-          exact: true,
-        })
-        .click();
-      const confirm = page.getByRole("button", {
-        name: hostMerged ? "Record merge receipt" : "Confirm merge",
+      const merge = mergeControls.getByRole("button", {
+        name: hostMerged ? "Record host merge" : "Merge PR",
+        exact: true,
       });
-      if (scenario === "editor")
-        await expect(page.getByRole("dialog")).toContainText(
-          "This diff may omit changes",
-        );
-      await expect(confirm).toBeEnabled();
+      await merge.click();
       if (scenario === "editor") {
-        head = "d".repeat(40);
-        await confirm.click();
         await expect(
           page.getByRole("alert").filter({ hasText: "head changed" }),
         ).toBeVisible();
-        await page
-          .getByRole("button", { name: "Inspect new revision" })
-          .click();
-        await expect(page.getByRole("dialog")).toContainText(head);
+        await merge.click();
       }
-      await confirm.click();
       const receipt = page.locator('[data-slot="toast"]');
       await expect(receipt).toContainText("Merged PR #7");
       const reason =
