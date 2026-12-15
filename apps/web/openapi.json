@@ -63078,6 +63078,9 @@
                           "null"
                         ]
                       },
+                      "includeIdeas": {
+                        "type": "boolean"
+                      },
                       "retryId": {
                         "anyOf": [
                           {
@@ -63115,6 +63118,7 @@
                       "status",
                       "storyCount",
                       "errorCode",
+                      "includeIdeas",
                       "retryId",
                       "createdAt",
                       "completedAt"
@@ -63246,6 +63250,9 @@
                     "type": "string",
                     "maxLength": 500
                   },
+                  "includeIdeas": {
+                    "type": "boolean"
+                  },
                   "previewId": {
                     "type": "string",
                     "minLength": 64,
@@ -63314,6 +63321,9 @@
                             },
                             "focus": {
                               "type": "string"
+                            },
+                            "includeIdeas": {
+                              "type": "boolean"
                             },
                             "repositories": {
                               "type": "array",
@@ -63389,6 +63399,36 @@
                         }
                       ]
                     },
+                    "ideas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1500
+                          },
+                          "sourceTitle": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "description",
+                          "sourceTitle"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "ideasUnavailable": {
+                      "type": "boolean"
+                    },
                     "revision": {
                       "type": "string"
                     },
@@ -63426,6 +63466,7 @@
                     "id",
                     "scope",
                     "selection",
+                    "ideas",
                     "revision",
                     "status",
                     "storyCount",
@@ -63587,6 +63628,9 @@
                             "focus": {
                               "type": "string"
                             },
+                            "includeIdeas": {
+                              "type": "boolean"
+                            },
                             "repositories": {
                               "type": "array",
                               "items": {
@@ -63661,6 +63705,36 @@
                         }
                       ]
                     },
+                    "ideas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1500
+                          },
+                          "sourceTitle": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "description",
+                          "sourceTitle"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "ideasUnavailable": {
+                      "type": "boolean"
+                    },
                     "revision": {
                       "type": "string"
                     },
@@ -63698,6 +63772,7 @@
                     "id",
                     "scope",
                     "selection",
+                    "ideas",
                     "revision",
                     "status",
                     "storyCount",
@@ -63859,6 +63934,9 @@
                             "focus": {
                               "type": "string"
                             },
+                            "includeIdeas": {
+                              "type": "boolean"
+                            },
                             "repositories": {
                               "type": "array",
                               "items": {
@@ -63933,6 +64011,36 @@
                         }
                       ]
                     },
+                    "ideas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1500
+                          },
+                          "sourceTitle": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "description",
+                          "sourceTitle"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "ideasUnavailable": {
+                      "type": "boolean"
+                    },
                     "revision": {
                       "type": "string"
                     },
@@ -63970,6 +64078,7 @@
                     "id",
                     "scope",
                     "selection",
+                    "ideas",
                     "revision",
                     "status",
                     "storyCount",
@@ -64102,6 +64211,9 @@
                   "focus": {
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "includeIdeas": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -64150,6 +64262,9 @@
                     },
                     "focus": {
                       "type": "string"
+                    },
+                    "includeIdeas": {
+                      "type": "boolean"
                     },
                     "repositories": {
                       "type": "array",
@@ -64374,6 +64489,9 @@
                             "focus": {
                               "type": "string"
                             },
+                            "includeIdeas": {
+                              "type": "boolean"
+                            },
                             "repositories": {
                               "type": "array",
                               "items": {
@@ -64448,6 +64566,36 @@
                         }
                       ]
                     },
+                    "ideas": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1500
+                          },
+                          "sourceTitle": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "description",
+                          "sourceTitle"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "ideasUnavailable": {
+                      "type": "boolean"
+                    },
                     "revision": {
                       "type": "string"
                     },
@@ -64485,6 +64633,7 @@
                     "id",
                     "scope",
                     "selection",
+                    "ideas",
                     "revision",
                     "status",
                     "storyCount",
@@ -73948,6 +74097,60 @@
                         "type": "string"
                       }
                     },
+                    "breakdown": {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "feature",
+                              "story",
+                              "requirement"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 250
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16000
+                          },
+                          "criteria": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16000
+                          },
+                          "feature": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 7
+                          },
+                          "requestId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "signature": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "title",
+                          "description",
+                          "requestId",
+                          "signature"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "assistance": {
                       "type": "object",
                       "properties": {
@@ -74240,6 +74443,60 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "breakdown": {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "feature",
+                              "story",
+                              "requirement"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 250
+                          },
+                          "description": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16000
+                          },
+                          "criteria": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16000
+                          },
+                          "feature": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 7
+                          },
+                          "requestId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "signature": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "title",
+                          "description",
+                          "requestId",
+                          "signature"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "assistance": {

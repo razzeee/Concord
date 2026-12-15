@@ -2,6 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { useAuthoringContext } from "@/authoring-context";
 import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
+import { LinkedDrafts } from "@/linked-drafts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import { replaceEqualDeep } from "@tanstack/react-query";
@@ -612,7 +613,7 @@ export function StoryForm({
             {suggestion && (
               <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3 break-words motion-safe:animate-in motion-safe:fade-in">
                 <RefineDraft
-                  key={suggestion.result.assistance.runId}
+                  key={`refine-${suggestion.result.assistance.runId}`}
                   artifact={artifact}
                   workspaceId={workspaceId}
                   result={suggestion.result}
@@ -649,6 +650,15 @@ export function StoryForm({
                     }
                   }}
                 />
+                {!!suggestion.result.breakdown?.length && (
+                  <LinkedDrafts
+                    key={suggestion.result.assistance.runId}
+                    workspaceId={workspaceId}
+                    proposals={suggestion.result.breakdown}
+                    assistance={suggestion.result.assistance}
+                    owners={artifact.owners}
+                  />
+                )}
               </div>
             )}
             {context.panel}

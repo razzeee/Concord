@@ -233,6 +233,143 @@ for (const kind of ["story", "document"]) {
     );
   });
 
+  test(`previews and retries linked drafts from a ${kind}`, async ({
+    page,
+  }, info) => {
+    const breakdown = [
+      {
+        type: "feature",
+        title: "Receipt history",
+        description: "Find receipts for past orders.",
+      },
+      {
+        type: "story",
+        title: "Download receipt",
+        description: "Save a copy for reimbursement.",
+        criteria: "The PDF shows the total.",
+        feature: 0,
+      },
+      {
+        type: "requirement",
+        title: "Receipt currency",
+        description: "Show the original currency.",
+        feature: 0,
+      },
+    ].map((item, i) => ({
+      ...item,
+      requestId: `${draftId.slice(0, -1)}${i + 3}`,
+      signature: "d".repeat(64),
+    }));
+    await page.route(`${base}/changes/draft-${kind}`, (route) =>
+      route.fulfill({
+        json: {
+          title: "Order receipts",
+          questions: [],
+          citations: [],
+          breakdown,
+          related: { matches: [], version: "c".repeat(64) },
+          assistance: {
+            runId: draftId,
+            sources: [],
+            revision: "a".repeat(40),
+            signature: "b".repeat(64),
+          },
+          ...(kind === "story"
+            ? {
+                description: "Find order receipts.",
+                acceptanceCriteria: "Show the total.",
+              }
+            : { markdown: "## Overview\n\nFind order receipts." }),
+        },
+      }),
+    );
+    const saves: {
+      requestId: string;
+      artifact: { type: string; relationships: unknown[] };
+    }[] = [];
+    await page.route(`${base}/drafts`, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      saves.push(route.request().postDataJSON());
+      if (saves.length === 2)
+        return route.fulfill({
+          status: 403,
+          json: { error: { message: "You cannot save this draft." } },
+        });
+      return route.fulfill({ status: 201, json: { number: saves.length } });
+    });
+    await page.goto(
+      `/product-workspace/${kind === "story" ? "product" : "drafts/new"}`,
+    );
+    if (kind === "story") await page.locator("#start-story").click();
+    const title = page.getByLabel("Title", { exact: true });
+    await title.fill("Receipts");
+    const draft = page.getByRole("button", { name: "Draft with AI" });
+    await draft.click();
+    await expect(title).toHaveValue("Order receipts");
+    async function capture(state: string, anchor: typeof draft) {
+      await anchor.evaluate((e) => e.scrollIntoView({ block: "center" }));
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await page.screenshot({
+          path: info.outputPath(`${kind}-${state}-${colorScheme}.png`),
+        });
+      }
+    }
+    await capture("editor", draft);
+    await page.getByText("Review linked drafts").click();
+    const select = (name: string) =>
+      page.getByRole("checkbox", { name, exact: true });
+    const feature = select("Receipt history");
+    await feature.check();
+    await select("Download receipt").check();
+    const link = page.getByLabel("Parent feature for Download receipt");
+    await link.selectOption("");
+    await link.selectOption("0");
+    await select("Receipt currency").check();
+    const type = page.getByLabel("Type for Receipt currency");
+    await type.selectOption("story");
+    if (kind === "document") await feature.uncheck();
+    await expect(link).toHaveValue(kind === "story" ? "0" : "");
+    await capture("selection", link);
+    await page.getByRole("button", { name: "Preview selected drafts" }).click();
+    const preview = page.getByText("Download receipt", { exact: true });
+    await capture("preview", preview);
+    expect(saves).toHaveLength(0);
+    await page.getByRole("button", { name: "Create selected drafts" }).click();
+    const retry = page.getByRole("button", { name: "Retry failed drafts" });
+    await expect(retry).toBeEnabled();
+    await expect(page.getByText("You cannot save this draft.")).toBeVisible();
+    await capture("partial", preview);
+    if (kind === "document") {
+      await page.getByRole("button", { name: "Edit selection" }).click();
+      await feature.check();
+      await expect(link).toHaveValue("");
+      await feature.uncheck();
+      await page
+        .getByRole("button", { name: "Preview selected drafts" })
+        .click();
+    }
+    await retry.click();
+    await expect(page.getByRole("link", { name: /Saved draft #/ })).toHaveCount(
+      kind === "story" ? 3 : 2,
+    );
+    await capture("saved", preview);
+    const selected = kind === "story" ? breakdown : breakdown.slice(1);
+    expect(saves.map((s) => s.requestId)).toEqual(
+      [...selected, selected[1]!].map((item) => item.requestId),
+    );
+    expect(saves.at(-1)?.artifact.type).toBe("story");
+    expect(
+      saves.find((s) => s.requestId === breakdown[1]!.requestId)?.artifact
+        .relationships,
+    ).toEqual(
+      kind === "story"
+        ? [{ type: "part-of", target: `feature-${breakdown[0]!.requestId}` }]
+        : [],
+    );
+    await expect(title).toHaveValue("Order receipts");
+  });
+
   test(`chooses sources and rechecks related work for a ${kind}`, async ({
     page,
   }, info) => {
