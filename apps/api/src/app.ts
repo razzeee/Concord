@@ -15,11 +15,17 @@ import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
 import { publicationPreview } from "./publication-preview.js";
 import {
+  projectSummary,
+  registerPublicProjects,
+  visibleProject,
+} from "./public-projects.js";
+import {
   registerPublicStories,
   summary as publicStorySummary,
 } from "./public-stories.js";
 import {
   publicStoryRevisions as publications,
+  publicProjectRevisions as projects,
   publicStoryFollows,
 } from "@concord/database";
 import rateLimit from "@fastify/rate-limit";
@@ -172,6 +178,7 @@ import {
   artifactSearchFiltersSchema,
   publicationPreviewInputSchema,
   publishStorySchema,
+  publishProjectSchema,
   artifactStatusSchema,
   artifactTypeSchema,
   cancelAnalysisSessionRequestSchema,
@@ -7384,6 +7391,78 @@ export async function createApp(options: AppOptions) {
     );
 
     registerPublicStories(app, db, requireUser);
+    registerPublicProjects(app, db);
+    const activeProject = (workspaceId: string) =>
+      and(eq(projects.workspaceId, workspaceId), isNull(projects.withdrawnAt));
+    app.get(
+      "/api/workspaces/:workspaceId/public-project",
+      async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.setup", {
+          indexedRead: true,
+        });
+        const current = await visibleProject(
+          db,
+          eq(projects.workspaceId, workspaceId),
+        );
+        return current ? projectSummary(current) : null;
+      },
+    );
+    app.delete(
+      "/api/workspaces/:workspaceId/public-project/:revision",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, revision } = request.params as {
+          workspaceId: string;
+          revision: string;
+        };
+        await db.transaction(async (tx) => {
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "workspace.setup",
+            { indexedRead: true, allowArchived: true },
+          );
+          const [row] = await tx
+            .update(projects)
+            .set({ withdrawnAt: new Date() })
+            .where(
+              and(
+                activeProject(workspaceId),
+                eq(projects.id, idSchema.parse(revision)),
+              ),
+            )
+            .returning();
+          if (!row)
+            throw new HttpError(
+              409,
+              "publication_changed",
+              "The public project changed. Refresh and try again.",
+            );
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "project.withdrawn",
+            targetType: "public_project",
+            targetId: row.projectId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { revision },
+          });
+        });
+        return reply.code(204).send();
+      },
+    );
     async function withdrawStories(
       tx: Transaction,
       workspaceId: string,
@@ -7391,6 +7470,11 @@ export async function createApp(options: AppOptions) {
       requestId: string,
       storyId?: string,
     ) {
+      if (!storyId)
+        await tx
+          .update(projects)
+          .set({ withdrawnAt: new Date() })
+          .where(activeProject(workspaceId));
       const rows = await tx
         .update(publications)
         .set({ withdrawnAt: new Date() })
@@ -7500,23 +7584,32 @@ export async function createApp(options: AppOptions) {
     );
     app.post(
       "/api/workspaces/:workspaceId/publication-preview",
-      (request, reply) => reviewStory(request, reply, false),
+      (request, reply) => reviewPublication(request, reply, "preview"),
     );
     app.post("/api/workspaces/:workspaceId/public-stories", (request, reply) =>
-      reviewStory(request, reply, true),
+      reviewPublication(request, reply, "story"),
     );
-    async function reviewStory(
+    app.post("/api/workspaces/:workspaceId/public-project", (request, reply) =>
+      reviewPublication(request, reply, "project"),
+    );
+    async function reviewPublication(
       request: FastifyRequest,
       reply: FastifyReply,
-      publish: boolean,
+      action: "preview" | "story" | "project",
     ) {
       reply.header("Cache-Control", "private, no-store");
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
+      const publish = action !== "preview";
       const input = (
-        publish ? publishStorySchema : publicationPreviewInputSchema
+        action === "project"
+          ? publishProjectSchema
+          : publish
+            ? publishStorySchema
+            : publicationPreviewInputSchema
       ).parse(request.body);
+      const project = "project" in input ? input.project : undefined;
       async function previewSource(userId: string) {
         const access = await authorizeWorkspace(
           db,
@@ -7578,6 +7671,7 @@ export async function createApp(options: AppOptions) {
           };
         },
         input.selection,
+        project,
       );
       const changed = new HttpError(
         409,
@@ -7586,6 +7680,113 @@ export async function createApp(options: AppOptions) {
       );
       if (!reviewed) throw changed;
       const { contributorIds, ...result } = reviewed;
+      const currentSource = and(
+        eq(contextIndexRuns.id, run.id),
+        eq(contextIndexRuns.current, true),
+        eq(contextIndexRuns.status, "completed"),
+        eq(contextIndexRuns.revision, run.revision),
+        eq(repositoryConnections.id, connection.id),
+        eq(repositoryConnections.workspaceId, workspaceId),
+        eq(repositoryConnections.kind, "context"),
+        isNull(repositoryConnections.deletedAt),
+        isNull(repositoryConnections.pendingUrl),
+        eq(repositoryConnections.url, connection.url!),
+        eq(repositoryConnections.currentRevision, run.revision),
+        eq(repositoryConnections.status, "current"),
+        eq(repositoryConnections.sourceGeneration, connection.sourceGeneration),
+      );
+      await db
+        .update(projects)
+        .set({ withdrawnAt: new Date() })
+        .where(
+          and(
+            activeProject(workspaceId),
+            eq(projects.connectionId, connection.id),
+            eq(projects.sourceGeneration, connection.sourceGeneration),
+            eq(projects.publicContext, !result.publicContext),
+          ),
+        );
+      if (project) {
+        if (!result.fingerprint) {
+          if (publish || input.approval) throw changed;
+          return result;
+        }
+        async function projectReview(tx: SqlExecutor) {
+          const [previous] = await tx
+            .select({
+              id: projects.id,
+              projectId: projects.projectId,
+              withdrawnAt: projects.withdrawnAt,
+            })
+            .from(projects)
+            .where(eq(projects.workspaceId, workspaceId))
+            .orderBy(desc(projects.sequence))
+            .limit(1);
+          const fingerprint = createHash("sha256")
+            .update(JSON.stringify([result.fingerprint, project, previous]))
+            .digest("hex");
+          if (input.approval && fingerprint !== input.approval) throw changed;
+          return { fingerprint, previous };
+        }
+        if (!publish)
+          return {
+            ...result,
+            fingerprint: (await projectReview(db)).fingerprint,
+          };
+        return db.transaction(async (tx) => {
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+          const access = await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "workspace.setup",
+            { indexedRead: true },
+          );
+          if (!access.capabilities.includes("product")) throw changed;
+          const [current] = await tx
+            .select({ id: contextIndexRuns.id })
+            .from(contextIndexRuns)
+            .innerJoin(
+              repositoryConnections,
+              eq(repositoryConnections.id, contextIndexRuns.connectionId),
+            )
+            .where(currentSource)
+            .for("share");
+          if (!current) throw changed;
+          const { previous } = await projectReview(tx);
+          await tx
+            .update(projects)
+            .set({ withdrawnAt: new Date() })
+            .where(activeProject(workspaceId));
+          const [row] = await tx
+            .insert(projects)
+            .values({
+              workspaceId,
+              projectId: previous?.projectId ?? randomUUID(),
+              connectionId: connection.id,
+              sourceGeneration: connection.sourceGeneration,
+              publicContext: result.publicContext,
+              documents: result.documents,
+              delivery: project.delivery,
+            })
+            .returning();
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "project.published_publicly",
+            targetType: "public_project",
+            targetId: row!.projectId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { revision: row!.id, runId: run.id },
+          });
+          return projectSummary(row!);
+        });
+      }
       const document = result.documents[0];
       const selected = result.choices.find((choice) => choice.selected)?.id;
       if (
@@ -7616,22 +7817,7 @@ export async function createApp(options: AppOptions) {
           .where(
             and(
               eq(indexedContextArtifacts.id, selected!),
-              eq(contextIndexRuns.id, run.id),
-              eq(contextIndexRuns.current, true),
-              eq(contextIndexRuns.status, "completed"),
-              eq(contextIndexRuns.revision, run.revision),
-              eq(repositoryConnections.id, connection.id),
-              eq(repositoryConnections.workspaceId, workspaceId),
-              eq(repositoryConnections.kind, "context"),
-              isNull(repositoryConnections.deletedAt),
-              isNull(repositoryConnections.pendingUrl),
-              eq(repositoryConnections.url, connection.url!),
-              eq(repositoryConnections.currentRevision, run.revision),
-              eq(repositoryConnections.status, "current"),
-              eq(
-                repositoryConnections.sourceGeneration,
-                connection.sourceGeneration,
-              ),
+              currentSource,
               eq(indexedContextArtifacts.authoritative, true),
             ),
           )

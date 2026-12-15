@@ -1,5 +1,6 @@
 import {
   gitForgeConnectionSchema,
+  projectProgressSchema,
   workbenchPermissionModeSchema,
 } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
@@ -909,6 +910,23 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
     },
   });
   const result = preview.data;
+  const project = preview.variables?.data.project;
+  const progress = concord.useGetApiWorkspacesWorkspaceIdPublicProject(
+    workspaceId,
+    { query: { gcTime: 0, refetchInterval: 10000 } },
+  );
+  const projectChanges = {
+    gcTime: 0,
+    onSuccess: closePreview,
+    onSettled: () => progress.refetch(),
+  };
+  const publishProject = concord.usePostApiWorkspacesWorkspaceIdPublicProject({
+    mutation: projectChanges,
+  });
+  const withdrawProject =
+    concord.useDeleteApiWorkspacesWorkspaceIdPublicProjectRevision({
+      mutation: projectChanges,
+    });
   const stories = concord.useGetApiWorkspacesWorkspaceIdPublicStories(
     workspaceId,
     { query: { gcTime: 0, refetchInterval: 10000 } },
@@ -929,9 +947,20 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
     concord.useDeleteApiWorkspacesWorkspaceIdPublicStoriesStoryIdRevision({
       mutation: changes,
     });
-  const busy = publish.isPending || withdraw.isPending || preview.isPending;
+  const busy =
+    publish.isPending ||
+    withdraw.isPending ||
+    preview.isPending ||
+    publishProject.isPending ||
+    withdrawProject.isPending;
   const error =
-    preview.error ?? stories.error ?? publish.error ?? withdraw.error;
+    preview.error ??
+    stories.error ??
+    publish.error ??
+    withdraw.error ??
+    progress.error ??
+    publishProject.error ??
+    withdrawProject.error;
   const selected = choices
     .filter((choice) => choice.selected)
     .map((choice) => choice.id);
@@ -940,16 +969,38 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
     <SettingsSection
       title="Public preview"
       badge={
-        stories.data ? (
+        stories.data && progress.isSuccess ? (
           <Badge variant="secondary">
-            {stories.data.length ? "Public" : "Private"}
+            {stories.data.length || progress.data ? "Public" : "Private"}
           </Badge>
         ) : null
       }
-      description="Select one story to make it public. Previewing it does not change access to the story or to Git."
+      description="Publish a story or share project progress. Previewing does not change public access."
     >
       <div className="flex flex-col items-start gap-4 text-sm wrap-anywhere">
         {error ? <RequestErrorAlert error={error} /> : null}
+        {progress.data ? (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 motion-safe:animate-in motion-safe:fade-in">
+            <a
+              className="underline underline-offset-4"
+              href={progress.data.url}
+            >
+              Project progress
+            </a>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                withdrawProject.mutate({
+                  workspaceId,
+                  revision: progress.data!.revision,
+                })
+              }
+            >
+              Withdraw project progress
+            </Button>
+          </div>
+        ) : null}
         {stories.data?.map((story) => (
           <div
             key={story.id}
@@ -973,7 +1024,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
             </Button>
           </div>
         ))}
-        {stories.data?.length || confirmed ? (
+        {stories.data?.length || progress.data || confirmed ? (
           <p>
             Anyone with the link can read public revisions and their
             attachments. Withdrawal removes them from Concord. Copies in public
@@ -981,17 +1032,65 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
           </p>
         ) : null}
         {!result && !choices.length ? (
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              publish.reset();
-              withdraw.reset();
-              preview.mutate({ workspaceId, data: {} });
-            }}
-          >
-            Preview as a visitor
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                publish.reset();
+                withdraw.reset();
+                preview.mutate({ workspaceId, data: {} });
+              }}
+            >
+              Preview as a visitor
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                publishProject.reset();
+                withdrawProject.reset();
+                preview.mutate({
+                  workspaceId,
+                  data: { project: { delivery: null } },
+                });
+              }}
+            >
+              Preview project progress
+            </Button>
+          </div>
+        ) : null}
+        {project && result ? (
+          <Field>
+            <FieldLabel htmlFor="public-delivery">Delivery status</FieldLabel>
+            <NativeSelect
+              id="public-delivery"
+              value={project.delivery ?? ""}
+              disabled={busy}
+              onChange={(event) => {
+                const next = projectProgressSchema.parse({
+                  delivery: event.target.value || null,
+                });
+                preview.mutate({
+                  workspaceId,
+                  data: { selection: selected, project: next },
+                });
+              }}
+            >
+              <NativeSelectOption value="">Do not publish</NativeSelectOption>
+              {projectProgressSchema.shape.delivery
+                .unwrap()
+                .options.map((status) => (
+                  <NativeSelectOption key={status} value={status}>
+                    {status}
+                  </NativeSelectOption>
+                ))}
+            </NativeSelect>
+            <p>
+              Initiatives form the roadmap. Publishing replaces the previous
+              project page. A change in context visibility withdraws the page.
+            </p>
+          </Field>
         ) : null}
         {choices.length ? (
           <FieldGroup>
@@ -1010,7 +1109,10 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
                     const selection = checked
                       ? [...selected, choice.id]
                       : selected.filter((id) => id !== choice.id);
-                    preview.mutate({ workspaceId, data: { selection } });
+                    preview.mutate({
+                      workspaceId,
+                      data: { selection, ...(project ? { project } : {}) },
+                    });
                   }}
                 />
                 <FieldLabel htmlFor={`preview-${choice.id}`}>
@@ -1070,11 +1172,17 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
             </AlertDescription>
           </Alert>
         ) : null}
-        {result?.documents.length ? (
+        {result?.documents.length ||
+        (result?.fingerprint && project?.delivery) ? (
           <section
             aria-label="Visitor view"
             className="w-full divide-y rounded-lg border px-4 motion-safe:animate-in motion-safe:fade-in"
           >
+            {project?.delivery ? (
+              <p className="py-4">
+                Delivery: <strong>{project.delivery}</strong>
+              </p>
+            ) : null}
             {result.documents.map((doc, index) => (
               <article
                 key={selected[index]}
@@ -1124,13 +1232,31 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
         {confirmed ? (
           <p role="status">
             Review confirmed.{" "}
-            {stories.data?.length === 0
+            {stories.data?.length === 0 && !progress.data
               ? "This workspace is still private."
               : "This review did not change public access."}
           </p>
         ) : null}
         {result ? (
           <div className="flex flex-wrap gap-2">
+            {confirmed && result.fingerprint && project ? (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  publishProject.mutate({
+                    workspaceId,
+                    data: {
+                      project,
+                      selection: selected,
+                      approval: result.fingerprint!,
+                      confirm: true,
+                    },
+                  })
+                }
+              >
+                Publish project progress
+              </Button>
+            ) : null}
             {confirmed &&
             result.fingerprint &&
             result.documents.length === 1 &&
@@ -1158,6 +1284,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
                     workspaceId,
                     data: {
                       selection: selected,
+                      ...(project ? { project } : {}),
                       approval: result.fingerprint!,
                     },
                   })

@@ -245,6 +245,15 @@ const scheduleWebhookHeaders = z.looseObject({
   "x-concord-signature": string,
 });
 export const publicContracts: Record<string, HttpContract> = {
+  "GET /api/public/projects/:projectId": {
+    response: {
+      200: {
+        content: { "text/html": { schema: string } },
+        description: "Published project progress",
+      },
+      404: z.null().describe("Project not found"),
+    },
+  },
   "GET /api/public/stories/:storyId": {
     querystring: c.publicStoryQuerySchema,
     response: {
@@ -731,6 +740,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
       path: string,
     }),
   ),
+  "GET /public-project": read(c.publicProjectSchema.nullable()),
+  "POST /public-project": response(
+    200,
+    c.publicProjectSchema,
+    c.publishProjectSchema,
+  ),
+  "DELETE /public-project/:revision": noContent,
   "GET /public-stories": read(z.array(c.publicStorySchema)),
   "DELETE /public-stories/:storyId/:revision": noContent,
   "POST /public-stories": response(
