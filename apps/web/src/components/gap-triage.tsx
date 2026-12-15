@@ -228,6 +228,8 @@ function describe(action: Gap["activity"][number]["action"]) {
   switch (action.type) {
     case "found":
       return "found this gap in a scan.";
+    case "evidence_changed":
+      return "found changed evidence in a scan.";
     case "draft_created":
       return action.draftNumber
         ? `linked draft #${action.draftNumber}.`

@@ -38,6 +38,52 @@ export function requirementRules(markdown: string) {
   ).filter((line) => /^[\p{L} ]+ must [^?]+$/iu.test(line));
 }
 
+function facts(quote: string) {
+  return (
+    quote
+      .replace(/^\s*\d+[.)]\s+/gm, "")
+      .toLowerCase()
+      .replace(/\b(?:must not|cannot|never|prohibited)\b/g, "not")
+      .replace(/\s+/g, " ")
+      .match(
+        /\b\d+(?:\.\d+)?(?: (?:days?|hours?|minutes?|weeks?|months?|years?)\b|%)?|\bnot\b/g,
+      )
+      ?.sort()
+      ?.join(", ") ?? ""
+  );
+}
+
+export function evidenceChange(
+  subject: string,
+  before: { quote: string; assessment: GapAssessment | null },
+  after: { quote: string; assessment: GapAssessment },
+) {
+  if (after.assessment.designEvidence || after.assessment.deliveryEvidence)
+    return "";
+  const changes: string[] = [];
+  function compare(id: string, previous: string, current: string) {
+    const from = facts(previous);
+    const to = facts(current);
+    if (from === to) return;
+    changes.push(
+      from && to
+        ? `${id} changed from ${from} to ${to}.`
+        : `${id} changed from "${previous}" to "${current}".`,
+    );
+  }
+  compare(subject, before.quote, after.quote);
+  const old = before.assessment?.relatedEvidence;
+  const next = after.assessment.relatedEvidence;
+  if (
+    old &&
+    next &&
+    old.stableId === next.stableId &&
+    after.assessment.kind === "inconsistent"
+  )
+    compare(next.stableId, old.quote, next.quote);
+  return changes.join(" ");
+}
+
 export function documentGaps(
   readable: Artifact[],
   artifacts: Artifact[],
@@ -45,6 +91,7 @@ export function documentGaps(
   capabilities: Capability[],
   revision: string,
   selected: Set<string> | null,
+  changed?: Set<string> | null,
 ) {
   const findings: Finding[] = [];
   const documents = readable.filter(currentDocument);
@@ -56,6 +103,7 @@ export function documentGaps(
     artifacts.filter((a) => !accessible.has(a)).map((a) => a.type),
   );
   for (const source of documents) {
+    if (changed && !changed.has(source.id)) continue;
     const linked = connections.get(source.id);
     if (source.type === "requirement" && linked) {
       const rules = requirementRules(source.markdown);

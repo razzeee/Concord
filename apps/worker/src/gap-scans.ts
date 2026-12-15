@@ -13,10 +13,25 @@ import {
   indexedContextLinks,
   indexedContextRelationships,
   repositoryConnections,
+  users,
 } from "@concord/database";
 import { decideWorkspaceAction } from "@concord/policy";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { currentDocument, documentGaps } from "./document-gaps.js";
+import {
+  and,
+  arrayContained,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  sql,
+} from "drizzle-orm";
+import {
+  currentDocument,
+  documentGaps,
+  evidenceChange,
+} from "./document-gaps.js";
+import { compareDocuments } from "./gap-baseline.js";
 import { deliveryGaps } from "./delivery-gaps.js";
 import { designGaps } from "./design-gaps.js";
 import { applicationGaps } from "./application-gaps.js";
@@ -193,6 +208,18 @@ export async function processGapScan(
         if (storyIds.has(to)) linked.add(from);
       }
     }
+    const plan = errorCode
+      ? undefined
+      : await compareDocuments(
+          tx,
+          scan,
+          source,
+          access,
+          artifacts,
+          readable,
+          selected,
+          connections,
+        );
     const covered = storyCoverage(stories);
     const findings = documentGaps(
       readable,
@@ -201,7 +228,9 @@ export async function processGapScan(
       scan.capabilities,
       source.revision,
       selected,
+      plan?.changed,
     );
+    if (plan) findings.push(...plan.reused);
     if (scan.selection?.designs.length && scan.capabilities.includes("design"))
       findings.push(
         ...(await designGaps(
@@ -216,6 +245,7 @@ export async function processGapScan(
     for (const requirement of readable) {
       if (
         requirement.type !== "requirement" ||
+        (plan?.changed && !plan.changed.has(requirement.id)) ||
         (selected && !selected.has(requirement.id)) ||
         !currentDocument(requirement) ||
         linked.has(requirement.id)
@@ -265,11 +295,19 @@ export async function processGapScan(
             : "delivery_unavailable";
       }
     }
-    for (const { subject, discrepancy, ...evidence } of findings) {
+    const [actor] = await tx
+      .select({ id: users.id, name: users.name })
+      .from(users)
+      .where(eq(users.id, scan.requestedByUserId));
+    for (const { subject, discrepancy, ...evidence } of findings.sort(
+      (a, b) =>
+        a.subject.localeCompare(b.subject) ||
+        a.discrepancy.localeCompare(b.discrepancy),
+    )) {
       const identity = { workspaceId, subject, discrepancy };
       await tx.insert(gaps).values(identity).onConflictDoNothing();
       const [gap] = await tx
-        .select({ id: gaps.id })
+        .select({ id: gaps.id, activity: gaps.activity })
         .from(gaps)
         .where(
           and(
@@ -277,7 +315,48 @@ export async function processGapScan(
             eq(gaps.subject, identity.subject),
             eq(gaps.discrepancy, identity.discrepancy),
           ),
-        );
+        )
+        .for("update");
+      const [previous] = await tx
+        .select({
+          quote: gapEvidence.quote,
+          assessment: gapEvidence.assessment,
+        })
+        .from(gapEvidence)
+        .innerJoin(gapScans, eq(gapScans.id, gapEvidence.scanId))
+        .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
+        .where(
+          and(
+            eq(gapEvidence.gapId, gap!.id),
+            eq(contextIndexRuns.connectionId, source.connectionId),
+            eq(gapScans.sourceGeneration, scan.sourceGeneration),
+            arrayContained(gapScans.capabilities, scan.capabilities),
+            inArray(gapScans.status, ["completed", "partial"]),
+          ),
+        )
+        .orderBy(desc(gapScans.createdAt), desc(gapScans.id))
+        .limit(1);
+      const reason = previous && evidenceChange(subject, previous, evidence);
+      if (reason)
+        await tx
+          .update(gaps)
+          .set({
+            status: "open",
+            activity: [
+              ...gap!.activity,
+              {
+                connectionId: source.connectionId,
+                sourceGeneration: scan.sourceGeneration,
+                capabilities: scan.capabilities,
+                entry: {
+                  actor: actor!,
+                  at: new Date().toISOString(),
+                  action: { type: "evidence_changed", reason },
+                },
+              },
+            ],
+          })
+          .where(eq(gaps.id, gap!.id));
       await tx.insert(gapEvidence).values({
         gapId: gap!.id,
         scanId,
@@ -288,6 +367,18 @@ export async function processGapScan(
       .update(gapScans)
       .set({
         status: errorCode ? "partial" : "completed",
+        ...(plan &&
+          scan.selection && {
+            selection: {
+              ...scan.selection,
+              analysis: {
+                scopeKey: plan.scopeKey,
+                inputs: plan.inputs,
+                comparison: plan.comparison,
+                findingCount: findings.length,
+              },
+            },
+          }),
         errorCode,
         ...(ideaResult && { ideaResult }),
         storyCount: stories.length,

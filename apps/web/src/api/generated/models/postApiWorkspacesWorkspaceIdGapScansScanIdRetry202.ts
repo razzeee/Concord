@@ -4,12 +4,14 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202Comparison } from './postApiWorkspacesWorkspaceIdGapScansScanIdRetry202Comparison';
 import type { PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202IdeasItem } from './postApiWorkspacesWorkspaceIdGapScansScanIdRetry202IdeasItem';
 import type { PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202Scope } from './postApiWorkspacesWorkspaceIdGapScansScanIdRetry202Scope';
 import type { PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202Selection } from './postApiWorkspacesWorkspaceIdGapScansScanIdRetry202Selection';
 import type { PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202Status } from './postApiWorkspacesWorkspaceIdGapScansScanIdRetry202Status';
 
 export type PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202 = {
+  comparison?: PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202Comparison;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   scope: PostApiWorkspacesWorkspaceIdGapScansScanIdRetry202Scope;
