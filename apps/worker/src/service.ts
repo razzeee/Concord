@@ -36,6 +36,7 @@ import {
 } from "@concord/penpot/design-context";
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
+import { processGapScan } from "./gap-scans.js";
 import {
   repositoryGuidance,
   formatRunGuidance,
@@ -6769,7 +6770,7 @@ export async function recoverWorkbenchCommandJobs(db: Database) {
     );
 }
 
-const backgroundQueues = ["analysis-session", "workspace-import"];
+const backgroundQueues = ["analysis-session", "workspace-import", "gap-scan"];
 const synchronizationQueues = [
   "repository-synchronize",
   "context-reindex",
@@ -7459,6 +7460,9 @@ export async function startWorker(
           repositoryOptions.snapshotReader,
         );
       }
+    });
+    await work(boss, "gap-scan", async (jobs) => {
+      for (const job of jobs) await processGapScan(db, job.data);
     });
     await work<AnalysisSessionJob>(boss, "analysis-session", async (jobs) => {
       const job = jobs[0];

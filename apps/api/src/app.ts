@@ -208,6 +208,7 @@ import {
   gitForgeRepositorySummarySchema,
   projectScopeSchema,
   idSchema,
+  startGapScanSchema,
   loginSchema,
   publishContextDraftSchema,
   repositoryConnectionSchema,
@@ -268,6 +269,9 @@ import {
   indexedApplicationFiles,
   indexedApplicationSymbols,
   indexedContextArtifacts,
+  gapScans,
+  gaps,
+  gapEvidence,
   indexedContextLinks,
   indexedContextRelationships,
   jobOutbox,
@@ -7696,6 +7700,168 @@ export async function createApp(options: AppOptions) {
         return publicStorySummary(row!);
       });
     }
+
+    async function visibleGapScans(userId: string, workspaceId: string) {
+      const context = await indexedContext(userId, workspaceId);
+      if (
+        !context.access.capabilities.includes("product") ||
+        !context.currentOrigin ||
+        context.connection.pendingUrl
+      )
+        return sql`false`;
+      return and(
+        eq(gapScans.workspaceId, workspaceId),
+        eq(contextIndexRuns.connectionId, context.connection.id),
+        eq(gapScans.sourceGeneration, context.connection.sourceGeneration),
+        arrayContained(gapScans.capabilities, context.access.capabilities),
+      );
+    }
+
+    app.post(
+      "/api/workspaces/:workspaceId/gap-scans",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        startGapScanSchema.parse(request.body);
+        const access = await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "product.use",
+        );
+        if (!access.aiValidationEnabled)
+          throw new HttpError(
+            403,
+            "validation_disabled",
+            "You cannot start a scan.",
+          );
+        const context = await indexedContext(user.id, workspaceId);
+        const { run, connection } = context;
+        const [source] = await db
+          .select({ id: repositoryRevisions.id })
+          .from(repositoryRevisions)
+          .where(
+            and(
+              eq(repositoryRevisions.connectionId, connection.id),
+              eq(repositoryRevisions.revision, run.revision),
+              eq(
+                repositoryRevisions.sourceGeneration,
+                connection.sourceGeneration,
+              ),
+            ),
+          )
+          .limit(1);
+        if (
+          !source ||
+          !context.currentOrigin ||
+          connection.pendingUrl ||
+          context.metadata.indexStatus !== "current"
+        )
+          throw new HttpError(
+            409,
+            "context_not_current",
+            "Wait for the published context index to finish before scanning.",
+          );
+        const scan = await db.transaction(async (tx) => {
+          const [created] = await tx
+            .insert(gapScans)
+            .values({
+              workspaceId,
+              requestedByUserId: user.id,
+              runId: run.id,
+              sourceGeneration: connection.sourceGeneration,
+              capabilities: access.capabilities,
+            })
+            .returning();
+          await tx.insert(jobOutbox).values({
+            id: created!.id,
+            queue: "gap-scan",
+            payload: { scanId: created!.id, workspaceId },
+          });
+          return created!;
+        });
+        return reply.code(202).send({
+          id: scan.id,
+          scope: scan.scope,
+          revision: run.revision,
+          status: scan.status,
+          storyCount: null,
+          errorCode: null,
+        });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/gap-scans/:scanId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, scanId } = request.params as {
+          workspaceId: string;
+          scanId: string;
+        };
+        const visible = await visibleGapScans(user.id, workspaceId);
+        const [scan] = await db
+          .select({
+            id: gapScans.id,
+            scope: gapScans.scope,
+            revision: contextIndexRuns.revision,
+            status: gapScans.status,
+            storyCount: gapScans.storyCount,
+            errorCode: gapScans.errorCode,
+          })
+          .from(gapScans)
+          .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
+          .where(and(visible, eq(gapScans.id, idSchema.parse(scanId))));
+        if (!scan) throw new HttpError(404, "not_found", "Scan was not found");
+        return scan;
+      },
+    );
+
+    app.get("/api/workspaces/:workspaceId/gaps", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const visible = await visibleGapScans(user.id, workspaceId);
+      const items = await db
+        .selectDistinctOn([gaps.id], {
+          id: gaps.id,
+          kind: sql<string>`'missing'`,
+          status: gaps.status,
+          scope: gapScans.scope,
+          storyCount: gapScans.storyCount,
+          reason: gapEvidence.reason,
+          evidence: {
+            stableId: gaps.subject,
+            title: indexedContextArtifacts.title,
+            path: indexedContextArtifacts.path,
+            quote: gapEvidence.quote,
+            revision: contextIndexRuns.revision,
+          },
+        })
+        .from(gaps)
+        .innerJoin(gapEvidence, eq(gapEvidence.gapId, gaps.id))
+        .innerJoin(gapScans, eq(gapScans.id, gapEvidence.scanId))
+        .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, gapScans.runId))
+        .innerJoin(
+          indexedContextArtifacts,
+          and(
+            eq(indexedContextArtifacts.id, gapEvidence.artifactId),
+            eq(indexedContextArtifacts.runId, gapScans.runId),
+          ),
+        )
+        .where(
+          and(
+            visible,
+            eq(gaps.workspaceId, workspaceId),
+            eq(gaps.status, "open"),
+            eq(gapScans.status, "completed"),
+          ),
+        )
+        .orderBy(gaps.id, desc(gapScans.createdAt));
+      return { items, openCount: items.length };
+    });
 
     app.get(
       "/api/workspaces/:workspaceId/artifacts",

@@ -1,4 +1,5 @@
 import { crc32 } from "node:zlib";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import sharp from "sharp";
 import type { RepositorySnapshotReader } from "@concord/git";
@@ -8888,6 +8889,186 @@ integration("walking-skeleton API", () => {
       error: { code: "invalid_code_filters" },
     });
   });
+
+  test("published gap scans share a cited missing story without editing context", async () => {
+    const owner = await signIn();
+    const viewer = await signIn("viewer@example.com");
+    const outsider = await signIn("outsider@example.com");
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie: owner, origin },
+        payload: {
+          name: "Coverage",
+          slug: "coverage",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [member] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "viewer@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: member!.id, roles: ["viewer"] });
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: connection!.id,
+      operationId: crypto.randomUUID(),
+      revision: pinnedRevision,
+      url: connection!.url!,
+      ref: "main",
+      sourceTimestamp: new Date(),
+    });
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        jobId: "published",
+        status: "completed",
+        current: true,
+        artifactCount: 3,
+      })
+      .returning();
+    const quote = "Customers must be able to download receipts.";
+    const [requirement] = await database.db
+      .insert(indexedContextArtifacts)
+      .values(
+        (
+          [
+            ["requirement", "receipt", "Download receipts", quote],
+            [
+              "requirement",
+              "refund",
+              "Request refunds",
+              "Customers may request refunds.",
+            ],
+            [
+              "story",
+              "request",
+              "Request refunds",
+              "As a customer I can request refunds.",
+            ],
+          ] as const
+        ).map(([type, id, title, markdown]) => ({
+          runId: run!.id,
+          path: `context/product/${type}s/${id}.md`,
+          stableId: `${type}-${id}`,
+          type,
+          title,
+          markdown,
+          searchDocument: markdown,
+          authoritative: true,
+          status: "approved" as const,
+          capabilities: ["product" as const],
+        })),
+      )
+      .returning();
+    const url = `/api/workspaces/${workspaceId}`;
+    const get = (path: string, cookie = owner) =>
+      app.inject({ method: "GET", url: `${url}/${path}`, headers: { cookie } });
+    const sources = () =>
+      Promise.all(
+        [
+          "artifacts",
+          "drafts",
+          `artifacts/${requirement!.id}/neighborhood`,
+        ].map(async (path) => {
+          const response = await get(path);
+          expect(response.statusCode, response.body).toBe(200);
+          return response.json();
+        }),
+      );
+    const before = await sources();
+    const start = (cookie: string) =>
+      app.inject({
+        method: "POST",
+        url: `${url}/gap-scans`,
+        headers: { cookie, origin },
+        payload: {},
+      });
+    const scan = async () => {
+      const response = await start(owner);
+      expect(response.statusCode, response.body).toBe(202);
+      const { id } = response.json<{ id: string }>();
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+        import {createDatabase,jobOutbox} from "@concord/database";
+        import {eq} from "drizzle-orm";
+        import {processGapScan} from "../worker/src/gap-scans.ts";
+        const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
+        const [job]=await db.select().from(jobOutbox).where(eq(jobOutbox.id,process.argv[1]));
+        await processGapScan(db,job.payload);
+        await pool.end();
+      `,
+          id,
+        ],
+        { cwd: new URL("../", import.meta.url), timeout: 15000 },
+      );
+      expect((await get(`gap-scans/${id}`)).json()).toMatchObject({
+        status: "completed",
+        revision: pinnedRevision,
+        scope: "published",
+        storyCount: 1,
+      });
+    };
+    await scan();
+    const gaps = (await get("gaps")).json();
+    expect(gaps).toMatchObject({
+      openCount: 1,
+      items: [
+        {
+          id: expect.any(String),
+          kind: "missing",
+          status: "open",
+          reason: expect.stringMatching(/published stor/i),
+          evidence: {
+            stableId: "requirement-receipt",
+            path: requirement!.path,
+            quote,
+            revision: pinnedRevision,
+          },
+          scope: "published",
+          storyCount: 1,
+        },
+      ],
+    });
+    expect((await get("gaps", viewer)).json()).toEqual(gaps);
+    await scan();
+    expect((await get("gaps")).json()).toEqual(gaps);
+    expect(await sources()).toEqual(before);
+    expect((await start(viewer)).statusCode).toBe(403);
+    expect((await start(outsider)).statusCode).toBe(404);
+    expect((await get("gaps", outsider)).statusCode).toBe(404);
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, connection!.id));
+    expect((await get("gaps", viewer)).json()).toEqual({
+      items: [],
+      openCount: 0,
+    });
+  }, 30000);
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
     const ownerCookie = await signIn();

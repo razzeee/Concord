@@ -735,6 +735,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.publicationPreviewSchema,
     c.publicationPreviewInputSchema,
   ),
+  "POST /gap-scans": response(202, c.gapScanSchema, c.startGapScanSchema),
+  "GET /gap-scans/:scanId": read(c.gapScanSchema),
+  "GET /gaps": read(c.gapCollectionSchema),
   "GET /artifacts": read(
     c.artifactCollectionSchema,
     object({
