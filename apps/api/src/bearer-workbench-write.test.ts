@@ -1146,10 +1146,16 @@ describe.skipIf(!url)(
           const ignore = join(source.worktreePath, ".gitignore");
           await writeFile(file, "ignored-canary\n");
           await writeFile(ignore, "README.md\n");
-          expect((await call()).isError).toBe(true);
+          expect(await call()).toMatchObject({
+            isError: true,
+            text: expect.stringContaining("Cannot apply this handoff"),
+          });
           await rm(ignore);
           await writeFile(file, "password=secret-canary\n");
-          expect((await call()).isError).toBe(true);
+          expect(await call()).toMatchObject({
+            isError: true,
+            text: expect.stringContaining("Cannot apply this handoff"),
+          });
           await writeFile(file, "reviewed\n");
           const preview = await call();
           expect(preview.isError, preview.text).toBe(false);
@@ -2329,6 +2335,7 @@ describe.skipIf(!url)(
         const result = await send(parent, "get_workbench_result", {
           threadId: ids[1],
         });
+        expect(result.isError, result.text).toBe(false);
         expect(JSON.parse(result.text)).toMatchObject({
           result: {},
           unresolvedWork: "Unresolved work: child (Waiting for input).",
