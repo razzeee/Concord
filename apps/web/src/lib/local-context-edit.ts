@@ -210,10 +210,13 @@ export function keepEditsAfterSubmission(
       JSON.stringify(entry.edit)
   )
     return true;
-  return rememberEdit(workspaceId, user, {
+  const kept = rememberEdit(workspaceId, user, {
     ...entry.edit,
     requestId: createUuid(),
   });
+  if (kept && entry.storageId !== requestId)
+    forgetRecoveredStory(workspaceId, user, entry.storageId, entry.edit);
+  return kept;
 }
 
 export function discardEdit(workspaceId: string, user: string, id: string) {

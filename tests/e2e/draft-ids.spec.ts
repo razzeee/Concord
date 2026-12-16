@@ -750,6 +750,36 @@ for (const kind of ["story", "document"]) {
   });
 }
 
+async function staleFirstSave(page: Page, baseRevision: string) {
+  await page.route(
+    `**${base}/drafts`,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: { error: { code: "stale_base", message: "Context changed" } },
+      }),
+    { times: 1 },
+  );
+  await page.route(`**${base}/changes/rebase`, (route) =>
+    route.fulfill({
+      json: {
+        ...route.request().postDataJSON(),
+        baseRevision,
+        conflicts: [],
+      },
+    }),
+  );
+}
+async function resumeAutosave(page: Page) {
+  await page.getByRole("button", { name: "Compare latest version" }).click();
+  const resumed = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" && request.url().endsWith(`${base}/drafts`),
+  );
+  await page.getByRole("button", { name: "Apply and resume editing" }).click();
+  return (await resumed).postDataJSON();
+}
+
 test("drafts a story without losing notes or intervening edits", async ({
   page,
 }, info) => {
@@ -786,7 +816,13 @@ test("drafts a story without losing notes or intervening edits", async ({
   const title = page.getByLabel("Title", { exact: true });
   const draft = page.getByRole("button", { name: "Draft with AI" });
   const notes = "Show refunds in order history";
+  await staleFirstSave(page, "b".repeat(40));
   await description.fill(notes);
+  const input = await resumeAutosave(page);
+  expect(input.path).toBe(
+    `context/product/stories/story-${input.requestId}.md`,
+  );
+  assistance.revision = input.baseRevision;
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await expect(draft).toBeEnabled({ timeout: 3000 });
   const slow = Promise.withResolvers<void>();
@@ -1218,7 +1254,7 @@ test("shows the patch when a published story has no field-level changes", async 
   ).toBeDisabled();
 });
 
-for (const entry of ["reload", "conflict notice"])
+for (const entry of ["reload", "conflict notice", "first autosave"])
   test(`recovers the accepted submission when the confirmation response is lost: ${entry}`, async ({
     page,
   }) => {
@@ -1235,7 +1271,24 @@ for (const entry of ["reload", "conflict notice"])
     );
     await page.route(`**${base}/changes/submit`, async (route) => {
       submissions++;
-      const { requestId, artifact } = route.request().postDataJSON();
+      const { requestId, artifact, savedDraft, path } = route
+        .request()
+        .postDataJSON();
+      if (entry === "first autosave")
+        await page.route(`**${base}/drafts/${savedDraft.id}`, (route) =>
+          route.fulfill({
+            json: {
+              ...savedDocument,
+              id: savedDraft.id,
+              path,
+              artifact,
+              existing: false,
+              status: "published",
+              publishedRevision: "b".repeat(40),
+              updatedAt: "2026-01-02T00:00:00.000Z",
+            },
+          }),
+        );
       await page.route(`**${base}/changes/submissions/${requestId}`, (lookup) =>
         lookup.fulfill({
           json: {
@@ -1280,8 +1333,11 @@ for (const entry of ["reload", "conflict notice"])
       );
     }
     await page.getByLabel("Title", { exact: true }).fill("My follow-up edits");
-    if (story) {
-      await page.getByRole("link", { name: "Check submission status" }).click();
+    if (entry !== "reload") {
+      if (story)
+        await page
+          .getByRole("link", { name: "Check submission status" })
+          .click();
       await page.getByRole("button", { name: "View submission" }).click();
     } else {
       await page.reload();
@@ -1295,11 +1351,32 @@ for (const entry of ["reload", "conflict notice"])
     await expect(page).toHaveURL(/\/drafts\/17$/);
     expect(submissions).toBe(1);
     await page.goto("/product-workspace/product");
-    await expect(
-      page.getByRole("link", {
-        name: "Restore unsaved edits: My follow-up edits",
-      }),
-    ).toBeVisible();
+    const restore = page.getByRole("link", {
+      name: "Restore unsaved edits: My follow-up edits",
+    });
+    await expect(restore).toBeVisible();
+    if (entry === "first autosave") {
+      await restore.click();
+      await staleFirstSave(page, "c".repeat(40));
+      const saved = page.waitForRequest(
+        (request) =>
+          request.method() === "POST" &&
+          request.url().endsWith(`${base}/drafts`),
+      );
+      await page
+        .getByRole("button", { name: "Continue editing the published story" })
+        .click();
+      expect((await saved).postDataJSON()).toMatchObject({
+        existing: true,
+        baseRevision: "b".repeat(40),
+        artifact: { title: "My follow-up edits" },
+      });
+      expect(await resumeAutosave(page)).toMatchObject({
+        baseRevision: "c".repeat(40),
+        artifact: { title: "My follow-up edits" },
+      });
+      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    }
   });
 
 test("restores the AI review input and identifies edits made since the review", async ({
