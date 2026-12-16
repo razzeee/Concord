@@ -42,8 +42,7 @@ function WorkflowShowcase() {
       icon: <BookOpenIcon className="size-4 text-primary" />,
       stage: "Story",
       title: "Retry a declined card payment",
-      detail:
-        "Clear goals, acceptance criteria, and AI review before engineering starts.",
+      detail: "Customers can try another card without losing their cart.",
       status: "Approved",
     },
     {
@@ -51,35 +50,28 @@ function WorkflowShowcase() {
       stage: "Design",
       title: "Checkout recovery flow",
       detail:
-        "Live Penpot screens linked directly to the story so nothing gets lost in handoff.",
+        "The linked Penpot screen shows the error and the option to try again.",
       status: "Synced",
     },
     {
       icon: <TerminalSquareIcon className="size-4 text-primary" />,
       stage: "Workbench",
-      title: "AI coding session + human review",
-      detail:
-        "Agents build in isolated branches with full context from your stories and designs.",
-      status: "PR #42",
+      title: "Keep the cart on retry",
+      detail: "A coding agent adds a test for a declined payment.",
+      status: "Reviewed",
     },
     {
       icon: <GitPullRequestIcon className="size-4 text-primary" />,
       stage: "Delivery",
-      title: "Reviewed and shipped together",
-      detail:
-        "Code, design, and product status stay in sync from first draft to production.",
+      title: "Payment retry",
+      detail: "The team checks the pull request against the story.",
       status: "Merged",
     },
   ];
   return (
-    <Card className="w-full max-w-xl border-border/80 bg-card/80 backdrop-blur">
-      <CardHeader className="border-b pb-3.5">
-        <CardDescription className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-          How teams ship in Concord
-        </CardDescription>
-        <CardTitle className="text-base font-semibold">
-          One connected workspace from idea to release
-        </CardTitle>
+    <Card className="w-full max-w-xl">
+      <CardHeader>
+        <CardTitle>Example workspace: Checkout</CardTitle>
       </CardHeader>
       <CardContent className="divide-y divide-border/70 p-0">
         {steps.map((step) => (
@@ -93,14 +85,14 @@ function WorkflowShowcase() {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-medium text-foreground">
-                  <span className="text-muted-foreground">{step.stage} · </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {step.stage}
+                  </span>
                   {step.title}
                 </p>
-                <Badge variant="secondary" className="text-2xs">
-                  {step.status}
-                </Badge>
+                <Badge variant="secondary">{step.status}</Badge>
               </div>
-              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+              <p className="mt-1 text-sm leading-5 text-muted-foreground">
                 {step.detail}
               </p>
             </div>
@@ -397,31 +389,23 @@ export function LoginPage({
   if (form) return <SignupPage {...form} links={options?.operatorLinks} />;
   const version = !signup.error && signup.data?.version;
   return (
-    <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.25fr_minmax(380px,.75fr)]">
-      <section className="flex flex-col justify-between gap-10 border-border bg-sidebar px-6 py-8 sm:px-10 lg:min-h-dvh lg:border-r lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-12">
+    <main className="grid min-h-dvh grid-cols-1 content-center gap-6 bg-sidebar px-5 py-8 lg:grid-cols-[1.1fr_minmax(420px,.9fr)] lg:gap-0 lg:p-0">
+      <div className="flex flex-col items-center justify-center gap-8 lg:min-h-dvh lg:items-start lg:border-e lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-10">
         <Wordmark large />
-        <div className="my-auto flex max-w-xl flex-col gap-8 py-6">
-          <div className="flex flex-col gap-4">
-            <h1 className={`${displayTitle} max-w-[16ch]`}>
-              Product, design, and code in sync.
-            </h1>
-            <p className="max-w-[50ch] text-base leading-7 text-muted-foreground sm:text-lg">
-              Write stories, link live designs, and ship with AI coding
-              agents—all in one workspace so everyone knows what&apos;s being
-              built and why.
-            </p>
-          </div>
+        <div className="hidden max-w-xl flex-col gap-6 lg:flex">
+          <p className={`${displayTitle} max-w-[22ch]`}>
+            Follow a story through design and code.
+          </p>
           <WorkflowShowcase />
         </div>
-        <p className="text-xs text-muted-foreground">
-          Self-hosted collaborative workspace for product teams.
-        </p>
-      </section>
-      <div className="flex items-center justify-center bg-background p-6 sm:p-10 lg:p-12">
-        <Card className="w-full max-w-md bg-card">
+      </div>
+      <div className="flex items-center justify-center lg:bg-background lg:p-10">
+        <Card className="w-full max-w-md">
           <form
             onSubmit={(event) => {
               event.preventDefault();
+              if (login.isPending) return;
+              setMessage("");
               const data = new FormData(event.currentTarget);
               login.mutate({
                 data: {
@@ -433,9 +417,9 @@ export function LoginPage({
           >
             <CardHeader className="pb-6">
               <CardTitle>
-                <h2 className="font-heading text-display font-medium tracking-[-.02em]">
+                <h1 className="font-heading text-display font-medium tracking-[-.02em]">
                   Sign in
-                </h2>
+                </h1>
               </CardTitle>
               <CardDescription>
                 {new URLSearchParams(location.search).get("oidc") === "created"
@@ -452,6 +436,7 @@ export function LoginPage({
                     name="email"
                     type="email"
                     autoComplete="email"
+                    readOnly={login.isPending}
                     required
                   />
                 </Field>
@@ -462,6 +447,7 @@ export function LoginPage({
                     name="password"
                     type="password"
                     autoComplete="current-password"
+                    readOnly={login.isPending}
                     required
                   />
                 </Field>

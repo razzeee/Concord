@@ -55,6 +55,12 @@ test("the login page offers single sign-on only when enabled and keeps password 
   const options = page.waitForResponse("**/api/auth/options");
   await page.goto("/login");
   await options;
+  await expect(page.getByLabel("Email", { exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  await expect(
+    page.getByRole("button", { name: "Sign in", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
   await expect(
     page.getByRole("navigation", { name: "Operator policies and contact" }),
   ).toHaveCount(0);
