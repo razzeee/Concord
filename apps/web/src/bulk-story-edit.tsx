@@ -21,6 +21,7 @@ import {
 } from "@/components/document-pickers";
 import { RichCombobox } from "@/components/rich-combobox";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -419,9 +420,7 @@ function BulkStoryDialog({
                   </span>
                   {(status || feature || owners.length > 0) &&
                     !changedKeys.has(editKey(edit)) && (
-                      <span className="text-xs text-muted-foreground">
-                        Unchanged
-                      </span>
+                      <Badge variant="secondary">Unchanged</Badge>
                     )}
                 </li>
               ))}

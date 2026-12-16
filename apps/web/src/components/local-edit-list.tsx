@@ -7,7 +7,7 @@ import {
   submissionRecord,
 } from "@/lib/local-context-edit";
 import { Button } from "@/components/ui/button";
-import { restoreEditSearch } from "@/lib/artifact-navigation";
+import { documentFilters, restoreEditSearch } from "@/lib/artifact-navigation";
 import type { ProductNavigationContext } from "@/lib/artifact-navigation";
 
 export function LocalEditList({
@@ -65,7 +65,7 @@ export function LocalEditList({
     >
       <h2 className="font-semibold">{heading}</h2>
       <ul className="mt-1 divide-y">
-        {entries.map(({ edit, savedAt, storageId, snapshot }) => (
+        {entries.map(({ edit, savedAt, storageId, snapshot, navigation }) => (
           <li
             key={storageId}
             className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
@@ -73,10 +73,22 @@ export function LocalEditList({
             <Link
               to="/$workspaceSlug/changes/$editId"
               params={{ workspaceSlug, editId: storageId }}
-              search={restoreEditSearch(
-                documents,
-                stories && edit.artifact.type !== "story",
-              )}
+              search={
+                navigation
+                  ? {
+                      ...navigation,
+                      ...(!navigation.product &&
+                        !navigation.documents &&
+                        edit.artifact.type !== "story" && {
+                          documents: documentFilters(),
+                        }),
+                      restore: true,
+                    }
+                  : restoreEditSearch(
+                      documents,
+                      stories && edit.artifact.type !== "story",
+                    )
+              }
               className="min-w-0 basis-full font-medium wrap-anywhere text-primary underline-offset-4 hover:underline sm:flex-1"
             >
               {pending.has(storageId)

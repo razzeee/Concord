@@ -814,7 +814,7 @@ test("keeps the original AI sources when the first story save needs a rebase", a
       },
     }),
   );
-  await page.goto("/product-workspace/product");
+  await page.goto("/product-workspace/product?q=receipt&sort=az");
   await page.locator("#start-story").click();
   await page.getByLabel("Description", { exact: true }).fill("Find refunds");
   await page.getByRole("button", { name: "Draft with AI" }).click();
@@ -827,7 +827,7 @@ test("keeps the original AI sources when the first story save needs a rebase", a
   });
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByLabel("Title", { exact: true }).fill("Updated receipt");
-  await page.goto("/product-workspace/product?q=receipt&sort=az");
+  await page.goto("/product-workspace/product?q=changed");
   const patch = page.waitForRequest((request) => request.method() === "PATCH");
   await page
     .getByRole("link", { name: "Restore unsaved edits: Updated receipt" })
@@ -1795,6 +1795,8 @@ for (const scenario of [
   "reverted",
   "reverted with blocked storage",
   "kept with blocked storage",
+  "reverted with failed receipt removal",
+  "invalid receipt date",
 ])
   test(`checking submission status for a document: ${scenario}`, async ({
     page,
@@ -1836,10 +1838,43 @@ for (const scenario of [
     await expect(
       page.getByRole("button", { name: "Save draft" }),
     ).toBeDisabled();
+    if (scenario === "invalid receipt date") {
+      await page.evaluate(() => {
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith("concord:context-edit:"))
+            localStorage.removeItem(key);
+          if (key.startsWith("concord:submission:")) {
+            const record = JSON.parse(localStorage.getItem(key)!);
+            localStorage.setItem(
+              key,
+              JSON.stringify({ ...record, savedAt: 8640000000000001 }),
+            );
+          }
+        }
+      });
+      await page.goto("/product-workspace/artifacts");
+      await expect(
+        page.getByRole("link", { name: "New document" }).first(),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: /Check submission: Card refunds/ }),
+      ).toHaveCount(0);
+      return;
+    }
     if (scenario.startsWith("reverted")) await title.clear();
     await page.goto("/product-workspace/artifacts");
     await page.getByRole("button", { name: "Discard local copy" }).click();
     await page.getByRole("button", { name: "Undo", exact: true }).click();
+    if (scenario === "reverted with failed receipt removal") {
+      await page.evaluate(() => {
+        const remove = Storage.prototype.removeItem;
+        Storage.prototype.removeItem = function (key) {
+          if (key.startsWith("concord:submission:"))
+            throw new DOMException("Blocked");
+          remove.call(this, key);
+        };
+      });
+    }
     await page
       .getByRole("link", { name: "Check submission: Card refunds" })
       .click();
@@ -1869,6 +1904,13 @@ for (const scenario of [
       return;
     }
     await expect(page.getByText("No submission was found.")).toBeVisible();
+    if (scenario === "reverted with failed receipt removal") {
+      await expect(
+        page.getByText(/could not clear the submission status/),
+      ).toBeVisible();
+      await page.reload();
+      await expect(page.getByText("No submission was found.")).toBeVisible();
+    }
     await page.getByRole("link", { name: "All documents" }).click();
     await expect(
       page.getByRole("link", {
@@ -2141,7 +2183,9 @@ for (const kind of ["published", "AI-assisted"])
       ).toBeHidden();
     }
     await separate.click();
-    await expect(page).toHaveURL(/\/drafts\/1\?documents=/);
+    if (kind === "published")
+      await expect(page).toHaveURL(/\/drafts\/1\?q=refund&sort=az/);
+    else await expect(page).toHaveURL(/\/drafts\/1\?documents=/);
     expect(requests[1]!.requestId).not.toBe(requests[0]!.requestId);
     expect(requests[2]!.requestId).toBe(requests[1]!.requestId);
     if (kind === "AI-assisted") {
@@ -3028,6 +3072,7 @@ for (const scenario of [
   "saving later edits",
   "checking in another tab",
   "checking without Web Locks",
+  "closing the status dialog",
 ])
   test(`a saved document waits for submission status before ${scenario}`, async ({
     page,
@@ -3107,6 +3152,22 @@ for (const scenario of [
     await expect(
       dialog.getByRole("button", { name: "Check submission status" }),
     ).toBeVisible();
+    if (scenario === "closing the status dialog") {
+      await page.route(`**${base}/changes/submissions/*`, async (route) => {
+        await release.promise;
+        await route.fulfill({
+          json: { number: 17, artifact: savedDocument.artifact },
+        });
+      });
+      await dialog
+        .getByRole("button", { name: "Check submission status" })
+        .click();
+      await dialog.getByRole("button", { name: "Continue editing" }).click();
+      await expect(dialog).toHaveCount(0);
+      release.resolve();
+      await expect(page).toHaveURL(/\/drafts\/17(?:\?|$)/);
+      return;
+    }
     await dialog.getByRole("button", { name: "Continue editing" }).click();
     if (scenario === "reloading") {
       await page.route(`**${base}/drafts/${draftId}`, (route) =>
@@ -3238,13 +3299,11 @@ test("a later shared save does not recreate reverted document edits", async ({
     updatedAt: "2026-01-02T00:00:00.000Z",
     artifact: { ...savedDocument.artifact, markdown: "Another author's rule." },
   };
-  await expect(
-    page.getByRole("region", { name: "Compare shared draft" }),
-  ).toBeVisible({ timeout: 10000 });
+  await expect(body).toHaveValue(latest.artifact.markdown, { timeout: 10000 });
   await expect(page.getByText("Unsaved edits", { exact: true })).toBeHidden();
-  await expect(page.getByText("Matches the saved draft.")).toBeHidden();
-  await page.reload();
-  await expect(body).toHaveValue(latest.artifact.markdown);
+  await expect(
+    page.getByRole("button", { name: "Continue as a separate proposal" }),
+  ).toBeHidden();
   await page.getByRole("link", { name: "All documents" }).click();
   await expectNoDocumentRecovery(page);
 });

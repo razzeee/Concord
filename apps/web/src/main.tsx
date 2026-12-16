@@ -190,6 +190,7 @@ import {
   discardEdit,
   keepEditsAfterSubmission,
   submissionPending,
+  clearSubmission,
   retrySubmissionLookup,
   forgetEdit,
   forgetRevertedEdit,
@@ -6994,7 +6995,7 @@ function LocalChangeEditor({
           );
           return;
         }
-        submissionPending(workspaceId, user, requestId, false);
+        if (!clearSubmission(workspaceId, user, requestId)) return;
         if (receiptOnly && recoveredEntry)
           forgetEdit(workspaceId, user, originalId, recoveredEntry.snapshot);
       }
@@ -7652,17 +7653,25 @@ function LocalChangeEditor({
   function syncDocument(artifact: DraftArtifactInput, dirty: boolean) {
     if (!user || !change) return;
     if (dirty) return cache(artifact);
-    if (
-      competing &&
-      updatedDraft &&
-      !documentChanges(updatedDraft.artifact, documentFields(artifact))
-    )
-      acceptSharedBaseline(updatedDraft);
+    const shared =
+      competing && !pendingSubmission && !pendingRecovery
+        ? updatedDraft
+        : undefined;
+    const refresh =
+      shared && documentChanges(shared.artifact, documentFields(artifact));
+    if (shared && !refresh) acceptSharedBaseline(shared);
     if (saveDocument.isError) saveDocument.reset();
     if (saveExisting.isError) saveExisting.reset();
     forgetRevertedEdit(
       { workspaceId, user, id: storageId, lastSnapshot, requestId },
       (replaced) => {
+        if (shared && refresh) {
+          void router.navigate({
+            ...draftDestination(shared.number),
+            replace: true,
+          });
+          return;
+        }
         if (
           (separateRequestId || replaced) &&
           (baselineId ? latest.data : change.existing)
@@ -7932,7 +7941,14 @@ function LocalDocumentForm({
   const syncLocalEdit = useEffectEvent(onChange);
   useEffect(() => {
     if (!dirty || artifact !== change.artifact) syncLocalEdit(artifact, dirty);
-  }, [artifact, change.artifact, dirty, matchesLatest]);
+  }, [
+    artifact,
+    change.artifact,
+    dirty,
+    matchesLatest,
+    updatedDraft,
+    pendingSubmission,
+  ]);
   return (
     <form
       ref={form}
