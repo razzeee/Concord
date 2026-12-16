@@ -5,6 +5,7 @@ import {
   type ContextDraft,
   type DraftArtifactInput,
 } from "@concord/contracts";
+import { diffArrays } from "diff";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,51 +41,22 @@ type DiffLine = {
   text: string;
 };
 
-function computeLineDiff(before: string, after: string): DiffLine[] {
+export function computeLineDiff(before: string, after: string): DiffLine[] {
   const a = before.split("\n");
   const b = after.split("\n");
-  if (a.length * b.length > 40_000) {
+  const changes = diffArrays(a, b, { maxEditLength: 400 });
+  if (!changes) {
     return [
       ...a.map((text): DiffLine => ({ kind: "remove", text })),
       ...b.map((text): DiffLine => ({ kind: "add", text })),
     ];
   }
-  const m = a.length;
-  const n = b.length;
-  const dp: Uint32Array[] = Array.from(
-    { length: m + 1 },
-    () => new Uint32Array(n + 1),
+  return changes.flatMap(({ value, added, removed }) =>
+    value.map((text): DiffLine => ({
+      text,
+      kind: added ? "add" : removed ? "remove" : "same",
+    })),
   );
-  for (let i = m - 1; i >= 0; i--) {
-    const row = dp[i]!;
-    const nextRow = dp[i + 1]!;
-    for (let j = n - 1; j >= 0; j--) {
-      if (a[i] === b[j]) {
-        row[j] = nextRow[j + 1]! + 1;
-      } else {
-        row[j] = Math.max(nextRow[j]!, row[j + 1]!);
-      }
-    }
-  }
-  const out: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < m && j < n) {
-    if (a[i] === b[j]) {
-      out.push({ kind: "same", text: a[i]! });
-      i++;
-      j++;
-    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
-      out.push({ kind: "remove", text: a[i]! });
-      i++;
-    } else {
-      out.push({ kind: "add", text: b[j]! });
-      j++;
-    }
-  }
-  while (i < m) out.push({ kind: "remove", text: a[i++]! });
-  while (j < n) out.push({ kind: "add", text: b[j++]! });
-  return out;
 }
 
 function formatReadableValue(field: string, value: unknown) {
