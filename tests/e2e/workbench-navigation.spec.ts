@@ -845,6 +845,11 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
   await expect(page.getByText("Pull requests: 1 merged")).toHaveCount(0);
   await expect(validation).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to PR #1" })).toBeVisible();
+  await validation.press("Enter");
+  await expect(validation).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "Back to PR #1" })).toBeVisible();
+  await page.goBack();
+  await expect(validation).not.toHaveAttribute("aria-current", "page");
   await page.goBack();
   await expect(
     page.getByRole("heading", { name: "Original cube story" }),
