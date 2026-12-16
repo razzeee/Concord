@@ -58,6 +58,7 @@ export default defineConfig(({ mode }) => ({
       output: {
         onlyExplicitManualChunks: true,
         manualChunks(id) {
+          if (/\/@tanstack\/(react-)?charts\//.test(id)) return "charts";
           if (id.includes("/@tanstack/")) return "navigation";
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id))
             return "react";
