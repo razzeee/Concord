@@ -7,6 +7,7 @@
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyAssistance } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyAssistance';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyCapabilitiesItem } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyCapabilitiesItem';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyFindingSelection } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyFindingSelection';
+import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRebase } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRebase';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItem } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItem';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyStatus } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyStatus';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyType } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyType';
@@ -22,6 +23,7 @@ export type PatchApiWorkspacesWorkspaceIdDraftsDraftIdBody = {
   relationships: PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItem[];
   /** @maxLength 524288 */
   markdown: string;
+  rebase?: PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRebase;
   assistance?: PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyAssistance;
   /**
      * @maximum 9007199254740991

@@ -6845,7 +6845,10 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     workspaceSlug,
   ]);
   const saveLabel = separateSave ? "Save as separate draft" : "Save draft";
-  const staleStory = story && saveDocument.error?.code === "stale_base";
+  const staleStory =
+    story &&
+    (saveDocument.error?.code === "stale_base" ||
+      saveExisting.error?.code === "stale_base");
   const saveBlocked = Boolean(
     staleStory ||
     interrupted ||
@@ -6900,13 +6903,19 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   ) {
     if (!change || saveBlocked) return;
     const saved =
-      change.savedDraft && !separateSave
+      change.savedDraft && (!separateSave || (story && !change.reviewUpdate))
         ? await saveExisting.mutateAsync(
             {
               workspaceId,
               draftId: change.savedDraft.id,
               data: omitUndefined({
                 ...artifact,
+                ...(separateSave && {
+                  rebase: {
+                    baseRevision: change.baseRevision,
+                    existing: change.existing,
+                  },
+                }),
                 mergeReceiptId: latest.data?.mergeReceipt
                   ? undefined
                   : change.mergeReceiptId,
