@@ -4,6 +4,7 @@ import {
   ArrowUpIcon,
   BookOpenIcon,
   FileIcon,
+  LightbulbIcon,
   Minimize2Icon,
   PaperclipIcon,
   RotateCcwIcon,
@@ -22,6 +23,12 @@ import {
   AttachmentTrigger,
 } from "@/components/ui/attachment";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   InputGroup,
   InputGroupAddon,
@@ -103,6 +110,7 @@ export function ComposerSkillMenu({
                 key={item.id}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={highlighted}
                 data-highlighted={highlighted ? "true" : undefined}
                 onMouseEnter={() => onHighlight(idx)}
@@ -211,6 +219,7 @@ export function WorkbenchSkillComposer({
   onCompact?: (instructions?: string) => void;
 }) {
   const [cursor, setCursor] = useState(0);
+  const [focused, setFocused] = useState(false);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(
     null,
   );
@@ -315,14 +324,14 @@ export function WorkbenchSkillComposer({
           e.currentTarget.value = "";
         }}
       />
-      {showSkillMenu ? (
+      {focused && showSkillMenu ? (
         <ComposerSkillMenu
           items={menuItems}
           highlightedIndex={clampedHighlight}
           onHighlight={setMenuHighlight}
           onSelect={selectMenuItem}
         />
-      ) : mentions.activeMention ? (
+      ) : focused && mentions.activeMention ? (
         <ComposerMentionMenu
           items={mentions.items}
           activeIndex={mentions.activeIndex}
@@ -334,14 +343,14 @@ export function WorkbenchSkillComposer({
       ) : null}
       <InputGroup
         className={cn(
-          "rounded-xl bg-card shadow-xs transition-shadow",
+          "rounded-xl bg-card shadow-xs transition-shadow has-disabled:bg-card has-disabled:opacity-100 dark:has-disabled:bg-input/30",
           dragActive && "ring-2 ring-primary/60",
         )}
       >
         {hasAttachments ? (
           <InputGroupAddon
             align="block-start"
-            className="w-full min-w-0 px-3 pt-2.5 pb-1"
+            className="max-h-32 w-full min-w-0 overflow-y-auto px-3 pt-2.5 pb-1"
           >
             <AttachmentGroup className="w-full gap-2 py-0">
               {images.map((img, idx) => (
@@ -435,13 +444,17 @@ export function WorkbenchSkillComposer({
         ) : null}
         <InputGroupTextarea
           ref={textareaRef}
+          aria-label="Message the agent"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          className="max-h-[25dvh] overflow-y-auto"
           rows={2}
           placeholder={
             hasPendingApproval
               ? "Resolve this approval request to continue"
               : busy
-                ? "Steer the agent, paste/drop files, type / or $ for skills, @ for repo files..."
-                : "Ask a follow-up, paste or drop files, type / or $ for skills, or @ for repo files..."
+                ? "Steer the agent. Use / or $ for skills and @ for files."
+                : "Ask a follow-up. Use / or $ for skills and @ for files."
           }
           value={value}
           onPaste={(e) => {
@@ -508,6 +521,7 @@ export function WorkbenchSkillComposer({
                 );
                 return;
               }
+              if (e.key === "Tab" && (e.shiftKey || !menuItems.length)) return;
               if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
                 e.preventDefault();
                 const selectedItem = menuItems[clampedHighlight];
@@ -538,11 +552,8 @@ export function WorkbenchSkillComposer({
             }
           }}
         />
-        <InputGroupAddon
-          align="block-end"
-          className="flex-wrap justify-between gap-2"
-        >
-          <div className="flex flex-wrap items-center gap-2">
+        <InputGroupAddon align="block-end" className="justify-between gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-y-1 sm:gap-x-1">
             {modelPicker}
             {permissionModePicker}
             <Tooltip>
@@ -555,7 +566,7 @@ export function WorkbenchSkillComposer({
                     disabled={isSending}
                     onClick={() => fileInputRef.current?.click()}
                     aria-label="Attach files"
-                    className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    className="h-7 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground sm:px-2"
                   />
                 }
               >
@@ -568,30 +579,66 @@ export function WorkbenchSkillComposer({
                 ) : null}
               </TooltipTrigger>
               <TooltipContent>
-                Attach files or images (up to 50 MB per file)
+                Attach, paste or drop files up to 50 MB each
               </TooltipContent>
             </Tooltip>
-            <InputGroupText className="font-mono text-2xs">
-              {dragActive
-                ? "Drop files to attach"
-                : hasUploadingFiles
-                  ? "Uploading files..."
-                  : hasFailedFiles
-                    ? "Retry or remove failed uploads"
-                    : isCompactDraft
-                      ? "Enter to compact"
-                      : queuedInputs
-                        ? `${queuedInputs} queued`
-                        : hasPendingApproval && !hasDraft
-                          ? "Approval needed"
-                          : busy
-                            ? canSubmit
-                              ? "Enter to steer"
-                              : "Running"
-                            : "Enter to send"}
+            {!busy && !hasDraft && !hasPendingApproval && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <InputGroupButton
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      disabled={isSending}
+                      aria-label="Suggested prompts"
+                      title="Suggested prompts"
+                    />
+                  }
+                >
+                  <LightbulbIcon />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top" align="start">
+                  {[
+                    "Run tests and fix any failures",
+                    "Review the current diff for edge cases",
+                    "Summarize what changed so far",
+                  ].map((content) => (
+                    <DropdownMenuItem
+                      key={content}
+                      onSelect={() => onSend({ content, mode: "follow-up" })}
+                    >
+                      {content}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            <InputGroupText className="wrap-anywhere text-xs">
+              {dragActive ? (
+                "Drop files to attach"
+              ) : hasUploadingFiles ? (
+                "Uploading files..."
+              ) : hasFailedFiles ? (
+                "Retry or remove failed uploads"
+              ) : isCompactDraft ? (
+                "Enter to compact"
+              ) : queuedInputs ? (
+                `${queuedInputs} queued`
+              ) : hasPendingApproval && !hasDraft ? (
+                "Approval needed"
+              ) : busy ? (
+                canSubmit ? (
+                  "Enter to steer"
+                ) : (
+                  "Running"
+                )
+              ) : (
+                <span className="hidden sm:inline">Enter to send</span>
+              )}
             </InputGroupText>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {busy && canSubmit && !isCompactDraft ? (
               <InputGroupButton
                 variant="ghost"

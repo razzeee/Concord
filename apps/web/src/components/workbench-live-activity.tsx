@@ -68,7 +68,9 @@ function NestedToolRow({ tool }: { tool: InteractiveNestedTool }) {
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <CodeBlock size="sm">
-            <CodeBlockContent wrap>{detailText}</CodeBlockContent>
+            <CodeBlockContent wrap className="max-h-64">
+              {detailText}
+            </CodeBlockContent>
           </CodeBlock>
         </TraceCollapsibleContent>
       </TraceCollapsible>
@@ -101,7 +103,7 @@ export function WorkbenchActiveToolsTrace({
   );
 
   return (
-    <Trace className="gap-1.5 pl-1" data-testid="workbench-active-tools">
+    <Trace className="gap-1.5 ps-1" data-testid="workbench-active-tools">
       {activeTools.map((tool) => {
         const children = byParentId.get(tool.id) ?? [];
         const hasBody = Boolean(tool.output) || children.length > 0;
@@ -146,7 +148,9 @@ export function WorkbenchActiveToolsTrace({
             <TraceCollapsibleContent className="flex flex-col gap-2">
               {tool.output ? (
                 <CodeBlock size="sm">
-                  <CodeBlockContent wrap>{tool.output}</CodeBlockContent>
+                  <CodeBlockContent wrap className="max-h-64">
+                    {tool.output}
+                  </CodeBlockContent>
                 </CodeBlock>
               ) : null}
               {children.length > 0 ? (

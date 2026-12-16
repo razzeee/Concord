@@ -16,6 +16,27 @@ import { workbenchSearchQuerySchema } from "@concord/contracts";
 const pageSize = 20;
 const scrollId = "workbench-message-results";
 
+function highlightMatches(text: string, query: string) {
+  const terms = query
+    .trim()
+    .split(/\s+/)
+    .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return text
+    .split(new RegExp(`(${terms.join("|")})`, "iu"))
+    .map((part, index) =>
+      index % 2 ? (
+        <mark
+          key={index}
+          className="rounded-sm bg-primary/15 font-medium text-foreground"
+        >
+          {part}
+        </mark>
+      ) : (
+        part
+      ),
+    );
+}
+
 export function WorkbenchSearchView({
   workspaceId,
   workspaceSlug,
@@ -95,6 +116,7 @@ export function WorkbenchSearchView({
           >
             <Input
               key={q}
+              autoFocus={!q}
               type="search"
               name="query"
               aria-label="Search messages"
@@ -168,10 +190,10 @@ export function WorkbenchSearchView({
                       }}
                       search={{ message: item.linkId }}
                       preload={false}
-                      className="block rounded-md px-2 py-3 hover:bg-muted/60 focus-visible:outline-ring"
+                      className="-mx-2 block rounded-md px-2 py-4 hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="break-all text-sm font-medium">
+                        <span className="text-sm font-semibold wrap-anywhere">
                           {item.thread.title}
                         </span>
                         {item.thread.status === "settled" ? (
@@ -192,15 +214,15 @@ export function WorkbenchSearchView({
                           <dt className="text-xs font-medium text-muted-foreground">
                             Question
                           </dt>
-                          <dd>{item.prompt}</dd>
+                          <dd>{highlightMatches(item.prompt, q)}</dd>
                           <dt className="text-xs font-medium text-muted-foreground">
                             Answer
                           </dt>
-                          <dd>{item.passage}</dd>
+                          <dd>{highlightMatches(item.passage, q)}</dd>
                         </dl>
                       ) : (
-                        <p className="mt-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-                          {item.passage}
+                        <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+                          {highlightMatches(item.passage, q)}
                         </p>
                       )}
                     </Link>

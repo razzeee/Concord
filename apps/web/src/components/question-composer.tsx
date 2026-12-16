@@ -246,7 +246,7 @@ export function QuestionComposer({
           disabled={locked}
           className="max-h-[30dvh] min-w-0 overflow-auto px-3 py-2"
         >
-          <legend className="break-words pt-2 text-sm font-medium">
+          <legend className="pt-2 text-sm font-semibold wrap-anywhere">
             {q.header}
           </legend>
           <p className="mb-1 text-sm whitespace-pre-wrap wrap-anywhere">
@@ -265,10 +265,11 @@ export function QuestionComposer({
           {q.options.map((o, i) => (
             <label
               key={questionOptionValue(o)}
-              className="flex cursor-pointer items-baseline gap-2 rounded-md p-1.5 text-sm hover:bg-muted"
+              className="flex cursor-pointer items-baseline gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted has-checked:bg-primary/10 has-focus-visible:ring-2 has-focus-visible:ring-ring motion-reduce:transition-none"
             >
               <input
                 type={q.multiSelect ? "checkbox" : "radio"}
+                className="accent-primary"
                 name={`question-${pending.taskId}-${step}`}
                 checked={answer.values.includes(questionOptionValue(o))}
                 onChange={() => choose(i)}
@@ -279,7 +280,7 @@ export function QuestionComposer({
               <span className="min-w-0 break-words">
                 {o.label}
                 {o.description && (
-                  <small className="block text-muted-foreground">
+                  <small className="block text-xs leading-relaxed text-muted-foreground">
                     {o.description}
                   </small>
                 )}
@@ -291,9 +292,10 @@ export function QuestionComposer({
       {collapsed ? (
         children
       ) : (
-        <InputGroup attached>
+        <InputGroup attached className="has-disabled:opacity-100">
           <InputGroupTextarea
             aria-label="Custom answer"
+            className="min-h-10 max-h-[20dvh] overflow-y-auto"
             disabled={!q.allowCustomAnswer || locked}
             rows={1}
             placeholder={
