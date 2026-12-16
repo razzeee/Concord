@@ -4894,9 +4894,7 @@ function ArtifactPage() {
                         to: "/$workspaceSlug/changes/$editId",
                         params: { workspaceSlug, editId: createUuid() },
                         search: {
-                          ...(inProduct
-                            ? productSearch(overviewSearch)
-                            : documentNavigation(overviewSearch)),
+                          ...navigation,
                           path: artifact.path,
                           revision: detail.data!.indexedRevision,
                           ...omitUndefined({ mergeReceiptId }),
@@ -6762,6 +6760,12 @@ function LocalChangeEditor({
   const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
   const repos = concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const saveDocument = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+    mutation: {
+      onError: (error, variables) => {
+        if (variables.data.artifact?.type !== "story")
+          handleConflict(error.code);
+      },
+    },
     request: { headers: { "X-Concord-Story-Autosave": "1" } },
   });
   const checkShared = Boolean(
@@ -7047,9 +7051,8 @@ function LocalChangeEditor({
               },
             },
             {
-              onError: (error) => {
+              onError: () => {
                 if (story) void concurrent.refetch();
-                else handleConflict(error.code);
               },
             },
           );
@@ -7388,7 +7391,7 @@ function LocalChangeEditor({
           void router.navigate({
             to: "/$workspaceSlug/changes/$editId",
             params: { workspaceSlug, editId: routeId },
-            search: { ...documentNavigation(returnSearch), ...target },
+            search: { ...returnSearch, ...target },
             replace: true,
             resetScroll: false,
           });
@@ -7396,7 +7399,7 @@ function LocalChangeEditor({
     );
   }
   if (resumeShared) return null;
-  const inStories = story && !returnSearch.documents;
+  const inStories = (story || returnSearch.product) && !returnSearch.documents;
   return (
     <WorkspaceShell
       workspace={workspace}
@@ -8271,7 +8274,8 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
       <WorkspaceShell
         workspace={workspace}
         active={
-          current.artifact.type === "story" && !returnFilters.documents
+          (current.artifact.type === "story" || returnFilters.product) &&
+          !returnFilters.documents
             ? "product"
             : "artifacts"
         }
@@ -8816,13 +8820,21 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   return (
     <WorkspaceShell
       workspace={workspace}
-      active="artifacts"
+      active={
+        returnFilters.product && !returnFilters.documents
+          ? "product"
+          : "artifacts"
+      }
       title={current.artifact.title || "Document draft"}
     >
       <section className={pagePad}>
         <AuthoringBackLink
           workspaceSlug={workspaceSlug}
           documents={returnFilters.documents}
+          {...(returnFilters.product &&
+            !returnFilters.documents && {
+              storySearch: productSearch(returnFilters),
+            })}
         />
         {error ? <ErrorAlert message={error.message} /> : null}
         {publicationNotice}
@@ -9573,7 +9585,7 @@ function AbandonedDraftView({
               : "Restore deleted document in a new draft"}
           </Button>
         ) : null}
-        {isStory && !returnFilters.documents ? (
+        {(isStory || returnFilters.product) && !returnFilters.documents ? (
           <Link
             className={buttonVariants({ variant: "outline" })}
             to="/$workspaceSlug/product"
