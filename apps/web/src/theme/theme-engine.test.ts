@@ -109,6 +109,18 @@ describe("built-in programmer presets", () => {
       }
     }
   });
+  it("distinguishes default input borders from form surfaces", () => {
+    for (const palette of [CONCORD_DEFAULT_LIGHT, CONCORD_DEFAULT_DARK]) {
+      for (const surface of [
+        palette.background,
+        palette.card,
+        palette.popover,
+        palette.muted,
+      ]) {
+        expect(contrastRatio(palette.input, surface)).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
   it("keeps CONCORD_DEFAULT_LIGHT and CONCORD_DEFAULT_DARK in sync with styles.css", () => {
     const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
     const parseBlock = (selector: string) => {
