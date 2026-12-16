@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useDebouncedValue } from "@tanstack/react-pacer";
 import * as concord from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -258,11 +259,10 @@ function Scope({
   const { mutate, data, variables, error } =
     concord.usePostApiWorkspacesWorkspaceIdGapScansPreview();
   const start = concord.usePostApiWorkspacesWorkspaceIdGapScans();
+  const [scope] = useDebouncedValue(input, { wait: 250 });
   useEffect(() => {
-    if (input === original) return;
-    const timer = setTimeout(() => mutate({ workspaceId, data: input }), 250);
-    return () => clearTimeout(timer);
-  }, [input, original, mutate, workspaceId]);
+    if (scope !== original) mutate({ workspaceId, data: scope });
+  }, [scope, original, mutate, workspaceId]);
   const preview =
     input === original ? initial : variables?.data === input ? data : undefined;
   if (start.isSuccess)
