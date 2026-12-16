@@ -215,7 +215,17 @@ test.each(["sha1", "sha256"])(
         .prepare("UPDATE targets SET manifest = NULL WHERE id = ?")
         .run(id);
       journal.close();
+      const manifest = join(root, "private", "bases", id, "manifest.json");
+      const { version, ...rest } = prepared;
+      await writeFile(manifest, JSON.stringify({ ...rest, version }));
       expect(await sources.recover(request.descriptor)).toEqual(prepared);
+      await writeFile(
+        manifest,
+        JSON.stringify({ ...prepared, descriptorDigest: "invalid" }),
+      );
+      await expect(sources.recover(request.descriptor)).rejects.toMatchObject({
+        reason: "source_unsafe",
+      });
       expect(
         await readFile(join(code.path, ".git", "config"), "utf8"),
       ).not.toMatch(/materializer-canary|fixture|private/);
