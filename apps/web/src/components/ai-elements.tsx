@@ -135,11 +135,11 @@ export function WorkspaceModelPicker({
   const triggerElement =
     variant === "composer" ? (
       <InputGroupButton
-        size="sm"
+        size="xs"
         variant="ghost"
         disabled={disabled}
         aria-label={`Model: ${displayLabel}`}
-        className="h-7 max-w-[240px] gap-1.5 px-2 font-mono text-xs text-muted-foreground hover:text-foreground max-sm:gap-0.5 max-sm:px-1"
+        className="h-7 max-w-[240px] gap-0.5 font-mono text-xs text-muted-foreground hover:text-foreground sm:gap-1.5 sm:px-2"
       />
     ) : (
       <Button
