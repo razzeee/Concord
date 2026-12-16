@@ -3604,7 +3604,7 @@ export async function openInteractivePiSession(
                 (typeof skillId === "string"
                   ? reason(`skill:${skillId}`)
                   : null) ??
-                (result.control?.addTools?.some(reason)
+                (result.control?.addTools?.some((name) => reason(name))
                   ? "Tool access changed. Search again."
                   : null);
               return text
