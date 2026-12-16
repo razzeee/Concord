@@ -22,10 +22,6 @@ export interface AcpToolLocation {
 
 const PATH_SEGMENT_CHARS = `[^/\\s"'\\\`<>|:,;()\\[\\]{}]`;
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function buildWorktreeMatchers(context: PathSanitizeContext): RegExp[] {
   const matchers: RegExp[] = [];
 
@@ -33,13 +29,13 @@ function buildWorktreeMatchers(context: PathSanitizeContext): RegExp[] {
     for (const rawPrefix of context.knownPrefixes) {
       const normalized = rawPrefix.replace(/\/+$/, "");
       if (!normalized) continue;
-      matchers.push(new RegExp(`${escapeRegExp(normalized)}(\\/)?`, "g"));
+      matchers.push(new RegExp(`${RegExp.escape(normalized)}(\\/)?`, "g"));
     }
   }
 
-  const wsEsc = escapeRegExp(context.workspaceId);
+  const wsEsc = RegExp.escape(context.workspaceId);
   const threadPattern = context.threadId
-    ? escapeRegExp(context.threadId)
+    ? RegExp.escape(context.threadId)
     : `${PATH_SEGMENT_CHARS}+`;
 
   matchers.push(

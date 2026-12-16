@@ -691,7 +691,7 @@ test("reviewed Workbench session provides read-only ls, find, and grep tools wit
   await mkdir(join(worktreeDir, "src"), { recursive: true });
   await writeFile(
     join(worktreeDir, "src", "hello.ts"),
-    'export const greeting = "hello concord";\n',
+    'export const greeting = "hello [concord]+";\n',
     "utf8",
   );
   await writeFile(join(worktreeDir, "README.md"), "# Demo\n", "utf8");
@@ -708,7 +708,7 @@ test("reviewed Workbench session provides read-only ls, find, and grep tools wit
         fauxToolCall("ls", { path: "." }),
         fauxToolCall("find", { pattern: "**/*.ts" }),
         fauxToolCall("grep", {
-          pattern: "hello concord",
+          pattern: "hello [concord]+",
           literal: true,
           glob: "*.{ts,tsx}",
         }),
@@ -759,7 +759,7 @@ test("reviewed Workbench session provides read-only ls, find, and grep tools wit
         toolName: "grep",
         isError: false,
         text: expect.stringContaining(
-          'src/hello.ts:1:export const greeting = "hello concord";',
+          'src/hello.ts:1:export const greeting = "hello [concord]+";',
         ),
       }),
     );
