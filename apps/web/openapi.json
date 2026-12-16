@@ -81470,6 +81470,22 @@
                     "type": "string",
                     "maxLength": 524288
                   },
+                  "rebase": {
+                    "type": "object",
+                    "properties": {
+                      "baseRevision": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40,64}$"
+                      },
+                      "existing": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "baseRevision",
+                      "existing"
+                    ]
+                  },
                   "assistance": {
                     "type": "object",
                     "properties": {

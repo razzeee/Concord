@@ -12443,13 +12443,40 @@ export async function createApp(options: AppOptions) {
           findingSelection,
           assistance,
           mergeReceiptId,
+          rebase,
           ...artifact
         } = updateContextDraftSchema.parse(request.body);
+        let rebased:
+          | Awaited<ReturnType<typeof prepareUnsavedChange>>["change"]
+          | undefined;
+        if (rebase) {
+          const draft = await loadDraft(user.id, workspaceId, draftId);
+          if (
+            artifact.type !== "story" ||
+            draft.artifact.type !== "story" ||
+            draft.reviewUpdate ||
+            findingSelection
+          )
+            throw new HttpError(
+              409,
+              "draft_changed",
+              "Compare the latest shared changes before saving.",
+            );
+          const { change } = await prepareUnsavedChange(user.id, workspaceId, {
+            ...rebase,
+            requestId: draftId,
+            path: draft.path,
+            artifact,
+            savedDraft: { id: draftId, updatedAt: expectedUpdatedAt },
+          });
+          rebased = change;
+        }
         const current = await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
           );
           const independent =
+            !rebased &&
             !findingSelection &&
             !assistance &&
             !mergeReceiptId &&
@@ -12570,13 +12597,31 @@ export async function createApp(options: AppOptions) {
               metadata: { findingSource: source },
             });
           }
-          const renderedMarkdown = renderContextArtifact(
-            draft.renderedMarkdown,
-            artifact,
-          );
+          if (rebased) {
+            const connection = await lockDraftSource(tx, draft.connectionId);
+            if (
+              !connection ||
+              connection.currentRevision !== rebased.baseRevision ||
+              connection.sourceGeneration !== rebased.baseSourceGeneration
+            )
+              throw new HttpError(
+                409,
+                "stale_base",
+                "The published source changed. Compare the latest version before saving.",
+              );
+          }
+          const renderedMarkdown =
+            rebased?.renderedMarkdown ??
+            renderContextArtifact(draft.renderedMarkdown, artifact);
           const [updated] = await tx
             .update(contextDrafts)
             .set({
+              ...(rebased && {
+                baseRevision: rebased.baseRevision,
+                baseGeneration: rebased.baseGeneration,
+                baseSourceGeneration: rebased.baseSourceGeneration,
+                baseContent: rebased.baseContent,
+              }),
               artifact,
               findingSources,
               mergeReceiptId: mergeReceiptId ?? draft.mergeReceiptId,
@@ -12585,6 +12630,7 @@ export async function createApp(options: AppOptions) {
               independentlyAuthored:
                 draft.independentlyAuthored &&
                 draft.createdByUserId === user.id &&
+                !rebased &&
                 !assistance &&
                 !findingSelection,
               updatedAt: new Date(

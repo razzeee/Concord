@@ -963,6 +963,7 @@ export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBody';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyAssistance';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyCapabilitiesItem';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyFindingSelection';
+export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRebase';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItem';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItemType';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyStatus';

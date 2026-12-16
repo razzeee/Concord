@@ -2167,6 +2167,7 @@ for (const entry of [
   "new document",
   "publish resolved document",
   "shared review draft",
+  "shared story",
   "local story",
 ] as const)
   test(`conflict resolution keeps the resolved edit: ${entry}`, async ({
@@ -2222,7 +2223,27 @@ for (const entry of [
         },
       });
     });
-    if (entry === "local story") {
+    if (entry === "shared story") {
+      const story = await mockReceiptStory(page);
+      await page.route(`**${base}/drafts/${draftId}`, (route) => {
+        if (route.request().method() === "PATCH") {
+          const { rebase, expectedUpdatedAt, ...artifact } = route
+            .request()
+            .postDataJSON();
+          expect(expectedUpdatedAt).toBe(story.updatedAt);
+          if (rebase) {
+            expect(rebase).toEqual({ existing: true, baseRevision: newBase });
+            story.baseRevision = rebase.baseRevision;
+          }
+          story.artifact = artifact;
+          story.updatedAt = new Date(
+            Date.parse(story.updatedAt) + 1,
+          ).toISOString();
+        }
+        return route.fulfill({ json: story });
+      });
+      await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    } else if (entry === "local story") {
       await page.goto("/product-workspace/product");
       await page.locator("#start-story").click();
     } else
@@ -2234,7 +2255,7 @@ for (const entry of [
     const label =
       entry === "shared review draft"
         ? "Update review"
-        : entry === "local story"
+        : entry === "local story" || entry === "shared story"
           ? "Publish story"
           : "Publish document";
     await page.getByRole("button", { name: label, exact: true }).click();
@@ -2264,6 +2285,12 @@ for (const entry of [
     }
     await dialog.getByRole("button", { name: "Continue editing" }).click();
     await expect(title).toHaveValue("Resolved title");
+    if (entry === "shared story") {
+      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(title).toHaveValue("Resolved title");
+      return;
+    }
     await title.fill("Edited after resolution");
     await page.reload();
     await expect(title).toHaveValue("Edited after resolution");
