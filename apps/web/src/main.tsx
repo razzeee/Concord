@@ -6808,15 +6808,6 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const awaitingReceipt = Boolean(
     story && user && submissionPending(workspaceId, user, requestId),
   );
-  useEffect(() => {
-    if (!story || !competing || editing || awaitingReceipt || !latest.data)
-      return;
-    void router.navigate({
-      to: "/$workspaceSlug/drafts/$draftNumber",
-      params: { workspaceSlug, draftNumber: String(latest.data.number) },
-      replace: true,
-    });
-  }, [story, competing, editing, awaitingReceipt, latest.data, workspaceSlug]);
   const receipt =
     concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
       workspaceId,
@@ -6828,6 +6819,31 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         },
       },
     );
+  const missingReceipt = !receipt.isFetching && receipt.error?.status === 404;
+  useEffect(() => {
+    if (!story || !competing || !latest.data) return;
+    if (awaitingReceipt) {
+      if (!missingReceipt || !user) return;
+      submissionPending(workspaceId, user, requestId, false);
+    }
+    if (editing) return;
+    void router.navigate({
+      to: "/$workspaceSlug/drafts/$draftNumber",
+      params: { workspaceSlug, draftNumber: String(latest.data.number) },
+      replace: true,
+    });
+  }, [
+    story,
+    competing,
+    editing,
+    awaitingReceipt,
+    missingReceipt,
+    user,
+    workspaceId,
+    requestId,
+    latest.data,
+    workspaceSlug,
+  ]);
   const saveLabel = separateSave ? "Save as separate draft" : "Save draft";
   const staleStory = story && saveDocument.error?.code === "stale_base";
   const saveBlocked = Boolean(
@@ -7034,8 +7050,6 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   }
   function acceptSharedBaseline(shared: ContextDraft) {
     if (!change) return;
-    if (user && awaitingReceipt && receipt.error?.status === 404)
-      submissionPending(workspaceId, user, requestId, false);
     setChange({
       ...change,
       artifact: shared.artifact,
@@ -7059,9 +7073,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           Use my version on retry
         </Button>
       </section>
-    ) : competing &&
-      (!story || awaitingReceipt) &&
-      (receipt.isFetching || receipt.error?.status !== 404) ? (
+    ) : competing && (!story || awaitingReceipt) && !missingReceipt ? (
       <div role="status">
         {receipt.data ? (
           <Button
@@ -7101,15 +7113,18 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
             story ? "Latest shared changes" : "Latest shared draft"
           }
         />
-        {story && latest.data.status === "draft" && !separateSave && (
-          <Button
-            type="button"
-            disabled={saveExisting.isPending}
-            onClick={() => acceptSharedBaseline(latest.data!)}
-          >
-            Replace shared changes with my version
-          </Button>
-        )}
+        {story &&
+          editing &&
+          latest.data.status === "draft" &&
+          !separateSave && (
+            <Button
+              type="button"
+              disabled={saveExisting.isPending}
+              onClick={() => acceptSharedBaseline(latest.data!)}
+            >
+              Replace shared changes with my version
+            </Button>
+          )}
         {story &&
           latest.data.status === "published" &&
           latest.data.publishedRevision && (
