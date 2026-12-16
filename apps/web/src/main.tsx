@@ -208,6 +208,7 @@ import { projectStoryMarkdown } from "@concord/context/story";
 import { decideAnalysisRead, decideWorkspaceAction } from "@concord/policy";
 import {
   artifactNavigationSearch,
+  productNavigation,
   restoreEditSearch,
   restoreStorySearch,
   documentFilters,
@@ -953,13 +954,6 @@ function moduleSearch(search: Record<string, unknown>) {
     ...(repositoryKind && { repositoryKind }),
     ...(typeof search.prUrl === "string" ? { prUrl: search.prUrl } : {}),
     ...(finding ? { finding } : {}),
-  };
-}
-function productNavigation(search: Record<string, unknown>) {
-  return {
-    ...productSearch(search),
-    ...documentNavigation(search),
-    ...(search.product === true ? { product: true as const } : {}),
   };
 }
 function prefetchModuleData(

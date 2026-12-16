@@ -80,12 +80,16 @@ export function artifactNavigationSearch(
   return { ...context, ...(revision ? { rev: revision } : {}) };
 }
 
-export function restoreStorySearch(previous: Record<string, unknown>) {
+export function productNavigation(search: Record<string, unknown>) {
   return {
-    ...productSearch(previous),
-    ...documentNavigation(previous),
-    restore: true as const,
+    ...productSearch(search),
+    ...documentNavigation(search),
+    ...(search.product === true ? { product: true as const } : {}),
   };
+}
+
+export function restoreStorySearch(previous: Record<string, unknown>) {
+  return { ...productNavigation(previous), restore: true as const };
 }
 
 export function restoreEditSearch(

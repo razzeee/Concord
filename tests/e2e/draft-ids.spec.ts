@@ -1813,6 +1813,39 @@ test("reverting after a failed write clears the last saved local copy", async ({
   await expectNoDocumentRecovery(page);
 });
 
+async function blockLocalStorage(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Storage blocked", "SecurityError");
+      },
+    });
+  });
+}
+
+test("discarding in-memory edits works when storage never saved a copy", async ({
+  page,
+}) => {
+  let latest = savedDocument;
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({ json: latest }),
+  );
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  const body = page.getByLabel("Markdown body", { exact: true });
+  await expect(body).toHaveValue(savedDocument.artifact.markdown);
+  await blockLocalStorage(page);
+  await body.fill("Unsaved rule.");
+  latest = {
+    ...latest,
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    artifact: { ...latest.artifact, markdown: "Updated shared rule." },
+  };
+  await page
+    .getByRole("button", { name: "Discard unsaved edits and view saved draft" })
+    .click();
+  await expect(body).toHaveValue(latest.artifact.markdown);
+});
+
 test("failed local discard keeps the document editor open", async ({
   page,
 }) => {
@@ -1834,13 +1867,7 @@ test("reverting a document still works when local storage is blocked", async ({
   page,
 }) => {
   const title = await startRefundDocument(page);
-  await page.evaluate(() => {
-    Object.defineProperty(window, "localStorage", {
-      get() {
-        throw new DOMException("Storage blocked", "SecurityError");
-      },
-    });
-  });
+  await blockLocalStorage(page);
   await title.clear();
   await expect(
     page.getByText("Concord could not remove the local copy of your edits."),
