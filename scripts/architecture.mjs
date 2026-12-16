@@ -1,6 +1,7 @@
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, matchesGlob, relative } from "node:path";
+import { projectCycles, projectEdges } from "archunit";
 import ts from "typescript";
 
 function moduleReference(node) {
@@ -30,6 +31,23 @@ function trace(graph, prefix, forbidden, errors) {
       else queue.set(target, next);
     }
   }
+}
+
+function workspaceCycles(graph) {
+  const workspace = (file) => file.split("/", 2).join("/");
+  const dependencies = projectEdges(
+    [...graph.values()].flat(),
+    ({ source, target }) => {
+      if (!graph.has(target)) return;
+      const sourceLabel = workspace(source);
+      const targetLabel = workspace(target);
+      if (sourceLabel !== targetLabel) return { sourceLabel, targetLabel };
+    },
+  );
+  return projectCycles(dependencies).map((cycle) => {
+    const path = cycle.map((edge) => edge.cumulatedEdges[0].location);
+    return `Workspace cycle: ${[...path, cycle[0].sourceLabel].join(" -> ")}`;
+  });
 }
 
 function restrictedReference(file, name) {
@@ -208,6 +226,7 @@ export function checkBoundaries(root, requiredRoots = []) {
           return;
         }
         edges.push({
+          source: file,
           target,
           location,
           specifier: ref.text,
@@ -223,6 +242,7 @@ export function checkBoundaries(root, requiredRoots = []) {
       errors.push(`No sources under ${prefix}`);
   }
   checkReferences(root, graph, sources, references, errors);
+  errors.push(...workspaceCycles(graph));
   for (const [file, edges] of graph) {
     for (const { target, location, internal } of edges) {
       if (
