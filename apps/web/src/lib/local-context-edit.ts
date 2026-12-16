@@ -359,6 +359,14 @@ export function usePendingDraftRecoveries(
 ) {
   const [, refresh] = useState(0);
   useEffect(() => subscribeToReceipts(() => refresh((n) => n + 1)), []);
+  return pendingDraftRecoveries(workspaceId, user, submissionId);
+}
+
+export function pendingDraftRecoveries(
+  workspaceId: string,
+  user: string | undefined,
+  submissionId?: string,
+) {
   const pending = new Map<string, string>();
   if (user)
     for (const { edit, storageId } of recoverableEdits(workspaceId, user)) {
@@ -755,39 +763,21 @@ export function submitting(id: string) {
   }
 }
 
-export function retrySubmissionLookup(id: string) {
-  if (navigator.locks || !submitting(id)) return true;
-  const key = `concord:submitting:${id}`;
-  const owner = localStorage.getItem(key);
-  if (
-    !owner ||
-    !window.confirm(
-      "Is the submitting tab closed? Only check again if it has stopped submitting.",
-    )
-  )
-    return false;
-  if (localStorage.getItem(key) !== owner) return false;
-  localStorage.removeItem(key);
-  return true;
-}
-
-export async function trackPublication<T>(id: string, run: () => Promise<T>) {
+export function beginPublication(id: string) {
   const key = `concord:submitting:${id}`;
   const token = createUuid();
-  localStorage.setItem(key, token);
-  function release() {
-    if (localStorage.getItem(key) === token) localStorage.removeItem(key);
-  }
-  function unloading(event: PageTransitionEvent) {
-    if (!event.persisted) release();
-  }
-  window.addEventListener("pagehide", unloading);
   try {
-    return await run();
-  } finally {
-    window.removeEventListener("pagehide", unloading);
-    release();
+    localStorage.setItem(key, token);
+  } catch {
+    return;
   }
+  return () => {
+    try {
+      if (localStorage.getItem(key) === token) localStorage.removeItem(key);
+    } catch {
+      toast({ title: "Concord could not clear the local submission marker." });
+    }
+  };
 }
 
 export function clearSubmission(workspaceId: string, user: string, id: string) {

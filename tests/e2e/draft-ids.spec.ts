@@ -3067,12 +3067,65 @@ async function leaveUnsavedDocument(
   return markdown;
 }
 
+test("a failed submission marker write prevents publication but failed cleanup preserves success", async ({
+  page,
+}) => {
+  await startRefundDocument(page);
+  await page.route(`**${base}/changes/preview`, (route) =>
+    route.fulfill({
+      json: {
+        errors: [],
+        contentHash: "a".repeat(64),
+        diff: "+ rule",
+        markdown: "Rule",
+      },
+    }),
+  );
+  let submissions = 0;
+  await page.route(`**${base}/changes/submit`, (route) => {
+    submissions++;
+    return route.fulfill({
+      status: 202,
+      json: { ...savedDocument, number: 17 },
+    });
+  });
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("concord:submitting:")) {
+        Storage.prototype.setItem = write;
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      write.call(this, key, value);
+    };
+    Storage.prototype.removeItem = function (key) {
+      if (key.startsWith("concord:submitting:"))
+        throw new DOMException("Blocked");
+      remove.call(this, key);
+    };
+  });
+  await page.getByRole("button", { name: "Publish document" }).click();
+  const publish = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Publish document" });
+  await publish.click();
+  await expect(
+    page.getByText(/Your changes have not been submitted/),
+  ).toBeVisible();
+  expect(submissions).toBe(0);
+  await publish.click();
+  await expect(page).toHaveURL(/\/drafts\/17(?:\?|$)/);
+  expect(submissions).toBe(1);
+});
+
 for (const scenario of [
   "reloading",
   "saving later edits",
   "checking in another tab",
   "checking without Web Locks",
   "closing the status dialog",
+  "checking after the submitting tab closes",
 ])
   test(`a saved document waits for submission status before ${scenario}`, async ({
     page,
@@ -3109,7 +3162,10 @@ for (const scenario of [
     await dialog.getByRole("button", { name: "Publish document" }).click();
     if (scenario.startsWith("checking")) {
       const other = await page.context().newPage();
-      if (scenario === "checking without Web Locks")
+      if (
+        scenario === "checking without Web Locks" ||
+        scenario === "checking after the submitting tab closes"
+      )
         await other.addInitScript(() =>
           Object.defineProperty(navigator, "locks", { value: undefined }),
         );
@@ -3121,6 +3177,23 @@ for (const scenario of [
           route.fulfill({ json: savedDocument }),
         );
       await other.goto(page.url());
+      if (scenario === "checking after the submitting tab closes") {
+        await page.close();
+        await other
+          .getByRole("link", { name: "Check submission status" })
+          .click();
+        await expect(other.getByText(/Submission in progress/)).toBeVisible();
+        await other.route(`**${base}/changes/submissions/*`, (route) =>
+          route.fulfill({ json: { number: 17 } }),
+        );
+        release.resolve();
+        await other
+          .getByRole("button", { name: "Check submission status" })
+          .click();
+        await other.getByRole("button", { name: "View submission" }).click();
+        await expect(other).toHaveURL(/\/drafts\/17(?:\?|$)/);
+        return;
+      }
       await other
         .getByRole("link", { name: "Check submission status" })
         .click();

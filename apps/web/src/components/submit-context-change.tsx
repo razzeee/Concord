@@ -41,8 +41,7 @@ import {
   submissionAttempt,
   trackSubmission,
   submitting,
-  retrySubmissionLookup,
-  trackPublication,
+  beginPublication,
   retainMissingSubmission,
   rememberEdit,
   retainedInputs,
@@ -76,26 +75,47 @@ export function useSubmissionStatus(
   workspaceId: string,
   requestId: string,
   enabled: boolean,
+  beforeLookup?: () => void,
 ) {
+  const [lookupId] = useState(createUuid);
   return concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
     workspaceId,
     requestId,
     {
       query: {
         enabled,
+        queryKey: [
+          ...concord.getGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestIdQueryKey(
+            workspaceId,
+            requestId,
+          ),
+          lookupId,
+        ],
+        gcTime: 0,
         retry: false,
-        queryFn: ({ signal }) =>
-          withSubmissionLock(requestId, () => {
-            if (!navigator.locks && submitting(requestId))
-              throw new Error(
-                "Submission in progress. Check again when it finishes.",
+        queryFn: ({ signal }) => {
+          beforeLookup?.();
+          return withSubmissionLock(requestId, async () => {
+            try {
+              return await concord.getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
+                workspaceId,
+                requestId,
+                { signal },
               );
-            return concord.getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
-              workspaceId,
-              requestId,
-              { signal },
-            );
-          }),
+            } catch (error) {
+              if (
+                submitting(requestId) &&
+                error instanceof Error &&
+                "status" in error &&
+                error.status === 404
+              )
+                throw new Error(
+                  "Submission in progress. Check again when it finishes.",
+                );
+              throw error;
+            }
+          });
+        },
       },
     },
   );
@@ -556,7 +576,7 @@ export function SubmitContextChange({
           <DialogHeader className="shrink-0 border-b px-5 py-4 pe-12">
             <DialogTitle>Check changes</DialogTitle>
             <DialogDescription>
-              {onRebase
+              {onRebase || compareSeparate
                 ? "Apply your changes to the latest version and resume editing. This does not publish them."
                 : action.description}
             </DialogDescription>
@@ -765,7 +785,6 @@ export function SubmitContextChange({
                 onClick={async () => {
                   const marker =
                     user && submissionPending(workspaceId, user, requestId);
-                  if (!retrySubmissionLookup(requestId)) return;
                   const result = await status.refetch();
                   const active =
                     user && submissionRecord(workspaceId, user, requestId);
@@ -894,10 +913,13 @@ export function SubmitContextChange({
                   );
                   return;
                 }
+                const release = user && beginPublication(requestId);
                 if (
                   !user ||
+                  !release ||
                   !submissionPending(workspaceId, user, requestId, attempt)
                 ) {
+                  if (release) release();
                   setStatusMessage(
                     "Submission status could not be saved on this device. Your changes have not been submitted.",
                   );
@@ -916,42 +938,47 @@ export function SubmitContextChange({
                     origin,
                   });
                 }
-                void trackPublication(requestId, () =>
-                  withSubmissionLock(requestId, () =>
-                    submit.mutateAsync({
-                      workspaceId,
-                      data: {
-                        ...data,
-                        publicationMode: mode,
-                        contentHash: current.contentHash,
-                      },
-                    }),
-                  ),
-                ).then(
-                  (result) => complete(result.number, attempt),
-                  (error) => {
-                    if (
-                      submissionPending(workspaceId, user, requestId) !==
-                      attempt
-                    )
-                      return;
-                    if (error.status && error.status < 500) {
+                void withSubmissionLock(requestId, () =>
+                  submit.mutateAsync({
+                    workspaceId,
+                    data: {
+                      ...data,
+                      publicationMode: mode,
+                      contentHash: current.contentHash,
+                    },
+                  }),
+                )
+                  .finally(release)
+                  .then(
+                    (result) => complete(result.number, attempt),
+                    (error) => {
                       if (
-                        lastSnapshot.current === attempt ||
-                        lastSnapshot.conflicted
+                        submissionPending(workspaceId, user, requestId) !==
+                        attempt
                       )
-                        retainMissingSubmission(
-                          workspaceId,
-                          user,
-                          attempt,
-                          lastSnapshot,
-                        );
-                      else
-                        submissionPending(workspaceId, user, requestId, false);
-                    }
-                    setUncertain(!error.status || error.status >= 500);
-                  },
-                );
+                        return;
+                      if (error.status && error.status < 500) {
+                        if (
+                          lastSnapshot.current === attempt ||
+                          lastSnapshot.conflicted
+                        )
+                          retainMissingSubmission(
+                            workspaceId,
+                            user,
+                            attempt,
+                            lastSnapshot,
+                          );
+                        else
+                          submissionPending(
+                            workspaceId,
+                            user,
+                            requestId,
+                            false,
+                          );
+                      }
+                      setUncertain(!error.status || error.status >= 500);
+                    },
+                  );
               }}
             >
               {submit.isPending ? action.pending : action.label}

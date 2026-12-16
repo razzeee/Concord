@@ -191,7 +191,6 @@ import {
   keepEditsAfterSubmission,
   submissionPending,
   clearSubmission,
-  retrySubmissionLookup,
   forgetEdit,
   forgetRevertedEdit,
   useSeparateDraft,
@@ -6959,18 +6958,21 @@ function LocalChangeEditor({
     story && user && submissionPending(workspaceId, user, requestId),
   );
   const receiptOnly = recoveredEntry?.reverted ?? false;
+  const lookupMarker = useRef<string | null>(null);
   const receipt = useSubmissionStatus(
     workspaceId,
     requestId,
     Boolean(receiptOnly || (competing && (!story || awaitingReceipt))),
+    () => {
+      lookupMarker.current = user
+        ? submissionPending(workspaceId, user, requestId)
+        : null;
+    },
   );
   const missingReceipt = !receipt.isFetching && receipt.error?.status === 404;
-  const lookupMarker = useRef<string | null>(null);
   useEffect(() => {
     if (!user || (!competing && !receiptOnly)) return;
-    if (receipt.isFetching) {
-      lookupMarker.current = submissionPending(workspaceId, user, requestId);
-    } else if (missingReceipt && lookupMarker.current) {
+    if (missingReceipt && lookupMarker.current) {
       if (
         lookupMarker.current === submissionPending(workspaceId, user, requestId)
       ) {
@@ -7349,7 +7351,7 @@ function LocalChangeEditor({
     ) : receiptOnly ||
       (competing && (!story || awaitingReceipt) && !missingReceipt) ? (
       <div role="status">
-        {receipt.data ? (
+        {receipt.isSuccess && !receipt.isFetching ? (
           <Button
             type="button"
             onClick={() => {
@@ -7374,12 +7376,7 @@ function LocalChangeEditor({
         ) : receipt.isError ? (
           <>
             <p>{receipt.error.message}</p>
-            <Button
-              type="button"
-              onClick={() => {
-                if (retrySubmissionLookup(requestId)) void receipt.refetch();
-              }}
-            >
+            <Button type="button" onClick={() => void receipt.refetch()}>
               Check submission status
             </Button>
           </>
