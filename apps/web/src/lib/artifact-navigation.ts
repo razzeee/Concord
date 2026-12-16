@@ -78,18 +78,22 @@ export function productNavigation(search: Record<string, unknown>) {
   };
 }
 
-export function restoreStorySearch(previous: Record<string, unknown>) {
-  return { ...productNavigation(previous), restore: true as const };
+export function authoringOrigin(
+  context: ProductNavigationContext,
+  story: boolean,
+) {
+  return !context.documents && (story || context.product)
+    ? "product"
+    : "artifacts";
 }
 
 export function restoreEditSearch(
-  story: boolean,
   documents?: ProductNavigationContext["documents"],
+  product = false,
 ) {
-  return story
-    ? restoreStorySearch
-    : (previous: Record<string, unknown>) => ({
-        ...(documents ? { documents } : productNavigation(previous)),
-        restore: true as const,
-      });
+  return (previous: Record<string, unknown>) => ({
+    ...(documents ? { documents } : productNavigation(previous)),
+    ...(product && { product: true as const }),
+    restore: true as const,
+  });
 }
