@@ -71,6 +71,41 @@ test("direct imports respect workspace boundaries", () => {
   }
 });
 
+test("React Compiler opt-ins require stricter lint checks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "concord-compiler-"));
+  try {
+    writeFileSync(
+      join(dir, ".oxlintrc.json"),
+      JSON.stringify({ extends: [join(repoRoot, ".oxlintrc.json")] }),
+    );
+    const src = join(dir, "apps/web/src");
+    mkdirSync(src, { recursive: true });
+    const component = `export function Clock() { "use memo"; return <p>{Date.now()}</p>; }`;
+    writeFileSync(join(src, "clock.tsx"), component);
+    writeFileSync(join(src, "formatted-message.tsx"), component);
+    writeFileSync(
+      join(src, "ordinary.tsx"),
+      component.replace('"use memo";', ""),
+    );
+    const result = spawnSync(
+      join(repoRoot, "node_modules/.bin/oxlint"),
+      ["--format", "json", "apps"],
+      { cwd: dir, encoding: "utf8" },
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    const { diagnostics } = JSON.parse(result.stdout);
+    assert.deepEqual(
+      diagnostics.map(({ filename, code }) => `${filename}: ${code}`).sort(),
+      [
+        "apps/web/src/clock.tsx: concord(require-compiler-lint)",
+        "apps/web/src/formatted-message.tsx: react(purity)",
+      ],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("UI lint enforces shared styling and accessible composition", () => {
   const dir = mkdtempSync(join(repoRoot, "apps/web/lint-fixture-"));
   try {

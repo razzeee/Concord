@@ -21,7 +21,7 @@ const checks = {
       "--deny-warnings",
       "--no-error-on-unmatched-pattern",
       "--config",
-      join(repoRoot, ".oxlintrc.json"),
+      ".oxlintrc.json",
     ],
     extensions: /\.(?:[cm]?[jt]sx?)$/,
     ignoredPrefixes: ["apps/web/src/api/generated/"],
@@ -113,6 +113,10 @@ if (target !== "--staged") {
 } else {
   const tempDir = mkdtempSync(join(tmpdir(), "concord-staged-lint-"));
   try {
+    writeFileSync(
+      join(tempDir, ".oxlintrc.json"),
+      JSON.stringify({ extends: [join(repoRoot, ".oxlintrc.json")] }),
+    );
     const stagedPaths = [];
     for (const file of files) {
       const content = execFileSync("git", ["show", `:${file}`], {
