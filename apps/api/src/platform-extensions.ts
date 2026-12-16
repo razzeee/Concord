@@ -165,6 +165,7 @@ import { workbenchPreviews } from "./workbench-preview.js";
 import {
   getSessionContext,
   loadWorkspaceAccess,
+  repositoryWriteAccess,
   verifyRepositoryAccess,
   sessionCookieName,
 } from "@concord/auth";
@@ -450,6 +451,7 @@ import {
 } from "@concord/agents/pi-durable";
 import {
   createGitForgeProvider,
+  pullRequestAttribution,
   createGitForgeOperations,
   encryptRepositoryCredential,
   decryptRepositoryCredential,
@@ -1650,11 +1652,15 @@ export function registerPlatformExtensionRoutes(
           skills ? "skill_repository_changed" : "stale_base",
           `Workspace publication settings changed. Reload the ${subject} and retry.`,
         );
-      if (
-        !(await verifyRepositoryAccess(tx, ctx.user.id, ctx.workspaceId, {
+      const access = await repositoryWriteAccess(
+        tx,
+        ctx.user.id,
+        ctx.workspaceId,
+        {
           writeUrl: url,
-        }))
-      )
+        },
+      );
+      if (!access)
         throw new ExtensionHttpError(
           404,
           "not_found",
@@ -1694,16 +1700,21 @@ export function registerPlatformExtensionRoutes(
             () =>
               `Changes are on branch ${branch}. The pull request could not be confirmed.`,
             () =>
-              forgeProviderFor(
-                review.forge,
-                options.encryptionKey,
+              (
+                access.personalProvider ??
+                forgeProviderFor(review.forge, options.encryptionKey)
               ).ensurePullRequest({
                 fullName: review.fullName,
                 operationId,
                 title: message,
-                body: skills
-                  ? "Apply these workspace skill changes after review."
-                  : "Review the changes to the selected stories.",
+                body: [
+                  skills
+                    ? "Apply these workspace skill changes after review."
+                    : "Review the changes to the selected stories.",
+                  pullRequestAttribution(
+                    review.forge.managed ? ctx.user.name : undefined,
+                  ),
+                ].join("\n\n"),
                 base: ref.replace(/^refs\/heads\//, ""),
                 head: branch,
               }),
@@ -14867,21 +14878,26 @@ export function registerPlatformExtensionRoutes(
           request.cookies[sessionCookieName],
         );
         await lockReviewSource(tx, ctx.workspaceId, repositoryPin);
-        if (
-          !(await verifyRepositoryAccess(tx, ctx.user.id, ctx.workspaceId, {
+        const access = await repositoryWriteAccess(
+          tx,
+          ctx.user.id,
+          ctx.workspaceId,
+          {
             writeUrl: codeRepo.url!,
             ...(installation && {
               requireTracked: true,
               readUrl: codeRepo.url!,
               installationRepositoryId: installation.preview.repositoryId,
             }),
-          }))
-        )
+          },
+        );
+        if (!access)
           throw new ExtensionHttpError(
             404,
             "not_found",
             "Repository was not found",
           );
+        return access.personalProvider;
       };
       if (installation) await db.transaction(requirePushAccess);
       let forgejoToken = installation?.token ?? sharedToken;
@@ -14968,6 +14984,7 @@ export function registerPlatformExtensionRoutes(
         );
       const prTitle = body.prTitle?.trim();
       const prBody = body.prBody?.trim();
+      const requester = forgejo.managed ? ctx.user.name : undefined;
       const needsDraft = !thread.pullRequestNumber && (!prTitle || !prBody);
       if (needsDraft && (await readInteractiveRunBusy(thread.storagePath)))
         throw new ExtensionHttpError(
@@ -15022,7 +15039,7 @@ export function registerPlatformExtensionRoutes(
           pin.prBody !==
             (thread.pullRequestNumber
               ? null
-              : pullRequestDescription(thread, prBody ?? "")))
+              : pullRequestDescription(thread, prBody ?? "", requester)))
       )
         throw new ExtensionHttpError(
           409,
@@ -15098,7 +15115,11 @@ export function registerPlatformExtensionRoutes(
         const description = prBody || draft?.body;
         if (!title || !description)
           throw new Error("Missing pull request title or body");
-        const bodyWithSource = pullRequestDescription(thread, description);
+        const bodyWithSource = pullRequestDescription(
+          thread,
+          description,
+          requester,
+        );
 
         const created = await runForgeOp(
           "git_forge_pr_failed",
@@ -16974,7 +16995,8 @@ export function registerPlatformExtensionRoutes(
         return action.run(app, ctx.workspaceId, thread.id, source.actor, args, {
           recover: true,
         });
-      const { codeRepo, existingPr } = await threadPullRequestSource(thread);
+      const { codeRepo, existingPr, forgejo } =
+        await threadPullRequestSource(thread);
       const branch = thread.reviewHandoff
         ? reviewPushBranch(codeRepo, existingPr)
         : thread.branch;
@@ -16989,6 +17011,7 @@ export function registerPlatformExtensionRoutes(
         branch,
         existingPr?.headSha ?? null,
         description,
+        forgejo.managed ? ctx.user.name : undefined,
       );
       if (pin.head !== thread.baseRevision && pin.head !== pin.remoteHead)
         return fail(

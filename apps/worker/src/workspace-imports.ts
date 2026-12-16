@@ -10,7 +10,11 @@ import {
   sql,
 } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
-import { loadWorkspaceAccess, verifyRepositoryAccess } from "@concord/auth";
+import {
+  loadWorkspaceAccess,
+  repositoryWriteAccess,
+  verifyRepositoryAccess,
+} from "@concord/auth";
 import {
   cancellableWorkspaceImportStages,
   omitUndefined,
@@ -35,6 +39,7 @@ import {
   GitForgeError,
   GitForgePullRequestRejectedError,
   parseGitForgeType,
+  pullRequestAttribution,
   RepositoryImportError,
   RepositoryPublicationError,
   type ForgejoProvider,
@@ -1055,10 +1060,6 @@ async function runStoryImport(
   const isDirect = workspace.contextPublicationMode === "direct";
   const contextRef = contextRepo.ref ?? contextRepo.defaultBranch ?? "main";
   const title = `Import ${batch.importedFeatureCount} features and ${batch.importedStoryCount} stories from ${row.provider}`;
-  const provider =
-    !isDirect && forgejoConnection
-      ? storyImportForge(forgejoConnection, deps)
-      : null;
   const summary: WorkspaceImportSummary = {
     provider: row.provider,
     baseUrl: config.baseUrl,
@@ -1088,16 +1089,16 @@ async function runStoryImport(
       .from(workspaces)
       .where(eq(workspaces.id, row.workspaceId))
       .limit(1);
-    if (
-      decision.outcome !== "allow" ||
-      policy?.mode !== workspace.contextPublicationMode ||
-      !(await verifyRepositoryAccess(
+    const writeAccess =
+      decision.outcome === "allow" &&
+      policy?.mode === workspace.contextPublicationMode &&
+      (await repositoryWriteAccess(
         tx,
         row.createdByUserId ?? undefined,
         row.workspaceId,
         { writeUrl: contextRepo.url!, encryptionKey: deps.encryptionKey },
-      ))
-    ) {
+      ));
+    if (!writeAccess) {
       throw new ImportProcessingError(
         "import_publication_changed",
         "Workspace access or publication settings changed. Retry the import.",
@@ -1155,7 +1156,10 @@ async function runStoryImport(
       files: batch.files.map((f) => ({ path: f.path, content: f.content })),
       credential: contextCred,
     });
-    if (!isDirect && forgejoConnection && provider && contextRepo.fullName) {
+    if (!isDirect && forgejoConnection && contextRepo.fullName) {
+      const provider =
+        writeAccess.personalProvider ??
+        storyImportForge(forgejoConnection, deps);
       const reviewSummary = {
         ...summary,
         commitSha: result.revision,
@@ -1194,6 +1198,10 @@ async function runStoryImport(
             `- Stories imported: ${batch.importedStoryCount}`,
             `- Already-imported items skipped: ${batch.skippedExistingCount}`,
             `- Warnings: ${batch.warnings.length}`,
+            "",
+            pullRequestAttribution(
+              forgejoConnection.managed ? authorName : undefined,
+            ),
           ].join("\n"),
           head: reviewBranch,
           base: contextRef,
