@@ -81,9 +81,13 @@ test("the selected GitHub App repository previews protected main with a read-onl
       Buffer.from(signature!, "base64url"),
     ),
   ).toBe(true);
-  expect(
-    JSON.parse(Buffer.from(payload!, "base64url").toString()),
-  ).toMatchObject({ iss: 7 });
+  expect(JSON.parse(Buffer.from(header!, "base64url").toString())).toEqual({
+    alg: "RS256",
+    typ: "JWT",
+  });
+  const claims = JSON.parse(Buffer.from(payload!, "base64url").toString());
+  expect(claims.iss).toBe(7);
+  expect(claims.exp - claims.iat).toBe(600);
   expect(send.mock.calls[0]![0]).toBe(`${api}/installation`);
   expect(send.mock.calls[1]![0]).toBe(
     "https://api.github.com/app/installations/11/access_tokens",
