@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
@@ -26,11 +27,11 @@ test("Workbench image navigation wraps across buttons and arrow keys", async () 
   render(<Gallery />);
   const image = await screen.findByAltText("First capture");
   fireEvent.click(screen.getByLabelText("Previous image"));
-  expect(image.getAttribute("alt")).toBe("Last capture");
+  expect(image).toHaveAccessibleName("Last capture");
   fireEvent.keyDown(window, { key: "ArrowRight" });
-  expect(image.getAttribute("alt")).toBe("First capture");
+  expect(image).toHaveAccessibleName("First capture");
   fireEvent.keyDown(window, { key: "ArrowLeft" });
-  expect(image.getAttribute("alt")).toBe("Last capture");
+  expect(image).toHaveAccessibleName("Last capture");
   fireEvent.click(screen.getByLabelText("Next image"));
-  expect(image.getAttribute("alt")).toBe("First capture");
+  expect(image).toHaveAccessibleName("First capture");
 });
