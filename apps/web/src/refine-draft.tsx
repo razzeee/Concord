@@ -49,6 +49,7 @@ export function RefineDraft({
   result,
   disabled,
   assistance,
+  assistanceRequestId,
   apply,
 }: {
   workspaceId: string;
@@ -57,10 +58,12 @@ export function RefineDraft({
   result: Feedback;
   disabled: boolean;
   assistance: StoryAssistance | undefined;
+  assistanceRequestId?: string;
   apply: (
     field: Field,
     value: string,
     source: StoryAssistance | undefined,
+    sourceRequestId?: string,
   ) => void;
 }) {
   const [feedback, setFeedback] = useState(result);
@@ -75,6 +78,7 @@ export function RefineDraft({
     after: string;
     feedback: Feedback;
     assistance: StoryAssistance | undefined;
+    assistanceRequestId: string | undefined;
   }>();
   const { fields } = request;
   const options = sections(fields);
@@ -135,8 +139,15 @@ export function RefineDraft({
         setNotice("No changes suggested.");
         return;
       }
-      apply(field, after, response.assistance);
-      setUndo({ field, before, after, feedback, assistance });
+      apply(field, after, response.assistance, request.requestId);
+      setUndo({
+        field,
+        before,
+        after,
+        feedback,
+        assistance,
+        assistanceRequestId,
+      });
       setFeedback({
         ...response,
         questions: response.questions ?? feedback.questions,
@@ -224,7 +235,14 @@ export function RefineDraft({
             size="sm"
             disabled={disabled}
             onClick={() => {
-              apply(undo.field, undo.before, undo.assistance);
+              const laterSource =
+                assistance?.signature !== feedback.assistance.signature;
+              apply(
+                undo.field,
+                undo.before,
+                laterSource ? assistance : undo.assistance,
+                laterSource ? assistanceRequestId : undo.assistanceRequestId,
+              );
               setFeedback(undo.feedback);
               setUndo(undefined);
               setNotice("Refinement undone.");

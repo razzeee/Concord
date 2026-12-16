@@ -66,7 +66,6 @@ import {
   connectedRepositoryKindSchema,
   applicationRepositoryPathSchema,
   artifactTypeSchema,
-  documentDirectories,
   type CustomTheme,
   type UpdateThemePreference,
   renderPromptTemplate,
@@ -181,6 +180,8 @@ import {
 import { LocalEditList } from "@/components/local-edit-list";
 import {
   localEdits,
+  recoverableEdits,
+  retainMissingSubmission,
   reconcileStorySave,
   rememberEdit,
   discardEdit,
@@ -189,6 +190,11 @@ import {
   forgetEdit,
   forgetRevertedEdit,
   useSeparateDraft,
+  useRecoverySnapshot,
+  useDocumentRecoveryGuard,
+  editDomain,
+  useDocumentRequestId,
+  usePendingSubmission,
   forgetRecoveredStory,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -211,7 +217,7 @@ import {
   artifactNavigationSearch,
   productNavigation,
   restoreEditSearch,
-  restoreStorySearch,
+  authoringOrigin,
   documentFilters,
   documentNavigation,
   documentQuery,
@@ -1261,6 +1267,7 @@ declare module "@tanstack/react-router" {
     storySubmissionId?: string;
     savedStoryNumber?: number;
     continuedAtTimeOrigin?: number;
+    editorSessionId?: string;
     storyMergeReceiptId?: number;
   }
 }
@@ -4354,7 +4361,7 @@ function ArtifactPage() {
   const { _splat } = artifactRoute.useParams();
   const path = _splat ?? "";
   const { view, ...overviewSearch } = artifactRoute.useSearch();
-  const { rev: revision, product, mergeReceiptId } = overviewSearch;
+  const { rev: revision, mergeReceiptId } = overviewSearch;
   const { data: workspace } = useWorkspace(workspaceId);
   const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(
     workspaceId,
@@ -4373,9 +4380,11 @@ function ArtifactPage() {
   );
   const artifact = detail.data?.artifact;
   const inProduct = Boolean(
-    !overviewSearch.documents &&
     workspace?.actions.includes("product.use") &&
-    (product || path.startsWith("context/product/stories/")),
+    authoringOrigin(
+      overviewSearch,
+      path.startsWith("context/product/stories/"),
+    ) === "product",
   );
   const navigation = {
     ...productNavigation(router.state.location.search),
@@ -6510,7 +6519,10 @@ function discardStoryRequest(updatedAt?: string) {
 function NewStoryPage() {
   const { editId } = newStoryRoute.useParams();
   const { workspaceId } = useWorkspaceRoute();
-  return <StoryEditSession key={`${workspaceId}:${editId}`} />;
+  const sessionId = useLocation({
+    select: (location) => location.state.editorSessionId ?? editId,
+  });
+  return <StoryEditSession key={`${workspaceId}:${sessionId}`} />;
 }
 
 function StoryEditSession() {
@@ -6690,22 +6702,23 @@ function LocalChangeEditor({
   const { data: workspace } = useWorkspace(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
   const user = session.data?.user.email;
-  const [originalId] = useState(() => {
+  const [initialRouteId] = useState(routeId);
+  const [mappedId] = useState(() => {
     try {
       return sessionStorage.getItem(`concord:story-copy:${routeId}`) ?? routeId;
     } catch {
       return routeId;
     }
   });
-  const recoveredEntry = useMemo(
-    () =>
-      user
-        ? localEdits(workspaceId, user).find(
-            ({ storageId }) => storageId === originalId,
-          )
-        : undefined,
-    [workspaceId, user, originalId],
-  );
+  const recoveredEntry = useMemo(() => {
+    if (!user) return;
+    const entries = recoverableEdits(workspaceId, user);
+    return (
+      entries.find((entry) => entry.storageId === mappedId) ??
+      entries.find((entry) => entry.storageId === initialRouteId)
+    );
+  }, [workspaceId, user, initialRouteId, mappedId]);
+  const originalId = recoveredEntry?.storageId ?? routeId;
   const recovered = recoveredEntry?.edit;
   const fallbackDraft =
     search.restore && user && !recovered ? search.draftNumber : undefined;
@@ -6720,7 +6733,7 @@ function LocalChangeEditor({
       void router.navigate({
         to: "/$workspaceSlug/drafts/new",
         params: { workspaceSlug },
-        search: documentNavigation(returnSearch),
+        search: returnSearch,
         replace: true,
       });
   }, [
@@ -6730,14 +6743,23 @@ function LocalChangeEditor({
     workspaceSlug,
     returnSearch,
   ]);
-  const lastSnapshot = useRef(
+  const lastSnapshot = useRecoverySnapshot(
     recovered?.artifact.type === "story" ? undefined : recoveredEntry?.snapshot,
+    user && recovered
+      ? submissionPending(workspaceId, user, recovered.requestId)
+      : null,
+    recovered?.artifact.type === "story" ? recoveredEntry?.snapshot : undefined,
   );
-  const editId = recovered?.requestId ?? routeId;
-  const { separateRequestId, handleConflict } = useSeparateDraft(
+  const editId = useDocumentRequestId(
     { workspaceId, user, id: routeId, lastSnapshot },
-    recovered?.separateRequestId,
+    routeId !== initialRouteId ? routeId : (recovered?.requestId ?? routeId),
   );
+  const pendingSubmission = usePendingSubmission(workspaceId, user, editId);
+  const { separateRequestId, handleConflict, recoveryExists, resetConflict } =
+    useSeparateDraft(
+      { workspaceId, user, id: routeId, lastSnapshot },
+      recovered?.separateRequestId,
+    );
   const [copyId] = useState(createUuid);
   const recoveredDocument =
     recovered?.existing && recovered.artifact.type !== "story"
@@ -6761,9 +6783,10 @@ function LocalChangeEditor({
   const repos = concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const saveDocument = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
-      onError: (error, variables) => {
+      onMutate: recoveryExists,
+      onError: (error, variables, hadRecovery) => {
         if (variables.data.artifact?.type !== "story")
-          handleConflict(error.code);
+          handleConflict(error.code, variables.data, hadRecovery);
       },
     },
     request: { headers: { "X-Concord-Story-Autosave": "1" } },
@@ -6869,6 +6892,17 @@ function LocalChangeEditor({
     (baseChanged ||
       latest.data.reviewUpdate?.head !== change.reviewUpdate?.head);
   const story = change?.artifact.type === "story";
+  const restoredNewDocument =
+    recovered &&
+    !recovered.existing &&
+    !recovered.savedDraft &&
+    !recovered.reviewUpdate &&
+    recovered.artifact.type !== "story";
+  useDocumentRecoveryGuard(
+    { workspaceId, user, id: routeId, lastSnapshot },
+    story || restoredNewDocument || recoveredEntry?.reverted,
+  );
+  const origin = authoringOrigin(returnSearch, story);
   const { storyViews } = useStoryViews(
     workspaceId,
     workspace?.aiValidationEnabled,
@@ -6877,6 +6911,8 @@ function LocalChangeEditor({
       : undefined,
   );
   const storageId = story ? copyId : routeId;
+  const receiptStorageId = () =>
+    story && !lastSnapshot.current ? originalId : storageId;
   function clearOriginal() {
     if (story && recovered && user)
       return forgetRecoveredStory(workspaceId, user, originalId, recovered);
@@ -6891,6 +6927,7 @@ function LocalChangeEditor({
       user,
       hasCopy ? storageId : originalId,
       hasCopy ? lastSnapshot.current : recoveredEntry?.snapshot,
+      lastSnapshot,
     );
   }
   const existingEdit = concurrent.data?.drafts?.find(
@@ -6915,24 +6952,80 @@ function LocalChangeEditor({
   const awaitingReceipt = Boolean(
     story && user && submissionPending(workspaceId, user, requestId),
   );
+  const receiptOnly = recoveredEntry?.reverted ?? false;
   const receipt =
     concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
       workspaceId,
       requestId,
       {
         query: {
-          enabled: Boolean(competing && (!story || awaitingReceipt)),
+          enabled: Boolean(
+            receiptOnly || (competing && (!story || awaitingReceipt)),
+          ),
           retry: false,
         },
       },
     );
   const missingReceipt = !receipt.isFetching && receipt.error?.status === 404;
+  const lookupMarker = useRef<string | null>(null);
   useEffect(() => {
-    if (!story || !competing || !latest.data) return;
-    if (awaitingReceipt) {
-      if (!missingReceipt || !user) return;
-      submissionPending(workspaceId, user, requestId, false);
+    if (!user || (!competing && !receiptOnly)) return;
+    if (receipt.isFetching) {
+      lookupMarker.current = submissionPending(workspaceId, user, requestId);
+    } else if (missingReceipt && lookupMarker.current) {
+      if (
+        lookupMarker.current === submissionPending(workspaceId, user, requestId)
+      ) {
+        if (
+          !receiptOnly &&
+          recoveredEntry &&
+          recoveredEntry.snapshot === lookupMarker.current &&
+          (story
+            ? !lastSnapshot.current
+            : lastSnapshot.current === recoveredEntry.snapshot) &&
+          !lastSnapshot.conflicted &&
+          !rememberEdit(workspaceId, user, recoveredEntry.edit, storageId, {
+            origin: recoveredEntry.origin,
+            lastSnapshot,
+          })
+        ) {
+          retainMissingSubmission(
+            workspaceId,
+            user,
+            lookupMarker.current,
+            lastSnapshot,
+          );
+          return;
+        }
+        submissionPending(workspaceId, user, requestId, false);
+        if (receiptOnly && recoveredEntry)
+          forgetEdit(workspaceId, user, originalId, recoveredEntry.snapshot);
+      }
+      lookupMarker.current = null;
     }
+  }, [
+    workspaceId,
+    user,
+    requestId,
+    competing,
+    receiptOnly,
+    story,
+    lastSnapshot,
+    recoveredEntry,
+    originalId,
+    storageId,
+    receipt.isFetching,
+    missingReceipt,
+  ]);
+  useEffect(() => {
+    if (
+      receiptOnly ||
+      !story ||
+      !competing ||
+      !latest.data ||
+      (awaitingReceipt && !missingReceipt)
+    )
+      return;
     if (editing) return;
     void router.navigate({
       ...draftDestination(latest.data.number),
@@ -6940,6 +7033,7 @@ function LocalChangeEditor({
     });
   }, [
     story,
+    receiptOnly,
     competing,
     editing,
     awaitingReceipt,
@@ -7135,7 +7229,7 @@ function LocalChangeEditor({
           : editId,
       },
       storageId,
-      { lastSnapshot, fromDocuments: Boolean(returnSearch.documents) },
+      { lastSnapshot, origin },
     );
     if (kept) {
       clearOriginal();
@@ -7157,7 +7251,7 @@ function LocalChangeEditor({
         user,
         { ...next, requestId: next.existing ? id : editId },
         id,
-        { fromDocuments: Boolean(returnSearch.documents) },
+        { origin },
       )
     )
       return;
@@ -7166,7 +7260,7 @@ function LocalChangeEditor({
     void router.navigate({
       to: "/$workspaceSlug/changes/$editId",
       params: { workspaceSlug, editId: id },
-      search: restoreStorySearch,
+      search: restoreEditSearch(),
       state: { continuedAtTimeOrigin: performance.timeOrigin },
       replace: true,
       ignoreBlocker: true,
@@ -7186,7 +7280,7 @@ function LocalChangeEditor({
     artifact: DraftArtifactInput,
     assistance?: LocalContextEdit["assistance"],
   ) =>
-    interrupted && change ? (
+    !receiptOnly && interrupted && change ? (
       <section aria-label="Compare shared changes">
         <ChangeComparison
           before={interrupted.artifact}
@@ -7197,7 +7291,8 @@ function LocalChangeEditor({
           Use my version on retry
         </Button>
       </section>
-    ) : competing && (!story || awaitingReceipt) && !missingReceipt ? (
+    ) : receiptOnly ||
+      (competing && (!story || awaitingReceipt) && !missingReceipt) ? (
       <div role="status">
         {receipt.data ? (
           <Button
@@ -7205,7 +7300,14 @@ function LocalChangeEditor({
             onClick={() => {
               if (
                 user &&
-                keepEditsAfterSubmission(workspaceId, user, requestId)
+                keepEditsAfterSubmission(
+                  workspaceId,
+                  user,
+                  requestId,
+                  receiptStorageId(),
+                  lastSnapshot,
+                  lookupMarker.current,
+                )
               ) {
                 submissionPending(workspaceId, user, requestId, false);
                 done(receipt.data.number);
@@ -7291,13 +7393,41 @@ function LocalChangeEditor({
                 reviewUpdate: _reviewUpdate,
                 ...separate
               } = change;
+              const currentCopy = localEdits(workspaceId, user).find(
+                (entry) => entry.storageId === storageId,
+              );
+              if (
+                !currentCopy ||
+                currentCopy.snapshot !== lastSnapshot.current
+              ) {
+                const requestId = createUuid();
+                if (
+                  !rememberEdit(
+                    workspaceId,
+                    user,
+                    { ...separate, artifact, requestId },
+                    requestId,
+                    { origin },
+                  )
+                )
+                  return;
+                void router.navigate({
+                  to: "/$workspaceSlug/changes/$editId",
+                  params: { workspaceSlug, editId: requestId },
+                  search: restoreEditSearch(),
+                  state: { continuedAtTimeOrigin: performance.timeOrigin },
+                  replace: true,
+                  ignoreBlocker: true,
+                });
+                return;
+              }
               if (
                 rememberEdit(
                   workspaceId,
                   user,
                   { ...separate, artifact },
                   storageId,
-                  { lastSnapshot },
+                  { lastSnapshot, origin },
                 )
               )
                 onResume();
@@ -7313,6 +7443,8 @@ function LocalChangeEditor({
           lastSnapshot={lastSnapshot}
           workspaceId={workspaceId}
           {...change}
+          getRecoveryId={receiptStorageId}
+          reviewOnly={Boolean(separateRequestId)}
           requestId={requestId}
           artifact={artifact}
           mode={workspace?.contextPublicationMode}
@@ -7325,29 +7457,44 @@ function LocalChangeEditor({
         />
       )
     );
-  const domain =
-    change && !change.existing
-      ? documentDirectories[change.artifact.type].capability
-      : change?.path.split("/")[1];
+  const domain = change && editDomain(change);
   const allowed = workspace?.actions.some(
     (action) => action === `${domain}.use`,
   );
-  if (
-    allowed &&
-    recovered &&
-    !recovered.existing &&
-    !recovered.savedDraft &&
-    !recovered.reviewUpdate &&
-    recovered.artifact.type !== "story"
-  )
+  if (allowed && receiptOnly && change)
+    return (
+      <WorkspaceShell
+        workspace={workspace}
+        active={origin}
+        title="Submission status"
+      >
+        <section className={pagePad}>
+          <AuthoringBackLink
+            workspaceSlug={workspaceSlug}
+            documents={returnSearch.documents}
+            {...(origin === "product" && {
+              storySearch: productSearch(returnSearch),
+            })}
+          />
+          <h1 className={`${pageTitle} mb-4`}>{change.artifact.title}</h1>
+          {missingReceipt ? (
+            <p role="status">No submission was found.</p>
+          ) : (
+            submitAction(change.artifact)
+          )}
+        </section>
+      </WorkspaceShell>
+    );
+  if (allowed && restoredNewDocument)
     return (
       <NewDocumentDraftPageView
         workspaceId={workspaceId}
         initial={recovered}
         initialSnapshot={recoveredEntry?.snapshot}
+        recoveryId={routeId}
         continuingEdit={continuingEdit}
         onResume={onResume}
-        key={editId}
+        key={initialRouteId}
       />
     );
   function documentBaseline() {
@@ -7372,10 +7519,41 @@ function LocalChangeEditor({
   function syncDocument(artifact: DraftArtifactInput, dirty: boolean) {
     if (!user || !change) return;
     if (dirty) return cache(artifact);
+    if (saveDocument.isError) saveDocument.reset();
+    if (saveExisting.isError) saveExisting.reset();
     forgetRevertedEdit(
-      { workspaceId, user, id: storageId, lastSnapshot },
-      () => {
-        if (!recovered) return;
+      { workspaceId, user, id: storageId, lastSnapshot, requestId },
+      (replaced) => {
+        if (
+          (separateRequestId || replaced) &&
+          (baselineId ? latest.data : change.existing)
+        ) {
+          const next = createUuid();
+
+          resetConflict();
+          void router.navigate({
+            to: "/$workspaceSlug/changes/$editId",
+            params: { workspaceSlug, editId: next },
+            search: {
+              ...returnSearch,
+              ...(baselineId && latest.data
+                ? { restore: true as const, draftNumber: latest.data.number }
+                : {
+                    path: change.path,
+                    revision: change.baseRevision,
+                    ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
+                  }),
+            },
+            state: (previous) => ({
+              ...previous,
+              editorSessionId: previous.editorSessionId ?? routeId,
+            }),
+            replace: true,
+            resetScroll: false,
+          });
+          return;
+        }
+        if (!recovered || routeId !== initialRouteId) return;
         const target = baselineId
           ? latest.data &&
             !search.draftNumber && {
@@ -7399,13 +7577,9 @@ function LocalChangeEditor({
     );
   }
   if (resumeShared) return null;
-  const inStories = (story || returnSearch.product) && !returnSearch.documents;
+  const inStories = origin === "product";
   return (
-    <WorkspaceShell
-      workspace={workspace}
-      active={inStories ? "product" : "artifacts"}
-      title={title}
-    >
+    <WorkspaceShell workspace={workspace} active={origin} title={title}>
       {error && <ErrorAlert message={error.message} />}
       {(checkingShared || createConflict) && concurrent.error && (
         <ErrorAlert
@@ -7526,19 +7700,27 @@ function LocalChangeEditor({
                   onChange={(fields) => {
                     setEditing(Boolean(fields));
                     if (!fields && user)
-                      forgetEdit(workspaceId, user, storageId, lastSnapshot);
+                      forgetRevertedEdit({
+                        requestId,
+                        workspaceId,
+                        user,
+                        id: storageId,
+                        lastSnapshot,
+                      });
                   }}
                   onSave={save}
                   saveDisabled={saveBlocked || awaitingReceipt}
                 />
               ) : (
                 <LocalDocumentForm
-                  key={editId}
+                  key={initialRouteId}
                   suggestEnabled={workspace?.aiValidationEnabled === true}
                   workspaceId={workspaceId}
                   change={change}
+                  pendingSubmission={pendingSubmission}
                   restored={Boolean(recovered && !continuingEdit)}
                   baseline={documentBaseline()}
+                  reviewClosed={latest.data?.review?.state === "closed"}
                   onChange={syncDocument}
                   onSave={(artifact) => void save(artifact).catch(() => {})}
                   saving={
@@ -7547,7 +7729,8 @@ function LocalChangeEditor({
                     saveBlocked
                   }
                   saveLabel={saveLabel}
-                  submitAction={separateRequestId ? () => null : submitAction}
+                  separateRetry={Boolean(separateRequestId)}
+                  submitAction={submitAction}
                 />
               )}
             </fieldset>
@@ -7558,7 +7741,10 @@ function LocalChangeEditor({
 }
 
 function LocalDocumentForm({
+  pendingSubmission,
+  separateRetry,
   baseline: loadedBaseline,
+  reviewClosed,
   restored,
   suggestEnabled,
   workspaceId,
@@ -7573,11 +7759,14 @@ function LocalDocumentForm({
   workspaceId: string;
   change: LocalContextEdit;
   baseline: DraftArtifactInput | null;
+  reviewClosed: boolean;
   restored: boolean;
   onChange: (artifact: DraftArtifactInput, dirty: boolean) => void;
   onSave: (artifact: DraftArtifactInput) => void;
   saving: boolean;
   saveLabel: string;
+  pendingSubmission: boolean;
+  separateRetry: boolean;
   submitAction: (artifact: DraftArtifactInput) => React.ReactNode;
 }) {
   const [baseline, setBaseline] = useState(loadedBaseline);
@@ -7586,6 +7775,12 @@ function LocalDocumentForm({
   const form = useRef<HTMLFormElement>(null);
   const dirty =
     !baseline || Boolean(documentChanges(baseline, documentFields(artifact)));
+  const shared = !dirty && Boolean(change.savedDraft || change.reviewUpdate);
+  const saveDisabled =
+    pendingSubmission ||
+    saving ||
+    (separateRetry && !dirty) ||
+    (shared && Boolean(change.savedDraft));
   const syncLocalEdit = useEffectEvent(onChange);
   useEffect(() => {
     if (!dirty || artifact !== change.artifact) syncLocalEdit(artifact, dirty);
@@ -7599,7 +7794,7 @@ function LocalDocumentForm({
       }
       onSubmit={(event) => {
         event.preventDefault();
-        onSave(artifact);
+        if (!saveDisabled) onSave(artifact);
       }}
     >
       {suggestEnabled && (
@@ -7616,9 +7811,21 @@ function LocalDocumentForm({
       <p role="status" className="mb-4 text-sm text-muted-foreground">
         {dirty
           ? restored && artifact === change.artifact
-            ? "Concord restored your unsaved edits from this device."
+            ? pendingSubmission
+              ? "Concord restored your submission. Check its status before publishing again."
+              : "Concord restored your unsaved edits from this device."
             : "Unsaved edits"
-          : "Save a draft to share edits with workspace editors."}
+          : separateRetry
+            ? "Make an edit to save a separate draft."
+            : reviewClosed
+              ? "The review is closed."
+              : shared && !loadedBaseline
+                ? "No local edits since you opened this version."
+                : change.savedDraft
+                  ? "Matches the saved draft."
+                  : change.reviewUpdate
+                    ? "Matches the version in review."
+                    : "Save a draft to share edits with workspace editors."}
       </p>
       <ArtifactFields
         workspaceId={workspaceId}
@@ -7631,7 +7838,11 @@ function LocalDocumentForm({
         }
       />
       <div className="mt-4 flex flex-wrap gap-3">
-        <Button type="submit" disabled={saving}>
+        <Button
+          type="submit"
+          variant={shared ? "outline" : "default"}
+          disabled={saveDisabled}
+        >
           {saveLabel}
         </Button>
         {submitAction(artifact)}
@@ -7923,8 +8134,17 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   const [submissionId, setSubmissionId] = useState(
     () => router.state.location.state.storySubmissionId ?? createUuid(),
   );
-  const draftSnapshot = useRef<string | undefined>(undefined);
-  const [storyRecoveryId] = useState(createUuid);
+  const draftSnapshot = useRecoverySnapshot();
+  useDocumentRecoveryGuard(
+    {
+      workspaceId,
+      user: localUser,
+      id: submissionId,
+      lastSnapshot: draftSnapshot,
+    },
+    draft.data?.artifact.type === "story",
+  );
+  const [storyRecoveryId, setStoryRecoveryId] = useState(createUuid);
   const recoveryId =
     draft.data?.artifact.type === "story" ? storyRecoveryId : submissionId;
   const [liveArtifact, setLiveArtifact] = useState<DraftArtifactInput>();
@@ -7964,6 +8184,8 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
       toast({ title: "Draft saved" });
       if (localUser)
         forgetEdit(workspaceId, localUser, submissionId, draftSnapshot);
+      setSubmissionId(createUuid());
+      draftSnapshot.current = undefined;
       setEditedDraft(undefined);
       setPreview(undefined);
       client.setQueryData(draftKey, result);
@@ -8030,7 +8252,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     mutation: {
       onError: () => client.invalidateQueries({ queryKey: draftKey }),
       onSuccess: (result) => {
-        if (localUser && result.artifact.type === "story")
+        if (localUser)
           forgetEdit(workspaceId, localUser, recoveryId, draftSnapshot);
         setEditedDraft(undefined);
         setLiveArtifact(undefined);
@@ -8046,12 +8268,26 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     (draft.data.status !== editedDraft.base.status ||
       draft.data.updatedAt !== editedDraft.base.updatedAt);
   const current = savedDraftChanged ? editedDraft.base : draft.data;
+  const origin = authoringOrigin(
+    returnFilters,
+    current?.artifact.type === "story",
+  );
+  const backLink = (
+    <AuthoringBackLink
+      workspaceSlug={workspaceSlug}
+      documents={returnFilters.documents}
+      {...(origin === "product" && {
+        storySearch: productSearch(returnFilters),
+      })}
+    />
+  );
   const mergeReceiptId = current?.mergeReceipt ? undefined : receiptId;
   function markDraftEdited(
     fields?: Record<string, unknown>,
     artifact?: DraftArtifactInput,
     attemptedSections?: Set<string>,
   ) {
+    if (save.isError) save.reset();
     setPreview(undefined);
     setEditedDraft(
       current && fields
@@ -8066,12 +8302,21 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     if (!fields) {
       setLiveArtifact(undefined);
       if (localUser)
-        forgetRevertedEdit({
-          workspaceId,
-          user: localUser,
-          id: recoveryId,
-          lastSnapshot: draftSnapshot,
-        });
+        forgetRevertedEdit(
+          {
+            requestId: submissionId,
+            workspaceId,
+            user: localUser,
+            id: recoveryId,
+            lastSnapshot: draftSnapshot,
+          },
+          (replaced) => {
+            if (!replaced) return;
+            if (current?.artifact.type === "story")
+              setStoryRecoveryId(createUuid());
+            else setSubmissionId(createUuid());
+          },
+        );
     }
   }
   function rememberDraft(artifact: DraftArtifactInput, base = current) {
@@ -8093,7 +8338,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
       recoveryId,
       {
         lastSnapshot: draftSnapshot,
-        fromDocuments: Boolean(returnFilters.documents),
+        origin,
       },
     );
   }
@@ -8273,12 +8518,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     return (
       <WorkspaceShell
         workspace={workspace}
-        active={
-          (current.artifact.type === "story" || returnFilters.product) &&
-          !returnFilters.documents
-            ? "product"
-            : "artifacts"
-        }
+        active={origin}
         title="Review updated"
       >
         <p>Review updated.</p>
@@ -8299,6 +8539,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     return (
       <SubmitContextChange
         lastSnapshot={draftSnapshot}
+        getRecoveryId={() => recoveryId}
         workspaceId={workspaceId}
         requestId={submissionId}
         baseRevision={current.baseRevision}
@@ -8328,7 +8569,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
               workspace?.contextPublicationMode === "direct",
           );
           if (localUser)
-            forgetEdit(workspaceId, localUser, submissionId, draftSnapshot);
+            forgetEdit(workspaceId, localUser, recoveryId, draftSnapshot);
           setSubmissionId(createUuid());
           setEditedDraft(undefined);
           setLiveArtifact(undefined);
@@ -8394,11 +8635,26 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
           submissionPending(workspaceId, localUser, submissionId) && (
             <Link
               to="/$workspaceSlug/changes/$editId"
-              params={{ workspaceSlug, editId: recoveryId }}
-              search={restoreEditSearch(draft.data?.artifact.type === "story")}
-              ignoreBlocker={localEdits(workspaceId, localUser).some(
-                (entry) => entry.storageId === recoveryId,
-              )}
+              params={{
+                workspaceSlug,
+                editId:
+                  recoverableEdits(workspaceId, localUser).find(
+                    (entry) =>
+                      entry.edit.requestId === submissionId &&
+                      (entry.storageId === recoveryId ||
+                        JSON.parse(entry.snapshot).attemptId),
+                  )?.storageId ?? recoveryId,
+              }}
+              search={restoreEditSearch()}
+              ignoreBlocker={
+                current.artifact.type === "story" &&
+                !draftSnapshot.conflicted &&
+                localEdits(workspaceId, localUser).some(
+                  (entry) =>
+                    entry.storageId === recoveryId &&
+                    entry.snapshot === draftSnapshot.current,
+                )
+              }
             >
               Check submission status
             </Link>
@@ -8494,10 +8750,17 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
                 localUser,
                 recoveryId,
                 draftSnapshot.current,
+                draftSnapshot,
               )
             )
               return;
+            save.reset();
             draftSnapshot.current = undefined;
+            draftSnapshot.conflicted = undefined;
+            draftSnapshot.checkRecovery = false;
+            if (current.artifact.type === "story")
+              setStoryRecoveryId(createUuid());
+            else setSubmissionId(createUuid());
             setEditedDraft(undefined);
             setLiveArtifact(undefined);
           }}
@@ -8553,7 +8816,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     return (
       <WorkspaceShell
         workspace={workspace}
-        active={returnFilters.documents ? "artifacts" : "product"}
+        active={origin}
         title={current.artifact.title || "Discarded story"}
       >
         <section className={`${pagePad} max-w-5xl`}>
@@ -8575,17 +8838,11 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     return (
       <WorkspaceShell
         workspace={workspace}
-        active={returnFilters.documents ? "artifacts" : "product"}
+        active={origin}
         title={current.artifact.title || "Untitled story"}
       >
         <section className={`${pagePad} max-w-6xl`}>
-          <AuthoringBackLink
-            workspaceSlug={workspaceSlug}
-            documents={returnFilters.documents}
-            {...(!returnFilters.documents && {
-              storySearch: productSearch(returnFilters),
-            })}
-          />
+          {backLink}
           <h1 className={`${pageTitle} mb-2 wrap-anywhere`}>
             {(storyView === "review"
               ? current.artifact.title
@@ -8820,22 +9077,11 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   return (
     <WorkspaceShell
       workspace={workspace}
-      active={
-        returnFilters.product && !returnFilters.documents
-          ? "product"
-          : "artifacts"
-      }
+      active={origin}
       title={current.artifact.title || "Document draft"}
     >
       <section className={pagePad}>
-        <AuthoringBackLink
-          workspaceSlug={workspaceSlug}
-          documents={returnFilters.documents}
-          {...(returnFilters.product &&
-            !returnFilters.documents && {
-              storySearch: productSearch(returnFilters),
-            })}
-        />
+        {backLink}
         {error ? <ErrorAlert message={error.message} /> : null}
         {publicationNotice}
         {current ? (
@@ -8851,9 +9097,13 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
                     className="text-sm font-medium first-letter:uppercase"
                   >
                     {current.status === "draft"
-                      ? editedDraft
-                        ? "Unsaved edits"
-                        : "Draft saved"
+                      ? save.isPending
+                        ? "Saving..."
+                        : save.isError
+                          ? "Save failed"
+                          : editedDraft
+                            ? "Unsaved edits"
+                            : "Draft saved"
                       : current.status}
                   </p>
                 )}
@@ -9094,7 +9344,7 @@ function ArtifactDraftEditor({
   }
   return (
     <div
-      inert={saving}
+      inert={saving || abandoning}
       className="mt-5 grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]"
     >
       <form
@@ -9114,7 +9364,7 @@ function ArtifactDraftEditor({
             workspaceId={draft.workspaceId}
             requestId={draft.id}
             baseRevision={draft.baseRevision}
-            disabled={saving}
+            disabled={saving || abandoning}
             onEdit={() => markEdited()}
           />
         )}
@@ -9585,7 +9835,7 @@ function AbandonedDraftView({
               : "Restore deleted document in a new draft"}
           </Button>
         ) : null}
-        {(isStory || returnFilters.product) && !returnFilters.documents ? (
+        {authoringOrigin(returnFilters, isStory) === "product" ? (
           <Link
             className={buttonVariants({ variant: "outline" })}
             to="/$workspaceSlug/product"
@@ -9722,7 +9972,7 @@ function ReviseReviewButton({
         void router.navigate({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug, editId: requestId },
-          search: restoreEditSearch(draft.artifact.type === "story"),
+          search: restoreEditSearch(),
           state: { continuedAtTimeOrigin: performance.timeOrigin },
         });
       }}
@@ -10392,6 +10642,7 @@ function ProductStories({
 
       {canEdit && session.data && (
         <LocalEditList
+          actions={workspace?.actions ?? []}
           workspaceId={workspaceId}
           workspaceSlug={workspaceSlug}
           user={session.data.user.email}

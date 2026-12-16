@@ -838,6 +838,10 @@ export function StoryForm({
           <ProposedEdits
             workspaceId={workspaceId}
             requestId={suggestId}
+            previousSource={{
+              assistance: assistance.current,
+              requestId: suggestId,
+            }}
             type="story"
             baseRevision={draft.baseRevision}
             references={context.references}

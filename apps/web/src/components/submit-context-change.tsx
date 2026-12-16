@@ -27,14 +27,18 @@ import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
 import { markdownBody, useWorkspace } from "@/lib/page-primitives";
 import { createUuid } from "@/lib/uuid";
-import { restoreEditSearch } from "@/lib/artifact-navigation";
+import { authoringOrigin, restoreEditSearch } from "@/lib/artifact-navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   type SnapshotRef,
   localEdits,
   keepEditsAfterSubmission,
+  forgetEdit,
   submissionPending,
-  submissionSnapshot,
+  submissionRecord,
+  submissionAttempt,
+  trackSubmission,
+  retainMissingSubmission,
   rememberEdit,
   retainedInputs,
   retainInput,
@@ -59,6 +63,8 @@ function snapshotStory(input: string) {
 
 export function SubmitContextChange({
   lastSnapshot,
+  getRecoveryId,
+  reviewOnly = false,
   workspaceId,
   requestId,
   path,
@@ -76,6 +82,8 @@ export function SubmitContextChange({
   overrides,
 }: ReturnType<typeof contextChangeSchema.parse> & {
   lastSnapshot: SnapshotRef;
+  getRecoveryId: () => string;
+  reviewOnly?: boolean;
   workspaceId: string;
   mode: ContextPublicationMode | undefined;
   prioritizeSave?: boolean;
@@ -92,8 +100,9 @@ export function SubmitContextChange({
   const [resumeFailed, setResumeFailed] = useState(false);
   const [storyReviewOpen, setStoryReviewOpen] = useState(false);
   const navigate = useNavigate();
-  const fromDocuments = useLocation({
-    select: (location) => Boolean(location.search.documents),
+  const origin = useLocation({
+    select: (location) =>
+      authoringOrigin(location.search, artifact.type === "story"),
   });
   const { data: workspace } = useWorkspace(workspaceId);
   const session = concord.useGetApiSession();
@@ -213,10 +222,12 @@ export function SubmitContextChange({
         setResumeFailed(true);
         return;
       }
+      const recoveryId = getRecoveryId();
       const previous = localEdits(workspaceId, user).find(
-        ({ edit }) => edit.requestId === requestId,
+        (item) =>
+          item.edit.requestId === requestId && item.storageId === recoveryId,
       )?.edit;
-      const storageId = isStory ? createUuid() : requestId;
+      const storageId = isStory ? createUuid() : recoveryId;
       if (
         !rememberEdit(
           workspaceId,
@@ -234,18 +245,27 @@ export function SubmitContextChange({
             }),
           },
           storageId,
-          { fromDocuments, ...(!isStory && { lastSnapshot }) },
+          {
+            origin,
+            ...(!isStory && {
+              lastSnapshot: { current: lastSnapshot.current },
+            }),
+          },
         )
       ) {
         setResumeFailed(true);
         return;
       }
+      const originalSnapshot =
+        lastSnapshot.current ?? lastSnapshot.restoredStory;
+      if (isStory && originalSnapshot)
+        forgetEdit(workspaceId, user, recoveryId, originalSnapshot);
       if (!isStory && onResume) onResume();
       else
         void navigate({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug: workspace.slug, editId: storageId },
-          search: restoreEditSearch(isStory),
+          search: restoreEditSearch(),
           state: { continuedAtTimeOrigin: performance.timeOrigin },
           ignoreBlocker: true,
         });
@@ -255,14 +275,20 @@ export function SubmitContextChange({
   }
   return (
     <>
-      <Button
-        type="button"
-        variant={prioritizeSave ? "outline" : "default"}
-        disabled={!baseRevision || !mode}
-        onClick={check}
-      >
-        {onRebase ? "Compare latest version" : action.label}
-      </Button>
+      {(!reviewOnly || checkReceipt) && (
+        <Button
+          type="button"
+          variant={prioritizeSave ? "outline" : "default"}
+          disabled={!baseRevision || !mode}
+          onClick={check}
+        >
+          {reviewOnly
+            ? "Check publication"
+            : onRebase
+              ? "Compare latest version"
+              : action.label}
+        </Button>
+      )}
       {!onRebase &&
         canReview &&
         (artifact.type === "story" || artifact.type === "feature") && (
@@ -599,6 +625,21 @@ export function SubmitContextChange({
             )}
           </div>
           <DialogFooter className="m-0 shrink-0 flex-col sm:flex-wrap">
+            {!onRebase &&
+              preview.isSuccess &&
+              !current &&
+              !submit.isPending &&
+              !rebase.data && (
+                <>
+                  <p role="status" className="basis-full">
+                    The draft changed. Check the latest preview before
+                    continuing.
+                  </p>
+                  <Button type="button" variant="outline" onClick={check}>
+                    Refresh preview
+                  </Button>
+                </>
+              )}
             {resumeFailed && (
               <>
                 <p role="alert" className="basis-full">
@@ -634,19 +675,102 @@ export function SubmitContextChange({
             </Button>
             {checkReceipt && !submit.isPending && (
               <Button
+                disabled={status.isFetching}
                 type="button"
                 variant="outline"
-                onClick={async () => {
+                onClick={async (event) => {
+                  const button = event.currentTarget;
+                  const marker =
+                    user && submissionPending(workspaceId, user, requestId);
                   const result = await status.refetch();
+                  const active =
+                    user && submissionRecord(workspaceId, user, requestId);
+                  if (user && marker !== active && !result.isSuccess) {
+                    setStatusMessage(
+                      "The submission changed in another tab. Check its status again.",
+                    );
+                    return;
+                  }
                   if (result.isSuccess) {
                     if (
                       user &&
-                      keepEditsAfterSubmission(workspaceId, user, requestId)
-                    )
-                      onSubmitted(result.data.number);
-                  } else if (result.error?.status === 404) {
-                    if (user)
+                      keepEditsAfterSubmission(
+                        workspaceId,
+                        user,
+                        requestId,
+                        getRecoveryId(),
+                        lastSnapshot,
+                        marker || null,
+                      )
+                    ) {
                       submissionPending(workspaceId, user, requestId, false);
+                      if (button.isConnected) onSubmitted(result.data.number);
+                      else if (lastSnapshot.current)
+                        forgetEdit(
+                          workspaceId,
+                          user,
+                          getRecoveryId(),
+                          lastSnapshot,
+                        );
+                    }
+                  } else if (result.error?.status === 404) {
+                    if (user) {
+                      const stored = lastSnapshot.current;
+                      if (
+                        marker &&
+                        (!stored || stored === marker) &&
+                        !JSON.parse(marker).saved &&
+                        !lastSnapshot.reverted
+                      ) {
+                        if (
+                          rememberEdit(
+                            workspaceId,
+                            user,
+                            lastSnapshot.conflicted?.edit ??
+                              JSON.parse(marker).edit,
+                            getRecoveryId(),
+                            { lastSnapshot, origin },
+                          )
+                        )
+                          submissionPending(
+                            workspaceId,
+                            user,
+                            requestId,
+                            false,
+                          );
+                        else
+                          retainMissingSubmission(
+                            workspaceId,
+                            user,
+                            marker,
+                            lastSnapshot,
+                          );
+                      } else {
+                        submissionPending(workspaceId, user, requestId, false);
+                        if (
+                          stored &&
+                          JSON.parse(stored).reverted &&
+                          lastSnapshot.conflicted &&
+                          !lastSnapshot.reverted
+                        ) {
+                          if (
+                            forgetEdit(
+                              workspaceId,
+                              user,
+                              getRecoveryId(),
+                              stored,
+                            )
+                          )
+                            lastSnapshot.current = undefined;
+                        } else if (lastSnapshot.reverted)
+                          forgetEdit(
+                            workspaceId,
+                            user,
+                            getRecoveryId(),
+                            lastSnapshot,
+                          );
+                      }
+                    }
                     setUncertain(false);
                     setStatusMessage(
                       "No submission was found. You can confirm again.",
@@ -662,69 +786,130 @@ export function SubmitContextChange({
             )}
             <Button
               type="button"
-              hidden={Boolean(onRebase)}
+              hidden={Boolean(onRebase) || reviewOnly}
               disabled={
                 !current?.diff ||
                 Boolean(current.errors.length) ||
                 submit.isPending ||
                 checkReceipt
               }
-              onClick={() => {
+              onClick={(event) => {
                 if (!current) return;
                 if (!mode) return;
+                const button = event.currentTarget;
+                const submitted = { ...data, ...overrides };
+                const attempt = submissionAttempt(
+                  submitted,
+                  getRecoveryId(),
+                  Boolean(
+                    savedDraft &&
+                    rebased?.original !== original &&
+                    !lastSnapshot.current &&
+                    !lastSnapshot.conflicted,
+                  ),
+                  origin,
+                );
+                const previous =
+                  user && submissionRecord(workspaceId, user, requestId);
+                if (
+                  previous &&
+                  JSON.parse(previous).missing &&
+                  previous !== lastSnapshot.current
+                ) {
+                  setStatusMessage(
+                    "Another tab changed these edits. Restore the newer copy before publishing.",
+                  );
+                  return;
+                }
+                if (user && submissionPending(workspaceId, user, requestId)) {
+                  setUncertain(true);
+                  setStatusMessage(
+                    "Check the pending submission before trying again.",
+                  );
+                  return;
+                }
                 if (
                   !user ||
-                  !submissionPending(
-                    workspaceId,
-                    user,
-                    requestId,
-                    submissionSnapshot({
-                      requestId,
-                      path,
-                      existing,
-                      baseRevision,
-                      artifact,
-                      ...omitUndefined({
-                        savedDraft,
-                        reviewUpdate,
-                        mergeReceiptId,
-                      }),
-                      ...overrides,
-                    }),
-                  )
+                  !submissionPending(workspaceId, user, requestId, attempt)
                 ) {
                   setStatusMessage(
                     "Submission status could not be saved on this device. Your changes have not been submitted.",
                   );
                   return;
                 }
-                submit.mutate(
-                  {
+                trackSubmission(
+                  workspaceId,
+                  user,
+                  getRecoveryId(),
+                  lastSnapshot,
+                  attempt,
+                );
+                if (rebased?.original === original && !isStory) {
+                  rememberEdit(workspaceId, user, submitted, getRecoveryId(), {
+                    lastSnapshot,
+                    origin,
+                  });
+                }
+                void submit
+                  .mutateAsync({
                     workspaceId,
                     data: {
                       ...data,
                       publicationMode: mode,
                       contentHash: current.contentHash,
                     },
-                  },
-                  {
-                    onSuccess: (result) => {
+                  })
+                  .then(
+                    (result) => {
                       if (
-                        user &&
-                        !keepEditsAfterSubmission(workspaceId, user, requestId)
+                        !keepEditsAfterSubmission(
+                          workspaceId,
+                          user,
+                          requestId,
+                          getRecoveryId(),
+                          lastSnapshot,
+                          attempt,
+                        )
                       )
                         return;
-                      if (user)
-                        submissionPending(workspaceId, user, requestId, false);
-                      onSubmitted(result.number);
+                      submissionPending(workspaceId, user, requestId, false);
+                      if (button.isConnected) onSubmitted(result.number);
+                      else if (lastSnapshot.current)
+                        forgetEdit(
+                          workspaceId,
+                          user,
+                          getRecoveryId(),
+                          lastSnapshot,
+                        );
                     },
-                    onError: (error) => {
-                      if (user && error.status && error.status < 500)
-                        submissionPending(workspaceId, user, requestId, false);
+                    (error) => {
+                      if (
+                        submissionPending(workspaceId, user, requestId) !==
+                        attempt
+                      )
+                        return;
+                      if (error.status && error.status < 500) {
+                        if (
+                          lastSnapshot.current === attempt ||
+                          lastSnapshot.conflicted
+                        )
+                          retainMissingSubmission(
+                            workspaceId,
+                            user,
+                            attempt,
+                            lastSnapshot,
+                          );
+                        else
+                          submissionPending(
+                            workspaceId,
+                            user,
+                            requestId,
+                            false,
+                          );
+                      }
                       setUncertain(!error.status || error.status >= 500);
                     },
-                  },
-                );
+                  );
               }}
             >
               {submit.isPending ? action.pending : action.label}
