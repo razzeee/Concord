@@ -70,7 +70,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     id: "dddddddd-2222-4333-8444-555555555555",
     number: 3,
     path,
-    status: "draft",
+    status: "stale",
     existing: true,
     baseRevision: revision,
     artifact: story,
@@ -226,6 +226,14 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     animations: "disabled",
   });
   await page.getByRole("checkbox", { name: "Include in story" }).click();
+  await expect(
+    page.getByRole("link", { name: "Open shared changes #3" }),
+  ).toHaveAttribute("href", /\/drafts\/3$/);
+  await expect(
+    page.getByRole("button", { name: "Preview changes" }),
+  ).toHaveCount(0);
+  draft.status = "draft";
+  await page.clock.fastForward(6000);
   await page.getByRole("button", { name: "Preview changes" }).click();
   const preview = page.getByLabel("Proposed Markdown");
   await expect(preview).toContainText(
