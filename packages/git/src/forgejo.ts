@@ -6,6 +6,7 @@ import {
   GitForgePullRequestRejectedError,
   GitForgeRequestError,
   parseRetryAt,
+  parseNextLink,
   rethrowForgeConnectionError,
   pullRequestBody,
   type GitForgeConnection,
@@ -539,10 +540,7 @@ export function createForgejoProvider(
         )
           return pullRequest;
       }
-      if (
-        body.length < 50 &&
-        !response.headers.get("link")?.includes('rel="next"')
-      )
+      if (body.length < 50 && !parseNextLink(response.headers.get("link")))
         return null;
     }
   };
@@ -773,10 +771,7 @@ export function createForgejoProvider(
           approvalCommit = review.commit_id;
           stale = review.stale === true;
         }
-        if (
-          reviews.length < 50 &&
-          !response.headers.get("link")?.includes('rel="next"')
-        )
+        if (reviews.length < 50 && !parseNextLink(response.headers.get("link")))
           break;
       }
       if (!approved) return false;
@@ -889,7 +884,7 @@ export function createForgejoProvider(
           return "unknown";
         const count = res.headers.get("x-total-count");
         const partial =
-          res.headers.get("link")?.includes('rel="next"') ||
+          parseNextLink(res.headers.get("link")) ||
           (count === null
             ? checks.length >= 50
             : Number(count) !== checks.length);

@@ -8,6 +8,7 @@ import {
   GitForgeRequestError,
   parseRetryAt,
   pullRequestBody,
+  parseNextLink,
   rethrowForgeConnectionError,
   type GitForgeCreatePullRequestInput,
   type GitForgeProvider,
@@ -412,8 +413,7 @@ export function createGitHubProvider(
       const rows = schema.array().parse(await response.json());
       yield* rows.slice(0, limit);
       limit -= rows.length;
-      if (!rows.length || !response.headers.get("link")?.includes('rel="next"'))
-        return;
+      if (!rows.length || !parseNextLink(response.headers.get("link"))) return;
     }
   }
   async function refs(path: string) {
