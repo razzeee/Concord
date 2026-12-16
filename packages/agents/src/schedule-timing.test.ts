@@ -30,6 +30,34 @@ describe("schedule timing", () => {
     expect(parseCronExpression("foo bar baz qux quux").ok).toBe(false);
   });
 
+  test("keeps weekday matches when the day of month cannot occur", () => {
+    expect(
+      computeNextRunTimes(
+        {
+          triggerKind: "recurring",
+          cronExpression: "0 9 31 2 1/2",
+          timezone: "UTC",
+        },
+        new Date("2026-01-31T12:00Z"),
+        2,
+      ),
+    ).toEqual([new Date("2026-02-02T09:00Z"), new Date("2026-02-04T09:00Z")]);
+  });
+
+  test("skips a missing local hour rather than shifting a Run", () => {
+    expect(
+      computeNextRunTimes(
+        {
+          triggerKind: "recurring",
+          cronExpression: "30 2 * * *",
+          timezone: "America/New_York",
+        },
+        new Date("2026-03-08T00:00Z"),
+        1,
+      ),
+    ).toEqual([new Date("2026-03-09T06:30Z")]);
+  });
+
   test("computes next 3 runs for recurring presets in UTC", () => {
     const from = new Date("2026-12-04T12:10:00.000Z");
     const hourly = computeNextRunTimes(
