@@ -72,7 +72,9 @@ async function setup(page: Page) {
           json: {
             error: {
               code: "draft_changed",
-              message: "Another editor saved changes.",
+              requestId: "req-1",
+              message:
+                "Another editor saved changes. Compare them before saving yours.",
             },
           },
         });
@@ -98,6 +100,10 @@ async function setup(page: Page) {
       [`${base}/repositories`]: [{ kind: "context", revision }],
       [`${base}/stories/drafts`]: { drafts },
       [`${base}/drafts`]: { drafts },
+      [`${base}/drafts/2`]: {
+        ...drafts[1],
+        artifact: { ...stories[1], title: "Download paid invoices" },
+      },
       [`${base}/artifacts`]: {
         indexedRevision: revision,
         indexStatus: "current",
@@ -239,7 +245,10 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
   await dialog.getByLabel("Artifact status").selectOption("approved");
   await button("Update 2 stories").click();
   await expect(dialog).toContainText("Updated 1 of 2 stories");
-  await expect(dialog.getByRole("alert")).toContainText("Download invoices");
+  await expect(
+    dialog.getByRole("link", { name: "Download invoices" }),
+  ).toHaveAttribute("href", /\/atlas\/drafts\/2(\?|$)/);
+  await expect(dialog.getByRole("alert")).not.toContainText("Email receipts");
   await expect(dialog.getByRole("alert")).toContainText(
     "Another editor saved changes.",
   );
@@ -383,6 +392,11 @@ test("retry keeps the original version and skips a concurrent edit", async ({
   });
   expect(updated).toHaveLength(1);
   await expect(button("Retry failed saves")).toHaveCount(0);
+  await dialog.getByRole("link", { name: "Download invoices" }).press("Enter");
+  await expect(page).toHaveURL(/\/atlas\/drafts\/2$/);
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+    "Download paid invoices",
+  );
 });
 
 for (const status of [401, 403]) {
