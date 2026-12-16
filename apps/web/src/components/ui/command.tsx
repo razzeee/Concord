@@ -68,17 +68,17 @@ function CommandInput({
 }: React.ComponentProps<typeof CommandPrimitive.CommandInput>) {
   return (
     <div data-slot="command-input-wrapper" className="p-1 pb-0">
-      <InputGroup className="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2!">
+      <InputGroup className="h-9! rounded-lg! bg-card shadow-none! *:data-[slot=input-group-addon]:ps-2!">
         <CommandPrimitive.CommandInput
           aria-label={props.placeholder || "Search"}
           className={cn(
-            "w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
+            "w-full min-w-0 pe-2 text-base outline-hidden placeholder:text-sm placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
             className,
           )}
           {...props}
         />
         <InputGroupAddon>
-          <SearchIcon className="size-4 shrink-0 opacity-50" />
+          <SearchIcon className="size-4 shrink-0" />
         </InputGroupAddon>
       </InputGroup>
     </div>
@@ -131,7 +131,7 @@ function CommandGroup({
       {...props}
     >
       {heading && (
-        <CommandPrimitive.CommandGroupLabel className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+        <CommandPrimitive.CommandGroupLabel className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
           {heading}
         </CommandPrimitive.CommandGroupLabel>
       )}
@@ -169,13 +169,13 @@ function CommandItem({
       {...(value !== undefined && { value })}
       keywords={keywords ?? (value ? [value] : [])}
       className={cn(
-        "group/command-item relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-lg! data-highlighted:bg-muted data-highlighted:text-foreground data-selected:bg-muted data-selected:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-highlighted:*:[svg]:text-foreground data-selected:*:[svg]:text-foreground",
+        "group/command-item relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-lg! data-highlighted:bg-accent data-highlighted:text-accent-foreground data-highlighted:before:absolute data-highlighted:before:start-0 data-highlighted:before:h-4 data-highlighted:before:w-0.5 data-highlighted:before:rounded-full data-highlighted:before:bg-ring data-selected:bg-accent data-selected:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-highlighted:*:[svg]:text-accent-foreground data-selected:*:[svg]:text-accent-foreground",
         className,
       )}
       {...props}
     >
       {children}
-      <CheckIcon className="ml-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100" />
+      <CheckIcon className="ms-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100" />
     </CommandPrimitive.CommandItem>
   );
 }
@@ -187,7 +187,7 @@ function CommandShortcut({
   return (
     <CommandPrimitive.CommandShortcut
       className={cn(
-        "ml-auto text-xs tracking-widest text-muted-foreground group-data-highlighted/command-item:text-foreground group-data-selected/command-item:text-foreground",
+        "ms-auto text-xs text-muted-foreground group-data-highlighted/command-item:text-accent-foreground group-data-selected/command-item:text-accent-foreground",
         className,
       )}
       {...props}
