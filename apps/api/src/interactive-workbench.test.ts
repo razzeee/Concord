@@ -18,10 +18,12 @@ import {
   createSessionWorktree,
   closeInteractiveSession,
   getOrOpenInteractiveSession,
+  previewWorkbenchCommit,
   readWorktreeDiff,
   refreshThreadExportTitle,
   removeExpiredWorktrees,
   observeThreadExport,
+  WorkbenchCommitChangedError,
   WorkbenchReviewHeadChangedError,
 } from "./interactive-workbench.js";
 
@@ -275,7 +277,32 @@ test("opens the pinned application commit, preserves existing threads and includ
     const previousHead = git(thread.worktreePath, "rev-parse", "HEAD");
     await writeFile(join(thread.worktreePath, "story"), "updated proposal\n");
     const author = { name: "Review Author", email: "author@example.test" };
-    const pushed = await commitAndPushWorktree({
+    const preview = await previewWorkbenchCommit(thread.worktreePath);
+    const wrapper = join(directory, "git");
+    await writeFile(
+      wrapper,
+      `#!/bin/sh
+export PATH="$ORIGINAL_PATH"
+case "$1" in
+  commit|commit-tree)
+    if test -n "$MOVE_HEAD"; then
+      git update-ref HEAD "$MOVE_HEAD"
+    else
+      echo concurrent > story
+      (unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+       git add story 2>/dev/null)
+    fi
+    ;;
+esac
+exec git "$@"
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("ORIGINAL_PATH", process.env.PATH);
+    vi.stubEnv("PATH", `${directory}:${process.env.PATH}`);
+    const pushInput = {
+      expectedHead: preview.head,
+      expectedTree: preview.tree,
       worktreePath: thread.worktreePath,
       repositoryUrl: repo,
       branch: input.branch,
@@ -283,8 +310,27 @@ test("opens the pinned application commit, preserves existing threads and includ
       author,
       username: input.username,
       token: input.token,
-    });
+    };
+    const pushed = await commitAndPushWorktree(pushInput);
     expect(pushed.committed).toBe(true);
+    expect(git(repo, "show", `${pushed.headSha}:story`)).toBe(
+      "updated proposal",
+    );
+    expect(git(thread.worktreePath, "status", "--porcelain")).toBe("M story");
+    expect(git(thread.worktreePath, "diff", "--cached")).toBe("");
+    vi.stubEnv("MOVE_HEAD", previousHead);
+    const next = await previewWorkbenchCommit(thread.worktreePath);
+    await expect(
+      commitAndPushWorktree({
+        ...pushInput,
+        expectedHead: next.head,
+        expectedTree: next.tree,
+      }),
+    ).rejects.toThrow(WorkbenchCommitChangedError);
+    expect(git(thread.worktreePath, "rev-parse", "HEAD")).toBe(previousHead);
+    expect(git(thread.worktreePath, "show", ":story")).toBe("updated proposal");
+    git(thread.worktreePath, "update-ref", "HEAD", pushed.headSha);
+    git(thread.worktreePath, "restore", "story");
     expect(git(repo, "rev-parse", `refs/heads/${input.branch}`)).toBe(
       pushed.headSha,
     );

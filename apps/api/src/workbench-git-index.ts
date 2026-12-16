@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 
 const git = promisify(execFile);
 
-type TemporaryWorkbenchIndex = {
+export type TemporaryWorkbenchIndex = {
   env: {
     GIT_INDEX_FILE: string;
     GIT_OBJECT_DIRECTORY: string;
@@ -56,10 +56,11 @@ export async function withTemporaryWorkbenchIndex<T>(
   }
 }
 
-export async function applyWorkbenchIndex({
-  index,
-  env,
-}: TemporaryWorkbenchIndex) {
+export async function publishWorkbenchCommit(
+  { index, env }: TemporaryWorkbenchIndex,
+  createCommit: () => Promise<string>,
+  updateHead: (sha: string) => Promise<void>,
+) {
   const {
     GIT_INDEX_FILE: stagedIndex,
     GIT_OBJECT_DIRECTORY: stagedObjects,
@@ -70,6 +71,7 @@ export async function applyWorkbenchIndex({
   let published = false;
   try {
     await lock.close();
+    const sha = await createCommit();
     const directories = await readdir(stagedObjects);
     for (const directory of directories.filter((name) =>
       /^(?:[0-9a-f]{2}|pack)$/u.test(name),
@@ -90,8 +92,10 @@ export async function applyWorkbenchIndex({
       }
     }
     await copyFile(stagedIndex, lockPath);
+    await updateHead(sha);
     await rename(lockPath, index);
     published = true;
+    return sha;
   } finally {
     if (!published) await rm(lockPath, { force: true });
   }
