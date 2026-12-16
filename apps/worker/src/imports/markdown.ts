@@ -1,3 +1,5 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { toString } from "mdast-util-to-string";
 import type { WorkspaceImportProvider } from "@concord/contracts";
 
 const MAX_BODY_BYTES = 500 * 1024;
@@ -222,66 +224,66 @@ export function convertJiraWikiToMarkdown(
   return out.join("\n").trim();
 }
 
-interface FenceState {
-  char: string;
-  len: number;
-}
-
-function updateFenceState(
-  line: string,
-  activeFence: FenceState | null,
-): { fence: FenceState | null; isFenceLine: boolean } {
-  const match = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-  if (!match) return { fence: activeFence, isFenceLine: false };
-  const token = match[1]!;
-  if (!activeFence) {
-    return { fence: { char: token[0]!, len: token.length }, isFenceLine: true };
-  }
-  if (
-    token[0] === activeFence.char &&
-    token.length >= activeFence.len &&
-    new RegExp(`^ {0,3}${activeFence.char}{${activeFence.len},}\\s*$`).test(
-      line,
-    )
-  ) {
-    return { fence: null, isFenceLine: true };
-  }
-  return { fence: activeFence, isFenceLine: true };
-}
-
 export function closeUnclosedFences(markdown: string): string {
-  const lines = markdown.split("\n");
-  let activeFence: FenceState | null = null;
-  for (const line of lines) {
-    activeFence = updateFenceState(line, activeFence).fence;
+  let fence = "";
+  for (const line of markdown.split("\n")) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) continue;
+    const marker = match[1]!;
+    const rest = match[2]!;
+    if (!fence) {
+      if (marker.startsWith("~") || !rest.includes("`")) fence = marker;
+    } else if (marker.startsWith(fence) && !rest.trim()) {
+      fence = "";
+    }
   }
-  if (activeFence) {
-    return `${markdown}\n${activeFence.char.repeat(activeFence.len)}`;
+  return fence ? `${markdown}\n${fence}` : markdown;
+}
+
+function splitSections(markdown: string, extractCriteria: boolean) {
+  const headings = fromMarkdown(markdown).children.filter(
+    (node) => node.type === "heading",
+  );
+  const criteria = extractCriteria
+    ? headings.find((node) =>
+        /^acceptance\s+criteria$/i.test(toString(node).trim()),
+      )
+    : undefined;
+  let description = "";
+  let acceptanceCriteria = "";
+  let inCriteria = false;
+  let offset = 0;
+  function append(text: string) {
+    if (inCriteria) acceptanceCriteria += text;
+    else description += text;
   }
-  return markdown;
+  for (const heading of headings) {
+    const start = heading.position!.start.offset!;
+    const end = heading.position!.end.offset!;
+    append(markdown.slice(offset, start));
+    offset = end;
+    if (heading === criteria) {
+      inCriteria = true;
+      continue;
+    }
+    if (criteria && heading.depth <= criteria.depth) inCriteria = false;
+    const raw = markdown.slice(start, end);
+    if (heading.depth > 2) append(raw);
+    else if (raw.includes("\n")) {
+      const title = raw
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => line.trim())
+        .join(" ");
+      append(`### ${title}`);
+    } else append(raw.replace(/^#+/, "###"));
+  }
+  append(markdown.slice(offset));
+  return { description, acceptanceCriteria };
 }
 
 export function demoteTopLevelHeadings(markdown: string): string {
-  const lines = markdown.split("\n");
-  let activeFence: FenceState | null = null;
-  const out: string[] = [];
-  for (const line of lines) {
-    const next = updateFenceState(line, activeFence);
-    activeFence = next.fence;
-    if (next.isFenceLine) {
-      out.push(line);
-      continue;
-    }
-    if (!activeFence) {
-      const heading = /^(#{1,2})(\s+.*)$/.exec(line);
-      if (heading) {
-        out.push(`###${heading[2]}`);
-        continue;
-      }
-    }
-    out.push(line);
-  }
-  return out.join("\n");
+  return splitSections(markdown, false).description;
 }
 
 function truncateBody(
@@ -314,55 +316,12 @@ export function normalizeImportedStoryBody(
     meta.externalUrl,
   );
 
-  const lines = bounded.split("\n");
-  let activeFence: FenceState | null = null;
-  let acHeadingIndex = -1;
-  let acHeadingLevel = 0;
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    const next = updateFenceState(line, activeFence);
-    activeFence = next.fence;
-    if (next.isFenceLine || activeFence) continue;
-    const h = /^(#{1,6})\s+acceptance\s+criteria\s*$/i.exec(line.trim());
-    if (h) {
-      acHeadingIndex = i;
-      acHeadingLevel = h[1]!.length;
-      break;
-    }
-  }
-
-  let rawDesc = bounded;
-  let rawAc = "";
-
-  if (acHeadingIndex >= 0) {
-    let endIdx = lines.length;
-    let fenceState: FenceState | null = null;
-    for (let i = acHeadingIndex + 1; i < lines.length; i += 1) {
-      const line = lines[i]!;
-      const next = updateFenceState(line, fenceState);
-      fenceState = next.fence;
-      if (next.isFenceLine || fenceState) continue;
-      const h = /^(#{1,6})\s+/.exec(line.trim());
-      if (h && h[1]!.length <= acHeadingLevel) {
-        endIdx = i;
-        break;
-      }
-    }
-    rawAc = lines
-      .slice(acHeadingIndex + 1, endIdx)
-      .join("\n")
-      .trim();
-    rawDesc = [...lines.slice(0, acHeadingIndex), ...lines.slice(endIdx)]
-      .join("\n")
-      .trim();
-  }
-
+  const sections = splitSections(bounded, true);
   const description =
-    closeUnclosedFences(demoteTopLevelHeadings(rawDesc)).trim() ||
+    closeUnclosedFences(sections.description.trim()) ||
     `Imported from ${meta.provider} (${meta.externalId}): [${meta.externalUrl}](${meta.externalUrl}).`;
   const acceptanceCriteria =
-    closeUnclosedFences(demoteTopLevelHeadings(rawAc)).trim() ||
+    closeUnclosedFences(sections.acceptanceCriteria.trim()) ||
     `- To be defined — imported from ${meta.provider} (${meta.externalId}).`;
 
   return { description, acceptanceCriteria, truncated };

@@ -94,6 +94,21 @@ describe("story import markdown normalization", () => {
     expect(md).toContain('```json\n{"ok":true}\n```');
   });
 
+  it("extracts setext acceptance criteria without splitting on code samples", () => {
+    const body = normalizeImportedStoryBody(
+      "Context\n=======\n\n    ## Acceptance criteria\n\nAcceptance criteria\n----\n- Pay\n\n```\n# sample\n```\n\n  ## Notes\nKeep this",
+      {
+        provider: "github",
+        externalId: "#12",
+        externalUrl: "https://example.com/12",
+      },
+    );
+    expect(body.acceptanceCriteria).toBe("- Pay\n\n```\n# sample\n```");
+    expect(body.description).toContain("### Context");
+    expect(body.description).toContain("    ## Acceptance criteria");
+    expect(body.description).toContain("### Notes\nKeep this");
+  });
+
   it("demotes H1/H2 headings, closes unclosed fences, truncates >500 KB bodies, and extracts or falls back on Acceptance criteria", () => {
     const rawWithAc = [
       "# Context",
