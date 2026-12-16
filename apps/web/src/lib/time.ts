@@ -2,7 +2,15 @@ import {
   differenceInCalendarDays,
   formatDistanceToNowStrict,
   isYesterday,
+  secondsToMinutes,
 } from "date-fns";
+
+export function formatMinutesAndSeconds(seconds: number) {
+  const minutes = secondsToMinutes(seconds);
+  if (!minutes) return `${seconds}s`;
+  const remainder = seconds % 60;
+  return remainder ? `${minutes}m ${remainder}s` : `${minutes}m`;
+}
 
 const dateFields = {
   year: "numeric",
