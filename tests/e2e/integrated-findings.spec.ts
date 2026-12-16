@@ -84,10 +84,7 @@ for (const theme of ["light", "dark"] as const) {
     let editedRequest = "";
     let canReadRequest = true;
     let checkoutCurrent = true;
-    let finishRetry!: () => void;
-    const retryResponse = new Promise<void>((resolve) => {
-      finishRetry = resolve;
-    });
+    const retryResponse = Promise.withResolvers<void>();
     const message = `17.${"a".repeat(64)}`;
     let historyUnavailable = true;
     const thread = {
@@ -430,7 +427,7 @@ for (const theme of ["light", "dark"] as const) {
           sentRequestId ??= body.requestId;
           expect(body.requestId).toBe(sentRequestId);
           if (sentMessages < 3) return route.abort("connectionreset");
-          await retryResponse;
+          await retryResponse.promise;
           return route.fulfill({
             status: 202,
             json: {
@@ -1018,7 +1015,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect.poll(() => sentMessages).toBe(3);
     if (theme === "light") await composer.fill("A different unsent question");
     else await expect(composer).toHaveCount(0);
-    finishRetry();
+    retryResponse.resolve();
     await expect(retryRequest).toBeHidden();
     if (theme === "light")
       await expect(composer).toHaveValue("A different unsent question");

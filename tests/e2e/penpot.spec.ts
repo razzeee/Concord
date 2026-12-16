@@ -598,16 +598,13 @@ test("late source and callback responses cannot populate a different workspace",
   page,
 }) => {
   await fixtures(page);
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = Promise.withResolvers<void>();
   await page.route(`**${base}/sources`, async (route) => {
-    await gate;
+    await gate.promise;
     await route.fulfill({ json: { sources: [source] } });
   });
   await page.route(`**${base}/webhook`, async (route) => {
-    await gate;
+    await gate.promise;
     await route.fulfill({ json: { url: "https://example.test/late-secret" } });
   });
   await page.goto("/design-workspace/repositories");
@@ -627,7 +624,7 @@ test("late source and callback responses cannot populate a different workspace",
   const callbackResponse = page.waitForResponse((response) =>
     response.url().endsWith(`${base}/webhook`),
   );
-  release();
+  gate.resolve();
   await callbackResponse;
   await expect(page.getByLabel("One-time callback URL")).toHaveCount(0);
   await expect(
@@ -652,12 +649,9 @@ test("connection, source and snapshot reads announce loading and recover through
 }) => {
   await fixtures(page, "viewer");
   let fail = true;
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = Promise.withResolvers<void>();
   await page.route(`**${base}`, async (route) => {
-    await gate;
+    await gate.promise;
     return route.fulfill(
       fail ? { status: 503, json: {} } : { json: { connection } },
     );
@@ -679,7 +673,7 @@ test("connection, source and snapshot reads announce loading and recover through
   await expect(
     page.getByRole("status", { name: "Loading Penpot workspace" }),
   ).toBeVisible();
-  release();
+  gate.resolve();
   await expect(
     page
       .getByRole("alert")
