@@ -310,6 +310,50 @@ describe("deterministic canonical-context batch mapper", () => {
 });
 
 describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => {
+  it.each(["retry", "cancel", "over budget"])(
+    "handles a long GitHub Retry-After: %s",
+    async (scenario) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const start = Date.now();
+        const requests: number[] = [];
+        const result = fetchGitHubIssues(
+          { repository: "acme/app", token: "gh-tok" },
+          {
+            lookup,
+            budgetMs: scenario === "over budget" ? 90_000 : 180_000,
+            isCancelled: async () =>
+              scenario === "cancel" && Date.now() > start,
+            sleep: async (ms) => {
+              vi.setSystemTime(Date.now() + ms);
+            },
+            fetchImpl: async () => {
+              requests.push(Date.now() - start);
+              return requests.length === 1
+                ? new Response(null, {
+                    status: 429,
+                    headers: { "Retry-After": "120" },
+                  })
+                : Response.json([]);
+            },
+          },
+        );
+        if (scenario === "retry") {
+          await expect(result).resolves.toEqual([]);
+          expect(requests).toEqual([0, 120_000]);
+        } else {
+          await expect(result).rejects.toMatchObject({
+            code: scenario === "cancel" ? "import_cancelled" : "rate_limited",
+          });
+          expect(requests).toEqual([0]);
+          expect(Date.now() - start).toBeLessThanOrEqual(5_000);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("fetches GitHub issues with Link pagination, PR exclusion, parent/sub-issue hierarchy, and Retry-After handling", async () => {
     let calls = 0;
     const mockFetch: typeof fetch = async (input, init) => {
@@ -393,9 +437,11 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       );
     };
 
+    const isCancelled = vi.fn(async () => false);
     const issues = await fetchGitHubIssues(
       { repository: "acme/app", token: "gh-tok" },
       {
+        isCancelled,
         fetchImpl: mockFetch,
         sleep: async () => {},
         lookup,
@@ -403,6 +449,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
     );
 
     expect(calls).toBe(3);
+    expect(isCancelled).toHaveBeenCalledTimes(calls);
     expect(issues).toHaveLength(2);
     expect(issues[0]).toMatchObject({
       externalId: "#1",
