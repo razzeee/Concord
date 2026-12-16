@@ -12506,7 +12506,6 @@ export async function createApp(options: AppOptions) {
             if (
               artifact.type !== "story" ||
               draft.path !== `context/product/stories/story-${draft.id}.md` ||
-              assistance.revision !== draft.baseRevision ||
               assistance.signature !==
                 assistanceSignature(
                   workspaceId,
