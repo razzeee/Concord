@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import pLimit from "p-limit";
+import { z } from "zod";
 import { recordAudit } from "@concord/audit";
 import { parseSkillDocument } from "@concord/agents/interactive";
 import {
@@ -110,6 +111,10 @@ function skillSlugFromPath(skillPath: string, repoFallback: string): string {
   return repoFallback;
 }
 
+const githubTreeSchema = z.object({
+  tree: z.array(z.object({ path: z.string(), type: z.string() })),
+});
+
 export async function discoverUpstreamSkills(
   reference: string,
   explicitSubpath?: string,
@@ -133,7 +138,7 @@ export async function discoverUpstreamSkills(
 
   const refsToTry =
     parsed.ref === "HEAD" ? ["HEAD", "main", "master"] : [parsed.ref];
-  let tree: Array<{ path?: string; type?: string }> | null = null;
+  let tree: z.infer<typeof githubTreeSchema>["tree"] | undefined;
   let resolvedRef = parsed.ref;
   let lastStatus = 0;
 
@@ -146,16 +151,13 @@ export async function discoverUpstreamSkills(
     });
     lastStatus = res.status;
     if (res.ok) {
-      const payload = JSON.parse(
-        await readBoundedText(res, 7 * 1024 * 1024),
-      ) as {
-        tree?: Array<{ path?: string; type?: string }>;
-      };
-      if (Array.isArray(payload.tree)) {
-        tree = payload.tree;
-        resolvedRef = candidateRef;
-        break;
-      }
+      const payload = githubTreeSchema.safeParse(
+        JSON.parse(await readBoundedText(res, 7 * 1024 * 1024)),
+      );
+      if (!payload.success) throw new Error("skill_discovery_failed");
+      tree = payload.data.tree;
+      resolvedRef = candidateRef;
+      break;
     } else {
       await res.body?.cancel().catch(() => {});
     }
@@ -177,7 +179,7 @@ export async function discoverUpstreamSkills(
 
   const skills: DiscoveredSkillEntry[] = [];
   for (const node of tree) {
-    if (node.type !== "blob" || typeof node.path !== "string") continue;
+    if (node.type !== "blob") continue;
     const p = node.path;
     if (!/(^|\/)SKILL\.md$/i.test(p)) continue;
     if (/(^|\/)(node_modules|\.git)\//i.test(p)) continue;
