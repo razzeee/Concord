@@ -48,6 +48,7 @@ function CommandDialog({
       <DialogContent
         className={cn(
           "top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0",
+          showCloseButton && "**:data-[slot=command-input-wrapper]:pe-11",
           className,
         )}
         showCloseButton={showCloseButton}
@@ -91,6 +92,7 @@ function CommandList({
 }: React.ComponentProps<typeof CommandPrimitive.CommandList>) {
   return (
     <CommandPrimitive.CommandList
+      tabIndex={-1}
       className={cn(
         "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",
         className,

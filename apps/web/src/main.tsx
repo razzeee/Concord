@@ -1522,6 +1522,7 @@ function AppLayout() {
             {data ? (
               <>
                 <CommandPalette
+                  narrow={narrow}
                   openSettings={openSettings}
                   isAdministrator={data.user.isAdministrator}
                   user={data.user}
@@ -3614,6 +3615,7 @@ function WorkspaceLayout() {
   const [mobileNavigationPath, setMobileNavigationPath] = useState<string>();
   const mobileNavigationOpen = mobileNavigationPath === pathname;
   const navigationToggle = useRef<HTMLButtonElement>(null);
+  const workspaceContent = useRef<HTMLElement>(null);
   const narrow = useNarrowWorkspace();
   const activeLabel = (
     {
@@ -3685,10 +3687,26 @@ function WorkspaceLayout() {
     <WorkspaceRouteContext.Provider
       value={{ workspaceId: workspace.id, workspaceSlug: workspace.slug }}
     >
-      <main
+      <div
         className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 motion-safe:transition-[grid-template-columns] motion-safe:duration-150 ${workbenchHeight} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
       >
+        <Button
+          className="fixed -top-20 start-3 z-30 focus:top-3 sm:inset-x-0 sm:mx-auto sm:w-fit"
+          onClick={() => workspaceContent.current?.focus()}
+        >
+          Skip to workspace content
+        </Button>
         <aside
+          onBlur={(event) => {
+            if (
+              narrow &&
+              mobileNavigationOpen &&
+              event.relatedTarget &&
+              !event.currentTarget.contains(event.relatedTarget)
+            ) {
+              setMobileNavigationPath(undefined);
+            }
+          }}
           onKeyDown={(event) => {
             if (narrow && mobileNavigationOpen && event.key === "Escape") {
               setMobileNavigationPath(undefined);
@@ -4024,7 +4042,12 @@ function WorkspaceLayout() {
             </div>
           </div>
         </aside>
-        <div className="flex min-h-0 min-w-0 flex-col sm:pe-1 sm:pb-1">
+        <main
+          ref={workspaceContent}
+          aria-label={activeLabel}
+          tabIndex={-1}
+          className="flex min-h-0 min-w-0 scroll-mt-28 flex-col focus-visible:-outline-offset-2 sm:scroll-mt-14 sm:pe-1 sm:pb-1"
+        >
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:rounded-lg sm:border sm:border-border/70">
             {workspace.archivedAt ? (
               <div
@@ -4055,8 +4078,8 @@ function WorkspaceLayout() {
               </WorkspaceTabContext.Provider>
             </Suspense>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
     </WorkspaceRouteContext.Provider>
   );
 }
