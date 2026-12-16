@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectContrast } from "./contrast";
 import { workspaceNavigation } from "./workspace-navigation";
 
 for (const tab of ["Stories", "Documents"]) {
@@ -257,6 +258,70 @@ test("password sign-in returns to the requested workspace and document filters",
   await expect(page).toHaveURL("/");
 });
 
+test("keyboard users can bypass workspace navigation and tab out of the expanded menu", async ({
+  page,
+}) => {
+  await readerWorkspaces(page, true);
+  await page.goto("/billing/artifacts");
+  const published = page.getByRole("tab", { name: /Published/ });
+  await expect(published).toBeVisible();
+  await page.getByRole("button", { name: "Account menu" }).focus();
+  await page.keyboard.press("Tab");
+  const skip = page.getByRole("button", { name: "Skip to workspace content" });
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main", { name: "Documents" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(published).toBeFocused();
+
+  await page.setViewportSize({ width: 320, height: 400 });
+  const nav = await workspaceNavigation(page);
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+  await nav.getByRole("link").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(nav).toBeHidden();
+  await expect(published).toBeFocused();
+  await expect(published).toBeInViewport({ ratio: 1 });
+});
+
+test("the command palette respects shortcut modifiers and restores focus on dismissal", async ({
+  page,
+}) => {
+  await readerWorkspaces(page, true);
+  await page.goto("/billing/artifacts");
+  const search = page.getByRole("searchbox", { name: "Search documents" });
+  await search.focus();
+  const dialog = page.getByRole("dialog", { name: "Command Palette" });
+  await page.keyboard.press("Control+Shift+k");
+  await expect(search).toBeFocused();
+  await page.keyboard.down("Control");
+  await page.keyboard.down("k");
+  await expect(dialog.getByRole("combobox")).toBeFocused();
+  await page.keyboard.down("k");
+  await page.keyboard.up("k");
+  await page.keyboard.up("Control");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeFocused();
+
+  const trigger = page.getByRole("button", {
+    name: "Search or jump to commands",
+  });
+  await trigger.press("Enter");
+  const close = dialog.getByRole("button", { name: "Close" });
+  await expectContrast(close, "color", 3);
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(trigger).toBeFocused();
+});
+
 test("narrow navigation keeps labels after collapsing the sidebar and closes on Escape or selection", async ({
   page,
 }) => {
@@ -289,6 +354,11 @@ test("narrow navigation keeps labels after collapsing the sidebar and closes on 
   await expect(page).toHaveURL(documentsUrl);
   await expect(toggle).toBeVisible();
   await expect(nav).toBeHidden();
+  await page.goForward();
+  await expect(page).toHaveURL("/orders");
+  await expect(nav).toBeHidden();
+  await page.goBack();
+  await expect(page).toHaveURL(documentsUrl);
   await page.setViewportSize({ width: 1024, height: 720 });
   await switcher.press("Enter");
   await page.keyboard.press("Escape");
