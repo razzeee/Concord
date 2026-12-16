@@ -1,3 +1,14 @@
+import type { WorkbenchThreadSummary } from "@concord/contracts";
+
+export function canReadTranscript(
+  thread: Pick<
+    WorkbenchThreadSummary,
+    "canReadTranscript" | "profileRestriction"
+  >,
+) {
+  return thread.canReadTranscript ?? !thread.profileRestriction;
+}
+
 export interface TranscriptPaginationState<TItem extends { id: string }> {
   windowId: string;
   items: TItem[];

@@ -431,6 +431,9 @@ import {
   readInteractiveModelContext,
   readInteractiveSubmissionId,
   readInteractiveEntryContext,
+  readInteractiveEntryImage,
+  readInteractiveTranscriptPage,
+  readInteractivePendingQuestions,
   readInteractiveRunBusy,
   MAX_MCP_TOOL_OUTPUT_BYTES,
   redactToolSecrets,
@@ -8385,32 +8388,128 @@ export function registerPlatformExtensionRoutes(
       .where(messageRequestKey(plan));
   }
 
+  async function readSharedTranscript(
+    thread: typeof interactiveThreads.$inferSelect,
+  ): Promise<InteractiveThreadView> {
+    const cached = await getCachedInteractiveSession(thread.id);
+    if (cached) return cached.snapshot();
+    const [page, busy, pendingQuestions] = await Promise.all([
+      readInteractiveTranscriptPage(
+        thread.storagePath,
+        legacyWorkbenchQuestionAttribution(db, thread.id),
+      ),
+      readInteractiveRunBusy(thread.storagePath),
+      readInteractivePendingQuestions(thread.storagePath),
+    ]);
+    return {
+      ...page,
+      busy,
+      activeTools: [],
+      pendingQuestions,
+      queuedInputs: 0,
+      streamingText: "",
+    };
+  }
+
+  async function usesAnotherMembersAgent(
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+    transaction?: ReviewTransaction,
+  ) {
+    const query = (transaction ?? db)
+      .select({
+        scope: workspaceAgentProfiles.scope,
+        ownerUserId: workspaceAgentProfiles.ownerUserId,
+        enabled: workspaceAgentProfiles.enabled,
+      })
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+          eq(workspaceAgentProfiles.id, thread.agentProfileId),
+        ),
+      );
+    const [profile] = await (transaction ? query.for("share") : query);
+    return (
+      !!profile?.enabled &&
+      workbenchProfileRestriction(profile, ctx.user.id) === "private"
+    );
+  }
+
+  async function hasUnfinishedRun(
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    const live = await readThreadLiveStatus(thread.id, thread.storagePath);
+    return (
+      live.busy ||
+      live.pendingQuestionCount > 0 ||
+      (await readInteractiveRunBusy(thread.storagePath))
+    );
+  }
+
   async function resolveMutationProfile(
     ctx: { workspaceId: string; user: { id: string } },
     thread: typeof interactiveThreads.$inferSelect,
     requestedProfileId?: string | null,
-    allowDisabledCurrentProfile = false,
+    options: {
+      allowDisabled?: boolean;
+      allowPersonalHandoff?: boolean;
+      expectedAgentProfileId?: string | undefined;
+    } = {},
   ) {
     const current = await reconcileAcceptedMessageModels(thread, "mutation");
+    if (
+      options.expectedAgentProfileId &&
+      options.expectedAgentProfileId !== current.agentProfileId
+    )
+      throw new ExtensionHttpError(
+        409,
+        "thread_changed",
+        "Someone switched agents. Check the current agent before switching again.",
+      );
     const switching =
       requestedProfileId != null &&
       requestedProfileId !== current.agentProfileId;
-    const currentProfile = await resolveAuthorizedAgentProfile(
-      ctx.workspaceId,
-      ctx.user.id,
+    const resolve = (id: string, requireEnabled = true) =>
+      resolveAuthorizedAgentProfile(
+        ctx.workspaceId,
+        ctx.user.id,
+        id,
+        "Selected agent profile is unavailable",
+        requireEnabled,
+      );
+    const replacement = switching ? await resolve(requestedProfileId) : null;
+    if (
+      options.allowPersonalHandoff &&
+      replacement?.scope === "user_agent" &&
+      (await usesAnotherMembersAgent(ctx, current))
+    ) {
+      if (current.status !== "settled") assertThreadActive(current);
+      await requireSessionJournal(current);
+      if (await hasUnfinishedRun(current))
+        throw new ExtensionHttpError(
+          409,
+          "model_switch_busy",
+          "Wait for the current run to finish before switching agents.",
+        );
+      await closeInteractiveSession(current.id);
+      return {
+        thread: current,
+        profile: replacement,
+        canOpenCurrent: false,
+        personalHandoff: true,
+      };
+    }
+    const currentProfile = await resolve(
       current.agentProfileId,
-      "Selected agent profile is unavailable",
-      !switching && !allowDisabledCurrentProfile,
+      !switching && !options.allowDisabled,
     );
-    const profile = switching
-      ? await resolveAuthorizedAgentProfile(
-          ctx.workspaceId,
-          ctx.user.id,
-          requestedProfileId,
-          "Selected agent profile is unavailable",
-        )
-      : currentProfile;
-    return { thread: current, profile, currentProfile };
+    return {
+      thread: current,
+      profile: replacement ?? currentProfile,
+      canOpenCurrent: currentProfile.enabled,
+      personalHandoff: false,
+    };
   }
 
   async function requireReadableThreadProfile(
@@ -8445,6 +8544,31 @@ export function registerPlatformExtensionRoutes(
     });
   }
 
+  async function readTranscript<T>(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+    read: (
+      reader: Pick<
+        Awaited<ReturnType<typeof getOrOpenInteractiveSession>>,
+        "entries" | "getEntryImage"
+      >,
+    ) => Promise<T>,
+  ) {
+    if (!(await usesAnotherMembersAgent(ctx, thread)))
+      return readThreadSession(ctx, thread, read);
+    await requireMatchingJournal(thread);
+    return read({
+      entries: (options) =>
+        readInteractiveTranscriptPage(
+          thread.storagePath,
+          legacyWorkbenchQuestionAttribution(db, thread.id),
+          options,
+        ),
+      getEntryImage: (entryId, index) =>
+        readInteractiveEntryImage(thread.storagePath, entryId, index),
+    });
+  }
+
   async function requireReadableActiveProfile(
     ctx: { workspaceId: string; user: { id: string } },
     thread: typeof interactiveThreads.$inferSelect,
@@ -8473,6 +8597,21 @@ export function registerPlatformExtensionRoutes(
     );
     return current;
   }
+  async function checkTranscriptAccess(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+    tx?: ReviewTransaction,
+  ) {
+    const current = await findWorkspaceThread(ctx.workspaceId, thread.id, tx);
+    if (await usesAnotherMembersAgent(ctx, current, tx)) {
+      await requireMatchingJournal(current);
+      return current;
+    }
+    return tx
+      ? requireCurrentJournalAccess(tx, ctx, current)
+      : checkJournalProfiles(ctx, current);
+  }
+
   async function requireReadableJournalThread(
     ctx: { workspaceId: string; user: { id: string } },
     thread: typeof interactiveThreads.$inferSelect,
@@ -8519,14 +8658,12 @@ export function registerPlatformExtensionRoutes(
       );
   }
 
-  async function resolveInteractiveContext(
-    workspaceId: string,
-    userId: string,
+  async function requireSessionJournal(
     thread: typeof interactiveThreads.$inferSelect,
-    purpose?: "abort" | { replacementId: string; model: string | null },
   ) {
     await requireMatchingJournal(thread);
     if (!hasWaitJournal(thread.storagePath)) {
+      const workspaceId = thread.workspaceId;
       const [wait] = await db
         .select({ id: workbenchWatches.id })
         .from(workbenchWatches)
@@ -8566,6 +8703,15 @@ export function registerPlatformExtensionRoutes(
           missingJournal,
         );
     }
+  }
+
+  async function resolveInteractiveContext(
+    workspaceId: string,
+    userId: string,
+    thread: typeof interactiveThreads.$inferSelect,
+    purpose?: "abort" | { replacementId: string; model: string | null },
+  ) {
+    await requireSessionJournal(thread);
     thread = await reconcileAcceptedMessageModels(thread, "opening");
     if (purpose && purpose !== "abort") {
       if (await readInteractiveRunBusy(thread.storagePath))
@@ -9607,6 +9753,7 @@ export function registerPlatformExtensionRoutes(
           url: formatWorkbenchThreadUrl(workspaceSlug, r.number),
           agentProfileId: r.agentProfileId,
           profileRestriction: workbenchProfileRestriction(profile, ctx.user.id),
+          canReadTranscript: !!profile?.enabled,
           activeProvider: profileProvider ?? null,
           activeModel: r.modelOverride || profileModel || null,
           modelOverride: r.modelOverride ?? null,
@@ -10351,7 +10498,15 @@ export function registerPlatformExtensionRoutes(
           "Interactive thread not found",
         );
 
-      if (openingThread.pullRequestNumber && !openingThread.mergeRevision) {
+      const personalProfileRestricted = await usesAnotherMembersAgent(
+        ctx,
+        openingThread,
+      );
+      if (
+        !personalProfileRestricted &&
+        openingThread.pullRequestNumber &&
+        !openingThread.mergeRevision
+      ) {
         await requireReadableThreadProfile(ctx, openingThread);
       }
       const openingSource =
@@ -10365,12 +10520,18 @@ export function registerPlatformExtensionRoutes(
         threadRow.threadVersion,
         openingSource?.existingPr ?? null,
       );
-      const history = await retainedHistory(db, openingThread);
+      const history =
+        (await retainedHistory(db, openingThread)) ??
+        (personalProfileRestricted
+          ? await readSharedTranscript(openingThread)
+          : null);
       const { view, activeModel, thread } = history
         ? {
             view: history,
             activeModel: { provider: null, model: null },
-            thread: await requireReadableJournalThread(ctx, openingThread),
+            thread: personalProfileRestricted
+              ? await findWorkspaceThread(ctx.workspaceId, openingThread.id)
+              : await requireReadableJournalThread(ctx, openingThread),
           }
         : await readThreadSession(
             ctx,
@@ -10445,6 +10606,7 @@ export function registerPlatformExtensionRoutes(
         canAccessPrStack(ctx.access) ? readThreadPullRequestLinks(thread) : [],
       ]);
       const userCanApproveCommands =
+        !personalProfileRestricted &&
         decideWorkspaceAction(
           ctx.access.roles,
           ctx.access.capabilities,
@@ -10511,6 +10673,8 @@ export function registerPlatformExtensionRoutes(
           workspaceId: thread.workspaceId,
           url: formatWorkbenchThreadUrl(workspaceSlug, thread.number),
           agentProfileId: thread.agentProfileId,
+          profileRestriction: personalProfileRestricted ? "private" : undefined,
+          canReadTranscript: true,
           activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
           activeModel:
             activeModel.model ??
@@ -10589,6 +10753,19 @@ export function registerPlatformExtensionRoutes(
         linkedPullRequests,
         commandGrants,
         canApproveCommands,
+        canSwitchPersonalAgent:
+          personalProfileRestricted &&
+          !thread.personalRunnerId &&
+          view.runFailure?.reason !== "history_only" &&
+          hasWaitJournal(thread.storagePath) &&
+          (thread.status === "active" || thread.status === "settled") &&
+          decideWorkspaceAction(
+            ctx.access.roles,
+            ctx.access.capabilities,
+            "engineering.use",
+            ctx.access.archived,
+          ).outcome === "allow" &&
+          (!ctx.patScopes || ctx.patScopes.includes("workbench:write")),
       };
     },
   );
@@ -10972,7 +11149,17 @@ export function registerPlatformExtensionRoutes(
             ctx,
             access.thread,
             parsed.data.agentProfileId,
-            parsed.data.agentProfileId === undefined,
+            {
+              allowDisabled: parsed.data.agentProfileId === undefined,
+              expectedAgentProfileId: parsed.data.expectedAgentProfileId,
+              allowPersonalHandoff:
+                !!parsed.data.expectedAgentProfileId &&
+                Object.keys(parsed.data).every(
+                  (key) =>
+                    key === "agentProfileId" ||
+                    key === "expectedAgentProfileId",
+                ),
+            },
           );
       const thread = selection?.thread ?? access.thread;
 
@@ -10991,12 +11178,7 @@ export function registerPlatformExtensionRoutes(
             "invalid_state",
             "Only active threads can be marked as settled",
           );
-        const live = await readThreadLiveStatus(thread.id, thread.storagePath);
-        if (
-          live.busy ||
-          live.pendingQuestionCount > 0 ||
-          (await readInteractiveRunBusy(thread.storagePath))
-        )
+        if (await hasUnfinishedRun(thread))
           throw new ExtensionHttpError(
             409,
             "invalid_state",
@@ -11022,7 +11204,7 @@ export function registerPlatformExtensionRoutes(
       } | null = null;
       if (parsed.data.agentProfileId !== undefined && selection) {
         const { profile } = selection;
-        const handle = selection.currentProfile.enabled
+        const handle = selection.canOpenCurrent
           ? await getOrOpenInteractiveSession(thread.id, () =>
               resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
             )
@@ -11086,6 +11268,12 @@ export function registerPlatformExtensionRoutes(
               and(
                 eq(interactiveThreads.id, thread.id),
                 eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                parsed.data.expectedAgentProfileId
+                  ? eq(
+                      interactiveThreads.agentProfileId,
+                      parsed.data.expectedAgentProfileId,
+                    )
+                  : undefined,
                 parsed.data.status !== undefined
                   ? eq(interactiveThreads.status, thread.status)
                   : undefined,
@@ -11097,6 +11285,21 @@ export function registerPlatformExtensionRoutes(
             )
             .returning();
 
+          if (updated && selection?.personalHandoff) {
+            await recordAudit(tx, {
+              workspaceId: ctx.workspaceId,
+              actorId: ctx.user.id,
+              action: "workbench.thread_profile_changed",
+              targetType: "interactive_thread",
+              targetId: thread.id,
+              requestId: request.id,
+              outcome: "succeeded",
+              metadata: {
+                previousProfileId: thread.agentProfileId,
+                agentProfileId: updated.agentProfileId,
+              },
+            });
+          }
           if (
             updated &&
             updated.status !== thread.status &&
@@ -11194,7 +11397,7 @@ export function registerPlatformExtensionRoutes(
         ctx,
         access.thread,
         null,
-        true,
+        { allowDisabled: true },
       );
       await closeInteractiveSession(thread.id);
       await removeSessionWorktree(ctx.workspaceId, thread.worktreePath).catch(
@@ -12133,8 +12336,8 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         params.threadId,
       );
-      const page = await readThreadSession(ctx, thread, (handle) =>
-        handle.entries(omitUndefined(parsedQuery.data)),
+      const page = await readTranscript(ctx, thread, (reader) =>
+        reader.entries(omitUndefined(parsedQuery.data)),
       );
       return attributeTranscript(db, page);
     },
@@ -12155,19 +12358,16 @@ export function registerPlatformExtensionRoutes(
       const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
       const linkId = workbenchMessageLinkSchema.parse(entryId);
       const target = Number(linkId.split(".")[0]);
-      const current = await requireReadableJournalThread(ctx, thread);
+      const current = await withThreadMutation(thread.id, () =>
+        checkTranscriptAccess(ctx, thread),
+      );
       const page = await readInteractiveEntryContext(
         current.storagePath,
         target,
         legacyWorkbenchQuestionAttribution(db, current.id),
         current.startedBySchedule,
       );
-      const confirmed = await requireReadableJournalThread(ctx, current);
-      if (
-        !page ||
-        confirmed.storagePath !== current.storagePath ||
-        linkId !== page.linkId
-      )
+      if (!page || linkId !== page.linkId)
         throw new ExtensionHttpError(
           404,
           "message_not_found",
@@ -12180,7 +12380,7 @@ export function registerPlatformExtensionRoutes(
           request.cookies[sessionCookieName],
           "workbench:read",
         );
-        const latest = await requireCurrentJournalAccess(tx, ctx, current.id);
+        const latest = await checkTranscriptAccess(ctx, current, tx);
         if (latest.storagePath !== current.storagePath)
           throw new ExtensionHttpError(
             404,
@@ -12221,8 +12421,8 @@ export function registerPlatformExtensionRoutes(
         params.threadId,
       );
 
-      const image = await readThreadSession(ctx, thread, (handle) =>
-        handle.getEntryImage(params.entryId, parsedIndex.data),
+      const image = await readTranscript(ctx, thread, (reader) =>
+        reader.getEntryImage(params.entryId, parsedIndex.data),
       );
       if (!image) {
         throw new ExtensionHttpError(
@@ -12341,7 +12541,7 @@ export function registerPlatformExtensionRoutes(
       const { textOffset = 0 } = request.query as { textOffset?: number };
       const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
       const page = await withThreadMutation(thread.id, async () => {
-        const current = await checkJournalProfiles(ctx, thread);
+        const current = await checkTranscriptAccess(ctx, thread);
         return readReportPage(
           current,
           parseAttachmentIdParam(attachmentId),
@@ -12374,7 +12574,9 @@ export function registerPlatformExtensionRoutes(
       );
       const preview = (request.query as { preview?: string }).preview === "1";
       const attachment = await withThreadMutation(thread.id, async () => {
-        const current = await checkJournalProfiles(ctx, thread);
+        const current = preview
+          ? await checkJournalProfiles(ctx, thread)
+          : await checkTranscriptAccess(ctx, thread);
         return preview
           ? pendingAttachment(current.storagePath, attachmentId)
           : resolveClaimedWorkbenchAttachment(
@@ -12498,7 +12700,7 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         ctx.user.id,
         selection.thread,
-        selection.currentProfile.enabled
+        selection.canOpenCurrent
           ? undefined
           : { replacementId: selection.profile.id, model },
       ),
@@ -12743,9 +12945,12 @@ export function registerPlatformExtensionRoutes(
   async function requireCurrentJournalAccess(
     tx: ReviewTransaction,
     ctx: WorkspaceActorContext,
-    threadId: string,
+    thread: string | typeof interactiveThreads.$inferSelect,
   ) {
-    const current = await findWorkspaceThread(ctx.workspaceId, threadId, tx);
+    const current =
+      typeof thread === "string"
+        ? await findWorkspaceThread(ctx.workspaceId, thread, tx)
+        : thread;
     await resolveAuthorizedAgentProfile(
       ctx.workspaceId,
       ctx.user.id,
@@ -12754,7 +12959,7 @@ export function registerPlatformExtensionRoutes(
       true,
       tx,
     );
-    const activeProfileId = getActiveWorkbenchProfileId(threadId);
+    const activeProfileId = getActiveWorkbenchProfileId(current.id);
     if (activeProfileId && activeProfileId !== current.agentProfileId)
       await resolveAuthorizedAgentProfile(
         ctx.workspaceId,
@@ -12975,7 +13180,7 @@ export function registerPlatformExtensionRoutes(
 
     const handle = await openMutationSession(ctx, resolved, requestedModel);
     const openedWithReplacement =
-      !resolved.currentProfile.enabled &&
+      !resolved.canOpenCurrent &&
       handle.getModel().agentProfileId === resolved.profile.id;
     let submissionId: string | null = null;
     try {
@@ -18458,8 +18663,14 @@ export function registerPlatformExtensionRoutes(
     thread: typeof interactiveThreads.$inferSelect,
   ) {
     const [children, commands, watches] = await Promise.all([
-      delegatedTasks(db, thread, ctx.user.id, (child) =>
-        canReadJournal(ctx, child),
+      delegatedTasks(
+        db,
+        thread,
+        ctx.user.id,
+        async (child) =>
+          !(await retainedHistory(db, child)) &&
+          ((await usesAnotherMembersAgent(ctx, child)) ||
+            canReadJournal(ctx, child)),
       ),
       commandTasks(db, thread, ctx.user.id),
       participantWaits(ctx, thread.id, true),
@@ -18828,7 +19039,9 @@ export function registerPlatformExtensionRoutes(
   const withRunCancellationAccess: ScheduleRouteDependencies["withRunCancellationAccess"] =
     (ctx, thread, cancel) =>
       withThreadMutation(thread.id, async () => {
-        const current = await resolveMutationProfile(ctx, thread, null, true);
+        const current = await resolveMutationProfile(ctx, thread, null, {
+          allowDisabled: true,
+        });
         return cancel(current.thread);
       });
 

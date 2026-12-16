@@ -618,7 +618,19 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       expect((await open(readerCookie, restricted.id)).body).not.toContain(
         "gearbox with personal profile",
       );
-      expect((await open(readerCookie, restricted.id)).statusCode).toBe(400);
+      expect((await open(readerCookie, restricted.id)).statusCode).toBe(404);
+      const personalLink = (await search(ownerCookie, "gearbox"))
+        .json()
+        .items.find(
+          (item: { thread: { id: string } }) =>
+            item.thread.id === restricted.id,
+        ).linkId;
+      const linked = await app.inject({
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${restricted.id}/entries/${personalLink}`,
+        headers: { cookie: readerCookie },
+      });
+      expect(linked.statusCode, linked.body).toBe(200);
+      expect(linked.body).toContain("gearbox with personal profile");
       expect((await open(ownerCookie, outside.id)).statusCode).toBe(404);
       await database.db
         .update(workspaceAgentProfiles)
