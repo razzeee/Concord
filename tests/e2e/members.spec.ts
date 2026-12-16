@@ -1,5 +1,69 @@
 import { expect, test } from "@playwright/test";
 
+test("inherited access is separate from direct workspace roles", async ({
+  page,
+}) => {
+  const id = "10000000-0000-4000-8000-000000000002";
+  const user = { id: "owner", name: "Ada", email: "ada@example.test" };
+  const responses: Record<string, unknown> = {
+    "/api/session": { user },
+    "/api/account/theme": { themePreference: "system" },
+    "/api/workspaces": [
+      {
+        id,
+        slug: "orchard",
+        name: "Orchard",
+        organizationName: "Garden",
+        roles: ["viewer"],
+        capabilities: ["core"],
+        actions: ["members.manage"],
+      },
+    ],
+    [`/api/workspaces/${id}/members`]: [
+      {
+        ...user,
+        roles: ["viewer"],
+        organizationRole: "owner",
+        inheritedOnly: true,
+        actions: ["members.manage"],
+      },
+      {
+        id: "member",
+        name: "Sam",
+        email: "sam@example.test",
+        roles: ["viewer"],
+        organizationRole: "member",
+        inheritedOnly: false,
+        actions: ["workspace.view"],
+      },
+    ],
+  };
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill(
+        path in responses ? { json: responses[path] } : { status: 404 },
+      );
+    },
+  );
+  await page.goto("/orchard/members");
+  await expect(page.getByText("Can manage members: 1")).toBeVisible();
+  await page.getByRole("button", { name: "Inherited only (1)" }).click();
+  await expect(page.getByRole("article")).toContainText(
+    "Inherited access: Owner",
+  );
+  await expect(page.getByRole("article").getByRole("checkbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Viewer (1)" }).click();
+  await expect(page.getByRole("article")).toContainText("Sam");
+  await page.getByRole("button", { name: "Remove roles" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    "Sam will keep inherited access through Garden.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+});
+
 test("the members page refreshes its prefetched list after each change", async ({
   page,
 }) => {
@@ -102,12 +166,15 @@ test("the members page refreshes its prefetched list after each change", async (
   await viewer.click();
   await expect(viewer).not.toBeChecked();
   await expect(engineer).toBeDisabled();
+  await page.getByRole("button", { name: "Engineer (1)" }).press("Enter");
   await guest.getByRole("button", { name: "Remove" }).click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Remove member" })
     .click();
   await expect(guest).toHaveCount(0);
+  await expect(page.getByText("No members match your filter.")).toBeVisible();
+  await page.getByRole("button", { name: "All (1)" }).click();
   await expect(invite).toBeDisabled();
   await expect(
     page.getByRole("heading", { name: owner.name, exact: true }),
