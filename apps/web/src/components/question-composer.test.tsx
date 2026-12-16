@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -39,25 +40,22 @@ test("number shortcuts leave typed answers and hidden questions alone", async ()
       </QuestionComposer>
     </QueryClientProvider>,
   );
-  const desktop = () =>
-    screen.getByRole<HTMLInputElement>("checkbox", { name: /Desktop/ });
-  const mobile = () =>
-    screen.getByRole<HTMLInputElement>("checkbox", { name: /Mobile/ });
+  const desktop = () => screen.getByRole("checkbox", { name: /Desktop/ });
+  const mobile = () => screen.getByRole("checkbox", { name: /Mobile/ });
   await user.keyboard("1");
-  expect(desktop().checked).toBe(true);
-  const custom = () =>
-    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Custom answer" });
+  expect(desktop()).toBeChecked();
+  const custom = () => screen.getByRole("textbox", { name: "Custom answer" });
   await user.type(custom(), "12");
-  expect(custom().value).toBe("12");
-  expect(desktop().checked).toBe(true);
-  expect(mobile().checked).toBe(false);
+  expect(custom()).toHaveValue("12");
+  expect(desktop()).toBeChecked();
+  expect(mobile()).not.toBeChecked();
   await user.click(screen.getByRole("button", { name: "Hide question" }));
   await user.keyboard("2");
   await user.click(screen.getByRole("button", { name: "Show question" }));
-  expect(mobile().checked).toBe(false);
-  expect(custom().value).toBe("12");
+  expect(mobile()).not.toBeChecked();
+  expect(custom()).toHaveValue("12");
   await user.keyboard("2");
-  expect(mobile().checked).toBe(true);
+  expect(mobile()).toBeChecked();
   await user.click(mobile());
-  expect(mobile().checked).toBe(false);
+  expect(mobile()).not.toBeChecked();
 });
