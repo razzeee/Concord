@@ -51,6 +51,10 @@ export function restoreStorySearch(previous: Record<string, unknown>) {
   return { ...productSearch(previous), restore: true as const };
 }
 
+export function restoreEditSearch(story: boolean) {
+  return story ? restoreStorySearch : { restore: true as const };
+}
+
 export type StoryOrder = keyof typeof orders;
 type Order = StoryOrder | "relevance";
 type Story = ArtifactCollection["artifacts"][number] | ContextDraft;

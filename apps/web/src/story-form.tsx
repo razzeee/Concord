@@ -626,42 +626,49 @@ export function StoryForm({
     );
   }
 
-  function sectionField(field: "description" | "acceptanceCriteria") {
-    const description = field === "description";
-    const id = description ? "story-description" : "story-criteria";
+  const sections = {
+    description: {
+      id: "story-description",
+      label: "Description",
+      findings: descriptionFindings,
+      ref: descriptionRef,
+      placeholder:
+        "Describe the user problem, context, and intended outcome...",
+      help: null,
+    },
+    acceptanceCriteria: {
+      id: "story-criteria",
+      label: "Acceptance criteria",
+      findings: criteriaFindings,
+      ref: criteriaRef,
+      placeholder: "- Given ... when ... then ...",
+      help: "List the outcomes a reviewer can verify.",
+    },
+  };
+  function sectionField(field: keyof typeof sections) {
+    const { id, label, findings, ref, placeholder, help } = sections[field];
     const fieldErrors = errors(field);
     return (
       <Field data-invalid={fieldErrors.length > 0}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <FieldLabel htmlFor={id}>
-            {description ? "Description" : "Acceptance criteria"}
-          </FieldLabel>
+          <FieldLabel htmlFor={id}>{label}</FieldLabel>
           <SectionFindingPills
-            findings={description ? descriptionFindings : criteriaFindings}
+            findings={findings}
             ordinalById={ordinalById}
             activeFindingId={activeFindingId}
             onSelectFinding={onSelectFinding}
           />
         </div>
         <Textarea
-          ref={description ? descriptionRef : criteriaRef}
+          ref={ref}
           id={id}
-          className="min-h-32"
-          placeholder={
-            description
-              ? "Describe the user problem, context, and intended outcome..."
-              : "- Given ... when ... then ..."
-          }
+          placeholder={placeholder}
           disabled={projection.errors.length > 0}
           value={bodyFields[field]}
           onChange={(event) => markdownChange(field, event.target.value)}
           aria-invalid={fieldErrors.length > 0}
         />
-        {!description && (
-          <FieldDescription>
-            List the outcomes a reviewer can verify.
-          </FieldDescription>
-        )}
+        {help && <FieldDescription>{help}</FieldDescription>}
         <FieldError errors={fieldErrors} />
       </Field>
     );

@@ -4,7 +4,7 @@ import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
 import { LinkedDrafts } from "@/linked-drafts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   omitUndefined,
@@ -45,6 +45,7 @@ import { MarkdownPreview, MarkdownSource } from "@/components/markdown-editor";
 import {
   rememberEdit,
   forgetEdit,
+  submissionPending,
   discardEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -805,10 +806,12 @@ export function DocumentsPage({
 export function NewDocumentDraftPage({
   workspaceId,
   initial,
+  revisingReview,
   onResume,
 }: {
   workspaceId: string;
   initial?: LocalContextEdit;
+  revisingReview?: boolean;
   onResume?: () => void;
 }) {
   const [requestId] = useState(() => initial?.requestId ?? createUuid());
@@ -924,8 +927,17 @@ export function NewDocumentDraftPage({
     pinnedRevision ??
     repositories.data?.find((repo) => repo.kind === "context")?.revision ??
     "";
-  const [touched, setTouched] = useState(false);
   const [assistance, setAssistance] = useState(initial?.assistance);
+  const values = {
+    artifact,
+    customId,
+    customPath,
+    customCapabilities,
+    assistance,
+  };
+  const [baseline, setBaseline] = useState<typeof values>();
+  const dirty =
+    baseline !== undefined && replaceEqualDeep(baseline, values) !== baseline;
   const context = useAuthoringContext(workspaceId, docType, baseRevision);
   const [suggestion, setSuggestion] = useState<{
     result: Awaited<
@@ -962,7 +974,7 @@ export function NewDocumentDraftPage({
       setNotice("Your notes changed. Draft again to include your edits.");
     }
     if (baseRevision && !pinnedRevision) setPinnedRevision(baseRevision);
-    setTouched(true);
+    if (baseline === undefined) setBaseline(values);
   }
   async function draftDocument() {
     if (active.current || docType === "story") return;
@@ -1002,7 +1014,12 @@ export function NewDocumentDraftPage({
     }
   }
   useEffect(() => {
-    if (!currentUserEmail || !baseRevision || !touched) return;
+    if (!currentUserEmail || !baseRevision || baseline === undefined) return;
+    if (!dirty && !initial) {
+      if (!submissionPending(workspaceId, currentUserEmail, requestId))
+        forgetEdit(workspaceId, currentUserEmail, requestId);
+      return;
+    }
     rememberEdit(workspaceId, currentUserEmail, {
       requestId,
       path: effectivePath,
@@ -1025,7 +1042,9 @@ export function NewDocumentDraftPage({
     requestId,
     effectivePath,
     baseRevision,
-    touched,
+    baseline,
+    dirty,
+    initial,
     assistance,
     artifact,
     customCapabilities,
@@ -1086,12 +1105,12 @@ export function NewDocumentDraftPage({
         <header className="flex flex-col gap-1.5 border-b border-border/80 pb-5">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className={pageTitle}>New document</h1>
-            {(initial || touched) && (
+            {(initial || dirty) && (
               <span
                 role="status"
                 className="text-sm font-medium text-warning motion-safe:animate-in motion-safe:fade-in"
               >
-                {initial && !touched
+                {initial && !dirty && !revisingReview
                   ? "Restored unsaved edits"
                   : "Unsaved edits"}
               </span>
@@ -1515,7 +1534,7 @@ export function NewDocumentDraftPage({
                     });
                   }}
                 />
-                {(touched || initial) && currentUserEmail && (
+                {(dirty || initial) && currentUserEmail && (
                   <Button
                     variant="ghost"
                     className="ms-auto"

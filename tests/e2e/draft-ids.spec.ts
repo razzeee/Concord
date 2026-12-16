@@ -7,6 +7,11 @@ const base = `/api/workspaces/${workspaceId}`;
 const uuid =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
+async function expectStoryFilters(page: Page, query: string) {
+  await expect(page.getByLabel("Search stories")).toHaveValue(query);
+  await expect(page.getByLabel("Sort stories")).toHaveValue("az");
+}
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined });
@@ -828,8 +833,7 @@ test("keeps the original AI sources when the first story save needs a rebase", a
   expect(update).not.toHaveProperty("assistance");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "All stories" }).click();
-  await expect(page.getByLabel("Search stories")).toHaveValue("receipt");
-  await expect(page.getByLabel("Sort stories")).toHaveValue("az");
+  await expectStoryFilters(page, "receipt");
 });
 
 test("drafts a story without losing notes or intervening edits", async ({
@@ -958,7 +962,7 @@ test("autosaves the first edit and resumes it from Stories without crypto.random
   await page.route(`**${base}/drafts/{${draftNumber},${draftId}}`, (route) =>
     route.fulfill({ json: shared }),
   );
-  await page.goto("/product-workspace/product");
+  await page.goto("/product-workspace/product?q=order&sort=az");
   const create = page.locator("#start-story");
   await expect(create).toBeEnabled();
   const saves: string[] = [];
@@ -978,7 +982,9 @@ test("autosaves the first edit and resumes it from Stories without crypto.random
     page.getByLabel("Title", { exact: true }).fill("Order history"),
   ]);
   expect(response.request().postDataJSON().requestId).toMatch(uuid);
-  await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
+  await expect(page).toHaveURL(
+    new RegExp(`/drafts/${draftNumber}[?]q=order&sort=az$`),
+  );
   await expect(page.getByLabel("Title", { exact: true })).toBeFocused();
   await page.getByRole("tab", { name: "AI story review" }).click();
   await page.getByRole("tab", { name: "Edit story" }).click();
@@ -987,6 +993,7 @@ test("autosaves the first edit and resumes it from Stories without crypto.random
   );
   await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
   await page.getByRole("link", { name: "All stories" }).click();
+  await expectStoryFilters(page, "order");
   await expect(
     page.getByRole("link", { name: "Order history", exact: true }),
   ).toBeVisible();
@@ -1116,7 +1123,9 @@ test("recovers local edits, autosaves them and waits for publication confirmatio
   await page
     .getByRole("link", { name: "Restore unsaved edits: Find a refund receipt" })
     .click();
-  await expect(page.getByText(/Restored edits from this device/)).toBeVisible();
+  await expect(
+    page.getByText(/Concord restored your edits from this device/),
+  ).toBeVisible();
   await expect(
     page.getByLabel("Acceptance criteria", { exact: true }),
   ).toHaveValue("The receipt is still available after signing back in.");
@@ -1124,6 +1133,9 @@ test("recovers local edits, autosaves them and waits for publication confirmatio
   await recoveredTitle.fill("Find a refund");
   await recoveredTitle.fill("Find a refund receipt");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/restored your edits from this device/i),
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Publish story", exact: true })
     .click();
@@ -1247,8 +1259,7 @@ test("publishing a status change ignores relationship order and returns to the s
     page.getByRole("button", { name: "Edit story", exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "Product stories" }).click();
-  await expect(page.getByLabel("Search stories")).toHaveValue("refund");
-  await expect(page.getByLabel("Sort stories")).toHaveValue("az");
+  await expectStoryFilters(page, "refund");
 });
 
 test("shows the patch when a published story has no field-level changes", async ({
@@ -1725,6 +1736,25 @@ test("drafts each document type without changing metadata and restores notes on 
   }
 });
 
+test("reverting a new document clears its status and recovery entry", async ({
+  page,
+}) => {
+  await page.goto("/product-workspace/drafts/new");
+  const title = page.getByLabel("Title", { exact: true });
+  const unsaved = page.getByText("Unsaved edits", { exact: true });
+  await title.fill("Card refunds");
+  await expect(unsaved).toBeVisible();
+  await title.clear();
+  await expect(unsaved).toBeHidden();
+  await page.goto("/product-workspace/artifacts");
+  await expect(
+    page.getByRole("heading", { name: "Documents", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Restore unsaved edits/ }),
+  ).toHaveCount(0);
+});
+
 test("recovers a document while its custom repository path is incomplete", async ({
   page,
 }) => {
@@ -1861,6 +1891,58 @@ test("shows a closed document review without an active review label", async ({
   await page.goto(`/product-workspace/drafts/${draftNumber}`);
   await expect(page.getByText("Review closed", { exact: true })).toBeVisible();
   await expect(page.getByText("In review", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Revise changes" }).click();
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+    savedDocument.artifact.title,
+  );
+  await expect(page.getByText(/from this device/i)).toHaveCount(0);
+});
+
+test("keeps filters when another editor starts a shared story first", async ({
+  page,
+}) => {
+  const story = await mockReceiptStory(page);
+  let conflict = false;
+  await page
+    .context()
+    .route(`**${base}/drafts/${draftNumber}`, (route) =>
+      route.fulfill({ json: story }),
+    );
+  await page.route(`**${base}/artifact?*`, (route) =>
+    route.fulfill({
+      json: {
+        artifact: { ...story.artifact, path: story.path, properties: {} },
+        indexedRevision: story.baseRevision,
+      },
+    }),
+  );
+  await page.route(`**${base}/stories/drafts`, (route) =>
+    route.fulfill({ json: { drafts: conflict ? [story] : [] } }),
+  );
+  await page.route(`**${base}/drafts`, (route) => {
+    conflict = true;
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: {
+          code: "story_edit_started",
+          message: "Another editor started editing.",
+        },
+      },
+    });
+  });
+  await page.goto(
+    `/product-workspace/changes/2ec2e12b-826b-4eb8-a51b-49912c035be3?path=${story.path}&revision=${story.baseRevision}&q=receipt&sort=az`,
+  );
+  await page.getByLabel("Title", { exact: true }).fill("Refund receipts");
+  const link = page.getByRole("link", {
+    name: "Open shared changes in a new tab",
+  });
+  const opened = page.waitForEvent("popup");
+  await link.click();
+  const shared = await opened;
+  await shared.getByRole("link", { name: "All stories" }).click();
+  await expectStoryFilters(shared, "receipt");
 });
 
 test("returns to the filtered review list after editing a story review", async ({
@@ -1881,6 +1963,10 @@ test("returns to the filtered review list after editing a story review", async (
   await page.goto("/product-workspace/product?tab=reviews&q=receipt&sort=az");
   await page.getByRole("link", { name: "Receipts", exact: true }).click();
   await page.getByRole("button", { name: "Edit review" }).click();
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+    "Receipts",
+  );
+  await expect(page.getByText(/from this device/i)).toHaveCount(0);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "All stories" }).click();
   await expect(page.getByRole("tab", { name: "In review" })).toHaveAttribute(
@@ -1888,8 +1974,7 @@ test("returns to the filtered review list after editing a story review", async (
     "true",
   );
   await page.getByRole("tab", { name: /^Stories/ }).click();
-  await expect(page.getByLabel("Search stories")).toHaveValue("receipt");
-  await expect(page.getByLabel("Sort stories")).toHaveValue("az");
+  await expectStoryFilters(page, "receipt");
 });
 
 test("shows the requester and consulted revision on a saved document", async ({

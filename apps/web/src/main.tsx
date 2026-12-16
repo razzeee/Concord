@@ -39,7 +39,6 @@ import { createRoot } from "react-dom/client";
 import {
   QueryClient,
   QueryClientProvider,
-  replaceEqualDeep,
   useMutation,
   useQueries,
   useQuery,
@@ -171,6 +170,7 @@ import { StoryList, StoryRow } from "@/components/story-list";
 import { FindGaps } from "@/components/find-gaps";
 import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
 import { editableArtifactFields } from "@concord/context/editable";
+import { MarkdownSource } from "@/components/markdown-editor";
 import { SubmitContextChange } from "@/components/submit-context-change";
 import { ChangeComparison } from "@/components/change-comparison";
 import {
@@ -1291,6 +1291,7 @@ declare module "@tanstack/react-router" {
     openPublishedStory?: boolean;
     storySubmissionId?: string;
     savedStoryNumber?: number;
+    revisingReview?: boolean;
     storyMergeReceiptId?: number;
   }
 }
@@ -6666,16 +6667,30 @@ function useStoryViews(
   return { storyView, storyViews };
 }
 
-function AllDocumentsLink({ workspaceSlug }: { workspaceSlug: string }) {
+function AuthoringBackLink({
+  workspaceSlug,
+  storySearch,
+}: {
+  workspaceSlug: string;
+  storySearch?: ReturnType<typeof productSearch>;
+}) {
   return (
     <Link
-      to="/$workspaceSlug/artifacts"
+      to={storySearch ? "/$workspaceSlug/product" : "/$workspaceSlug/artifacts"}
       params={{ workspaceSlug }}
-      search={{ q: "", type: [], status: [], owner: [], capability: [] }}
+      search={
+        storySearch ?? {
+          q: "",
+          type: [],
+          status: [],
+          owner: [],
+          capability: [],
+        }
+      }
       className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
     >
       <ArrowLeftIcon className="size-4" />
-      All documents
+      {storySearch ? "All stories" : "All documents"}
     </Link>
   );
 }
@@ -6687,6 +6702,20 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const returnSearch = useLocation({
     select: (location) => productSearch(location.search),
     structuralSharing: true,
+  });
+  const draftDestination = useCallback(
+    (number: number) => ({
+      to: "/$workspaceSlug/drafts/$draftNumber" as const,
+      params: { workspaceSlug, draftNumber: String(number) },
+      search: returnSearch,
+    }),
+    [workspaceSlug, returnSearch],
+  );
+  const [revisingReview] = useState(
+    () => router.state.location.state.revisingReview === true,
+  );
+  const savedStory = useLocation({
+    select: (location) => location.state.savedStoryNumber,
   });
   const idea = useLocation({
     select: (location) => location.state.productIdea,
@@ -6746,13 +6775,11 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   useEffect(() => {
     if (!saved) return;
     void router.navigate({
-      to: "/$workspaceSlug/drafts/$draftNumber",
-      params: { workspaceSlug, draftNumber: String(saved.number) },
-      search: returnSearch,
+      ...draftDestination(saved.number),
       state: { openPublishedStory: saved.openPublishedStory },
       replace: true,
     });
-  }, [saved, workspaceSlug, returnSearch]);
+  }, [saved, draftDestination]);
   const newPath = `context/product/stories/story-${editId}.md`;
   const initial =
     recovered || (path ? editableArtifactFields(source.data?.artifact) : null);
@@ -6851,13 +6878,11 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   useEffect(() => {
     if (!sharedNumber) return;
     void router.navigate({
-      to: "/$workspaceSlug/drafts/$draftNumber",
-      params: { workspaceSlug, draftNumber: String(sharedNumber) },
-      search: returnSearch,
+      ...draftDestination(sharedNumber),
       state: omitUndefined({ storyMergeReceiptId: search.mergeReceiptId }),
       replace: true,
     });
-  }, [sharedNumber, workspaceSlug, search.mergeReceiptId, returnSearch]);
+  }, [sharedNumber, search.mergeReceiptId, draftDestination]);
   const requestId = change?.savedDraft?.id === editId ? submissionId : editId;
   const awaitingReceipt = Boolean(
     story && user && submissionPending(workspaceId, user, requestId),
@@ -6882,9 +6907,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     }
     if (editing) return;
     void router.navigate({
-      to: "/$workspaceSlug/drafts/$draftNumber",
-      params: { workspaceSlug, draftNumber: String(latest.data.number) },
-      search: returnSearch,
+      ...draftDestination(latest.data.number),
       replace: true,
     });
   }, [
@@ -6897,8 +6920,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     workspaceId,
     requestId,
     latest.data,
-    returnSearch,
-    workspaceSlug,
+    draftDestination,
   ]);
   const saveLabel = separateSave ? "Save as separate draft" : "Save draft";
   const staleStory =
@@ -7045,9 +7067,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
             savedStoryNumber: saved.number,
           },
           mask: {
-            to: "/$workspaceSlug/drafts/$draftNumber",
-            params: { workspaceSlug, draftNumber: String(saved.number) },
-            search: returnSearch,
+            ...draftDestination(saved.number),
             state: {
               storySubmissionId: saved.id === editId ? submissionId : editId,
             },
@@ -7218,12 +7238,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
             onClick={() => {
               discardLocalStory();
               void router.navigate({
-                to: "/$workspaceSlug/drafts/$draftNumber",
-                params: {
-                  workspaceSlug,
-                  draftNumber: String(latest.data!.number),
-                },
-                search: returnSearch,
+                ...draftDestination(latest.data!.number),
                 replace: true,
                 ignoreBlocker: true,
               });
@@ -7284,6 +7299,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       <NewDocumentDraftPageView
         workspaceId={workspaceId}
         initial={recovered}
+        revisingReview={revisingReview}
         onResume={onResume}
         key={editId}
       />
@@ -7311,8 +7327,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           .map((item) => (
             <Link
               key={item.id}
-              to="/$workspaceSlug/drafts/$draftNumber"
-              params={{ workspaceSlug, draftNumber: String(item.number) }}
+              {...draftDestination(item.number)}
               target="_blank"
             >
               Open shared changes in a new tab
@@ -7331,29 +7346,20 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         !saved &&
         (!search.restore || recovered) && (
           <section className={`${pagePad} w-full max-w-[52rem]`}>
-            {story ? (
-              <Link
-                to="/$workspaceSlug/product"
-                params={{ workspaceSlug }}
-                search={returnSearch}
-                className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeftIcon className="size-4" />
-                All stories
-              </Link>
-            ) : (
-              <AllDocumentsLink workspaceSlug={workspaceSlug} />
-            )}
+            <AuthoringBackLink
+              workspaceSlug={workspaceSlug}
+              {...(story && { storySearch: returnSearch })}
+            />
             <h1 className={`${pageTitle} mb-4`}>{title}</h1>
             {story && latest.data?.mergeReceipt && (
               <DraftMergeReceipt receipt={latest.data.mergeReceipt} />
             )}
-            {recovered && (
+            {recovered && !revisingReview && !savedStory && (
               <p
                 role="status"
                 className="mb-4 border-s-2 border-warning ps-3 text-sm"
               >
-                Restored edits from this device.{" "}
+                Concord restored your edits from this device.{" "}
                 {story
                   ? "Changes save automatically for workspace editors."
                   : "You haven't saved these edits as a draft."}
@@ -7478,16 +7484,14 @@ function LocalDocumentForm({
   saveLabel: string;
   submitAction: (artifact: DraftArtifactInput) => React.ReactNode;
 }) {
-  const [baseline] = useState(() => ({
-    ...change.artifact,
-    markdown: change.artifact.markdown.replace(/\r\n?/g, "\n"),
-  }));
+  const [baseline] = useState(change.artifact);
   const [edits, setEdits] = useState<DraftArtifactInput>();
   const artifact = edits ?? baseline;
   const form = useRef<HTMLFormElement>(null);
   const update = (next: DraftArtifactInput) => {
-    const changed =
-      replaceEqualDeep(baseline, next) === baseline ? undefined : next;
+    const changed = documentChanges(baseline, documentFields(next))
+      ? next
+      : undefined;
     setEdits(changed);
     onChange(changed);
   };
@@ -7545,6 +7549,27 @@ function formatRelationships(
   return relationships
     .map(({ type, target }) => `${type}: ${target}`)
     .join("\n");
+}
+
+function documentFields(artifact: DraftArtifactInput) {
+  return {
+    ...artifact,
+    owners: artifact.owners.join(", "),
+    relationships: formatRelationships(artifact.relationships),
+    capabilities: artifact.capabilities.join(", "),
+    markdown: artifact.markdown.replace(/\r\n?/g, "\n"),
+  };
+}
+
+function documentChanges(
+  baseline: DraftArtifactInput,
+  fields: Record<string, unknown>,
+) {
+  const saved: Record<string, unknown> = documentFields(baseline);
+  const changes = Object.entries(fields).filter(
+    ([name, value]) => value !== saved[name],
+  );
+  return changes.length ? Object.fromEntries(changes) : undefined;
 }
 
 function DocumentEdits({
@@ -7645,10 +7670,9 @@ function ArtifactFields({
       </FieldGroup>
       <Field>
         <FieldLabel htmlFor="draft-markdown">Markdown body</FieldLabel>
-        <Textarea
+        <MarkdownSource
           id="draft-markdown"
           name="markdown"
-          className="min-h-72 font-mono text-sm"
           defaultValue={artifact?.markdown}
           required
         />
@@ -8673,7 +8697,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
       title={current.artifact.title || "Document draft"}
     >
       <section className={pagePad}>
-        <AllDocumentsLink workspaceSlug={workspaceSlug} />
+        <AuthoringBackLink workspaceSlug={workspaceSlug} />
         {error ? <ErrorAlert message={error.message} /> : null}
         {publicationNotice}
         {current ? (
@@ -8906,19 +8930,9 @@ function ArtifactDraftEditor({
     onArtifactChange(next);
     fields.owners = nextOwners.join(", ");
     fields.relationships = formatRelationships(nextRelationships);
-    const saved: Record<string, unknown> = {
-      ...draft.artifact,
-      owners: draft.artifact.owners.join(", "),
-      relationships: formatRelationships(draft.artifact.relationships),
-      capabilities: draft.artifact.capabilities.join(", "),
-      markdown: draft.artifact.markdown.replace(/\r\n?/g, "\n"),
-    };
-    const changedFields = Object.entries(fields).filter(
-      ([name, value]) => value !== saved[name],
-    );
-    const changed = changedFields.length > 0;
-    setDirty(changed);
-    onChange(changed ? Object.fromEntries(changedFields) : undefined);
+    const changes = documentChanges(draft.artifact, fields);
+    setDirty(Boolean(changes));
+    onChange(changes);
   }
   function addFinding(_area: string, text: string) {
     const body = form.current?.elements.namedItem("markdown");
@@ -9573,6 +9587,7 @@ function ReviseReviewButton({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug, editId: requestId },
           search: restoreStorySearch,
+          state: { revisingReview: true },
         });
       }}
     >
