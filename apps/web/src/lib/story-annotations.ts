@@ -1,3 +1,5 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { toString } from "mdast-util-to-string";
 import type { GetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200Report } from "@/api/generated/models";
 
 export type StoryAiReport =
@@ -67,109 +69,32 @@ export function parseStoryBlocks(
   markdown: string,
   section: StorySectionKey,
 ): StoryTextBlock[] {
-  const trimmed = markdown.trim();
-  if (!trimmed) return [];
-
-  const lines = trimmed.split(/\r?\n/);
   const blocks: StoryTextBlock[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const line = lines[i]!;
-    if (!line.trim()) {
-      i += 1;
-      continue;
-    }
-
-    // Fenced code block
-    const fence = /^(`{3,}|~{3,})/.exec(line.trim());
-    if (fence) {
-      const marker = fence[1]![0]!;
-      const start = i;
-      i += 1;
-      while (
-        i < lines.length &&
-        !new RegExp(`^\\s*${marker}{${fence[1]!.length},}\\s*$`).test(lines[i]!)
-      ) {
-        i += 1;
+  for (const node of fromMarkdown(markdown).children) {
+    for (const item of node.type === "list" ? node.children : [node]) {
+      const raw = markdown.slice(
+        item.position!.start.offset!,
+        item.position!.end.offset!,
+      );
+      const base = { section, index: blocks.length, raw };
+      if (item.type === "listItem") {
+        blocks.push({
+          ...base,
+          kind: "list_item",
+          marker: /^(?:[-*+]|\d+[.)])/.exec(raw)![0],
+          text: item.children.map((child) => toString(child)).join(" "),
+        });
+      } else if (item.type === "code") {
+        blocks.push({ ...base, kind: "code", text: raw });
+      } else {
+        blocks.push({
+          ...base,
+          kind: item.type === "heading" ? "heading" : "paragraph",
+          text: toString(item),
+        });
       }
-      if (i < lines.length) i += 1;
-      const raw = lines.slice(start, i).join("\n");
-      blocks.push({
-        section,
-        index: blocks.length,
-        kind: "code",
-        raw,
-        text: raw,
-      });
-      continue;
     }
-
-    // Heading
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line.trim());
-    if (heading) {
-      blocks.push({
-        section,
-        index: blocks.length,
-        kind: "heading",
-        raw: line,
-        text: heading[2]!.trim(),
-      });
-      i += 1;
-      continue;
-    }
-
-    // List item (unordered or ordered, including continuation lines)
-    const listMatch = /^\s*([-*+]|\d+\.)\s+(.*)$/.exec(line);
-    if (listMatch) {
-      const marker = listMatch[1]!;
-      const parts = [listMatch[2]!.trim()];
-      const rawLines = [line];
-      i += 1;
-      while (
-        i < lines.length &&
-        lines[i]!.trim() !== "" &&
-        !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]!) &&
-        !/^\s*(#{1,6}\s+|`{3,}|~{3,})/.test(lines[i]!)
-      ) {
-        parts.push(lines[i]!.trim());
-        rawLines.push(lines[i]!);
-        i += 1;
-      }
-      blocks.push({
-        section,
-        index: blocks.length,
-        kind: "list_item",
-        marker,
-        raw: rawLines.join("\n"),
-        text: parts.join(" "),
-      });
-      continue;
-    }
-
-    // Paragraph (collect consecutive non-empty, non-list, non-heading lines)
-    const paraLines = [line.trim()];
-    const rawLines = [line];
-    i += 1;
-    while (
-      i < lines.length &&
-      lines[i]!.trim() !== "" &&
-      !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]!) &&
-      !/^\s*(#{1,6}\s+|`{3,}|~{3,})/.test(lines[i]!)
-    ) {
-      paraLines.push(lines[i]!.trim());
-      rawLines.push(lines[i]!);
-      i += 1;
-    }
-    blocks.push({
-      section,
-      index: blocks.length,
-      kind: "paragraph",
-      raw: rawLines.join("\n"),
-      text: paraLines.join(" "),
-    });
   }
-
   return blocks;
 }
 
@@ -184,7 +109,7 @@ export function findQuoteInText(
   const cleanedQuote = quote
     .trim()
     .replace(/^[-*+]\s+/, "")
-    .replace(/^\d+\.\s+/, "")
+    .replace(/^\d+[.)]\s+/, "")
     .trim();
   if (cleanedQuote.length < 4) return null;
 
