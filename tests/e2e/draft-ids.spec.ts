@@ -1328,6 +1328,7 @@ for (const entry of [
   "conflict notice",
   "first autosave",
   "missing receipt",
+  "missing receipt without edits",
 ])
   test(`recovers after losing the submission response: ${entry}`, async ({
     page,
@@ -1348,7 +1349,7 @@ for (const entry of [
       const { requestId, artifact, savedDraft, path } = route
         .request()
         .postDataJSON();
-      if (entry === "missing receipt") {
+      if (entry.startsWith("missing receipt")) {
         await page.route(
           `**${base}/changes/submissions/${requestId}`,
           (lookup) =>
@@ -1362,24 +1363,27 @@ for (const entry of [
               },
             }),
         );
-        await page.route(`**${base}/drafts/${savedDraft.id}`, (update) => {
-          const shared = {
-            ...savedDocument,
-            id: savedDraft.id,
-            path,
-            artifact: { ...artifact, title: "Another title" },
-            existing: false,
-            updatedAt: "2026-01-02T00:00:00.000Z",
-          };
-          if (update.request().method() === "PATCH") {
-            const { expectedUpdatedAt, ...fields } = update
-              .request()
-              .postDataJSON();
-            expect(expectedUpdatedAt).toBe(shared.updatedAt);
-            shared.artifact = fields;
-          }
-          return update.fulfill({ json: shared });
-        });
+        await page.route(
+          `**${base}/drafts/{${savedDraft.id},${draftNumber}}`,
+          (update) => {
+            const shared = {
+              ...savedDocument,
+              id: savedDraft.id,
+              path,
+              artifact: { ...artifact, title: "Another title" },
+              existing: false,
+              updatedAt: "2026-01-02T00:00:00.000Z",
+            };
+            if (update.request().method() === "PATCH") {
+              const { expectedUpdatedAt, ...fields } = update
+                .request()
+                .postDataJSON();
+              expect(expectedUpdatedAt).toBe(shared.updatedAt);
+              shared.artifact = fields;
+            }
+            return update.fulfill({ json: shared });
+          },
+        );
         return route.abort();
       }
       if (entry === "first autosave")
@@ -1439,6 +1443,18 @@ for (const entry of [
             })
           : route.fulfill({ json: story }),
       );
+    }
+    if (entry === "missing receipt without edits") {
+      await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+        "Another title",
+        { timeout: 12000 },
+      );
+      await expect(
+        page.getByRole("button", {
+          name: "Replace shared changes with my version",
+        }),
+      ).toHaveCount(0);
+      return;
     }
     await page.getByLabel("Title", { exact: true }).fill("My follow-up edits");
     if (entry === "missing receipt") {
