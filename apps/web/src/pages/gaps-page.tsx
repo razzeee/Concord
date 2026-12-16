@@ -1,9 +1,15 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import * as concord from "@/api/generated/concord";
 import { FindGaps } from "@/components/find-gaps";
+import { EvidenceExcerpt } from "@/components/evidence-excerpt";
 import { GapActions, ReportGapDialog } from "@/components/gap-triage";
 import { GapRemedies } from "@/components/gap-remedies";
 import { GapSelection, type SelectedGap } from "@/components/gap-selection";
@@ -49,13 +55,14 @@ const filters = [
   ["source", "Source", "All sources"],
 ] as const;
 type Filter = (typeof filters)[number][0];
-type Search = Partial<Record<Filter | "gap", string>>;
+type Search = Partial<Record<Filter | "gap" | "q", string | undefined>>;
 
 export function gapSearch(raw: Record<string, unknown>): Search {
   const search: Search = {};
   for (const [key] of filters)
     if (typeof raw[key] === "string") search[key] = raw[key];
   if (typeof raw.gap === "string") search.gap = raw.gap;
+  if (typeof raw.q === "string") search.q = raw.q;
   return search;
 }
 
@@ -74,6 +81,21 @@ function values(gap: Gap, key: Filter): string[] {
   }
   if (key === "assignee") return [gap.assignee?.id ?? "unassigned"];
   return [gap[key]];
+}
+
+function matchesGap(gap: Gap, term: string) {
+  return [
+    gap.feature?.title,
+    gap.reason,
+    gap.evidence.title,
+    gap.evidence.path,
+    gap.evidence.quote,
+    gap.relatedEvidence?.title,
+    gap.relatedEvidence?.path,
+    gap.relatedEvidence?.quote,
+    gap.designEvidence?.object.name,
+    ...(gap.deliveryEvidence ?? []).map((entry) => entry.repository),
+  ].some((text) => text?.toLowerCase().includes(term));
 }
 
 const narrow = window.matchMedia("(width < 640px)");
@@ -103,26 +125,39 @@ function GapDetails({ gap }: { gap: Gap }) {
         <p>{gap.impactReason}</p>
         <p className="text-muted-foreground">{gap.uncertainty}</p>
       </section>
-      <section className="grid gap-3">
-        <h2 className="font-semibold">
+      <section
+        className={`grid gap-3 ${gap.relatedEvidence ? "@xl:grid-cols-2" : ""}`}
+      >
+        <h2 className="col-span-full font-semibold">
           {gap.relatedEvidence?.code
             ? "Published context and application code"
             : "Published evidence"}
         </h2>
         {citations.map(
-          (citation) =>
+          (citation, index) =>
             citation && (
               <blockquote
-                className="grid gap-1 border-s-2 ps-3"
-                key={citation.path}
+                className="grid min-w-0 content-start gap-1.5 border-s-2 border-primary/50 ps-3 @xl:row-span-3 @xl:grid-rows-subgrid"
+                key={index}
               >
                 <p className="font-medium">{citation.title}</p>
                 {citation.code ? (
-                  <code className="whitespace-pre-wrap">{citation.quote}</code>
+                  <code className="font-mono text-sm whitespace-pre-wrap">
+                    {citation.quote}
+                  </code>
                 ) : citation.quote !== citation.title ? (
-                  <p>{citation.quote}</p>
+                  <p>
+                    <EvidenceExcerpt
+                      text={citation.quote}
+                      compare={
+                        gap.relatedEvidence?.code
+                          ? undefined
+                          : citations[1 - index]?.quote
+                      }
+                    />
+                  </p>
                 ) : null}
-                <code className="text-xs text-muted-foreground">
+                <code className="row-start-3 font-mono text-xs text-muted-foreground">
                   {citation.path}
                   {citation.code && `:${citation.code.line}`}
                   <br />
@@ -215,11 +250,18 @@ export function GapsPage() {
   const items =
     query.isEnabled && !query.isError ? (query.data?.items ?? []) : [];
   const selected = items.find((item) => item.id === search.gap);
+  const term = search.q?.trim().toLowerCase();
+  const filtered = search.q || filters.some(([key]) => search[key]);
+  function updateFilters(next: Search) {
+    setSelection([]);
+    void navigate({ search: next, replace: true });
+  }
   const mobile = useSyncExternalStore(watchWidth, () => narrow.matches);
   const origin = useRef<{ button: HTMLButtonElement; scroll: number } | null>(
     null,
   );
   const back = useRef<HTMLButtonElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (search.gap && selected?.id && mobile) {
       window.scrollTo(0, 0);
@@ -234,7 +276,10 @@ export function GapsPage() {
     if (origin.current) window.history.back();
     else {
       const { gap: _gap, ...filters } = search;
-      void navigate({ search: filters, replace: true });
+      const row = selectedRow.current;
+      void navigate({ search: filters, replace: true }).then(() =>
+        row?.focus(),
+      );
     }
   }
   const groups = new Map<
@@ -242,6 +287,7 @@ export function GapsPage() {
     { feature: Gap["feature"]; findings: Gap[] }
   >();
   for (const item of items) {
+    if (term && !matchesGap(item, term)) continue;
     if (
       !search.status &&
       (item.status === "resolved" || item.status === "dismissed")
@@ -261,10 +307,14 @@ export function GapsPage() {
   const sorted = [...groups.values()].sort(({ feature: a }, { feature: b }) =>
     a && b ? a.title.localeCompare(b.title) : Number(!!b) - Number(!!a),
   );
+  const count = sorted.reduce(
+    (total, group) => total + group.findings.length,
+    0,
+  );
   return (
     <WorkspaceShell workspace={workspace} active="gaps" title="Gaps">
       {selected && mobile && (
-        <article className={pagePad}>
+        <article className={`${pagePad} @container`}>
           <Button ref={back} variant="ghost" size="sm" onClick={close}>
             <ArrowLeftIcon data-icon="inline-start" /> Back to gaps
           </Button>
@@ -300,7 +350,38 @@ export function GapsPage() {
           <p>Loading gaps…</p>
         ) : (
           <>
-            <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <InputGroup className="w-full sm:max-w-sm">
+                <InputGroupAddon align="inline-start">
+                  <SearchIcon />
+                </InputGroupAddon>
+                <InputGroupInput
+                  type="search"
+                  aria-label="Search gaps"
+                  placeholder="Search gaps and evidence"
+                  value={search.q ?? ""}
+                  onChange={(event) =>
+                    updateFilters({
+                      ...search,
+                      q: event.target.value || undefined,
+                    })
+                  }
+                />
+              </InputGroup>
+              <span role="status" className="text-sm text-muted-foreground">
+                {count} {count === 1 ? "gap" : "gaps"}
+              </span>
+              {filtered && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => updateFilters({})}
+                >
+                  Clear filters
+                </Button>
+              )}
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
               {filters.map(([key, title, all]) => {
                 const options = new Map<string, string>();
                 if (key === "status")
@@ -329,13 +410,9 @@ export function GapsPage() {
                       className="w-full min-w-0"
                       value={search[key] ?? ""}
                       onChange={(event) => {
-                        setSelection([]);
-                        void navigate({
-                          search: {
-                            ...search,
-                            [key]: event.target.value || undefined,
-                          },
-                          replace: true,
+                        updateFilters({
+                          ...search,
+                          [key]: event.target.value || undefined,
                         });
                       }}
                     >
@@ -361,22 +438,9 @@ export function GapsPage() {
             )}
             {!sorted.length && (
               <div className="mt-6 flex items-center gap-3 text-sm">
-                {items.length ? (
-                  <>
-                    No gaps match these filters.
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        void navigate({ search: {}, replace: true })
-                      }
-                    >
-                      Clear filters
-                    </Button>
-                  </>
-                ) : (
-                  "No unresolved gaps."
-                )}
+                {filtered
+                  ? "No gaps match these filters."
+                  : "No unresolved gaps."}
               </div>
             )}
             {sorted.map(({ feature, findings }) => (
@@ -384,9 +448,12 @@ export function GapsPage() {
                 <h2 className="mb-2 text-base font-semibold [overflow-wrap:anywhere]">
                   {feature?.title ?? "Unlinked"}
                 </h2>
-                <div className="divide-y border-y">
+                <div className="@container divide-y border-y">
                   {findings.map((gap) => (
-                    <div className="flex items-center gap-3" key={gap.id}>
+                    <div
+                      className="flex items-center gap-3 transition-colors hover:bg-muted/50 has-[[aria-checked=true]]:bg-primary/5 motion-reduce:transition-none"
+                      key={gap.id}
+                    >
                       {canEdit &&
                         (gap.status === "open" ||
                           gap.status === "in_progress") && (
@@ -412,8 +479,9 @@ export function GapsPage() {
                           />
                         )}
                       <button
+                        ref={gap === selected ? selectedRow : undefined}
                         type="button"
-                        className="flex w-full items-center gap-3 py-3 text-start text-sm hover:bg-muted/50 focus-visible:outline-ring"
+                        className="flex min-w-0 flex-1 items-center gap-2 py-3 text-start text-sm focus-visible:outline-2 focus-visible:outline-ring"
                         onClick={(event) => {
                           origin.current = {
                             button: event.currentTarget,
@@ -425,14 +493,14 @@ export function GapsPage() {
                           });
                         }}
                       >
-                        <span className="grid min-w-0 flex-1 gap-1 [overflow-wrap:anywhere]">
-                          <span className="font-medium">
+                        <span className="grid min-w-0 flex-1 grid-cols-[1fr_auto] gap-x-4 gap-y-1 [overflow-wrap:anywhere] @3xl:grid-cols-[1fr_18rem_5rem] @3xl:items-center">
+                          <span className="font-semibold">
                             {gap.evidence.title}
                           </span>
-                          <span className="text-muted-foreground">
+                          <span className="col-span-full text-muted-foreground @3xl:col-span-1 @3xl:col-start-1">
                             {gap.reason}
                           </span>
-                          <span className="flex flex-wrap gap-x-4 text-xs text-muted-foreground">
+                          <span className="col-span-full grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-muted-foreground @3xl:col-span-1 @3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1">
                             <span>{label(gap.kind)}</span>
                             <span
                               className={
@@ -442,10 +510,19 @@ export function GapsPage() {
                               {gap.impact} impact
                             </span>
                             <span>{gap.assignee?.name ?? "Unassigned"}</span>
+                            <span>
+                              {gap.designEvidence
+                                ? "Penpot"
+                                : gap.deliveryEvidence
+                                  ? "Delivery"
+                                  : gap.relatedEvidence?.code
+                                    ? "Application code"
+                                    : label(gap.documentType)}
+                            </span>
                           </span>
-                        </span>
-                        <span className="text-xs font-medium">
-                          {label(gap.status)}
+                          <span className="col-start-2 row-start-1 text-end text-xs leading-5 font-medium @3xl:col-start-3 @3xl:row-span-2 @3xl:row-start-1">
+                            {label(gap.status)}
+                          </span>
                         </span>
                         <ChevronRightIcon className="size-4 text-muted-foreground" />
                       </button>
@@ -465,7 +542,7 @@ export function GapsPage() {
             if (!open) close();
           }}
         >
-          <SheetContent className="overflow-y-auto p-6 data-[side=right]:sm:max-w-lg">
+          <SheetContent className="@container overflow-y-auto p-6 data-[side=right]:sm:max-w-2xl">
             <SheetTitle className="pe-8 [overflow-wrap:anywhere]">
               {selected.evidence.title}
             </SheetTitle>

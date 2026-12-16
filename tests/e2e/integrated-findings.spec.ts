@@ -469,6 +469,13 @@ for (const theme of ["light", "dark"] as const) {
 
         const responses: Record<string, unknown> = {
           "/api/account/theme": { themePreference: "system" },
+          "/api/account/diff-preferences": {
+            layout: "split",
+            ignoreWhitespace: false,
+            minimizeComments: false,
+            compact: false,
+            wrap: false,
+          },
           "/api/session": {
             user:
               route.request().frame().page().context() === page.context()
@@ -838,6 +845,14 @@ for (const theme of ["light", "dark"] as const) {
     const deliveryFirstFinding = page.locator(
       '[data-finding-id="11111111-1111-4111-8111-111111111101"]',
     );
+    await expect(
+      page.getByRole("button", { name: "Open (2)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(() =>
+        deliveryFirstFinding.evaluate((element) => element.clientWidth),
+      )
+      .toBeGreaterThan(200);
     await deliveryFirstFinding
       .getByRole("button", { name: "Mark fixed" })
       .click();
