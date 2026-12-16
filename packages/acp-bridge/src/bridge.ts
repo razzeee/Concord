@@ -1,6 +1,15 @@
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  AGENT_METHODS,
+  CLIENT_METHODS,
+  PROTOCOL_VERSION,
+  type ClientCapabilities,
+  type InitializeResponse,
+  type SessionConfigOption,
+  type SessionConfigSelectOption,
+} from "@agentclientprotocol/sdk";
+import {
   workbenchImageMimeTypeSchema,
   workbenchMessageRequestIdSchema,
   workbenchReportReadSchema,
@@ -50,12 +59,10 @@ const ALREADY_RESOLVED_COMMAND_CODES = new Set([
   "command_review_expired",
 ]);
 
-export interface AcpClientCapabilities {
-  fs?: {
-    readTextFile?: boolean;
-    writeTextFile?: boolean;
-  };
-  terminal?: boolean;
+export interface AcpClientCapabilities extends Omit<
+  ClientCapabilities,
+  "elicitation"
+> {
   elicitation?: {
     form?: boolean | Record<string, unknown>;
     url?: boolean | Record<string, unknown>;
@@ -107,21 +114,14 @@ export function mapConcordErrorToJsonRpc(error: unknown): JsonRpcError {
   );
 }
 
-export interface AcpConfigOptionValue {
-  value: string;
-  name: string;
-  description?: string;
-}
+export type AcpConfigOptionValue = SessionConfigSelectOption;
 
-export interface AcpConfigOption {
-  id: string;
-  name: string;
-  description?: string;
-  category?: string;
-  type: "select";
-  currentValue: string;
+export type AcpConfigOption = Extract<
+  SessionConfigOption,
+  { type: "select" }
+> & {
   options: AcpConfigOptionValue[];
-}
+};
 
 export const MODEL_CONFIG_OPTION_ID = "model";
 
@@ -295,14 +295,16 @@ export class AcpBridge {
       },
     });
 
-    this.registerRequestHandler("initialize", (params) =>
+    this.registerRequestHandler(AGENT_METHODS.initialize, (params) =>
       this.handleInitialize(params),
     );
-    this.registerRequestHandler("session/list", (params) =>
+    this.registerRequestHandler(AGENT_METHODS.session_list, (params) =>
       this.handleSessionList(params),
     );
-    this.registerRequestHandler("session/new", () => this.handleSessionNew());
-    this.registerRequestHandler("session/load", (params) =>
+    this.registerRequestHandler(AGENT_METHODS.session_new, () =>
+      this.handleSessionNew(),
+    );
+    this.registerRequestHandler(AGENT_METHODS.session_load, (params) =>
       this.handleSessionLoad(params),
     );
     this.registerRequestHandler("_concord/read_report", async (params) => {
@@ -319,17 +321,21 @@ export class AcpBridge {
         ),
       );
     });
-    this.registerRequestHandler("session/prompt", (params) =>
+    this.registerRequestHandler(AGENT_METHODS.session_prompt, (params) =>
       this.handleSessionPrompt(params),
     );
-    this.registerRequestHandler("session/cancel", (params) =>
+    this.registerRequestHandler(AGENT_METHODS.session_cancel, (params) =>
       this.handleSessionCancel(params),
     );
-    this.registerNotificationHandler("session/cancel", async (params) => {
-      await this.handleSessionCancel(params);
-    });
-    this.registerRequestHandler("session/set_config_option", (params) =>
-      this.handleSessionSetConfigOption(params),
+    this.registerNotificationHandler(
+      AGENT_METHODS.session_cancel,
+      async (params) => {
+        await this.handleSessionCancel(params);
+      },
+    );
+    this.registerRequestHandler(
+      AGENT_METHODS.session_set_config_option,
+      (params) => this.handleSessionSetConfigOption(params),
     );
   }
 
@@ -353,7 +359,7 @@ export class AcpBridge {
   }
 
   emitSessionUpdate(sessionId: string, update: Record<string, unknown>): void {
-    this.transport.sendNotification("session/update", {
+    this.transport.sendNotification(CLIENT_METHODS.session_update, {
       sessionId,
       update,
     });
@@ -579,7 +585,7 @@ export class AcpBridge {
     }
   }
 
-  private handleInitialize(params: unknown): Record<string, unknown> {
+  private handleInitialize(params: unknown): InitializeResponse {
     if (
       typeof params === "object" &&
       params !== null &&
@@ -597,7 +603,7 @@ export class AcpBridge {
     }
 
     return {
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       agentCapabilities: {
         loadSession: true,
         _meta: { concord: { readReport: "_concord/read_report" } },
@@ -677,7 +683,7 @@ export class AcpBridge {
         this.promptQuestion(
           session,
           pending,
-          "elicitation/create",
+          CLIENT_METHODS.elicitation_create,
           buildElicitationParams(session.threadId, pending),
           (result) => parseElicitationResult(pending, result),
         );
@@ -685,7 +691,7 @@ export class AcpBridge {
         this.promptQuestion(
           session,
           pending,
-          "session/request_permission",
+          CLIENT_METHODS.session_request_permission,
           buildSingleChoicePermissionParams(session.threadId, pending),
           (result) => parseSingleChoicePermissionResult(pending, result),
         );
@@ -861,7 +867,7 @@ export class AcpBridge {
     command: WorkbenchCommandReceipt,
   ): void {
     const { id: requestId, promise } = this.transport.sendRequest(
-      "session/request_permission",
+      CLIENT_METHODS.session_request_permission,
       buildCommandPermissionParams(
         session.threadId,
         command,
