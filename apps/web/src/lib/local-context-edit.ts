@@ -128,6 +128,14 @@ export function localEdits(workspaceId: string, user: string) {
 
 type SnapshotRef = { current: string | undefined };
 
+function snapshotChanged(current: string | null, expected: string | undefined) {
+  if (current === null || current === expected) return false;
+  toast({
+    title: "Another tab changed these edits. Concord kept the newer copy.",
+  });
+  return true;
+}
+
 export function rememberEdit(
   workspaceId: string,
   user: string,
@@ -139,12 +147,18 @@ export function rememberEdit(
   }: { lastSnapshot?: SnapshotRef; fromDocuments?: boolean } = {},
 ) {
   try {
+    const key = prefix(workspaceId, user) + storageId;
+    if (
+      lastSnapshot &&
+      snapshotChanged(localStorage.getItem(key), lastSnapshot.current)
+    )
+      return false;
     const snapshot = JSON.stringify({
       edit,
       savedAt: Date.now(),
       fromDocuments,
     });
-    localStorage.setItem(prefix(workspaceId, user) + storageId, snapshot);
+    localStorage.setItem(key, snapshot);
     if (lastSnapshot) lastSnapshot.current = snapshot;
     return true;
   } catch {
@@ -214,7 +228,7 @@ export function forgetEdit(
     if (expected !== undefined) {
       const current = localStorage.getItem(key);
       if (current === null) return true;
-      if (current !== expected) return false;
+      if (snapshotChanged(current, expected)) return false;
     }
     localStorage.removeItem(key);
     submissionPending(workspaceId, user, id, false);
@@ -299,12 +313,7 @@ export function discardEdit(
     if (!expected) return true;
     return forgetEdit(workspaceId, user, id, expected);
   }
-  if (expected !== entry.snapshot) {
-    toast({
-      title: "Another tab changed these edits. Concord kept the newer copy.",
-    });
-    return false;
-  }
+  if (snapshotChanged(entry.snapshot, expected)) return false;
   const pending = submissionPending(workspaceId, user, id);
   if (!forgetEdit(workspaceId, user, id, entry.snapshot)) return false;
   window.dispatchEvent(new Event("context-edits-changed"));

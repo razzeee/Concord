@@ -903,6 +903,7 @@ const newStoryRoute = createRoute({
       ? { revision: search.revision }
       : {}),
     ...(search.restore === true ? { restore: true } : {}),
+    ...(search.newDocument === true ? { newDocument: true } : {}),
   }),
   component: NewStoryPage,
 });
@@ -1258,7 +1259,7 @@ declare module "@tanstack/react-router" {
     openPublishedStory?: boolean;
     storySubmissionId?: string;
     savedStoryNumber?: number;
-    continuingEdit?: boolean;
+    continuedAtTimeOrigin?: number;
     storyMergeReceiptId?: number;
   }
 }
@@ -6523,7 +6524,9 @@ function StoryEditSession() {
     <LocalChangeEditor
       key={generation}
       continuingEdit={
-        generation > 0 || router.state.location.state.continuingEdit === true
+        generation > 0 ||
+        router.state.location.state.continuedAtTimeOrigin ===
+          performance.timeOrigin
       }
       onResume={() => setGeneration((value) => value + 1)}
     />
@@ -6707,14 +6710,30 @@ function LocalChangeEditor({
   const recovered = recoveredEntry?.edit;
   const fallbackDraft =
     search.restore && user && !recovered ? search.draftNumber : undefined;
+  const fallbackNewDocument = Boolean(search.newDocument && user && !recovered);
   useEffect(() => {
     if (fallbackDraft)
       void router.navigate({
         ...draftDestination(fallbackDraft),
         replace: true,
       });
-  }, [fallbackDraft, draftDestination]);
-  const lastSnapshot = useRef<string | undefined>(undefined);
+    else if (fallbackNewDocument)
+      void router.navigate({
+        to: "/$workspaceSlug/drafts/new",
+        params: { workspaceSlug },
+        search: documentNavigation(returnSearch),
+        replace: true,
+      });
+  }, [
+    fallbackDraft,
+    draftDestination,
+    fallbackNewDocument,
+    workspaceSlug,
+    returnSearch,
+  ]);
+  const lastSnapshot = useRef(
+    recovered?.artifact.type === "story" ? undefined : recoveredEntry?.snapshot,
+  );
   const editId = recovered?.requestId ?? routeId;
   const [copyId] = useState(createUuid);
   const recoveredDocument =
@@ -6852,9 +6871,7 @@ function LocalChangeEditor({
   }
   function discardLocalStory() {
     if (!user) return false;
-    const hasCopy = localEdits(workspaceId, user).some(
-      (entry) => entry.storageId === storageId,
-    );
+    const hasCopy = Boolean(lastSnapshot.current);
     if (hasCopy && !clearOriginal()) return false;
     return discardEdit(
       workspaceId,
@@ -7131,7 +7148,7 @@ function LocalChangeEditor({
       to: "/$workspaceSlug/changes/$editId",
       params: { workspaceSlug, editId: id },
       search: restoreStorySearch,
-      state: { continuingEdit: true },
+      state: { continuedAtTimeOrigin: performance.timeOrigin },
       replace: true,
       ignoreBlocker: true,
     });
@@ -7310,6 +7327,7 @@ function LocalChangeEditor({
     if (!recovered) return change.artifact;
     if (change.savedDraft)
       return !competing &&
+        !separateSave &&
         latest.data?.updatedAt === change.savedDraft.updatedAt
         ? latest.data.artifact
         : null;
@@ -7321,7 +7339,7 @@ function LocalChangeEditor({
       ? editableArtifactFields(source.data.artifact)
       : null;
   }
-  if (fallbackDraft) return null;
+  if (fallbackDraft || fallbackNewDocument) return null;
   function syncDocument(artifact: DraftArtifactInput, dirty: boolean) {
     if (!user || !change) return;
     if (dirty) return cache(artifact);
@@ -9662,7 +9680,7 @@ function ReviseReviewButton({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug, editId: requestId },
           search: restoreEditSearch(draft.artifact.type === "story"),
-          state: { continuingEdit: true },
+          state: { continuedAtTimeOrigin: performance.timeOrigin },
         });
       }}
     >
