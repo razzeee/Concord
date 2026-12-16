@@ -7034,6 +7034,8 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   }
   function acceptSharedBaseline(shared: ContextDraft) {
     if (!change) return;
+    if (user && awaitingReceipt && receipt.error?.status === 404)
+      submissionPending(workspaceId, user, requestId, false);
     setChange({
       ...change,
       artifact: shared.artifact,
@@ -7059,7 +7061,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       </section>
     ) : competing &&
       (!story || awaitingReceipt) &&
-      receipt.error?.status !== 404 ? (
+      (receipt.isFetching || receipt.error?.status !== 404) ? (
       <div role="status">
         {receipt.data ? (
           <Button
@@ -7099,18 +7101,15 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
             story ? "Latest shared changes" : "Latest shared draft"
           }
         />
-        {story &&
-          latest.data.status === "draft" &&
-          !separateSave &&
-          !awaitingReceipt && (
-            <Button
-              type="button"
-              disabled={saveExisting.isPending}
-              onClick={() => acceptSharedBaseline(latest.data!)}
-            >
-              Replace shared changes with my version
-            </Button>
-          )}
+        {story && latest.data.status === "draft" && !separateSave && (
+          <Button
+            type="button"
+            disabled={saveExisting.isPending}
+            onClick={() => acceptSharedBaseline(latest.data!)}
+          >
+            Replace shared changes with my version
+          </Button>
+        )}
         {story &&
           latest.data.status === "published" &&
           latest.data.publishedRevision && (
