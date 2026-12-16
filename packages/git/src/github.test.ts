@@ -198,6 +198,23 @@ test("keeps web and API hosts separate and paginates without following untrusted
   );
 });
 
+test("prefers an HTTP-date Retry-After over the GitHub reset timestamp", async () => {
+  const { provider, send } = setup("https://git.example.test/");
+  send.mockResolvedValueOnce(
+    new Response(null, {
+      status: 429,
+      headers: {
+        "retry-after": "Thu, 03 Sep 2026 12:30:00 GMT",
+        "x-ratelimit-reset": "1800000000",
+      },
+    }),
+  );
+  await expect(provider.testConnection()).rejects.toMatchObject({
+    code: "git_forge_rate_limited",
+    retryAt: new Date("2026-09-03T12:30:00Z"),
+  });
+});
+
 test("reports GitHub Enterprise rate limits separately from revoked credentials", async () => {
   const { provider, send } = setup("https://git.example.test/");
   send

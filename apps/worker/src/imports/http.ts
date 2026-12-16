@@ -4,6 +4,7 @@ import {
   fetchPinnedExternalUrl,
   getEnvAllowedPrivateHosts,
   ImportSecurityError,
+  parseRetryAt,
   readBoundedText,
 } from "@concord/git";
 import {
@@ -19,34 +20,6 @@ const MAX_ISSUE_PAGE_BYTES = 32 * 1024 * 1024;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function parseRetryDelayMs(headers: Headers): number | null {
-  const retryAfter = headers.get("retry-after");
-  if (retryAfter) {
-    const seconds = Number(retryAfter);
-    if (Number.isFinite(seconds) && seconds >= 0) {
-      return Math.min(seconds * 1_000, MAX_SINGLE_PAUSE_MS);
-    }
-    const dateMs = Date.parse(retryAfter);
-    if (Number.isFinite(dateMs)) {
-      return Math.min(Math.max(0, dateMs - Date.now()), MAX_SINGLE_PAUSE_MS);
-    }
-  }
-  const reset =
-    headers.get("x-ratelimit-reset") ?? headers.get("ratelimit-reset");
-  if (reset) {
-    const num = Number(reset);
-    if (Number.isFinite(num) && num > 0) {
-      const targetMs = num > 1_000_000_000_000 ? num : num * 1_000;
-      return Math.min(Math.max(0, targetMs - Date.now()), MAX_SINGLE_PAUSE_MS);
-    }
-    const dateMs = Date.parse(reset);
-    if (Number.isFinite(dateMs)) {
-      return Math.min(Math.max(0, dateMs - Date.now()), MAX_SINGLE_PAUSE_MS);
-    }
-  }
-  return null;
 }
 
 export interface RateLimitedFetcher {
@@ -135,11 +108,14 @@ export function createRateLimitedFetcher(
       ) {
         await response.body?.cancel().catch(() => {});
         attempt += 1;
-        const parsedDelay = parseRetryDelayMs(response.headers);
-        const delayMs =
-          parsedDelay !== null
-            ? parsedDelay
-            : Math.min(2_000 * Math.pow(2, attempt - 1), MAX_SINGLE_PAUSE_MS);
+        const now = Date.now();
+        const retryAt = parseRetryAt(response.headers, now);
+        const delayMs = Math.min(
+          MAX_SINGLE_PAUSE_MS,
+          retryAt
+            ? Math.max(0, retryAt.getTime() - now)
+            : 2_000 * Math.pow(2, attempt - 1),
+        );
         if (Date.now() - startedAt + delayMs > budgetMs || attempt > 10) {
           throw new StoryImportProviderError(
             "rate_limited",

@@ -257,6 +257,33 @@ export type GitForgeErrorCode = Exclude<
   "git_forge_invalid_webhook_signature" | "git_forge_invalid_webhook_payload"
 >;
 
+export function parseRetryAt(
+  headers: Headers,
+  now = Date.now(),
+): Date | undefined {
+  const retry = headers.get("retry-after");
+  if (retry) {
+    const seconds = Number(retry);
+    if (Number.isNaN(seconds) || seconds >= 0) {
+      const date = new Date(
+        Number.isNaN(seconds) ? Date.parse(retry) : now + seconds * 1000,
+      );
+      if (Number.isFinite(date.getTime())) return date;
+    }
+  }
+  const reset =
+    headers.get("x-ratelimit-reset") ?? headers.get("ratelimit-reset");
+  if (!reset) return;
+  const value = Number(reset);
+  const time = Number.isNaN(value)
+    ? Date.parse(reset)
+    : value > 1_000_000_000_000
+      ? value
+      : value * 1000;
+  const date = new Date(time);
+  return date.getTime() > 0 ? date : undefined;
+}
+
 export class GitForgeError extends Error {
   constructor(
     public readonly code: GitForgeErrorCode,

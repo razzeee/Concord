@@ -5,6 +5,7 @@ import {
   GitForgeError,
   GitForgePullRequestRejectedError,
   GitForgeRequestError,
+  parseRetryAt,
   rethrowForgeConnectionError,
   pullRequestBody,
   type GitForgeConnection,
@@ -331,17 +332,6 @@ export const gitLabWebhookAdapter: GitForgeWebhookAdapter = {
   },
 };
 
-function parseRetryAt(response: Response): Date | undefined {
-  const retryAfter = response.headers.get("retry-after");
-  if (!retryAfter) return undefined;
-  const seconds = Number(retryAfter);
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return new Date(Date.now() + seconds * 1000);
-  }
-  const date = new Date(retryAfter);
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}
-
 const nonempty = z.string().trim().min(1);
 const accountSchema = z.object({ id: z.int().positive(), username: nonempty });
 const accessSchema = z
@@ -581,7 +571,10 @@ export function createGitLabProvider(
       );
     }
     if (response.status === 429) {
-      throw new GitForgeError("git_forge_rate_limited", parseRetryAt(response));
+      throw new GitForgeError(
+        "git_forge_rate_limited",
+        parseRetryAt(response.headers),
+      );
     }
     if (!response.ok) {
       const detail = readErrorMessage(await response.text().catch(() => ""));
