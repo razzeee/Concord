@@ -27,7 +27,7 @@ import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
 import { markdownBody, useWorkspace } from "@/lib/page-primitives";
 import { createUuid } from "@/lib/uuid";
-import { restoreEditSearch } from "@/story-order";
+import { restoreEditSearch } from "@/lib/artifact-navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   localEdits,
@@ -232,6 +232,7 @@ export function SubmitContextChange({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug: workspace.slug, editId: storageId },
           search: restoreEditSearch(isStory),
+          state: { continuingEdit: true },
           ignoreBlocker: true,
         });
     }

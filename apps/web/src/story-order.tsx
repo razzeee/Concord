@@ -8,7 +8,6 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-
 const orders = {
   updated: "Recently updated",
   newest: "Newest first",
@@ -45,14 +44,6 @@ export function productSearch(search: Record<string, unknown>) {
     ...(sort && { sort }),
     ...(search.tab === "reviews" ? { tab: "reviews" as const } : {}),
   };
-}
-
-export function restoreStorySearch(previous: Record<string, unknown>) {
-  return { ...productSearch(previous), restore: true as const };
-}
-
-export function restoreEditSearch(story: boolean) {
-  return story ? restoreStorySearch : { restore: true as const };
 }
 
 export type StoryOrder = keyof typeof orders;
