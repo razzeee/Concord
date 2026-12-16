@@ -1034,6 +1034,29 @@ test("compares the shared story after the first autosave response is lost", asyn
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   expect(saved?.artifact.title).toBe("Revised title");
   await expect(page).toHaveURL(/\/drafts\/1$/);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    `**${base}/drafts/${saved!.id}`,
+    async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      started.resolve();
+      await release.promise;
+      saved!.artifact.title = route.request().postDataJSON().title;
+      saved!.updatedAt = "2026-01-02T00:00:00.000Z";
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await title.fill("Second update");
+  await started.promise;
+  await title.fill("Final title");
+  release.resolve();
+  await page
+    .getByRole("button", { name: "Replace shared changes with my version" })
+    .click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(saved?.artifact.title).toBe("Final title");
 });
 
 test("recovers local edits, autosaves them and waits for publication confirmation", async ({
