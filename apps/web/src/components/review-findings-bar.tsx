@@ -57,7 +57,7 @@ export function ReviewFindingsBar({
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <span
               className={cn(
-                "size-2 rounded-full",
+                "size-2 shrink-0 rounded-full",
                 openCount > 0 ? "bg-destructive" : "bg-success",
               )}
               aria-hidden="true"
@@ -65,7 +65,7 @@ export function ReviewFindingsBar({
             {mergeAdvice}
           </span>
           {totalCount > 0 ? (
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {(
                 [
                   { key: "all", label: `All (${totalCount})` },
@@ -76,9 +76,10 @@ export function ReviewFindingsBar({
                 <button
                   key={pill.key}
                   type="button"
+                  aria-pressed={filter === pill.key}
                   onClick={() => onFilterChange(pill.key)}
                   className={cn(
-                    "rounded-md border px-2 py-0.5 text-2xs font-medium transition-colors tabular-nums",
+                    "rounded-md border px-2 py-1 text-xs font-medium transition-colors tabular-nums focus-visible:outline-ring",
                     filter === pill.key
                       ? "border-foreground/20 bg-foreground text-background"
                       : "border-border/80 bg-card text-muted-foreground hover:text-foreground",
@@ -91,7 +92,7 @@ export function ReviewFindingsBar({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {filteredCount > 0 ? (
             <div className="inline-flex items-center rounded-md border border-border/80 bg-card p-0.5">
               <Button
