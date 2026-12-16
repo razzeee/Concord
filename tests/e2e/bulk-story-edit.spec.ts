@@ -279,6 +279,13 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
   );
   expect(await selection.getByRole("listitem").count()).toBeLessThan(80);
   await selection.press("End");
+  await expect
+    .poll(() =>
+      selection.evaluate((list) =>
+        Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop),
+      ),
+    )
+    .toBeLessThanOrEqual(1);
   await expect(selection.getByRole("listitem").last()).toHaveAttribute(
     "aria-posinset",
     "80",
