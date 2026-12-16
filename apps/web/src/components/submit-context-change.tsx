@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, useRef, useEffect } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as concord from "@/api/generated/concord";
 import {
@@ -35,7 +35,9 @@ import {
   keepEditsAfterSubmission,
   forgetEdit,
   submissionPending,
+  clearSubmission,
   submissionRecord,
+  ownsMissingSubmission,
   submissionAttempt,
   trackSubmission,
   submitting,
@@ -262,6 +264,33 @@ export function SubmitContextChange({
     setOpen(true);
   };
   const status = useSubmissionStatus(workspaceId, requestId, false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  function complete(number: number, marker: string | null) {
+    if (
+      !user ||
+      !keepEditsAfterSubmission(
+        workspaceId,
+        user,
+        requestId,
+        getRecoveryId(),
+        lastSnapshot,
+        marker,
+      )
+    )
+      return;
+    submissionPending(workspaceId, user, requestId, false);
+    if (mounted.current) {
+      setUncertain(false);
+      onSubmitted(number);
+    } else if (lastSnapshot.current)
+      forgetEdit(workspaceId, user, getRecoveryId(), lastSnapshot);
+  }
   function changeOpen(next: boolean) {
     if (!next && submit.isPending) return;
     if (!next && rebased?.original === original) {
@@ -733,8 +762,7 @@ export function SubmitContextChange({
                 disabled={status.isFetching}
                 type="button"
                 variant="outline"
-                onClick={async (event) => {
-                  const button = event.currentTarget;
+                onClick={async () => {
                   const marker =
                     user && submissionPending(workspaceId, user, requestId);
                   if (!retrySubmissionLookup(requestId)) return;
@@ -748,27 +776,7 @@ export function SubmitContextChange({
                     return;
                   }
                   if (result.isSuccess) {
-                    if (
-                      user &&
-                      keepEditsAfterSubmission(
-                        workspaceId,
-                        user,
-                        requestId,
-                        getRecoveryId(),
-                        lastSnapshot,
-                        marker || null,
-                      )
-                    ) {
-                      submissionPending(workspaceId, user, requestId, false);
-                      if (button.isConnected) onSubmitted(result.data.number);
-                      else if (lastSnapshot.current)
-                        forgetEdit(
-                          workspaceId,
-                          user,
-                          getRecoveryId(),
-                          lastSnapshot,
-                        );
-                    }
+                    complete(result.data.number, marker || null);
                   } else if (result.error?.status === 404) {
                     if (user) {
                       const stored = lastSnapshot.current;
@@ -802,7 +810,8 @@ export function SubmitContextChange({
                             lastSnapshot,
                           );
                       } else {
-                        submissionPending(workspaceId, user, requestId, false);
+                        if (!clearSubmission(workspaceId, user, requestId))
+                          return;
                         if (
                           stored &&
                           JSON.parse(stored).reverted &&
@@ -850,10 +859,9 @@ export function SubmitContextChange({
                 submit.isPending ||
                 checkReceipt
               }
-              onClick={(event) => {
+              onClick={() => {
                 if (!current) return;
                 if (!mode) return;
-                const button = event.currentTarget;
                 const submitted = { ...data, ...overrides };
                 const attempt = submissionAttempt(
                   submitted,
@@ -865,13 +873,14 @@ export function SubmitContextChange({
                     !lastSnapshot.conflicted,
                   ),
                   origin,
+                  lastSnapshot.navigation,
                 );
                 const previous =
                   user && submissionRecord(workspaceId, user, requestId);
                 if (
                   previous &&
                   JSON.parse(previous).missing &&
-                  previous !== lastSnapshot.current
+                  !ownsMissingSubmission(previous, lastSnapshot)
                 ) {
                   setStatusMessage(
                     "Another tab changed these edits. Restore the newer copy before publishing.",
@@ -919,28 +928,7 @@ export function SubmitContextChange({
                     }),
                   ),
                 ).then(
-                  (result) => {
-                    if (
-                      !keepEditsAfterSubmission(
-                        workspaceId,
-                        user,
-                        requestId,
-                        getRecoveryId(),
-                        lastSnapshot,
-                        attempt,
-                      )
-                    )
-                      return;
-                    submissionPending(workspaceId, user, requestId, false);
-                    if (button.isConnected) onSubmitted(result.number);
-                    else if (lastSnapshot.current)
-                      forgetEdit(
-                        workspaceId,
-                        user,
-                        getRecoveryId(),
-                        lastSnapshot,
-                      );
-                  },
+                  (result) => complete(result.number, attempt),
                   (error) => {
                     if (
                       submissionPending(workspaceId, user, requestId) !==
