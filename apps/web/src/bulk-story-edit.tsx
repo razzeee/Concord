@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { ListChecksIcon, XIcon } from "lucide-react";
 import {
   artifactStatusSchema,
@@ -233,6 +233,16 @@ type SaveFailure = {
   retryable: boolean;
 };
 
+function subscribeOnline(listener: () => void) {
+  return onlineManager.subscribe(listener);
+}
+
+function unconfirmed(error: unknown) {
+  return (
+    !(error instanceof ApiError) || error.status >= 500 || error.status === 408
+  );
+}
+
 function BulkStoryDialog({
   workspaceId,
   publicationMode,
@@ -247,8 +257,16 @@ function BulkStoryDialog({
   onClose: (finished: boolean) => void;
 }) {
   const client = useQueryClient();
-  const publish = concord.usePostApiWorkspacesWorkspaceIdStoriesBulkEdit();
-  const update = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+  const dialog = useRef<HTMLDivElement>(null);
+  const online = useSyncExternalStore(subscribeOnline, () =>
+    onlineManager.isOnline(),
+  );
+  const publish = concord.usePostApiWorkspacesWorkspaceIdStoriesBulkEdit({
+    mutation: { networkMode: "always" },
+  });
+  const update = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({
+    mutation: { networkMode: "always" },
+  });
   const [status, setStatus] = useState("");
   const [feature, setFeature] = useState("");
   const [owners, setOwners] = useState<string[]>([]);
@@ -273,6 +291,8 @@ function BulkStoryDialog({
   const changedKeys = new Set(changes.map(editKey));
   const retries = failures?.filter((failure) => failure.retryable);
   const reviewUrl = publish.data?.reviewUrl;
+  const uncertain = publish.isError && unconfirmed(publish.error);
+  const locked = saving || uncertain;
   const storyCount =
     changes.length === 1 ? "1 story" : `${changes.length} stories`;
   function submitBatch() {
@@ -312,8 +332,18 @@ function BulkStoryDialog({
     const errors = failures?.filter((failure) => !failure.retryable) ?? [];
     const pending = retries ?? changes.map((edit) => ({ edit }));
     setProgress(0);
+    let accessDenied = false;
     for (const { edit } of pending) {
+      if (!dialog.current) break;
       const { draft, artifact, path } = edit;
+      if (accessDenied || !onlineManager.isOnline()) {
+        errors.push({
+          edit,
+          retryable: !accessDenied,
+          message: `${artifact.title || path}: Not attempted.`,
+        });
+        continue;
+      }
       try {
         await update.mutateAsync({
           workspaceId,
@@ -324,14 +354,15 @@ function BulkStoryDialog({
           }),
         });
       } catch (error) {
+        accessDenied =
+          error instanceof ApiError && [401, 403].includes(error.status);
         const retryable =
-          !(error instanceof ApiError) ||
-          error.status >= 500 ||
-          [408, 429].includes(error.status);
+          unconfirmed(error) ||
+          (error instanceof ApiError && error.status === 429);
         errors.push({
           edit,
           retryable,
-          message: `${artifact.title || path}: ${retryable ? "Could not confirm the save." : error.message}`,
+          message: `${artifact.title || path}: ${error instanceof ApiError && !retryable ? error.message : "Could not confirm the save."}`,
         });
       }
       setProgress((count) => (count ?? 0) + 1);
@@ -346,8 +377,14 @@ function BulkStoryDialog({
       queryKey:
         concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
     });
+    if (!dialog.current) return;
     setProgress(undefined);
-    if (errors.length) setFailures(errors);
+    if (errors.length)
+      setFailures(
+        accessDenied
+          ? errors.map((error) => ({ ...error, retryable: false }))
+          : errors,
+      );
     else {
       toast({
         title: changes.length === 1 ? "Draft saved" : `Updated ${storyCount}`,
@@ -363,6 +400,7 @@ function BulkStoryDialog({
       }}
     >
       <DialogContent
+        ref={dialog}
         className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
         showCloseButton={!saving}
       >
@@ -379,7 +417,7 @@ function BulkStoryDialog({
               ? "The published stories will change when the review is merged."
               : failures
                 ? retries?.length
-                  ? "You can retry unconfirmed saves."
+                  ? "Retry skips saved stories and conflicts."
                   : "Check these stories before trying again."
                 : drafts
                   ? "These changes stay unpublished."
@@ -425,7 +463,7 @@ function BulkStoryDialog({
                 </li>
               ))}
             </ul>
-            <fieldset disabled={saving} className="min-w-0">
+            <fieldset disabled={locked} className="min-w-0">
               <FieldGroup className="gap-4">
                 <Field>
                   <FieldLabel htmlFor="bulk-status">Artifact status</FieldLabel>
@@ -451,7 +489,7 @@ function BulkStoryDialog({
                     id="bulk-feature"
                     value={feature}
                     onValueChange={setFeature}
-                    disabled={!current || saving}
+                    disabled={!current || locked}
                     options={[
                       { value: "", label: "Keep current feature" },
                       { value: "@unlinked", label: "Unlinked" },
@@ -489,10 +527,25 @@ function BulkStoryDialog({
           </>
         )}
         {publish.error && (
-          <p role="alert" className="text-sm text-destructive">
-            {publish.error.message}
+          <p role="alert" className="wrap-anywhere text-sm text-destructive">
+            {publish.error instanceof ApiError
+              ? publish.error.message
+              : "Could not confirm the submission."}
+            {uncertain &&
+              (publish.variables?.data.publicationMode === "forge_review"
+                ? " Check open reviews on your Git host before requesting another review."
+                : " Check the published stories before publishing again.")}
           </p>
         )}
+        {!online &&
+          !reviewUrl &&
+          !uncertain &&
+          (!failures || Boolean(retries?.length)) && (
+            <p role="alert" className="text-sm text-destructive">
+              Reconnect to submit your changes. Nothing will be sent
+              automatically.
+            </p>
+          )}
         <DialogFooter>
           <Button
             variant="outline"
@@ -505,7 +558,8 @@ function BulkStoryDialog({
             !reviewUrl && (
               <Button
                 disabled={
-                  saving ||
+                  locked ||
+                  !online ||
                   !publicationMode ||
                   !changes.length ||
                   Boolean(feature && !current)
@@ -524,7 +578,7 @@ function BulkStoryDialog({
               </Button>
             )
           ) : retries?.length ? (
-            <Button disabled={saving} onClick={() => void save()}>
+            <Button disabled={saving || !online} onClick={() => void save()}>
               {saving
                 ? `Retrying ${progress} of ${retries.length}`
                 : "Retry failed saves"}
@@ -533,7 +587,10 @@ function BulkStoryDialog({
             !failures && (
               <Button
                 disabled={
-                  saving || !changes.length || Boolean(feature && !current)
+                  saving ||
+                  !online ||
+                  !changes.length ||
+                  Boolean(feature && !current)
                 }
                 onClick={() => void save()}
               >
