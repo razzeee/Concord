@@ -27,9 +27,15 @@ importers:
       '@shadcn/lint':
         specifier: 0.2.5
         version: 0.2.5
+      '@types/culori':
+        specifier: ^4.0.1
+        version: 4.0.1
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
+      culori:
+        specifier: ^4.0.2
+        version: 4.0.2
       knip:
         specifier: ^6.56.2
         version: 6.56.2
