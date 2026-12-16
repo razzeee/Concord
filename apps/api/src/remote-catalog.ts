@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { createParser } from "eventsource-parser";
 import { supportsCodeIntelligence } from "./code-intelligence.js";
 import { isDeepStrictEqual } from "node:util";
 import { fetchPinnedExternalUrl, readBoundedText } from "@concord/git";
@@ -91,21 +92,16 @@ function remoteSession(
     }
     const text = await readBoundedText(response, 128 * 1024);
     const type = response.headers.get("content-type")?.split(";")[0]?.trim();
-    const messages =
-      type === "text/event-stream"
-        ? text
-            .split(/\r?\n\r?\n/)
-            .map((event) =>
-              event
-                .split(/\r?\n/)
-                .filter((line) => line.startsWith("data:"))
-                .map((line) => line.slice(5))
-                .join("\n"),
-            )
-            .filter(Boolean)
-        : type === "application/json"
-          ? [text]
-          : [];
+    const messages: string[] = [];
+    if (type === "text/event-stream") {
+      createParser({
+        onEvent({ data }) {
+          if (data) messages.push(data);
+        },
+      }).feed(`${text}\n\n`);
+    } else if (type === "application/json") {
+      messages.push(text);
+    }
     for (const message of messages) {
       const rpc = z
         .object({

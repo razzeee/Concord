@@ -10,7 +10,29 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createAcpBridge } from "./bridge.js";
+import { consumeSseStream } from "./concord-client.js";
 import { parseBridgeConfig } from "./config.js";
+
+test("delivers split UTF-8 events with CR and CRLF delimiters in order", async () => {
+  const bytes = new TextEncoder().encode(
+    "event: change\rdata: café\rdata: next\r\rdata: done\r\n\r\n",
+  );
+  const events: string[] = [];
+  await consumeSseStream(
+    new ReadableStream({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    }),
+    async ({ event, data }) => {
+      if (event === "change")
+        await new Promise((resolve) => setImmediate(resolve));
+      events.push(`${event}:${data}`);
+    },
+  );
+  expect(events).toEqual(["change:café\nnext", "message:done"]);
+});
 
 const workspaceOneId = "10000000-0000-4000-8000-000000000001";
 const acmeWorkspaceId = "10000000-0000-4000-8000-000000000002";
