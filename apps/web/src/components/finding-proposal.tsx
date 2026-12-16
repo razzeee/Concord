@@ -45,20 +45,33 @@ export function FindingProposal({
     draft: ContextDraft | undefined;
     requestId: string;
   }>();
-  const options =
-    drafts?.filter(
-      (d) =>
-        isSharedStoryEdit(d) &&
-        d.existing &&
-        d.path === story.path &&
-        d.artifact.id === story.id &&
-        d.baseRevision === revision &&
-        d.status === "draft",
-    ) ?? [];
+  const shared =
+    drafts?.filter((d) => isSharedStoryEdit(d) && d.path === story.path) ?? [];
+  const options = shared.filter(
+    (d) =>
+      d.existing &&
+      d.artifact.id === story.id &&
+      d.baseRevision === revision &&
+      d.status === "draft",
+  );
   const selected = options.find((d) => d.id === target)?.id ?? options[0]?.id;
   const current = options.find((d) => d.id === selected);
   const base = preview?.draft?.artifact ?? editableArtifactFields(story);
   if (!base || !findings.length) return null;
+  const blocked = !current && shared[0];
+  if (blocked)
+    return (
+      <p role="status" className="border-t pt-4 text-sm">
+        <Link
+          to="/$workspaceSlug/drafts/$draftNumber"
+          params={{ workspaceSlug, draftNumber: String(blocked.number) }}
+          className="underline"
+        >
+          Open shared changes #{blocked.number}
+        </Link>{" "}
+        and resolve them before adding findings to this story.
+      </p>
+    );
   const error = update.error ?? create.error;
   const conflict =
     preview &&
