@@ -5,15 +5,15 @@ import {
   modeLrgb,
   modeOklch,
   modeP3,
-  useMode,
+  useMode as registerColorMode,
   wcagContrast,
   wcagLuminance,
 } from "culori/fn";
 
-const rgb = useMode(modeRgb);
-const oklch = useMode(modeOklch);
-useMode(modeLrgb);
-useMode(modeP3);
+const rgb = registerColorMode(modeRgb);
+const oklch = registerColorMode(modeOklch);
+registerColorMode(modeLrgb);
+registerColorMode(modeP3);
 
 type Rgb = { r: number; g: number; b: number };
 type Rgba = Rgb & { a: number };
