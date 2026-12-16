@@ -280,6 +280,12 @@ test("pages and refreshes Workbench history without mixing live updates across t
   await expect(scrollToEnd).toHaveAttribute("data-active", "true");
   await streamReply(65);
   expect(await viewport.evaluate((element) => element.scrollTop)).toBe(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await scrollToEnd.press("Enter");
+  expect(await distanceFromLatest()).toBeLessThanOrEqual(2);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await viewport.press("Home");
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0);
   await scrollToEnd.click();
   await expect.poll(distanceFromLatest).toBeLessThanOrEqual(2);
 

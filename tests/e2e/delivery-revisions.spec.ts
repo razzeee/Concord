@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 
 test("Delivery opens a pull request from the queue and shows CI for its current head", async ({
   page,
+  isMobile,
 }) => {
+  if (isMobile) await page.setViewportSize({ width: 360, height: 740 });
   const workspaceId = "625d32a1-88c4-4004-ba31-9fc5cfc57149";
   const base = `/api/workspaces/${workspaceId}`;
   const first = "a".repeat(40);
@@ -147,6 +149,20 @@ test("Delivery opens a pull request from the queue and shows CI for its current 
   const settings = page.getByRole("button", { name: "Diff settings" });
   const code = page.locator("diffs-container pre[data-diff-type]");
   await expect(code).toHaveAttribute("data-diff-type", "single");
+  if (isMobile) {
+    await expect(code).toBeInViewport({ ratio: 1 });
+    const repository = page.getByLabel("Repository under review");
+    const actions = page.getByRole("button", { name: "Repository actions" });
+    expect((await actions.boundingBox())?.y).toBe(
+      (await repository.boundingBox())?.y,
+    );
+    await actions.press("Enter");
+    await expect(
+      page.getByRole("menuitem", { name: "Open Workbench" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(actions).toBeFocused();
+  }
   await settings.click();
   await page.getByRole("menuitemradio", { name: "Split", exact: true }).click();
   await expect(code).toHaveAttribute("data-diff-type", "split");
