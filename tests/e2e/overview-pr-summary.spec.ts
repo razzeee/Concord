@@ -155,10 +155,9 @@ async function openOverview(
   );
   await page.goto("/storefront");
   const card = page.getByRole("link", { name: /Recent open pull requests/ });
-  await expect(card).toContainText(
-    "latest 30 pull requests in the primary application",
+  await expect(card).toHaveAccessibleDescription(
+    /latest 30 pull requests in the primary application repository team\/web/,
   );
-  await expect(card).toContainText("team/web");
   await expect(card).toHaveAttribute("href", "/storefront/delivery");
   const count = card.locator('[data-slot="card-title"]');
   return { card, count };
