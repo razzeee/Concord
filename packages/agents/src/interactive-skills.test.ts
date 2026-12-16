@@ -130,6 +130,19 @@ test("discoverWorktreeContext uses declared frontmatter name for root SKILL.md a
   }
 });
 
+test("skill metadata respects YAML quoting, comments and literal blocks", () => {
+  expect(
+    parseSkillDocument(
+      "---\nname: 'It''s ready' # label\ndescription: |-\n  First\n  Second\n---\nRun.",
+      "fallback",
+    ),
+  ).toMatchObject({
+    name: "It's ready",
+    description: "First\nSecond",
+    instructions: "Run.",
+  });
+});
+
 test("parseSkillDocument handles folded multiline YAML descriptions", () => {
   const parsed = parseSkillDocument(
     "---\nname: tdd\ndescription: >\n  Test-driven development\n  red-green-refactor loop.\n---\nWrite a failing test first.",
