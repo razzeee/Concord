@@ -1399,6 +1399,9 @@ describe.skipIf(!url)(
           expect(await remoteGit("branch", "--list", branch)).toBe("");
           const generate = vi
             .spyOn(piDurable, "generateModelText")
+            .mockResolvedValueOnce(
+              JSON.stringify({ commitMessage: "Write the shared file" }),
+            )
             .mockResolvedValue(
               JSON.stringify({ title: "Guest edit", body: "Shared file" }),
             );
@@ -1752,6 +1755,9 @@ describe.skipIf(!url)(
       let changeRepository = false;
       const generate = vi
         .spyOn(piDurable, "generateModelText")
+        .mockResolvedValueOnce(
+          JSON.stringify({ commitMessage: "Restore receipts on reload" }),
+        )
         .mockResolvedValueOnce("Invalid response")
         .mockResolvedValue(JSON.stringify({ title, body }));
       const forge = vi
@@ -1888,6 +1894,115 @@ describe.skipIf(!url)(
       } finally {
         forge.mockRestore();
         generate.mockRestore();
+        await workbench.closeInteractiveSession(threadId);
+      }
+    });
+
+    test("writes a fresh commit message for each fix pushed from the same Workbench thread", async () => {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const branch = `review-fixes-${randomUUID()}`;
+      const started = await app.inject({
+        method: "POST",
+        url: root,
+        headers,
+        payload: {
+          title: "Keep receipts",
+          branch,
+          agentProfileId: _botProfileId,
+        },
+      });
+      expect(started.statusCode, started.body).toBe(201);
+      const threadId = started.json().id as string;
+      const [thread] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, threadId));
+      const worktreePath = thread!.worktreePath;
+      const localGit = async (...args: string[]) =>
+        (
+          await execFileAsync("git", ["-C", worktreePath, ...args])
+        ).stdout.trim();
+      const remoteGit = async (...args: string[]) =>
+        (
+          await execFileAsync("git", [
+            "-C",
+            join(tempRoot, "forge/acme/app.git"),
+            ...args,
+          ])
+        ).stdout.trim();
+      const push = () =>
+        app.inject({
+          method: "POST",
+          url: `${root}/${threadId}/push-pr`,
+          headers,
+          payload: {},
+        });
+      const firstMessage = "Preserve the receipt when the page reloads";
+      const secondMessage = "Prevent duplicate receipts when a request retries";
+      let commitDraft = JSON.stringify({ commitMessage: firstMessage });
+      const draft = vi
+        .spyOn(piDurable, "generateModelText")
+        .mockImplementation(async ({ prompt }) =>
+          prompt.includes('"commitMessage"')
+            ? commitDraft
+            : JSON.stringify({
+                title: "Keep receipts",
+                body: "Retain receipt history.",
+              }),
+        );
+      const forge = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+        Response.json({
+          number: 31,
+          html_url: "https://forge.example/acme/app/pulls/31",
+          state: "open",
+          head: { ref: branch, sha: await remoteGit("rev-parse", branch) },
+          base: { ref: "main", sha: thread!.baseRevision },
+        }),
+      );
+      try {
+        await writeFile(join(worktreePath, "reload.txt"), "restore receipt\n");
+        const first = await push();
+        expect(first.statusCode, first.body).toBe(200);
+        expect(await remoteGit("log", "-1", "--format=%B", branch)).toBe(
+          firstMessage,
+        );
+
+        await writeFile(
+          join(worktreePath, "retry.txt"),
+          "deduplicate receipt\n",
+        );
+        commitDraft = "Invalid response";
+        const failed = await push();
+        expect(failed.statusCode, failed.body).toBe(502);
+        expect(failed.json().error.code).toBe(
+          "commit_message_generation_failed",
+        );
+        expect(await localGit("status", "--short")).toBe("?? retry.txt");
+        expect(await localGit("rev-parse", "HEAD")).toBe(first.json().headSha);
+        expect(await remoteGit("rev-parse", branch)).toBe(first.json().headSha);
+
+        commitDraft = JSON.stringify({ commitMessage: secondMessage });
+        const second = await push();
+        expect(second.statusCode, second.body).toBe(200);
+        const prompt = draft.mock.lastCall?.[0].prompt;
+        expect(prompt).toContain("+deduplicate receipt");
+        expect(prompt).not.toContain("+restore receipt");
+        expect(await remoteGit("log", "-2", "--format=%s", branch)).toBe(
+          `${secondMessage}\n${firstMessage}`,
+        );
+
+        draft.mockClear();
+        const unchanged = await push();
+        expect(unchanged.statusCode, unchanged.body).toBe(200);
+        expect(unchanged.json()).toMatchObject({
+          committed: false,
+          headSha: second.json().headSha,
+        });
+        expect(draft).not.toHaveBeenCalled();
+      } finally {
+        forge.mockRestore();
+        draft.mockRestore();
         await workbench.closeInteractiveSession(threadId);
       }
     });
