@@ -6,6 +6,33 @@ import type {
 
 export type { GitForgeProviderType };
 
+export function parseNextLink(header: string | null): string | null {
+  if (!header) return null;
+  const link = /\s*<([^>]+)>\s*/y;
+  const parameter =
+    /;\s*([^=;,\s]+)\s*(?:=\s*(?:"((?:[^"\\]|\\.)*)"|([^,;\s]+))\s*)?/y;
+  let offset = 0;
+  while (offset < header.length) {
+    link.lastIndex = offset;
+    const target = link.exec(header);
+    if (!target) return null;
+    offset = link.lastIndex;
+    while (header[offset] === ";") {
+      parameter.lastIndex = offset;
+      const field = parameter.exec(header);
+      if (!field) return null;
+      offset = parameter.lastIndex;
+      if (
+        field[1]!.toLowerCase() === "rel" &&
+        (field[2] ?? field[3] ?? "").toLowerCase().split(/\s+/).includes("next")
+      )
+        return target[1]!;
+    }
+    if (header[offset++] !== ",") return null;
+  }
+  return null;
+}
+
 export interface GitForgeConnection {
   id: number;
   username: string;

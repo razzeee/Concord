@@ -167,11 +167,4 @@ export function createRateLimitedFetcher(
   return { fetchJson, checkCancelled };
 }
 
-export function parseNextLink(linkHeader: string | null): string | null {
-  if (!linkHeader) return null;
-  for (const part of linkHeader.split(",")) {
-    const match = /<([^>]+)>\s*;\s*rel="next"/i.exec(part.trim());
-    if (match?.[1]) return match[1];
-  }
-  return null;
-}
+export { parseNextLink } from "@concord/git";

@@ -1,6 +1,10 @@
 import { commitShaSchema, repositoryFullNameSchema } from "@concord/contracts";
 import { z } from "zod";
-import { GitForgeRequestError, rethrowForgeConnectionError } from "./forge.js";
+import {
+  GitForgeRequestError,
+  parseNextLink,
+  rethrowForgeConnectionError,
+} from "./forge.js";
 
 export const issue = z.object({
   number: z.int(),
@@ -227,7 +231,7 @@ export function projectApi(
       if (
         !batch.length ||
         (!response.headers.get("x-next-page") &&
-          !response.headers.get("link")?.includes('rel="next"') &&
+          !parseNextLink(response.headers.get("link")) &&
           batch.length < 50)
       )
         return;

@@ -387,7 +387,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
           status: 200,
           headers: {
             "content-type": "application/json",
-            link: '<https://api.github.com/repos/acme/app/issues?state=all&per_page=100&page=2>; rel="next"',
+            link: '<https://api.github.com/repos/acme/app/issues?state=all&per_page=100&page=2>; type="application/json"; rel="next"',
           },
         },
       );
@@ -623,6 +623,30 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
     expect(issues).toHaveLength(2);
     expect(issues[0]!.bodyMarkdown).toContain("### Heading");
     expect(issues[1]!.parentExternalId).toBe("DC-1");
+  });
+
+  it("follows an unquoted next relation on GitLab keyset pages", async () => {
+    const next =
+      "https://gitlab.example.com/api/v4/projects/42/issues?cursor=a,b";
+    const issues = await fetchGitLabIssues(
+      {
+        baseUrl: "https://gitlab.example.com",
+        project: "grp/proj",
+        token: "gl-pat",
+      },
+      {
+        lookup,
+        fetchImpl: async (url) =>
+          String(url) === next
+            ? Response.json([{ iid: 2 }])
+            : Response.json([{ iid: 1 }], {
+                headers: {
+                  link: `<https://gitlab.example.com/first>; rel=first, <${next}>; rel=next`,
+                },
+              }),
+      },
+    );
+    expect(issues.map((issue) => issue.externalId)).toEqual(["#1", "#2"]);
   });
 
   it("fetches GitLab issues with keyset pagination, automatic offset fallback, and Epic/Milestone mapping", async () => {
