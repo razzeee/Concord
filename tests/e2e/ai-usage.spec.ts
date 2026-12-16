@@ -41,6 +41,15 @@ test("switches between workspace and personal provider usage", async ({
               lastCallAt: "2026-01-01T10:00:00Z",
               models: ["local/model"],
             },
+            {
+              ...totals,
+              kind: "workbench",
+              costUsd: 0.02,
+              missingCost: 0,
+              runId: "workbench-run",
+              lastCallAt: "2026-01-01T09:00:00Z",
+              models: ["local/other"],
+            },
           ],
         },
       });
@@ -98,4 +107,9 @@ test("switches between workspace and personal provider usage", async ({
   await expect(
     usage.getByRole("link", { name: "Analysis session" }),
   ).toHaveCount(0);
+  const filters = usage.getByRole("group", { name: "Filter runs by workflow" });
+  await filters.getByRole("button", { name: "Analysis session" }).click();
+  await expect(usage.getByTitle("workbench-run")).toHaveCount(0);
+  await filters.getByRole("button", { name: "All" }).click();
+  await expect(usage.getByTitle("workbench-run")).toBeVisible();
 });

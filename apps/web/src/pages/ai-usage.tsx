@@ -1,6 +1,13 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import {
+  flexRender,
+  getCoreRowModel,
+  getFilteredRowModel,
+  useReactTable,
+  type ColumnDef,
+} from "@tanstack/react-table";
 import type { AiUsageKind, AiUsageResponse } from "@concord/contracts";
 import {
   ActivityIcon,
@@ -345,6 +352,17 @@ function UsageSkeleton() {
   );
 }
 
+type UsageRun = AiUsageResponse["runs"][number];
+const emptyRuns: UsageRun[] = [];
+const runColumns: ColumnDef<UsageRun>[] = [
+  { accessorKey: "kind", header: "Run", filterFn: "equals" },
+  { accessorKey: "models", header: "Models" },
+  { accessorKey: "calls", header: "Calls" },
+  { accessorKey: "inputTokens", header: "Input" },
+  { accessorKey: "outputTokens", header: "Output" },
+  { accessorKey: "costUsd", header: "Cost" },
+];
+
 export function AiUsagePanel({
   workspaceId,
   canViewWorkspace,
@@ -358,7 +376,7 @@ export function AiUsagePanel({
   const canViewBotUsage = Boolean(canViewWorkspace);
   const scope = canViewBotUsage && !personal ? "workspace_bot" : "user_agent";
   const usage = useGetApiWorkspacesWorkspaceIdAiUsage(workspaceId, { scope });
-  const runs = usage.data?.runs ?? [];
+  const runs = usage.data?.runs ?? emptyRuns;
 
   const availableKinds = useMemo(() => {
     const seen = new Set<AiUsageKind>();
@@ -370,13 +388,23 @@ export function AiUsagePanel({
     kindFilter !== "all" && availableKinds.includes(kindFilter)
       ? kindFilter
       : "all";
-  const filteredRuns = useMemo(
+  const columnFilters = useMemo(
     () =>
       effectiveKindFilter === "all"
-        ? runs
-        : runs.filter((r) => r.kind === effectiveKindFilter),
-    [runs, effectiveKindFilter],
+        ? []
+        : [{ id: "kind", value: effectiveKindFilter }],
+    [effectiveKindFilter],
   );
+  const table = useReactTable({
+    data: runs,
+    columns: runColumns,
+    getRowId: (run) => `${run.kind}:${run.runId}`,
+    state: { columnFilters },
+    getCoreRowModel: getCoreRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    autoResetPageIndex: false,
+  });
+  const filteredRuns = table.getRowModel().rows;
 
   const modelBreakdown = useMemo(() => {
     const map = new Map<string, { runs: number; tokens: number }>();
@@ -589,20 +617,25 @@ export function AiUsagePanel({
 
           <div className="overflow-hidden rounded-lg border border-border/80 bg-card/70">
             <div className="hidden border-b border-border/70 bg-muted/35 px-4 py-2 text-2xs font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.1fr)_4.5rem_6rem_6rem_7.5rem] md:items-center md:gap-3">
-              <span>Run</span>
-              <span>Models</span>
-              <span className="text-right">Calls</span>
-              <span className="text-right">Input</span>
-              <span className="text-right">Output</span>
-              <span className="text-right">Cost</span>
+              {table.getFlatHeaders().map((header) => (
+                <span
+                  key={header.id}
+                  className={header.index < 2 ? undefined : "text-right"}
+                >
+                  {flexRender(
+                    header.column.columnDef.header,
+                    header.getContext(),
+                  )}
+                </span>
+              ))}
             </div>
 
             <ul className="divide-y divide-border/70">
-              {filteredRuns.map((run) => {
+              {filteredRuns.map(({ id, original: run }) => {
                 const { label, Icon } = kindMeta[run.kind];
                 return (
                   <li
-                    key={`${run.kind}:${run.runId}`}
+                    key={id}
                     className="grid grid-cols-1 gap-3 px-4 py-3 transition-colors hover:bg-muted/30 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.1fr)_4.5rem_6rem_6rem_7.5rem] md:items-center"
                   >
                     <div className="flex min-w-0 items-start gap-2.5">
