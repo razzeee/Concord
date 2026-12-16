@@ -3,7 +3,7 @@ import {
   createInitialWorkbenchSeenState,
   getWorkbenchThreadUnreadState,
   markWorkbenchThreadSeen,
-  matchesWorkbenchThreadSearch,
+  createThreadSearch,
   readWorkbenchSeenState,
   workbenchSeenStorageKey,
   writeWorkbenchSeenState,
@@ -22,7 +22,7 @@ const stories = [
   },
 ];
 
-describe("matchesWorkbenchThreadSearch", () => {
+describe("createThreadSearch", () => {
   const thread = {
     id: "t-1",
     title: "Implement cart totals",
@@ -31,27 +31,27 @@ describe("matchesWorkbenchThreadSearch", () => {
     storyPath: "product/stories/checkout-flow.md",
   };
 
-  test("matches empty or whitespace query", () => {
-    expect(matchesWorkbenchThreadSearch(thread, "", stories)).toBe(true);
-    expect(matchesWorkbenchThreadSearch(thread, "   ", stories)).toBe(true);
-  });
+  const search = createThreadSearch([thread], stories);
 
   test("matches title, branch, story path, and linked story title case-insensitively", () => {
-    expect(matchesWorkbenchThreadSearch(thread, "CART TOTALS", stories)).toBe(
-      true,
-    );
-    expect(matchesWorkbenchThreadSearch(thread, "impl-cart", stories)).toBe(
-      true,
-    );
-    expect(matchesWorkbenchThreadSearch(thread, "checkout-flow", stories)).toBe(
-      true,
-    );
-    expect(matchesWorkbenchThreadSearch(thread, "Redesign", stories)).toBe(
-      true,
-    );
-    expect(matchesWorkbenchThreadSearch(thread, "sso-login", stories)).toBe(
-      false,
-    );
+    for (const query of [
+      "CART TOTALS",
+      "impl-cart",
+      "checkout-flow",
+      "Redesign",
+      "   checout   ",
+    ]) {
+      expect(search(query)).toEqual([thread]);
+    }
+    expect(search("sso-login")).toEqual([]);
+  });
+
+  test("ranks an exact title ahead of a typo", () => {
+    const exact = { ...thread, id: "t-2", title: "Implement cart tools" };
+    expect(createThreadSearch([thread, exact], stories)("cart tools")).toEqual([
+      exact,
+      thread,
+    ]);
   });
 });
 
