@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useHotkeys } from "@tanstack/react-hotkeys";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,20 +32,13 @@ export function WorkbenchImageLightbox({
     onIndexChange((index + delta + images.length) % images.length);
   };
 
-  useEffect(() => {
-    if (!isOpen || !canNavigate || index === null) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        step(-1);
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        step(1);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, canNavigate, index, images.length, onIndexChange]);
+  useHotkeys(
+    [
+      { hotkey: "ArrowLeft", callback: () => step(-1) },
+      { hotkey: "ArrowRight", callback: () => step(1) },
+    ],
+    { target: window, enabled: isOpen && canNavigate, stopPropagation: false },
+  );
 
   return (
     <Dialog

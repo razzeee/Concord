@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useHotkeys } from "@tanstack/react-hotkeys";
+import { useRef, useState, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   omitUndefined,
@@ -122,42 +123,26 @@ export function QuestionComposer({
     );
     if (!q.multiSelect) advance(next);
   }
-  const shortcutStateRef = useRef({ collapsed, q, choose });
-  shortcutStateRef.current = { collapsed, q, choose };
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      const {
-        collapsed: isCollapsed,
-        q: currentQuestion,
-        choose: pick,
-      } = shortcutStateRef.current;
-      if (
-        isCollapsed ||
-        event.defaultPrevented ||
-        event.repeat ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        !/^[1-9]$/.test(event.key) ||
-        document.querySelector(
+  useHotkeys(
+    (["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const)
+      .slice(0, q.options.length)
+      .map((hotkey, index) => ({
+        hotkey,
+        callback: () => choose(index),
+        options: { requireReset: true },
+      })),
+    {
+      target: window,
+      enabled: () =>
+        !collapsed &&
+        !locked &&
+        !document.querySelector(
           '[role="dialog"],[role="alertdialog"],dialog[open]',
-        ) ||
-        (event.target instanceof HTMLElement &&
-          (event.target.isContentEditable ||
-            event.target.closest(
-              'textarea,input:not([type="checkbox"]):not([type="radio"]),select',
-            )))
-      )
-        return;
-      const index = Number(event.key) - 1;
-      if (currentQuestion.options[index]) {
-        event.preventDefault();
-        pick(index);
-      }
-    }
-    window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, []);
+        ),
+      ignoreDefaultPrevented: true,
+      stopPropagation: false,
+    },
+  );
 
   return (
     <section

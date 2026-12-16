@@ -1,5 +1,6 @@
+import { useHotkey } from "@tanstack/react-hotkeys";
 import * as concord from "@/api/generated/concord";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { PaletteIcon, SearchIcon } from "lucide-react";
 import type { Capability, Session, WorkspaceAction } from "@concord/contracts";
@@ -203,23 +204,16 @@ export function CommandPalette({
         draft.status,
       ),
   );
-  useEffect(() => {
-    function keydown(event: KeyboardEvent) {
-      if (
-        !event.defaultPrevented &&
-        !event.isComposing &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.metaKey !== event.ctrlKey &&
-        event.key.toLowerCase() === "k"
-      ) {
-        event.preventDefault();
-        if (!event.repeat) setOpen((value) => !value);
-      }
-    }
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
-  }, []);
+  useHotkey(
+    { default: "Control+K", alternates: ["Meta+K"] },
+    () => setOpen((value) => !value),
+    {
+      target: window,
+      requireReset: true,
+      ignoreDefaultPrevented: true,
+      stopPropagation: false,
+    },
+  );
   function item(
     label: string,
     href: string,
