@@ -152,6 +152,30 @@ test("participants share the PR order and see stale guides", async ({
   await expect(
     page.getByRole("dialog").getByRole("link").first(),
   ).toContainText("#9");
+  const first = peer.getByRole("dialog").getByRole("link").first();
+  const handle = page.getByRole("button", {
+    name: "Reorder PR #9",
+    exact: true,
+  });
+  await handle.dragTo(
+    page.getByRole("button", { name: "Reorder PR #8", exact: true }),
+    {
+      steps: 20,
+    },
+  );
+  await expect(first).toContainText("#8");
+  const keyboardHandle = peer.getByRole("button", {
+    name: "Reorder PR #9",
+    exact: true,
+  });
+  await keyboardHandle.press("Space");
+  await expect(keyboardHandle).toHaveAttribute("aria-pressed", "true");
+  await peer.keyboard.press("ArrowUp");
+  await expect(first).toContainText("#9");
+  await peer.keyboard.press("Space");
+  await expect(
+    page.getByRole("dialog").getByRole("link").first(),
+  ).toContainText("#9");
   await page.getByRole("button", { name: "Request guide for PR #8" }).click();
   await expect(peer.getByText("src/checkout.ts")).toBeVisible();
   stale = true;
