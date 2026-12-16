@@ -10755,6 +10755,7 @@ function ProductStories({
   );
   const searching = tab === "stories" && Boolean(filters.q);
   const allDrafts = canEdit ? (drafts.data?.drafts ?? []) : [];
+  const draftsReady = !canEdit || drafts.isSuccess;
   const unfinished = allDrafts.filter(isUnfinishedDraft);
   const query = filters.q?.toLowerCase();
   function matchesText({ artifact }: ContextDraft) {
@@ -11202,9 +11203,13 @@ function ProductStories({
             </Alert>
           ) : null}
 
-          {stories.isPending && !rows.length ? (
+          {!rows.length &&
+          (stories.isPending ||
+            (canEdit && drafts.isPending && stories.isSuccess)) ? (
             <ListSkeleton label="Loading stories" rowClassName="h-14" />
-          ) : isNotIndexedError(stories.error) && !rows.length ? (
+          ) : isNotIndexedError(stories.error) &&
+            !rows.length &&
+            draftsReady ? (
             <SourcesRequiredEmpty
               title="No stories yet"
               description="Stories are read from the context repository. They appear here once it is connected and indexed."
@@ -11509,6 +11514,7 @@ function ProductStories({
               })}
             </StoryList>
           ) : stories.isSuccess &&
+            draftsReady &&
             (!matchingPaths.size || matchingStories.isSuccess) ? (
             <Empty variant="outline">
               <EmptyHeader>
