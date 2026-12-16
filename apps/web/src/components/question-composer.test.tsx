@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { QuestionComposer } from "./question-composer";
@@ -42,6 +42,14 @@ test("number shortcuts leave typed answers and hidden questions alone", async ()
   );
   const desktop = () => screen.getByRole("checkbox", { name: /Desktop/ });
   const mobile = () => screen.getByRole("checkbox", { name: /Mobile/ });
+  fireEvent.keyDown(document.body, { key: "1", isComposing: true });
+  expect(desktop()).not.toBeChecked();
+  const dialog = document.createElement("dialog");
+  document.body.append(dialog);
+  dialog.open = true;
+  await user.keyboard("1");
+  dialog.remove();
+  expect(desktop()).not.toBeChecked();
   await user.keyboard("1");
   expect(desktop()).toBeChecked();
   const custom = () => screen.getByRole("textbox", { name: "Custom answer" });

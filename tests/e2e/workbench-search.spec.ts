@@ -414,10 +414,15 @@ test("searches Workbench messages from the rail and command palette", async ({
   const pending = page.getByRole("region", { name: "Pending question" });
   await pending.getByRole("radio", { name: question.answer }).click();
   await expect(pending).toHaveCount(0);
-  await page.keyboard.press("Control+k");
+  const palette = page.getByPlaceholder(/Search pages, documents/);
   await page
-    .getByPlaceholder(/Search pages, documents/)
-    .fill("search messages");
+    .getByRole("button", { name: "Search or jump to commands" })
+    .click();
+  await expect(palette).toBeVisible();
+  await page.keyboard.press("Meta+k");
+  await expect(palette).toBeHidden();
+  await page.keyboard.press("Control+k");
+  await palette.fill("search messages");
   await page.getByRole("option", { name: "Search messages" }).click();
   await expect(input).toBeVisible();
   await searchFor("Remove the importer");
