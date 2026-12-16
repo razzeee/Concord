@@ -674,7 +674,7 @@ export function SchedulesView({
       <div className="min-w-0">
         <h1 className={pageTitle}>Schedules</h1>
         <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-          Start Runs in shared Workbench threads at a set time or by webhook.
+          Start a Workbench thread at a set time or by webhook.
         </p>
       </div>
       {canManage && hasPrimaryRepo ? (
@@ -872,7 +872,7 @@ export function SchedulesView({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="truncate text-base font-semibold">
+                        <h2 className="wrap-anywhere text-base font-semibold">
                           {detailSchedule.name}
                         </h2>
                         <Badge
@@ -985,18 +985,16 @@ export function SchedulesView({
 
                 <div className="flex flex-col gap-3 p-4">
                   <div className="flex flex-col gap-1">
-                    <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-                      Prompt
-                    </div>
-                    <p className="whitespace-pre-wrap rounded-md border bg-muted/30 p-2.5 text-xs leading-relaxed">
+                    <div className="text-sm font-semibold">Prompt</div>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
                       {detailSchedule.prompt}
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                    <div className="flex items-center gap-2 rounded-md border px-2.5 py-1.5">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <BotIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-mono text-2xs">
+                      <span className="wrap-anywhere">
                         {detailSchedule.agentProfileName ?? "Missing bot"}
                         {detailSchedule.modelOverride
                           ? ` · ${detailSchedule.modelOverride}`
@@ -1005,9 +1003,9 @@ export function SchedulesView({
                             : ""}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 rounded-md border px-2.5 py-1.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-mono text-2xs">
+                      <span className="font-mono wrap-anywhere">
                         base:{" "}
                         {detailSchedule.baseBranch || primaryDefaultBranch}
                       </span>
@@ -1035,9 +1033,7 @@ export function SchedulesView({
                     )}
                   {detailNextRuns.length > 0 && (
                     <div className="flex flex-col gap-1.5">
-                      <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
-                        Next 3 runs
-                      </div>
+                      <div className="text-sm font-semibold">Next 3 runs</div>
                       <ul className="flex flex-col gap-1 font-mono text-2xs text-muted-foreground">
                         {detailNextRuns.map((iso) => (
                           <li
@@ -1059,7 +1055,7 @@ export function SchedulesView({
 
                 <div className="flex flex-col gap-3 p-4">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                    <h3 className="text-sm font-semibold">
                       {selectedRunId ? "Selected run" : "Run history"}
                     </h3>
                     {detail && (
@@ -1327,7 +1323,7 @@ function LedgerGroup({
     <section className="flex flex-col gap-1.5">
       <h2
         className={cn(
-          "px-1 text-2xs font-medium uppercase tracking-wider",
+          "px-1 text-sm font-medium",
           tone === "attention" ? "text-warning" : "text-muted-foreground",
         )}
       >
@@ -1353,7 +1349,8 @@ function LedgerGroup({
               <button
                 type="button"
                 onClick={() => onSelect(item.id)}
-                className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                aria-current={isSelected ? "true" : undefined}
+                className="flex min-w-0 flex-1 items-start gap-2.5 rounded-sm text-start focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <span
                   className={cn(
@@ -1362,11 +1359,11 @@ function LedgerGroup({
                   )}
                 />
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                    <span className="wrap-anywhere text-sm font-medium">
                       {item.name}
                     </span>
-                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {item.latestRun
                         ? `${runStatusLabel(item.latestRun.status)} · ${formatRelativeTime(item.latestRun.createdAt)}`
                         : item.status === "paused"
@@ -1820,7 +1817,11 @@ function ScheduleFormDialog({
                   )
                 }
                 onKeyDown={(e) => {
-                  if (!showSkillMenu) return;
+                  if (!showSkillMenu || e.nativeEvent.isComposing) return;
+                  if (e.key === "Tab" && (e.shiftKey || !menuItems.length)) {
+                    setDismissedTriggerKey(triggerKey);
+                    return;
+                  }
                   if (e.key === "ArrowDown") {
                     e.preventDefault();
                     setHighlightedIndex((i) =>
@@ -1835,6 +1836,7 @@ function ScheduleFormDialog({
                     );
                   } else if (
                     (e.key === "Enter" || e.key === "Tab") &&
+                    !e.shiftKey &&
                     menuItems.length > 0
                   ) {
                     e.preventDefault();

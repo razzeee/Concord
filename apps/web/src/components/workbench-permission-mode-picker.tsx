@@ -71,12 +71,12 @@ export function WorkbenchPermissionModePicker({
     variant === "composer" ? (
       <InputGroupButton
         type="button"
-        size="sm"
+        size="xs"
         variant="ghost"
         disabled={disabled || pending}
         aria-label={`Permissions: ${label}`}
         className={cn(
-          "h-7 gap-1.5 px-2 text-xs",
+          "text-xs",
           isFullAccess
             ? "text-warning hover:text-warning"
             : "text-muted-foreground hover:text-foreground",
