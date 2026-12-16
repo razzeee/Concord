@@ -1,9 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { selectComboboxOption } from "./combobox";
 
-test("bulk edits publish one batch and report concurrent draft changes", async ({
-  page,
-}) => {
+async function setup(page: Page) {
   const workspaceId = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${workspaceId}`;
   const revision = "a".repeat(40);
@@ -49,6 +47,7 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
   }));
   const batches: unknown[] = [];
   let review = false;
+  let canEdit = true;
   const updated: unknown[] = [];
   await page.route("/api/**", async (route) => {
     const request = route.request();
@@ -71,8 +70,10 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
         return route.fulfill({
           status: 409,
           json: {
-            code: "draft_changed",
-            message: "Another editor saved changes.",
+            error: {
+              code: "draft_changed",
+              message: "Another editor saved changes.",
+            },
           },
         });
       return route.fulfill({ json: drafts[0] });
@@ -87,8 +88,10 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
           name: "Atlas",
           contextPublicationMode: review ? "forge_review" : "direct",
           archivedAt: null,
-          actions: ["workspace.view", "product.use"],
-          roles: ["product_owner"],
+          actions: canEdit
+            ? ["workspace.view", "product.use"]
+            : ["workspace.view"],
+          roles: canEdit ? ["product_owner"] : ["viewer"],
           capabilities: ["core", "product"],
         },
       ],
@@ -114,9 +117,41 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
     };
     return route.fulfill({ json: responses[pathname] ?? [] });
   });
-  await page.goto("/atlas/product");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
+  return {
+    base,
+    stories,
+    drafts,
+    batches,
+    updated,
+    button,
+    user,
+    revision,
+    useReview: () => {
+      review = true;
+    },
+    setEditAccess: (allowed: boolean) => {
+      canEdit = allowed;
+    },
+  };
+}
+
+test("bulk edits publish one batch and report concurrent draft changes", async ({
+  page,
+}) => {
+  const {
+    base,
+    stories,
+    drafts,
+    batches,
+    updated,
+    button,
+    user,
+    revision,
+    useReview,
+  } = await setup(page);
+  await page.goto("/atlas/product");
   const sort = page.getByLabel("Sort stories");
   const titles = page.getByRole("link", {
     name: /^(Email receipts|Download invoices|View payment history)$/,
@@ -184,7 +219,7 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
       },
     },
   ]);
-  review = true;
+  useReview();
   await page.reload();
   await button("Select stories").click();
   await button("Select all").click();
@@ -205,6 +240,9 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
   await button("Update 2 stories").click();
   await expect(dialog).toContainText("Updated 1 of 2 stories");
   await expect(dialog.getByRole("alert")).toContainText("Download invoices");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Another editor saved changes.",
+  );
   await expect(button("Retry failed saves")).toHaveCount(0);
   expect(updated).toHaveLength(2);
   expect(updated[0]).toMatchObject({
@@ -225,3 +263,150 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
     page.getByRole("link", { name: "Email receipts" }),
   ).toHaveAttribute("href", /\/drafts\/1$/);
 });
+
+test("an empty published list waits for unpublished changes before offering a first story", async ({
+  page,
+}) => {
+  const { base, stories, drafts, button } = await setup(page);
+  stories.length = 0;
+  await page.route(`**${base}/stories/drafts`, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: { message: "Drafts unavailable." } },
+    }),
+  );
+  await page.goto("/atlas/product");
+  await expect(
+    page.getByText("Could not load unpublished changes"),
+  ).toBeVisible();
+  await expect(page.getByText("No stories yet")).toHaveCount(0);
+  await page.unroute(`**${base}/stories/drafts`);
+  await button("Retry").click();
+  await expect(
+    page.getByRole("link", { name: "Email receipts" }),
+  ).toBeVisible();
+  drafts.length = 0;
+  await page.reload();
+  await expect(page.getByText("No stories yet")).toBeVisible();
+});
+
+test("an offline review waits for an explicit retry and a lost reply blocks duplicates", async ({
+  page,
+}) => {
+  const { base, button, useReview } = await setup(page);
+  useReview();
+  let requests = 0;
+  await page.route(`**${base}/stories/bulk-edit`, (route) => {
+    requests++;
+    return route.abort("connectionreset");
+  });
+  await page.goto("/atlas/product");
+  await button("Select stories").click();
+  await button("Select all").click();
+  await button("Edit selected (3)").click();
+  await page.getByLabel("Artifact status").selectOption("approved");
+  await page.context().setOffline(true);
+  const dialog = page.getByRole("dialog");
+  await expect(button("Request review")).toBeDisabled();
+  await expect(dialog.getByRole("alert")).toContainText("Reconnect");
+  await page.context().setOffline(false);
+  await expect(button("Request review")).toBeEnabled();
+  await expect(dialog.getByLabel("Artifact status")).toHaveValue("approved");
+  expect(requests).toBe(0);
+  await button("Request review").click();
+  await expect(dialog.getByRole("alert")).toContainText("Check open reviews");
+  await expect(button("Request review")).toBeDisabled();
+  expect(requests).toBe(1);
+  await button("Cancel").click();
+  await expect(dialog).toBeHidden();
+});
+
+async function updateDrafts(page: Page) {
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.goto("/atlas/product");
+  await button("Select stories").click();
+  await page.getByLabel("Bulk edit target").selectOption("changes");
+  await button("Select all").click();
+  await button("Edit selected (2)").click();
+  await page.getByLabel("Artifact status").selectOption("approved");
+  await button("Update 2 stories").click();
+  return page.getByRole("dialog");
+}
+
+test("losing edit access during a save stops the rest of the batch", async ({
+  page,
+}) => {
+  const { base, drafts, updated, setEditAccess } = await setup(page);
+  const reply = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route(`**${base}/drafts/${drafts[0]!.id}`, async (route) => {
+    started.resolve();
+    await reply.promise;
+    await route.fulfill({ json: drafts[0] });
+  });
+  const dialog = await updateDrafts(page);
+  await started.promise;
+  setEditAccess(false);
+  await expect(dialog).toBeHidden({ timeout: 10000 });
+  const completed = page.waitForResponse(
+    (response) => response.request().method() === "PATCH",
+  );
+  reply.resolve();
+  await completed;
+  setEditAccess(true);
+  await expect(
+    page.getByRole("button", { name: "Select stories" }),
+  ).toBeVisible({ timeout: 10000 });
+  expect(updated).toHaveLength(0);
+});
+
+test("retry keeps the original version and skips a concurrent edit", async ({
+  page,
+}) => {
+  const { base, button, drafts, updated } = await setup(page);
+  const attempts: unknown[] = [];
+  await page.route(`**${base}/drafts/${drafts[0]!.id}`, (route) => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) return route.abort("connectionreset");
+    return route.fulfill({ json: drafts[0] });
+  });
+  const dialog = await updateDrafts(page);
+  await expect(dialog).toContainText("Could not confirm the save.");
+  await button("Retry failed saves").click();
+  await expect(dialog).toContainText("Updated 1 of 2 stories");
+  await expect(dialog).toContainText("Another editor saved changes.");
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(attempts[1]).toMatchObject({
+    expectedUpdatedAt: drafts[0]!.updatedAt,
+  });
+  expect(updated).toHaveLength(1);
+  await expect(button("Retry failed saves")).toHaveCount(0);
+});
+
+for (const status of [401, 403]) {
+  test(`bulk saves stop after ${status}`, async ({ page }) => {
+    const { base, button } = await setup(page);
+    let attempts = 0;
+    await page.route(`**${base}/drafts/*`, (route) => {
+      attempts++;
+      return route.fulfill({
+        status,
+        json: {
+          error: {
+            message:
+              status === 401 ? "Sign in again." : "Editing access revoked.",
+          },
+        },
+      });
+    });
+    const dialog = await updateDrafts(page);
+    await expect(dialog).toContainText("Updated 0 of 2 stories");
+    expect(attempts).toBe(1);
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Download invoices: Not attempted",
+    );
+    await expect(button("Retry failed saves")).toHaveCount(0);
+  });
+}
