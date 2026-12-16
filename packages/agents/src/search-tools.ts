@@ -263,7 +263,7 @@ export function createGrepTool() {
       let matcher: RegExp;
       try {
         const source = args.literal
-          ? args.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+          ? RegExp.escape(args.pattern)
           : args.pattern;
         matcher = new RegExp(source, args.ignoreCase ? "i" : "");
       } catch (err) {
