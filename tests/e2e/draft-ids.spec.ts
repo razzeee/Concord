@@ -814,6 +814,16 @@ test("keeps the original AI sources when the first story save needs a rebase", a
     assistance,
   });
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByLabel("Title", { exact: true }).fill("Updated receipt");
+  await page.goto("/product-workspace/product");
+  const patch = page.waitForRequest((request) => request.method() === "PATCH");
+  await page
+    .getByRole("link", { name: "Restore unsaved edits: Updated receipt" })
+    .click();
+  const update = (await patch).postDataJSON();
+  expect(update.title).toBe("Updated receipt");
+  expect(update).not.toHaveProperty("assistance");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 });
 
 test("drafts a story without losing notes or intervening edits", async ({
