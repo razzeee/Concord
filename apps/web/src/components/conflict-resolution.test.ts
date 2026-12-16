@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DraftArtifactInput } from "@concord/contracts";
 import {
   applyConflictChoice,
+  computeLineDiff,
   conflictFieldLabel,
   type ConflictEntry,
 } from "./conflict-resolution";
@@ -18,6 +19,15 @@ const baseArtifact: DraftArtifactInput = {
 };
 
 describe("conflict-resolution helpers", () => {
+  it("keeps unchanged lines around a small edit in a long draft", () => {
+    const base = Array.from({ length: 250 }, (_, i) => `Line ${i}`).join("\n");
+    const lines = computeLineDiff(base, base.replace("Line 120", "Updated"));
+    expect(lines.filter((line) => line.kind !== "same")).toEqual([
+      { kind: "remove", text: "Line 120" },
+      { kind: "add", text: "Updated" },
+    ]);
+  });
+
   it("maps known fields to human-readable labels", () => {
     expect(conflictFieldLabel("title")).toBe("Title");
     expect(conflictFieldLabel("markdown")).toBe("Content");
