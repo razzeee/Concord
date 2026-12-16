@@ -1,4 +1,19 @@
 import type { ThemeAppearance, ThemeColors } from "@concord/contracts";
+import {
+  formatHex,
+  modeRgb,
+  modeLrgb,
+  modeOklch,
+  modeP3,
+  useMode,
+  wcagContrast,
+  wcagLuminance,
+} from "culori/fn";
+
+const rgb = useMode(modeRgb);
+const oklch = useMode(modeOklch);
+useMode(modeLrgb);
+useMode(modeP3);
 
 type Rgb = { r: number; g: number; b: number };
 type Rgba = Rgb & { a: number };
@@ -7,120 +22,30 @@ type Oklch = { l: number; c: number; h: number };
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 
-function toHexByte(channel: number): string {
-  return clamp(Math.round(channel * 255), 0, 255)
-    .toString(16)
-    .padStart(2, "0");
-}
-
 export function rgbToHex({ r, g, b }: Rgb): string {
-  return `#${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`;
+  return formatHex({ mode: "rgb", r, g, b });
 }
 
 export function hexToRgb(hex: string): Rgb | null {
-  const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!match) return null;
-  const raw = match[1]!;
-  return {
-    r: Number.parseInt(raw.slice(0, 2), 16) / 255,
-    g: Number.parseInt(raw.slice(2, 4), 16) / 255,
-    b: Number.parseInt(raw.slice(4, 6), 16) / 255,
-  };
-}
-
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
-
-function linearToSrgb(c: number): number {
-  const clamped = clamp(c, 0, 1);
-  return clamped <= 0.0031308
-    ? 12.92 * clamped
-    : 1.055 * clamped ** (1 / 2.4) - 0.055;
-}
-
-function linearP3ToLinearSrgb({ r, g, b }: Rgb): Rgb {
-  return {
-    r: 1.2249401 * r - 0.2249401 * g,
-    g: -0.0420569 * r + 1.0420569 * g,
-    b: -0.0196376 * r - 0.0786361 * g + 1.0982737 * b,
-  };
+  if (!/^#[0-9a-f]{6}$/i.test(hex.trim())) return null;
+  const { r, g, b } = rgb(hex.trim())!;
+  return { r, g, b };
 }
 
 function parseRgba(input: string): Rgba | null {
-  const trimmed = input.trim();
-  const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(
-    trimmed,
-  );
-  if (hexMatch) {
-    const raw = hexMatch[1]!;
-    if (raw.length === 3 || raw.length === 4) {
-      const r = Number.parseInt(raw[0]! + raw[0]!, 16) / 255;
-      const g = Number.parseInt(raw[1]! + raw[1]!, 16) / 255;
-      const b = Number.parseInt(raw[2]! + raw[2]!, 16) / 255;
-      const a =
-        raw.length === 4 ? Number.parseInt(raw[3]! + raw[3]!, 16) / 255 : 1;
-      return { r, g, b, a };
-    }
-    const r = Number.parseInt(raw.slice(0, 2), 16) / 255;
-    const g = Number.parseInt(raw.slice(2, 4), 16) / 255;
-    const b = Number.parseInt(raw.slice(4, 6), 16) / 255;
-    const a = raw.length === 8 ? Number.parseInt(raw.slice(6, 8), 16) / 255 : 1;
-    return { r, g, b, a };
-  }
-
-  const colorFnMatch =
-    /^color\(\s*(srgb|display-p3)\s+([0-9.+-]+%?)\s+([0-9.+-]+%?)\s+([0-9.+-]+%?)(?:\s*\/\s*([0-9.+-]+%?))?\s*\)$/i.exec(
-      trimmed,
-    );
-  if (colorFnMatch) {
-    const space = colorFnMatch[1]!.toLowerCase();
-    const parseUnit = (raw: string) =>
-      raw.endsWith("%") ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
-    const c1 = parseUnit(colorFnMatch[2]!);
-    const c2 = parseUnit(colorFnMatch[3]!);
-    const c3 = parseUnit(colorFnMatch[4]!);
-    const a = colorFnMatch[5] ? clamp(parseUnit(colorFnMatch[5]), 0, 1) : 1;
-    if ([c1, c2, c3, a].some((n) => Number.isNaN(n))) return null;
-    if (space === "display-p3") {
-      const lin = linearP3ToLinearSrgb({
-        r: srgbToLinear(clamp(c1, 0, 1)),
-        g: srgbToLinear(clamp(c2, 0, 1)),
-        b: srgbToLinear(clamp(c3, 0, 1)),
-      });
-      return {
-        r: linearToSrgb(lin.r),
-        g: linearToSrgb(lin.g),
-        b: linearToSrgb(lin.b),
-        a,
-      };
-    }
-    return { r: clamp(c1, 0, 1), g: clamp(c2, 0, 1), b: clamp(c3, 0, 1), a };
-  }
-
-  const rgbFnMatch =
-    /^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/i.exec(
-      trimmed,
-    );
-  if (rgbFnMatch) {
-    const r = clamp(Number.parseFloat(rgbFnMatch[1]!) / 255, 0, 1);
-    const g = clamp(Number.parseFloat(rgbFnMatch[2]!) / 255, 0, 1);
-    const b = clamp(Number.parseFloat(rgbFnMatch[3]!) / 255, 0, 1);
-    const rawA = rgbFnMatch[4];
-    const a = rawA
-      ? clamp(
-          rawA.endsWith("%")
-            ? Number.parseFloat(rawA) / 100
-            : Number.parseFloat(rawA),
-          0,
-          1,
-        )
-      : 1;
-    if ([r, g, b, a].some((n) => Number.isNaN(n))) return null;
-    return { r, g, b, a };
-  }
-
-  return null;
+  const value = input.trim();
+  if (!/^(?:#|rgba?\(|color\(\s*(?:srgb|display-p3)\s)/i.test(value))
+    return null;
+  const color = rgb(value);
+  if (!color) return null;
+  const { r, g, b, alpha = 1 } = color;
+  if (![r, g, b, alpha].every(Number.isFinite)) return null;
+  return {
+    r: clamp(r, 0, 1),
+    g: clamp(g, 0, 1),
+    b: clamp(b, 0, 1),
+    a: clamp(alpha, 0, 1),
+  };
 }
 
 export function compositeOver(fg: Rgba, bgHex: string): Rgb {
@@ -144,66 +69,25 @@ export function parseColorToHex(
   return rgbToHex(compositeOver(rgba, backdropHex));
 }
 
+function themeRgb(hex: string) {
+  return { mode: "rgb" as const, ...(hexToRgb(hex) ?? { r: 0, g: 0, b: 0 }) };
+}
+
 export function relativeLuminance(hex: string): number {
-  const rgb = hexToRgb(hex);
-  if (!rgb) return 0;
-  const r = srgbToLinear(rgb.r);
-  const g = srgbToLinear(rgb.g);
-  const b = srgbToLinear(rgb.b);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return wcagLuminance(themeRgb(hex));
 }
 
 export function contrastRatio(hexA: string, hexB: string): number {
-  const l1 = relativeLuminance(hexA);
-  const l2 = relativeLuminance(hexB);
-  const lighter = Math.max(l1, l2);
-  const darker = Math.min(l1, l2);
-  return (lighter + 0.05) / (darker + 0.05);
+  return wcagContrast(themeRgb(hexA), themeRgb(hexB));
 }
 
 export function hexToOklch(hex: string): Oklch {
-  const rgb = hexToRgb(hex) ?? { r: 0, g: 0, b: 0 };
-  const r = srgbToLinear(rgb.r);
-  const g = srgbToLinear(rgb.g);
-  const b = srgbToLinear(rgb.b);
-
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-
-  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
-  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-  const bLab = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-
-  const c = Math.sqrt(a * a + bLab * bLab);
-  const h = c < 1e-6 ? 0 : ((Math.atan2(bLab, a) * 180) / Math.PI + 360) % 360;
-  return { l: clamp(L, 0, 1), c, h };
+  const { l, c, h = 0 } = oklch(themeRgb(hex));
+  return { l, c, h };
 }
 
 export function oklchToHex({ l, c, h }: Oklch): string {
-  const L = clamp(l, 0, 1);
-  const C = Math.max(0, c);
-  const rad = (h * Math.PI) / 180;
-  const a = C * Math.cos(rad);
-  const bLab = C * Math.sin(rad);
-
-  const l_ = L + 0.3963377774 * a + 0.2158037573 * bLab;
-  const m_ = L - 0.1055613458 * a - 0.0638541728 * bLab;
-  const s_ = L - 0.0894841775 * a - 1.291485548 * bLab;
-
-  const l3 = l_ * l_ * l_;
-  const m3 = m_ * m_ * m_;
-  const s3 = s_ * s_ * s_;
-
-  const r = +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
-  const g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
-  const b = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3;
-
-  return rgbToHex({
-    r: linearToSrgb(r),
-    g: linearToSrgb(g),
-    b: linearToSrgb(b),
-  });
+  return formatHex({ mode: "oklch", l: clamp(l, 0, 1), c: Math.max(0, c), h });
 }
 
 export function mixHex(hexA: string, hexB: string, ratioB: number): string {
