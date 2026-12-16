@@ -5,6 +5,7 @@ import {
   readBoundedText,
 } from "@concord/git";
 import { z } from "zod";
+import pRetry from "p-retry";
 import { discoveredAgentModelsSchema } from "@concord/contracts";
 
 const MAX_SKILL_BYTES = 1024 * 1024;
@@ -49,15 +50,29 @@ export async function fetchDirectSkill(url: string) {
 }
 
 export async function fetchGitHubSkillText(url: string, fetchImpl = fetch) {
-  const response = await fetchImpl(url, {
-    headers: {
-      Accept: "text/plain, text/markdown",
-      "User-Agent": "concord-skills",
+  const signal = AbortSignal.timeout(15_000);
+  return pRetry(
+    async () => {
+      const response = await fetchImpl(url, {
+        headers: {
+          Accept: "text/plain, text/markdown",
+          "User-Agent": "concord-skills",
+        },
+        redirect: "error",
+        signal,
+      });
+      return readSuccessfulText(response, MAX_SKILL_BYTES);
     },
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
-  });
-  return readSuccessfulText(response, MAX_SKILL_BYTES);
+    {
+      signal,
+      retries: 2,
+      minTimeout: 250,
+      randomize: true,
+      shouldRetry: ({ error }) =>
+        error instanceof UpstreamHttpError &&
+        (error.status === 502 || error.status === 504),
+    },
+  );
 }
 
 export async function fetchModelList(
