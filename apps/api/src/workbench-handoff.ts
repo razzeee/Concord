@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -22,6 +22,7 @@ import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { readableProfile } from "./workbench-followups.js";
 import type { pushInput } from "./workbench-actions.js";
 import { withThreadMutation } from "./workbench-thread-lock.js";
+import { withTemporaryWorkbenchIndex } from "./workbench-git-index.js";
 
 const git = promisify(execFile);
 export async function previewTree(
@@ -30,31 +31,16 @@ export async function previewTree(
   paths: string[] = [],
 ) {
   commitShaSchema.parse(base);
-  const objects = (
-    await git(
-      "git",
-      ["rev-parse", "--path-format=absolute", "--git-path", "objects"],
-      { cwd },
-    )
-  ).stdout.trim();
-  const dir = await mkdtemp(join(tmpdir(), "concord-preview-"));
-  const maxBuffer = 1024 * 1024;
-  const run = async (...args: string[]) =>
-    (
-      await git("git", ["--literal-pathspecs", ...args], {
-        cwd,
-        env: {
-          ...process.env,
-          GIT_INDEX_FILE: join(dir, "index"),
-          GIT_OBJECT_DIRECTORY: join(dir, "objects"),
-          GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
-        },
-        timeout: 15000,
-        maxBuffer,
-      })
-    ).stdout;
-  try {
-    await mkdir(join(dir, "objects"));
+  return withTemporaryWorkbenchIndex(cwd, async ({ env }) => {
+    const run = async (...args: string[]) =>
+      (
+        await git("git", ["--literal-pathspecs", ...args], {
+          cwd,
+          env: { ...process.env, ...env },
+          timeout: 15000,
+          maxBuffer: 1024 * 1024,
+        })
+      ).stdout;
     const head = (await run("rev-parse", "HEAD")).trim();
     await run("read-tree", base);
     await run("add", "-A", "--", ...paths);
@@ -97,9 +83,7 @@ export async function previewTree(
       .split("\0")
       .filter(Boolean);
     return { head, tree, patch, names };
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  });
 }
 export class HandoffRecoveryRequired extends Error {}
 export function containsCredentials(patch: string) {
