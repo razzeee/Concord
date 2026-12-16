@@ -1554,12 +1554,14 @@ describe.skipIf(!url)(
               protected: true,
               commit: { sha: baseRevision },
             });
-          if (path.endsWith("/pulls") && auth === "Bearer installation") {
-            if (init?.method === "POST") {
+          if (path.endsWith("/pulls")) {
+            if (init?.method === "POST" && auth === "Bearer individual") {
               requests++;
               body = JSON.parse(String(init.body)).body;
               throw new Error("Lost response");
             }
+            if (auth !== "Bearer installation" || init?.method === "POST")
+              throw new Error("Unexpected pull request credentials");
             return Response.json([
               {
                 id: 9,
@@ -1662,6 +1664,8 @@ describe.skipIf(!url)(
         const retry = (await post("/preview")).json().digest;
         expect((await post("", retry)).statusCode).toBe(502);
         expect(requests).toBe(1);
+        expect(body).toContain("Review\n\n---");
+        expect(body).toContain("Created by Concord.");
         const issued = writeTokens;
         expect((await post("", digest)).statusCode).toBe(409);
         const recovered = await post("", retry);

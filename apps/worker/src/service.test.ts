@@ -10146,6 +10146,10 @@ integration("workspace worker durability", () => {
   test("review opening recovers from a sanitized remote failure without losing branch history or duplicating the pull request", async () => {
     const fixture = await createReviewPublication();
     const [review] = await database.db.select().from(contextReviews);
+    await database.db
+      .update(gitForgeConnections)
+      .set({ managed: true })
+      .where(eq(gitForgeConnections.id, review!.gitForgeConnectionId));
     const pullRequest = {
       id: 91,
       number: 12,
@@ -10226,7 +10230,7 @@ integration("workspace worker durability", () => {
       beforeCreate: expect.any(Function),
       fullName: "worker/context",
       title: "Concord context review: Reviewed payments",
-      body: `Review the Concord context draft at \`${fixture.path}\`.`,
+      body: `Review the Concord context draft at \`${fixture.path}\`.\n\nCreated by Concord on behalf of \`Worker\`.`,
       head: review!.headBranch,
       base: "main",
       operationId: fixture.operationId,

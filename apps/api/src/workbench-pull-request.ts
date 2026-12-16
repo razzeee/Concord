@@ -105,7 +105,7 @@ export function workbenchPullRequest(
   },
   requireAccess: (
     tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
-  ) => Promise<void>,
+  ) => Promise<GitForgeProvider | undefined>,
 ) {
   const id = requestKey(threadId);
   const digest = createHash("sha256")
@@ -125,12 +125,13 @@ export function workbenchPullRequest(
       });
     },
     async create(title: string, body: string) {
-      await db.transaction(async (tx) => {
-        await requireAccess(tx);
+      const author = await db.transaction(async (tx) => {
+        const personal = await requireAccess(tx);
         await tx.insert(requests).values({ id, threadId, actorId, digest });
+        return personal ?? provider;
       });
       try {
-        return await provider.createPullRequest(target.fullName, {
+        return await author.createPullRequest(target.fullName, {
           head: target.head,
           base: target.base,
           operationId: digest,
