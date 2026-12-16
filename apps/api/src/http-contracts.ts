@@ -1415,6 +1415,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       linkedPullRequests: c.linkedPullRequestsSchema,
       commandGrants: z.array(c.workbenchCommandGrantSchema),
       canApproveCommands: boolean,
+      canSwitchPersonalAgent: boolean.optional(),
     }),
   ),
   "DELETE /workbench/threads/:threadId/command-grants/:grantId": noContent,

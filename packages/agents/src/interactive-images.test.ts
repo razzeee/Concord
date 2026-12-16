@@ -9,6 +9,7 @@ import {
 import { expect, test, vi } from "vitest";
 import {
   openInteractivePiSession,
+  readInteractiveEntryImage,
   WorkbenchImageError,
   type InteractiveSessionHandle,
 } from "./interactive.js";
@@ -90,6 +91,9 @@ test("submits user images with and without text and retrieves image bytes by ent
     expect(firstImage).not.toBeNull();
     expect(firstImage!.mimeType).toBe("image/png");
     expect(firstImage!.data.byteLength).toBeGreaterThan(0);
+    expect(
+      await readInteractiveEntryImage(storageDir, userItems[0]!.id, 0),
+    ).toEqual(firstImage);
 
     expect(await session.getEntryImage(userItems[0]!.id, 1)).toBeNull();
     expect(await session.getEntryImage("not-a-number", 0)).toBeNull();

@@ -25,4 +25,5 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200 = {
   linkedPullRequests: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200LinkedPullRequestsItem[];
   commandGrants: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandGrantsItem[];
   canApproveCommands: boolean;
+  canSwitchPersonalAgent?: boolean;
 };

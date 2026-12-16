@@ -64,6 +64,7 @@ import {
   gitForgeConnections,
   indexedContextArtifacts,
   interactiveThreads,
+  workbenchQuestionHistory,
   migrateDatabase,
   personalGitAccounts,
   repositoryAccessSources,
@@ -5562,10 +5563,9 @@ describe.skipIf(!url)(
               .update(workspaceAgentProfiles)
               .set({ scope: "user_agent", ownerUserId: engineerId })
               .where(eq(workspaceAgentProfiles.id, profile!.id));
-            const deniedEntry = await get(entryPath, teammateCookie);
-            expect(deniedEntry.json().error.code).toBe(
-              "agent_profile_required",
-            );
+            const sharedEntry = await get(entryPath, teammateCookie);
+            expect(sharedEntry.statusCode, sharedEntry.body).toBe(200);
+            expect(sharedEntry.json().linkId).toBe(links[0].message);
             expect(
               (await get(findingPath, teammateCookie)).json().messages,
             ).toEqual([]);
@@ -5706,10 +5706,9 @@ describe.skipIf(!url)(
         .set({ scope: "user_agent", ownerUserId: engineerId })
         .where(eq(workspaceAgentProfiles.id, secondBotProfileId));
       try {
-        const denied = await savedLink();
-        expect(denied.json().error.code).toBe("agent_profile_required");
-        expect(denied.headers["content-disposition"]).toBeUndefined();
-        expect(denied.body).not.toContain("notes");
+        const shared = await savedLink();
+        expect(shared.statusCode, shared.body).toBe(200);
+        expect(shared.body).toBe("notes");
       } finally {
         await database.db
           .update(workspaceAgentProfiles)
@@ -5885,19 +5884,24 @@ describe.skipIf(!url)(
       const personalUrl = `/api/workspaces/${workspaceId}/workbench/threads/${personalThreadId}`;
       for (const cached of [true, false]) {
         if (!cached) await workbench.closeInteractiveSession(personalThreadId);
-        for (const path of [
-          personalUrl,
-          `${personalUrl}/entries`,
-          `${personalUrl}/stream`,
-        ]) {
-          const denied = await app.inject({
+        for (const path of [personalUrl, `${personalUrl}/entries`]) {
+          const shared = await app.inject({
             url: path,
             headers: { cookie: teammateCookie },
           });
-          expect(denied.json().error?.code, denied.body).toBe(
-            "agent_profile_required",
-          );
+          expect(shared.statusCode, shared.body).toBe(200);
+          if (path === personalUrl)
+            expect(shared.json()).toMatchObject({
+              thread: { profileRestriction: "private" },
+              diff: expect.any(Object),
+              canSwitchPersonalAgent: true,
+            });
         }
+        const stream = await app.inject({
+          url: `${personalUrl}/stream`,
+          headers: { cookie: teammateCookie },
+        });
+        expect(stream.json().error?.code).toBe("agent_profile_required");
         expect(
           Boolean(
             await workbench.getCachedInteractiveSession(personalThreadId),
@@ -5975,6 +5979,11 @@ describe.skipIf(!url)(
           );
         }
         await workbench.closeInteractiveSession(personalThreadId);
+        const disabled = await app.inject({
+          url: personalUrl,
+          headers: { cookie: teammateCookie },
+        });
+        expect(disabled.json().error?.code).toBe("agent_profile_required");
         const switchProfile = (cookie: string) =>
           app.inject({
             method: "PATCH",
@@ -6004,6 +6013,148 @@ describe.skipIf(!url)(
           .where(eq(workspaceAgentProfiles.id, engineerPersonalProfileId));
       }
     });
+
+    test.each(["warm", "cold", "settled"])(
+      "continues a colleague's %s thread with the sender's personal agent",
+      async (state) => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const created = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: engineerPersonalProfileId },
+        });
+        const { id } = created.json();
+        const url = `${root}/${id}`;
+        if (state === "cold") await workbench.closeInteractiveSession(id);
+        const owner = { ...headers, cookie: _ownerCookie };
+        if (state === "cold") {
+          await database.db.insert(workbenchQuestionHistory).values({
+            threadId: id,
+            entryId: 1,
+            journalIdentity: "different-journal",
+            items: [],
+          });
+          const entries = await app.inject({
+            url: `${url}/entries`,
+            headers: owner,
+          });
+          expect(entries.json().error?.code, entries.body).toBe("history_only");
+          await database.db
+            .delete(workbenchQuestionHistory)
+            .where(eq(workbenchQuestionHistory.threadId, id));
+        }
+        if (state === "settled") {
+          const settle = await app.inject({
+            method: "PATCH",
+            url,
+            headers,
+            payload: { status: "settled" },
+          });
+          expect(settle.statusCode, settle.body).toBe(200);
+        }
+        const changeProfile = () =>
+          app.inject({
+            method: "PATCH",
+            url,
+            headers: owner,
+            payload: {
+              agentProfileId: ownerPersonalProfileId,
+              expectedAgentProfileId: engineerPersonalProfileId,
+            },
+          });
+        if (state === "warm") {
+          const handle = (await workbench.getCachedInteractiveSession(id))!;
+          const spy = vi
+            .spyOn(workbench, "readThreadLiveStatus")
+            .mockResolvedValue({ pendingQuestionCount: 0, busy: true });
+          try {
+            const blocked = await changeProfile();
+            expect(blocked.json().error?.code, blocked.body).toBe(
+              "model_switch_busy",
+            );
+            expect(handle.getModel().agentProfileId).toBe(
+              engineerPersonalProfileId,
+            );
+          } finally {
+            spy.mockRestore();
+          }
+        }
+        const change = await changeProfile();
+        expect(change.statusCode, change.body).toBe(200);
+        if (state === "settled") {
+          expect(change.json().status).toBe("settled");
+          const reopen = await app.inject({
+            method: "PATCH",
+            url,
+            headers: owner,
+            payload: { status: "active" },
+          });
+          expect(reopen.statusCode, reopen.body).toBe(200);
+        }
+        const stale = await changeProfile();
+        expect(stale.statusCode, stale.body).toBe(409);
+        expect(stale.json().error.code).toBe("thread_changed");
+        const [event] = await database.db
+          .select()
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.action, "workbench.thread_profile_changed"),
+              eq(auditEvents.targetId, id),
+            ),
+          );
+        expect(event).toMatchObject({
+          actorId: ownerId,
+          metadata: {
+            previousProfileId: engineerPersonalProfileId,
+            agentProfileId: ownerPersonalProfileId,
+          },
+        });
+        const staleMessage = await app.inject({
+          method: "POST",
+          url: `${url}/messages`,
+          headers,
+          payload: {
+            content: "From the previous composer",
+            agentProfileId: engineerPersonalProfileId,
+          },
+        });
+        expect(staleMessage.json().error?.code).toBe("agent_profile_required");
+        const sent = await app.inject({
+          method: "POST",
+          url: `${url}/messages`,
+          headers: owner,
+          payload: {
+            content: "Continue the investigation",
+            agentProfileId: ownerPersonalProfileId,
+          },
+        });
+        expect(sent.statusCode, sent.body).toBe(202);
+        expect(
+          (await workbench.getCachedInteractiveSession(id))?.getModel()
+            .agentProfileId,
+        ).toBe(ownerPersonalProfileId);
+        const denied = await app.inject({
+          method: "POST",
+          url: `${url}/messages`,
+          headers,
+          payload: { content: "Use the other member's agent" },
+        });
+        expect(denied.json().error?.code).toBe("agent_profile_required");
+        await workbench.closeInteractiveSession(id);
+        const shared = await app.inject({ url, headers });
+        expect(shared.statusCode, shared.body).toBe(200);
+        expect(shared.json().view.items).toContainEqual(
+          expect.objectContaining({
+            kind: "user",
+            text: "Continue the investigation",
+          }),
+        );
+        expect(await workbench.getCachedInteractiveSession(id)).toBeUndefined();
+      },
+    );
 
     test.each(["messages", "retry"])(
       "opens a cold disabled profile with the authorized replacement for %s",

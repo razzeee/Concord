@@ -654,6 +654,7 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
     workspaceId: idSchema,
     agentProfileId: idSchema,
     profileRestriction: workbenchProfileRestrictionSchema.optional(),
+    canReadTranscript: z.boolean().optional(),
     activeProvider: z.string().nullable(),
     activeModel: z.string().nullable(),
     modelOverride: z.string().nullable(),
