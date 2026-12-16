@@ -99,6 +99,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
               source,
             },
             status: decision,
+            posted: decision === "accepted",
             reviewer: decision === "submitted" ? null : "Ada",
             feedback:
               decision === "changes_requested" ? "Which address?" : null,
@@ -259,6 +260,13 @@ test("an admin previews, publishes and withdraws a Story", async ({
   const markdown = page.getByLabel("Reviewed Markdown");
   await feedback.fill("Which address?");
   await markdown.fill("Unsaved review");
+  await expect(
+    page.getByRole("button", { name: "Accept suggestion" }),
+  ).toBeDisabled();
+  await expect(markdown).toHaveAccessibleDescription(
+    /Include the full suggested text/,
+  );
+  await expect(page.getByText("Not public", { exact: true })).toBeVisible();
   reviewUnavailable = true;
   await page.clock.fastForward(15000);
   await expect(page.getByText(/Could not load suggestions/)).toBeVisible();
@@ -279,6 +287,9 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await page.getByLabel("Reviewed Markdown").fill("Send a receipt.");
   await page.getByRole("button", { name: "Accept suggestion" }).click();
   await expect(page.getByText("Accepted by Ada")).toBeVisible();
+  await expect(
+    page.getByText("Public suggestion", { exact: true }),
+  ).toBeVisible();
   expect(publishing).toBe(false);
   await page.getByRole("button", { name: "Check publication" }).click();
   await page
