@@ -379,6 +379,7 @@ import {
   readWorktreeDiff,
   worktreeContainsRevision,
   WorkbenchReviewHeadChangedError,
+  WorkbenchCommitChangedError,
   refreshThreadExportTitle,
   registerThreadViewer,
   removeSessionStorage,
@@ -14760,7 +14761,6 @@ export function registerPlatformExtensionRoutes(
   async function workbenchDraftModel(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
-    signal: AbortSignal,
   ) {
     const handle = await getOrOpenInteractiveSession(thread.id, () =>
       resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
@@ -14787,7 +14787,7 @@ export function registerPlatformExtensionRoutes(
             thread.id,
             ctx.user.id,
           ),
-          signal,
+          signal: AbortSignal.timeout(45_000),
           prompt,
         }),
     };
@@ -14797,14 +14797,9 @@ export function registerPlatformExtensionRoutes(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
     changes: Parameters<typeof writeWorkbenchCommitMessage>[1],
-    signal: AbortSignal,
   ) {
     try {
-      const { conversation, generate } = await workbenchDraftModel(
-        ctx,
-        thread,
-        signal,
-      );
+      const { conversation, generate } = await workbenchDraftModel(ctx, thread);
       return await writeWorkbenchCommitMessage(
         generate,
         changes,
@@ -14824,9 +14819,8 @@ export function registerPlatformExtensionRoutes(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
     changes: Awaited<ReturnType<typeof readPullRequestChanges>>,
-    signal: AbortSignal,
   ) {
-    const model = await workbenchDraftModel(ctx, thread, signal);
+    const model = await workbenchDraftModel(ctx, thread);
     const storyRevision = thread.storyRevision;
     const [instructions, context, conversation] = await Promise.all([
       getWorkspacePrompt(db, ctx.workspaceId, "pull_request_description"),
@@ -15260,9 +15254,6 @@ export function registerPlatformExtensionRoutes(
           );
       let draft:
         Awaited<ReturnType<typeof draftWorkbenchPullRequest>> | undefined;
-      let draftSignal: AbortSignal | undefined;
-      const draftingDeadline = () =>
-        (draftSignal ??= AbortSignal.timeout(45_000));
       const generateDraftBeforePush = async (headSha: string) => {
         if (!draftingThread) return;
         const changes = await readPullRequestChanges({
@@ -15279,12 +15270,7 @@ export function registerPlatformExtensionRoutes(
             "Could not read the pull request changes. Try pushing again.",
           );
         });
-        draft = await draftWorkbenchPullRequest(
-          ctx,
-          draftingThread,
-          changes,
-          draftingDeadline(),
-        );
+        draft = await draftWorkbenchPullRequest(ctx, draftingThread, changes);
         await db.transaction(requirePushAccess);
       };
       if (
@@ -15323,7 +15309,6 @@ export function registerPlatformExtensionRoutes(
               ctx,
               current,
               commit.changes,
-              draftingDeadline(),
             );
             await guest?.checkGuest();
             await db.transaction(requirePushAccess);
@@ -15376,6 +15361,15 @@ export function registerPlatformExtensionRoutes(
             return push();
           });
         } catch (error) {
+          if (
+            error instanceof WorkbenchCommitChangedError &&
+            !suppliedCommitMessage
+          )
+            throw new ExtensionHttpError(
+              409,
+              "commit_changed",
+              "The working copy changed while Concord prepared the commit. Try pushing again.",
+            );
           if (error instanceof WorkbenchReviewHeadChangedError)
             throw new ExtensionHttpError(
               409,

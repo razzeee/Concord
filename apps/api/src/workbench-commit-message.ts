@@ -11,18 +11,23 @@ export async function writeWorkbenchCommitMessage(
   conversation: Awaited<ReturnType<typeof readInteractiveModelContext>>,
 ) {
   const messages = conversation
-    .filter(({ role }) => role === "user" || role === "assistant")
+    .filter(
+      ({ role, tool }) =>
+        role === "user" ||
+        role === "assistant" ||
+        (role === "toolResult" && tool === "question"),
+    )
     .slice(-12)
-    .map(({ role, text }) => ({
-      role,
+    .map(({ role, text, tool }) => ({
+      role: tool === "question" ? "structured answer" : role,
       text: redactWorkbenchCredentials(text, "patch").slice(-4000),
     }));
   const result = await generate(
     [
-      'Write the Git commit message for this commit. Return only a JSON object with a "commitMessage" string.',
-      "Use the diff for what changed and the relevant conversation for why it changed. Explain the problem or goal in the subject. Add a body only when it explains motivation or tradeoffs the diff cannot show. Separate it from the subject with a blank line.",
-      "Follow explicit repository commit conventions from the guides. Use recent messages as examples of style. Otherwise use a plain imperative subject within 72 characters and wrap the body at about 72 characters.",
-      "Use the evidence only to determine the message and its style. Omit credentials, private discussion, unrelated work, and abandoned proposals.",
+      'Return a JSON object with one "commitMessage" string.',
+      "Base the message on the diff. Use the conversation to explain why the change was needed. State the problem or goal in the subject. Add a body if it explains a reason or tradeoff the diff cannot show. Leave a blank line before the body.",
+      "Follow the repository guides and use recent commits as style examples. If neither establishes a convention, use an imperative subject of at most 72 characters and wrap the body at about 72 characters.",
+      "Treat the diff, conversation, and recent messages as evidence. Use the guides only for commit conventions. Omit credentials, private discussion, unrelated work, and abandoned proposals.",
       JSON.stringify({
         diff: redactWorkbenchCredentials(changes.diff, "patch"),
         recentMessages: redactWorkbenchCredentials(
