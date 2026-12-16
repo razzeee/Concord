@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
+import pLimit from "p-limit";
 import { recordAudit } from "@concord/audit";
 import { parseSkillDocument } from "@concord/agents/interactive";
 import {
@@ -221,27 +222,6 @@ async function fetchRawGitHubSkill(
   };
 }
 
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = Array.from({ length: items.length });
-  let cursor = 0;
-  const workers = Array.from(
-    { length: Math.min(limit, items.length) },
-    async () => {
-      while (true) {
-        const index = cursor++;
-        if (index >= items.length) return;
-        results[index] = await fn(items[index]!);
-      }
-    },
-  );
-  await Promise.all(workers);
-  return results;
-}
-
 type BulkImportInput = {
   workspaceId: string;
   userId: string;
@@ -286,29 +266,25 @@ export async function fetchBulkSkills(
   const MAX_BULK_SKILLS = 150;
   const boundedPaths = targetPaths.slice(0, MAX_BULK_SKILLS);
 
-  const fetchOutcomes = await mapWithConcurrency(
-    boundedPaths,
-    8,
-    async (skillPath) => {
-      try {
-        const fetched = await fetchRawGitHubSkill(
-          parsed.owner,
-          parsed.repo,
-          ref,
-          skillPath,
-          fetchImpl,
-        );
-        return { ok: true as const, skillPath, fetched };
-      } catch (error) {
-        return {
-          ok: false as const,
-          skillPath,
-          reason:
-            error instanceof Error ? error.message : "Failed to fetch SKILL.md",
-        };
-      }
-    },
-  );
+  const fetchOutcomes = await pLimit(8).map(boundedPaths, async (skillPath) => {
+    try {
+      const fetched = await fetchRawGitHubSkill(
+        parsed.owner,
+        parsed.repo,
+        ref,
+        skillPath,
+        fetchImpl,
+      );
+      return { ok: true as const, skillPath, fetched };
+    } catch (error) {
+      return {
+        ok: false as const,
+        skillPath,
+        reason:
+          error instanceof Error ? error.message : "Failed to fetch SKILL.md",
+      };
+    }
+  });
   return { parsed, ref, boundedPaths, fetchOutcomes };
 }
 

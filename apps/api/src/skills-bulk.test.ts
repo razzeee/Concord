@@ -1,9 +1,39 @@
 import { describe, expect, it } from "vitest";
 import {
   discoverUpstreamSkills,
+  fetchBulkSkills,
   parseSkillRepoReference,
   parseSkillFrontmatter,
 } from "./skills-bulk.js";
+
+it("limits concurrent downloads and keeps failures in selection order", async () => {
+  const skillPaths = Array.from({ length: 12 }, (_, i) => `tool-${i}/SKILL.md`);
+  let active = 0;
+  let peak = 0;
+  const { fetchOutcomes } = await fetchBulkSkills(
+    {
+      workspaceId: "workspace",
+      userId: "user",
+      requestId: "request",
+      reference: "owner/repo",
+      skillPaths,
+      useCases: [],
+    },
+    async (url) => {
+      peak = Math.max(peak, ++active);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      active--;
+      return String(url).endsWith("/tool-1/SKILL.md")
+        ? new Response(null, { status: 404 })
+        : new Response("Instructions");
+    },
+  );
+  expect(peak).toBe(8);
+  expect(fetchOutcomes.map((result) => result.skillPath)).toEqual(skillPaths);
+  expect(fetchOutcomes.filter((result) => !result.ok)).toMatchObject([
+    { skillPath: skillPaths[1] },
+  ]);
+});
 
 it("imports skill metadata after leading whitespace and hashes the original file", () => {
   const raw =
