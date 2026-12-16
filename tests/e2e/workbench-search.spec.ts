@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Route } from "@playwright/test";
 
@@ -327,6 +328,11 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(
     page.getByRole("link", { name: /copper fitting/ }),
   ).toBeVisible();
+  const { violations } = await new AxeBuilder({ page })
+    .include("main")
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(violations).toEqual([]);
 
   await searchFor("request_command");
   await expect(page.locator("mark")).toHaveText("request_command");
