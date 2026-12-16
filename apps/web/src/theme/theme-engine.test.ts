@@ -20,6 +20,8 @@ describe("color math and theme derivation", () => {
     expect(parseColorToHex("#0f172a")).toBe("#0f172a");
     expect(parseColorToHex("#ffffff80", "#000000")).toBe("#808080");
     expect(parseColorToHex("color(srgb 1 0 0)")).toBe("#ff0000");
+    expect(parseColorToHex("rgb(100% 0% 0% / 50%)")).toBe("#800000");
+    expect(parseColorToHex("rgb(1.2.3 0 0)")).toBeNull();
     expect(parseColorToHex("color(display-p3 0 0 1)")).toMatch(
       /^#[0-9a-f]{6}$/,
     );
