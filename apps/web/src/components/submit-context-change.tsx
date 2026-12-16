@@ -26,6 +26,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
 import { markdownBody, useWorkspace } from "@/lib/page-primitives";
+import { createUuid } from "@/lib/uuid";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   localEdits,
@@ -189,26 +190,32 @@ export function SubmitContextChange({
       const previous = localEdits(workspaceId, user).find(
         ({ edit }) => edit.requestId === requestId,
       )?.edit;
+      const storageId = isStory ? createUuid() : requestId;
       if (
-        !rememberEdit(workspaceId, user, {
-          ...data,
-          ...omitUndefined({
-            customId: previous?.customId,
-            customPath: previous?.customPath,
-            customCapabilities:
-              JSON.stringify(previous?.artifact.capabilities) ===
-              JSON.stringify(data.artifact.capabilities)
-                ? previous?.customCapabilities
-                : data.artifact.capabilities.join(", "),
-          }),
-        })
+        !rememberEdit(
+          workspaceId,
+          user,
+          {
+            ...data,
+            ...omitUndefined({
+              customId: previous?.customId,
+              customPath: previous?.customPath,
+              customCapabilities:
+                JSON.stringify(previous?.artifact.capabilities) ===
+                JSON.stringify(data.artifact.capabilities)
+                  ? previous?.customCapabilities
+                  : data.artifact.capabilities.join(", "),
+            }),
+          },
+          storageId,
+        )
       )
         return;
-      if (onResume) onResume();
+      if (!isStory && onResume) onResume();
       else
         void navigate({
           to: "/$workspaceSlug/changes/$editId",
-          params: { workspaceSlug: workspace.slug, editId: requestId },
+          params: { workspaceSlug: workspace.slug, editId: storageId },
           search: { restore: true },
           ignoreBlocker: true,
         });
