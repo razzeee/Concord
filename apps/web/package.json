@@ -20,6 +20,7 @@
     "@pierre/diffs": "^1.7.2",
     "@sentry/browser": "11.23.0",
     "@shadcn/react": "^0.3.1",
+    "@tanstack/react-form": "^1.33.6",
     "@tanstack/react-query": "^5.85.5",
     "@tanstack/react-router": "^1.131.35",
     "@ui-sdk/react": "0.1.0-beta.24",

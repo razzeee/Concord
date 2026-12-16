@@ -6,6 +6,7 @@ import {
 import { ScheduleDisclosures } from "@/components/schedule-disclosures";
 import { ScheduleWebhook } from "@/components/schedule-webhook";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useForm, useStore } from "@tanstack/react-form";
 import { browserForgeUrl } from "@/lib/git-forge";
 import {
   useWorkbenchReadiness,
@@ -1514,27 +1515,31 @@ function ScheduleFormDialog({
   onSaved: (scheduleId: string) => Promise<void>;
 }) {
   const browserTz = useMemo(() => getBrowserTimezone(), []);
-  const initialTiming = useMemo(
-    () => inferPresetFromSchedule(editing, browserTz),
-    [editing, browserTz],
-  );
-
-  const [name, setName] = useState(editing?.name ?? "");
-  const [prompt, setPrompt] = useState(editing?.prompt ?? "");
-  const [preset, setPreset] = useState<CadencePreset>(initialTiming.preset);
-  const [minute, setMinute] = useState(initialTiming.minute);
-  const [hour, setHour] = useState(initialTiming.hour);
-  const [weekday, setWeekday] = useState(initialTiming.weekday);
-  const [customCron, setCustomCron] = useState(initialTiming.customCron);
-  const [runAtLocal, setRunAtLocal] = useState(initialTiming.runAtLocal);
-  const [timezone, setTimezone] = useState(editing?.timezone ?? browserTz);
-  const [agentProfileId, setAgentProfileId] = useState(
-    editing?.agentProfileId ?? "",
-  );
-  const [modelOverride, setModelOverride] = useState(
-    editing?.modelOverride ?? "",
-  );
-  const [baseBranch, setBaseBranch] = useState(editing?.baseBranch ?? "");
+  const [defaultValues] = useState(() => ({
+    ...inferPresetFromSchedule(editing, browserTz),
+    name: editing?.name ?? "",
+    prompt: editing?.prompt ?? "",
+    timezone: editing?.timezone ?? browserTz,
+    agentProfileId: editing?.agentProfileId ?? "",
+    modelOverride: editing?.modelOverride ?? "",
+    baseBranch: editing?.baseBranch ?? "",
+  }));
+  const form = useForm({ defaultValues, onSubmit: saveSchedule });
+  const {
+    name,
+    prompt,
+    preset,
+    minute,
+    hour,
+    weekday,
+    customCron,
+    runAtLocal,
+    timezone,
+    agentProfileId,
+    modelOverride,
+    baseBranch,
+  } = useStore(form.store, (state) => state.values);
+  const isSaving = useStore(form.store, (state) => state.isSubmitting);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [preview, setPreview] =
     useState<PostApiWorkspacesWorkspaceIdSchedulesPreview200 | null>(null);
@@ -1663,7 +1668,7 @@ function ScheduleFormDialog({
   const handleSelectSkill = (item: ComposerMenuItem) => {
     if (!trigger || item.kind !== "skill") return;
     const next = replaceComposerTrigger(prompt, trigger, `$${item.skill.id} `);
-    setPrompt(next.text);
+    form.setFieldValue("prompt", next.text);
     setCursor(next.cursor);
     setDismissedTriggerKey(null);
     requestAnimationFrame(() => {
@@ -1672,8 +1677,7 @@ function ScheduleFormDialog({
     });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  async function saveSchedule() {
     setSubmitError(null);
     if (!selectedBotProfileId) {
       setSubmitError(
@@ -1715,9 +1719,7 @@ function ScheduleFormDialog({
         error instanceof Error ? error.message : "Could not save schedule.",
       );
     }
-  };
-
-  const isSaving = createMutation.isPending || updateMutation.isPending;
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1753,7 +1755,10 @@ function ScheduleFormDialog({
       >
         <form
           id="schedule-form"
-          onSubmit={handleSubmit}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!isSaving) void form.handleSubmit();
+          }}
           className="flex flex-col gap-4"
         >
           {submitError && (
@@ -1770,7 +1775,7 @@ function ScheduleFormDialog({
               required
               placeholder="Nightly test cleanup"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => form.setFieldValue("name", e.target.value)}
             />
           </div>
 
@@ -1801,7 +1806,7 @@ function ScheduleFormDialog({
                 placeholder="Audit flaky tests and open a PR if fixes are straightforward."
                 value={prompt}
                 onChange={(e) => {
-                  setPrompt(e.target.value);
+                  form.setFieldValue("prompt", e.target.value);
                   setCursor(e.target.selectionStart ?? e.target.value.length);
                   setHighlightedIndex(0);
                   setDismissedTriggerKey(null);
@@ -1861,7 +1866,10 @@ function ScheduleFormDialog({
                   value={preset}
                   onChange={(e) => {
                     setPreview(null);
-                    setPreset(e.target.value as CadencePreset);
+                    form.setFieldValue(
+                      "preset",
+                      e.target.value as CadencePreset,
+                    );
                   }}
                 >
                   <option value="hourly">Hourly</option>
@@ -1879,7 +1887,9 @@ function ScheduleFormDialog({
                   <NativeSelect
                     id="schedule-timezone"
                     value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
+                    onChange={(e) =>
+                      form.setFieldValue("timezone", e.target.value)
+                    }
                   >
                     {timezoneOptions.map((tz) => (
                       <option key={tz} value={tz}>
@@ -1900,7 +1910,7 @@ function ScheduleFormDialog({
                   min={0}
                   max={59}
                   value={minute}
-                  onChange={(e) => setMinute(e.target.value)}
+                  onChange={(e) => form.setFieldValue("minute", e.target.value)}
                 />
               </div>
             )}
@@ -1913,7 +1923,9 @@ function ScheduleFormDialog({
                     <NativeSelect
                       id="schedule-weekday"
                       value={weekday}
-                      onChange={(e) => setWeekday(e.target.value)}
+                      onChange={(e) =>
+                        form.setFieldValue("weekday", e.target.value)
+                      }
                     >
                       {WEEKDAY_OPTIONS.map((w) => (
                         <option key={w.value} value={w.value}>
@@ -1931,7 +1943,7 @@ function ScheduleFormDialog({
                     min={0}
                     max={23}
                     value={hour}
-                    onChange={(e) => setHour(e.target.value)}
+                    onChange={(e) => form.setFieldValue("hour", e.target.value)}
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -1942,7 +1954,9 @@ function ScheduleFormDialog({
                     min={0}
                     max={59}
                     value={minute}
-                    onChange={(e) => setMinute(e.target.value)}
+                    onChange={(e) =>
+                      form.setFieldValue("minute", e.target.value)
+                    }
                   />
                 </div>
               </div>
@@ -1958,7 +1972,9 @@ function ScheduleFormDialog({
                   className="font-mono"
                   placeholder="0 2 * * 1-5"
                   value={customCron}
-                  onChange={(e) => setCustomCron(e.target.value)}
+                  onChange={(e) =>
+                    form.setFieldValue("customCron", e.target.value)
+                  }
                 />
               </div>
             )}
@@ -1970,7 +1986,9 @@ function ScheduleFormDialog({
                   id="schedule-run-at"
                   type="datetime-local"
                   value={runAtLocal}
-                  onChange={(e) => setRunAtLocal(e.target.value)}
+                  onChange={(e) =>
+                    form.setFieldValue("runAtLocal", e.target.value)
+                  }
                 />
               </div>
             )}
@@ -2014,7 +2032,9 @@ function ScheduleFormDialog({
                 <NativeSelect
                   id="schedule-bot"
                   value={selectedBotProfileId}
-                  onChange={(e) => setAgentProfileId(e.target.value)}
+                  onChange={(e) =>
+                    form.setFieldValue("agentProfileId", e.target.value)
+                  }
                 >
                   {!selectedBotProfileId ? (
                     <option value="" disabled>
@@ -2039,7 +2059,9 @@ function ScheduleFormDialog({
                   id="schedule-model"
                   placeholder="Default bot model"
                   value={modelOverride}
-                  onChange={(e) => setModelOverride(e.target.value)}
+                  onChange={(e) =>
+                    form.setFieldValue("modelOverride", e.target.value)
+                  }
                 />
               </div>
               <div className="flex flex-col gap-1.5">
@@ -2049,7 +2071,9 @@ function ScheduleFormDialog({
                   className="font-mono"
                   placeholder={primaryDefaultBranch}
                   value={baseBranch}
-                  onChange={(e) => setBaseBranch(e.target.value)}
+                  onChange={(e) =>
+                    form.setFieldValue("baseBranch", e.target.value)
+                  }
                 />
               </div>
             </div>
