@@ -3,6 +3,7 @@ import {
   type Context,
 } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { parseDocument } from "yaml";
 import {
   repoSkillRoots,
   projectInstructionNames,
@@ -119,63 +120,28 @@ export function repositoryGuidance(
   return result;
 }
 
-function unquoteYamlScalar(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      return JSON.parse(trimmed) as string;
-    } catch {
-      return trimmed.slice(1, -1).trim();
-    }
-  }
-  if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
-}
-
-function extractYamlField(
-  source: string,
-  key: string,
-  allowMultiline: boolean,
-): string {
-  const match = new RegExp(`^${key}:\\s*(.*)$`, "m").exec(source);
-  if (!match) return "";
-  const inline = match[1]!.trim();
-  if (inline && (!allowMultiline || !/^[|>]-?$/.test(inline))) {
-    return unquoteYamlScalar(inline);
-  }
-  if (!allowMultiline) return "";
-  const afterKey = source.slice(match.index + match[0].length);
-  const lines: string[] = [];
-  for (const line of afterKey.split(/\r?\n/)) {
-    if (!line) continue;
-    if (/^[ \t]+/.test(line)) {
-      lines.push(line.trim());
-    } else {
-      break;
-    }
-  }
-  return lines.join(" ").trim();
-}
-
 export function parseSkillDocument(raw: string, fallbackName: string) {
   const trimmed = raw.trim();
   const fm = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(trimmed);
   const header = fm?.[1] ?? "";
-  const metadataSource = fm ? header : trimmed;
+  const metadata = parseDocument(
+    fm
+      ? header
+      : (trimmed.match(/^(?:name|description):.*$/gm)?.join("\n") ?? ""),
+    { schema: "failsafe" },
+  );
   const instructions =
     (fm ? trimmed.slice(fm[0].length).trim() : "") || trimmed;
-  const name = extractYamlField(metadataSource, "name", false) || fallbackName;
-  const description = extractYamlField(
-    metadataSource,
-    "description",
-    Boolean(fm),
-  );
+  const name = metadata.get("name");
+  const description = metadata.get("description");
 
   return {
-    name: name.slice(0, 120),
-    description: description.slice(0, 500),
+    name: ((typeof name === "string" && name.trim()) || fallbackName).slice(
+      0,
+      120,
+    ),
+    description:
+      typeof description === "string" ? description.trim().slice(0, 500) : "",
     instructions,
     header,
     settings: repositorySkillSettings(header),
