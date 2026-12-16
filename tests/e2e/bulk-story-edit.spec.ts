@@ -260,6 +260,42 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
     status: "approved",
   });
   await button("Done").click();
+  for (let index = stories.length; index < 80; index++) {
+    stories.push({
+      ...stories[0]!,
+      id: `extra-${index}`,
+      path: `context/product/stories/extra-${index}.md`,
+      title: `Extra story ${index}`,
+    });
+  }
+  await page.reload();
+  await button("Select stories").click();
+  await button("Select all").click();
+  await button("Edit selected (80)").click();
+  const selection = dialog.getByRole("list", { name: "Selected stories" });
+  await expect(selection.getByRole("listitem").first()).toHaveAttribute(
+    "aria-setsize",
+    "80",
+  );
+  expect(await selection.getByRole("listitem").count()).toBeLessThan(80);
+  await selection.press("End");
+  await expect
+    .poll(() =>
+      selection.evaluate((list) =>
+        Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop),
+      ),
+    )
+    .toBeLessThanOrEqual(1);
+  await expect(selection.getByRole("listitem").last()).toHaveAttribute(
+    "aria-posinset",
+    "80",
+  );
+  await selection.press("Home");
+  await expect(selection.getByRole("listitem").first()).toHaveAttribute(
+    "aria-posinset",
+    "1",
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await page.route(`**${base}/artifacts*`, (route) =>
     route.fulfill({
       status: 503,

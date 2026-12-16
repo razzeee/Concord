@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ListChecksIcon, XIcon } from "lucide-react";
 import {
   artifactStatusSchema,
@@ -294,6 +295,15 @@ function BulkStoryDialog({
   });
   const saving = progress !== undefined || publish.isPending;
   const changedKeys = new Set(changes.map(editKey));
+  const selectionList = useRef<HTMLUListElement>(null);
+  const selection = useVirtualizer({
+    count: edits.length,
+    getScrollElement: () => selectionList.current,
+    initialRect: { width: 0, height: 128 },
+    getItemKey: (index) => editKey(edits[index]!),
+    estimateSize: () => 37,
+  });
+  const rows = selection.getVirtualItems();
   const retries = failures?.filter((failure) => failure.retryable);
   const reviewUrl = publish.data?.reviewUrl;
   const uncertain = publish.isError && unconfirmed(publish.error);
@@ -475,24 +485,38 @@ function BulkStoryDialog({
         ) : (
           <>
             <ul
+              ref={selectionList}
               aria-label="Selected stories"
               tabIndex={0}
+              style={
+                {
+                  "--rows-before": `${rows[0]?.start ?? 0}px`,
+                  "--rows-after": `${selection.getTotalSize() - (rows.at(-1)?.end ?? 0)}px`,
+                } as React.CSSProperties
+              }
               className="max-h-32 divide-y overflow-y-auto rounded-md bg-muted px-3 text-sm focus-visible:outline-ring"
             >
-              {edits.map((edit) => (
-                <li
-                  key={editKey(edit)}
-                  className="flex items-baseline justify-between gap-3 py-2"
-                >
-                  <span className="min-w-0 wrap-anywhere">
-                    {edit.artifact.title || edit.path}
-                  </span>
-                  {(status || feature || owners.length > 0) &&
-                    !changedKeys.has(editKey(edit)) && (
-                      <Badge variant="secondary">Unchanged</Badge>
-                    )}
-                </li>
-              ))}
+              {rows.map((row) => {
+                const edit = edits[row.index]!;
+                return (
+                  <li
+                    key={row.key}
+                    ref={selection.measureElement}
+                    data-index={row.index}
+                    aria-posinset={row.index + 1}
+                    aria-setsize={edits.length}
+                    className="flex items-baseline justify-between gap-3 py-2 first:mt-(--rows-before) last:mb-(--rows-after)"
+                  >
+                    <span className="min-w-0 wrap-anywhere">
+                      {edit.artifact.title || edit.path}
+                    </span>
+                    {(status || feature || owners.length > 0) &&
+                      !changedKeys.has(editKey(edit)) && (
+                        <Badge variant="secondary">Unchanged</Badge>
+                      )}
+                  </li>
+                );
+              })}
             </ul>
             <fieldset disabled={locked} className="min-w-0">
               <FieldGroup className="gap-4">
