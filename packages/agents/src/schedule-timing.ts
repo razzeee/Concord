@@ -1,3 +1,5 @@
+import { CronExpressionParser } from "cron-parser";
+
 export const ONE_OFF_GRACE_WINDOW_MS = 15 * 60 * 1000;
 export const RECURRING_TICK_GRACE_WINDOW_MS = 5 * 60 * 1000;
 
@@ -90,89 +92,6 @@ export function isValidIanaTimezone(timezone: string): boolean {
   }
 }
 
-function parseCronField(
-  field: string,
-  min: number,
-  max: number,
-  normalizeSevenToZero = false,
-): Result<Set<number>> {
-  const values = new Set<number>();
-  const parts = field.split(",");
-  if (parts.length === 0) {
-    return { ok: false, error: `Empty cron field "${field}"` };
-  }
-
-  for (const rawPart of parts) {
-    const part = rawPart.trim();
-    if (!part) {
-      return { ok: false, error: `Empty list item in "${field}"` };
-    }
-
-    const slashSegments = part.split("/");
-    if (slashSegments.length > 2) {
-      return { ok: false, error: `Invalid step syntax "${part}"` };
-    }
-
-    const rangeSegment = slashSegments[0]!;
-    let step = 1;
-    if (slashSegments.length === 2) {
-      if (!/^\d+$/.test(slashSegments[1]!)) {
-        return { ok: false, error: `Invalid step value "${part}"` };
-      }
-      step = Number.parseInt(slashSegments[1]!, 10);
-      if (step <= 0) {
-        return { ok: false, error: `Step must be positive in "${part}"` };
-      }
-    }
-
-    let start: number;
-    let end: number;
-
-    if (rangeSegment === "*") {
-      start = min;
-      end = max;
-    } else if (rangeSegment.includes("-")) {
-      const bounds = rangeSegment.split("-");
-      if (
-        bounds.length !== 2 ||
-        !/^\d+$/.test(bounds[0]!) ||
-        !/^\d+$/.test(bounds[1]!)
-      ) {
-        return { ok: false, error: `Invalid range "${part}"` };
-      }
-      start = Number.parseInt(bounds[0]!, 10);
-      end = Number.parseInt(bounds[1]!, 10);
-      if (start > end) {
-        return { ok: false, error: `Range start exceeds end in "${part}"` };
-      }
-    } else {
-      if (!/^\d+$/.test(rangeSegment)) {
-        return { ok: false, error: `Invalid value "${part}"` };
-      }
-      start = Number.parseInt(rangeSegment, 10);
-      end = slashSegments.length === 2 ? max : start;
-    }
-
-    const effectiveMax = normalizeSevenToZero ? 7 : max;
-    if (start < min || end > effectiveMax) {
-      return {
-        ok: false,
-        error: `Value out of range (${min}-${effectiveMax}) in "${part}"`,
-      };
-    }
-
-    for (let value = start; value <= end; value += step) {
-      values.add(normalizeSevenToZero && value === 7 ? 0 : value);
-    }
-  }
-
-  if (values.size === 0) {
-    return { ok: false, error: `No matching values in "${field}"` };
-  }
-
-  return { ok: true, value: values };
-}
-
 export function parseCronExpression(expression: string): Result<ParsedCron> {
   const normalized = expression.trim().replace(/\s+/g, " ");
   const fields = normalized.split(" ");
@@ -184,42 +103,43 @@ export function parseCronExpression(expression: string): Result<ParsedCron> {
     };
   }
 
-  const [minField, hourField, domField, monthField, dowField] = fields as [
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
-
-  const minutes = parseCronField(minField, 0, 59);
-  if (!minutes.ok) return minutes;
-
-  const hours = parseCronField(hourField, 0, 23);
-  if (!hours.ok) return hours;
-
-  const daysOfMonth = parseCronField(domField, 1, 31);
-  if (!daysOfMonth.ok) return daysOfMonth;
-
-  const months = parseCronField(monthField, 1, 12);
-  if (!months.ok) return months;
-
-  const daysOfWeek = parseCronField(dowField, 0, 6, true);
-  if (!daysOfWeek.ok) return daysOfWeek;
-
-  return {
-    ok: true,
-    value: {
-      minutes: minutes.value,
-      hours: hours.value,
-      daysOfMonth: daysOfMonth.value,
-      months: months.value,
-      daysOfWeek: daysOfWeek.value,
-      dayOfMonthWildcard: domField === "*",
-      dayOfWeekWildcard: dowField === "*",
-      raw: normalized,
-    },
-  };
+  for (const field of fields) {
+    if (
+      field
+        .split(",")
+        .some((part) => !/^(?:\*|\d+(?:-\d+)?)(?:\/\d+)?$/.test(part))
+    ) {
+      return { ok: false, error: `Invalid cron field "${field}"` };
+    }
+  }
+  const [minute, hour, dom, month, dow] = fields;
+  try {
+    const weekdays = dow!.replace(/(^|,)(\d+)\//g, "$1$2-6/");
+    const calendar = CronExpressionParser.parse(
+      `${minute} ${hour} * ${month} ${weekdays}`,
+    ).fields;
+    const { dayOfMonth } = CronExpressionParser.parse(`0 0 ${dom} * *`).fields;
+    return {
+      ok: true,
+      value: {
+        minutes: new Set(calendar.minute.values),
+        hours: new Set(calendar.hour.values),
+        daysOfMonth: new Set(dayOfMonth.values.map(Number)),
+        months: new Set(calendar.month.values),
+        daysOfWeek: new Set(
+          calendar.dayOfWeek.values.map((value) => Number(value) % 7),
+        ),
+        dayOfMonthWildcard: dom === "*",
+        dayOfWeekWildcard: dow === "*",
+        raw: normalized,
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Invalid cron expression",
+    };
+  }
 }
 
 interface WallClock {
