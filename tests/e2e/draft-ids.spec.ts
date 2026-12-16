@@ -2173,7 +2173,7 @@ for (const entry of [
   test(`conflict resolution keeps the resolved edit: ${entry}`, async ({
     page,
   }) => {
-    const newBase = "b".repeat(40);
+    let newBase = "b".repeat(40);
     const oldTarget = { draftId: workspaceId, head: "c".repeat(40) };
     const newTarget = { ...oldTarget, head: "d".repeat(40) };
     for (const id of [draftId, draftNumber])
@@ -2258,16 +2258,21 @@ for (const entry of [
         : entry === "local story" || entry === "shared story"
           ? "Publish story"
           : "Publish document";
-    await page.getByRole("button", { name: label, exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Check changes" });
-    await dialog
-      .getByRole("button", { name: "Compare latest version" })
-      .click();
-    await dialog.getByRole("radio", { name: /Current source/ }).check();
-    await dialog.getByRole("button", { name: "Check updated change" }).click();
-    await expect(
-      dialog.getByText("Resolved title", { exact: true }),
-    ).toBeVisible();
+    async function compareLatest() {
+      await page.getByRole("button", { name: label, exact: true }).click();
+      await dialog
+        .getByRole("button", { name: "Compare latest version" })
+        .click();
+      await dialog.getByRole("radio", { name: /Current source/ }).check();
+      await dialog
+        .getByRole("button", { name: "Check updated change" })
+        .click();
+      await expect(
+        dialog.getByText("Resolved title", { exact: true }),
+      ).toBeVisible();
+    }
+    await compareLatest();
     if (entry === "publish resolved document") {
       await page.route(`**${base}/changes/submit`, (route) =>
         route.fulfill({ status: 202, json: { number: 17 } }),
@@ -2286,6 +2291,13 @@ for (const entry of [
     await dialog.getByRole("button", { name: "Continue editing" }).click();
     await expect(title).toHaveValue("Resolved title");
     if (entry === "shared story") {
+      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+      await title.fill("Edit after first rebase");
+      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+      newBase = "e".repeat(40);
+      await compareLatest();
+      await dialog.getByRole("button", { name: "Continue editing" }).click();
+      await expect(title).toHaveValue("Resolved title");
       await expect(page.getByText("Saved", { exact: true })).toBeVisible();
       await page.reload();
       await expect(title).toHaveValue("Resolved title");
