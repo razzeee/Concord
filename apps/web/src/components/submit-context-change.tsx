@@ -63,6 +63,7 @@ export function SubmitContextChange({
   baseRevision,
   artifact,
   mode,
+  unsaved = artifact.type !== "story",
   onSubmitted,
   onResume,
   onRebase,
@@ -73,6 +74,7 @@ export function SubmitContextChange({
 }: ReturnType<typeof contextChangeSchema.parse> & {
   workspaceId: string;
   mode: ContextPublicationMode | undefined;
+  unsaved?: boolean;
   onSubmitted: (number: number) => void;
   onResume?: () => void;
   onRebase?: (change: ReturnType<typeof contextChangeSchema.parse>) => void;
@@ -224,7 +226,12 @@ export function SubmitContextChange({
   }
   return (
     <>
-      <Button type="button" disabled={!baseRevision || !mode} onClick={check}>
+      <Button
+        type="button"
+        variant={unsaved ? "outline" : "default"}
+        disabled={!baseRevision || !mode}
+        onClick={check}
+      >
         {onRebase ? "Compare latest version" : label}
       </Button>
       {!onRebase &&
@@ -348,7 +355,10 @@ export function SubmitContextChange({
                         </label>
                       )}
                       {snapshot.input !== inputVersion && (
-                        <p className="border-l-2 border-warning pl-3 text-sm">
+                        <p
+                          role="status"
+                          className="border-s-2 border-warning ps-3 text-sm"
+                        >
                           This snapshot contains an earlier version of your
                           edits.
                         </p>
@@ -411,10 +421,10 @@ export function SubmitContextChange({
             <DialogTitle>Check changes</DialogTitle>
             <DialogDescription>
               {reviewUpdate
-                ? "Compare your edits with the version already in review."
-                : version.existing
-                  ? "Compare your edits with the published version."
-                  : "Review the new document before you submit it."}
+                ? "This updates the open review. The published version stays the same until merge."
+                : mode === "forge_review"
+                  ? "This opens a review. Your changes go live only after merge."
+                  : `Confirm to publish this ${isStory ? "story" : "document"} directly to the context repository.`}
             </DialogDescription>
           </DialogHeader>
           <div
@@ -670,7 +680,13 @@ export function SubmitContextChange({
                 );
               }}
             >
-              {label}
+              {submit.isPending
+                ? reviewUpdate
+                  ? "Updating review…"
+                  : mode === "forge_review"
+                    ? "Requesting review…"
+                    : "Publishing…"
+                : label}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -357,7 +357,6 @@ import {
 import {
   displayTitle,
   ErrorAlert,
-  eyebrow,
   markdownBody,
   PageHeading,
   pagePad,
@@ -4954,6 +4953,7 @@ function ArtifactPage() {
                         to: "/$workspaceSlug/changes/$editId",
                         params: { workspaceSlug, editId: createUuid() },
                         search: {
+                          ...(inProduct && productSearch(overviewSearch)),
                           path: artifact.path,
                           revision: detail.data!.indexedRevision,
                           ...omitUndefined({ mergeReceiptId }),
@@ -6634,6 +6634,14 @@ function useStoryViews(
             <TabsList variant="line" aria-label="Story views">
               <TabsTrigger value="edit" className="px-3">
                 Edit story
+                {dirty && storyView === "review" && (
+                  <span
+                    className="size-2 rounded-full bg-warning"
+                    title="Unsaved edits"
+                  >
+                    <span className="sr-only">Unsaved edits</span>
+                  </span>
+                )}
               </TabsTrigger>
               <TabsTrigger value="review" className="px-3">
                 AI story review
@@ -6687,6 +6695,10 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { editId: routeId } = newStoryRoute.useParams();
   const search = newStoryRoute.useSearch();
+  const returnSearch = useLocation({
+    select: (location) => productSearch(location.search),
+    structuralSharing: true,
+  });
   const idea = useLocation({
     select: (location) => location.state.productIdea,
   });
@@ -6747,10 +6759,11 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     void router.navigate({
       to: "/$workspaceSlug/drafts/$draftNumber",
       params: { workspaceSlug, draftNumber: String(saved.number) },
+      search: returnSearch,
       state: { openPublishedStory: saved.openPublishedStory },
       replace: true,
     });
-  }, [saved, workspaceSlug]);
+  }, [saved, workspaceSlug, returnSearch]);
   const newPath = `context/product/stories/story-${editId}.md`;
   const initial =
     recovered || (path ? editableArtifactFields(source.data?.artifact) : null);
@@ -6851,10 +6864,11 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     void router.navigate({
       to: "/$workspaceSlug/drafts/$draftNumber",
       params: { workspaceSlug, draftNumber: String(sharedNumber) },
+      search: returnSearch,
       state: omitUndefined({ storyMergeReceiptId: search.mergeReceiptId }),
       replace: true,
     });
-  }, [sharedNumber, workspaceSlug, search.mergeReceiptId]);
+  }, [sharedNumber, workspaceSlug, search.mergeReceiptId, returnSearch]);
   const requestId = change?.savedDraft?.id === editId ? submissionId : editId;
   const awaitingReceipt = Boolean(
     story && user && submissionPending(workspaceId, user, requestId),
@@ -7034,7 +7048,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         void router.navigate({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug, editId: routeId },
-          search,
+          search: { ...returnSearch, ...search },
           state: {
             storySubmissionId: saved.id === editId ? submissionId : editId,
             savedStoryNumber: saved.number,
@@ -7042,6 +7056,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           mask: {
             to: "/$workspaceSlug/drafts/$draftNumber",
             params: { workspaceSlug, draftNumber: String(saved.number) },
+            search: returnSearch,
             state: {
               storySubmissionId: saved.id === editId ? submissionId : editId,
             },
@@ -7323,22 +7338,51 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         user &&
         !saved &&
         (!search.restore || recovered) && (
-          <section className={`${pagePad} mx-auto w-full max-w-4xl`}>
-            {story && (
+          <section className={`${pagePad} w-full max-w-[52rem]`}>
+            {story ? (
               <Link
                 to="/$workspaceSlug/product"
                 params={{ workspaceSlug }}
-                className="mb-5 inline-flex items-center gap-1 text-xs text-muted-foreground"
+                search={returnSearch}
+                className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
               >
-                <ArrowLeftIcon className="size-3.5" />
+                <ArrowLeftIcon className="size-4" />
                 All stories
               </Link>
+            ) : (
+              <Link
+                to="/$workspaceSlug/artifacts"
+                params={{ workspaceSlug }}
+                search={{
+                  q: "",
+                  type: [],
+                  status: [],
+                  owner: [],
+                  capability: [],
+                }}
+                className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+              >
+                <ArrowLeftIcon className="size-4" />
+                All documents
+              </Link>
             )}
-            <h1 className={pageTitle}>{title}</h1>
+            <h1 className={`${pageTitle} mb-4`}>{title}</h1>
             {story && latest.data?.mergeReceipt && (
               <DraftMergeReceipt receipt={latest.data.mergeReceipt} />
             )}
+            {recovered && (
+              <p
+                role="status"
+                className="mb-4 border-s-2 border-warning ps-3 text-sm"
+              >
+                Restored edits from this device.{" "}
+                {story
+                  ? "Changes save automatically for workspace editors."
+                  : "You haven't saved these edits as a draft."}
+              </p>
+            )}
             <fieldset
+              className="min-w-0"
               disabled={
                 !story && (saveDocument.isPending || saveExisting.isPending)
               }
@@ -7477,6 +7521,11 @@ function LocalDocumentForm({
           onEdit={() => update(artifactInput(new FormData(form.current!)))}
         />
       )}
+      <p role="status" className="mb-4 text-sm text-muted-foreground">
+        {artifact === change.artifact
+          ? "Save a draft to share edits with workspace editors."
+          : "Unsaved edits"}
+      </p>
       <ArtifactFields
         workspaceId={workspaceId}
         artifact={artifact}
@@ -7488,7 +7537,7 @@ function LocalDocumentForm({
         }
       />
       <div className="mt-4 flex flex-wrap gap-3">
-        <Button type="submit" variant="outline" disabled={saving}>
+        <Button type="submit" disabled={saving}>
           {saveLabel}
         </Button>
         {submitAction(artifact)}
@@ -7582,6 +7631,15 @@ function ArtifactFields({
       ) : null}
       <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field>
+          <FieldLabel htmlFor="draft-title">Title</FieldLabel>
+          <Input
+            id="draft-title"
+            name="title"
+            defaultValue={artifact?.title ?? ""}
+            required
+          />
+        </Field>
+        <Field>
           <FieldLabel htmlFor="draft-id">Stable ID</FieldLabel>
           <Input
             id="draft-id"
@@ -7591,16 +7649,17 @@ function ArtifactFields({
             required
           />
         </Field>
-        <Field>
-          <FieldLabel htmlFor="draft-title">Title</FieldLabel>
-          <Input
-            id="draft-title"
-            name="title"
-            defaultValue={artifact?.title ?? ""}
-            required
-          />
-        </Field>
       </FieldGroup>
+      <Field>
+        <FieldLabel htmlFor="draft-markdown">Markdown body</FieldLabel>
+        <Textarea
+          id="draft-markdown"
+          name="markdown"
+          className="min-h-72 font-mono text-sm"
+          defaultValue={artifact?.markdown}
+          required
+        />
+      </Field>
       <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Field>
           <FieldLabel htmlFor="draft-type">Type</FieldLabel>
@@ -7617,7 +7676,7 @@ function ArtifactFields({
           </NativeSelect>
         </Field>
         <Field>
-          <FieldLabel htmlFor="draft-status">Status</FieldLabel>
+          <FieldLabel htmlFor="draft-status">Artifact status</FieldLabel>
           <NativeSelect
             id="draft-status"
             name="status"
@@ -7693,16 +7752,6 @@ function ArtifactFields({
             placeholder="implements: requirement-checkout"
           />
         )}
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="draft-markdown">Markdown body</FieldLabel>
-        <Textarea
-          id="draft-markdown"
-          name="markdown"
-          className="min-h-72 font-mono text-sm"
-          defaultValue={artifact?.markdown}
-          required
-        />
       </Field>
     </FieldGroup>
   );
@@ -8121,6 +8170,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
         baseRevision={current.baseRevision}
         path={current.path}
         savedDraft={{ id: current.id, updatedAt: current.updatedAt }}
+        unsaved={current.artifact.type !== "story" && Boolean(editedDraft)}
         {...omitUndefined({
           reviewUpdate: current.reviewUpdate,
           mergeReceiptId,
@@ -8152,7 +8202,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   }
   const savedAttribution =
     current.status === "draft" && current.savedBy ? (
-      <p className="my-2 text-sm text-muted-foreground">
+      <p className="text-sm wrap-anywhere text-muted-foreground">
         Last saved by {current.savedBy} at {formatExactTime(current.updatedAt)}.
       </p>
     ) : null;
@@ -8390,17 +8440,17 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
             <ArrowLeftIcon className="size-3.5" />
             All stories
           </Link>
-          <PageHeading
-            description={
-              current.status === "draft" && storyView === "review"
-                ? "Inspect findings and the sources behind the verdict."
-                : draftGuidance(current, reviewProvider)
-            }
-          >
+          <h1 className={`${pageTitle} mb-2 wrap-anywhere`}>
             {(storyView === "review"
               ? current.artifact.title
-              : (liveArtifact?.title ?? current.artifact.title)) || "New story"}
-          </PageHeading>
+              : (liveArtifact?.title ?? current.artifact.title)) ||
+              "Untitled story"}
+          </h1>
+          {current.status !== "draft" && (
+            <p className="mb-5 text-sm text-muted-foreground">
+              {draftGuidance(current, reviewProvider)}
+            </p>
+          )}
           {publicationNotice}
           {!competingStory && savedAttribution}
           {assistanceHistory}
@@ -8631,28 +8681,41 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
           to="/$workspaceSlug/artifacts"
           params={{ workspaceSlug }}
           search={{ q: "", type: [], status: [], owner: [], capability: [] }}
-          className="mb-8 inline-block text-xs"
+          className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
-          ← Documents
+          <ArrowLeftIcon className="size-4" />
+          All documents
         </Link>
         {error ? <ErrorAlert message={error.message} /> : null}
         {publicationNotice}
-        {savedAttribution}
-        {assistanceHistory}
         {current ? (
           <>
-            <div className="flex flex-wrap items-end justify-between gap-5">
-              <div>
-                <p className={`${eyebrow} mb-3 first-letter:uppercase`}>
-                  {current.status} draft
+            <div className="mb-4 flex flex-col gap-2">
+              <h1 className={`${pageTitle} wrap-anywhere`}>
+                {draftDisplayTitle(current)}
+              </h1>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p
+                  role="status"
+                  className="text-sm font-medium first-letter:uppercase"
+                >
+                  {current.status === "draft"
+                    ? editedDraft
+                      ? "Unsaved edits"
+                      : "Draft saved"
+                    : current.status === "reviewing"
+                      ? "In review"
+                      : current.status}
                 </p>
-                <h1 className={`${pageTitle} pb-8`}>
-                  {current.artifact.title}
-                </h1>
+                {savedAttribution}
+                <code
+                  title={current.baseRevision}
+                  className="font-mono text-xs text-muted-foreground"
+                >
+                  base {current.baseRevision.slice(0, 8)}
+                </code>
               </div>
-              <code className="mb-8 max-w-full wrap-anywhere font-mono text-xs">
-                base {current.baseRevision}
-              </code>
+              {assistanceHistory}
             </div>
             <Separator />
             {current.status === "published" ? (
@@ -8892,8 +8955,9 @@ function ArtifactDraftEditor({
     markEdited(owners, next);
   }
   return (
-    <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
+    <div className="mt-5 grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
       <form
+        className="min-w-0 max-w-3xl"
         noValidate
         ref={form}
         onChange={() => markEdited()}
@@ -8933,7 +8997,11 @@ function ArtifactDraftEditor({
           artifactType={draft.artifact.type}
         />
         <div className="mt-6 flex flex-wrap gap-3">
-          <Button type="submit" disabled={saving}>
+          <Button
+            type="submit"
+            variant={dirty ? "default" : "outline"}
+            disabled={saving}
+          >
             {saving ? "Saving..." : "Save draft"}
           </Button>
           {renderSubmission(live)}
@@ -8964,7 +9032,9 @@ function ArtifactDraftEditor({
         />
       </form>
       <div className="min-w-0">
-        <DraftPreview preview={preview} artifactType={draft.artifact.type} />
+        {preview && (
+          <DraftPreview preview={preview} artifactType={draft.artifact.type} />
+        )}
         {draft.artifact.type === "plan" && (
           <SavedImplementationPlan draft={draft} />
         )}

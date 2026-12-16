@@ -1084,7 +1084,19 @@ export function NewDocumentDraftPage({
         </nav>
 
         <header className="flex flex-col gap-1.5 border-b border-border/80 pb-5">
-          <h1 className={pageTitle}>New document</h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className={pageTitle}>New document</h1>
+            {(initial || touched) && (
+              <span
+                role="status"
+                className="text-sm font-medium text-warning motion-safe:animate-in motion-safe:fade-in"
+              >
+                {initial && !touched
+                  ? "Restored unsaved edits"
+                  : "Unsaved edits"}
+              </span>
+            )}
+          </div>
           {ready && canCreateDraft && (
             <p className="max-w-[68ch] text-sm text-muted-foreground">
               Concord generates the Git file path and document ID from the
@@ -1472,31 +1484,7 @@ export function NewDocumentDraftPage({
               !isAuthoringReadinessError(create.error) ? (
                 <ErrorAlert message={create.error.message} />
               ) : null}
-              <div className="flex items-center gap-3">
-                {(touched || initial) && currentUserEmail && (
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    onClick={() => {
-                      if (!window.confirm("Discard these unsaved edits?"))
-                        return;
-                      discardEdit(workspaceId, currentUserEmail, requestId);
-                      void navigate({
-                        to: "/$workspaceSlug/artifacts",
-                        params: { workspaceSlug },
-                        search: {
-                          q: "",
-                          type: [],
-                          status: [],
-                          owner: [],
-                          capability: [],
-                        },
-                      });
-                    }}
-                  >
-                    Discard unsaved edits
-                  </Button>
-                )}
+              <div className="flex flex-wrap items-center gap-2 border-t pt-4">
                 <Button
                   type="submit"
                   disabled={
@@ -1527,6 +1515,31 @@ export function NewDocumentDraftPage({
                     });
                   }}
                 />
+                {(touched || initial) && currentUserEmail && (
+                  <Button
+                    variant="ghost"
+                    className="ms-auto"
+                    type="button"
+                    onClick={() => {
+                      if (!window.confirm("Discard these unsaved edits?"))
+                        return;
+                      discardEdit(workspaceId, currentUserEmail, requestId);
+                      void navigate({
+                        to: "/$workspaceSlug/artifacts",
+                        params: { workspaceSlug },
+                        search: {
+                          q: "",
+                          type: [],
+                          status: [],
+                          owner: [],
+                          capability: [],
+                        },
+                      });
+                    }}
+                  >
+                    Discard unsaved edits
+                  </Button>
+                )}
               </div>
             </form>
           </>

@@ -639,7 +639,7 @@ export function StoryForm({
         }}
       >
         {!resolveMode ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">
               <Badge role="status" variant={stateBadge.variant}>
                 {stateBadge.label}
@@ -659,9 +659,9 @@ export function StoryForm({
                   ? "Loading publication settings..."
                   : review
                     ? providerName
-                      ? `Publishing opens a pull request for review in ${providerName}.`
-                      : "Publishing opens a pull request for review."
-                    : "Publishes directly to the context repository."}
+                      ? `Review required in ${providerName}`
+                      : "Review required"
+                    : "Direct publication"}
               </span>
             </div>
             {onDelete ? (
@@ -850,6 +850,128 @@ export function StoryForm({
               </Field>
             </FieldGroup>
 
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Markdown supported
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost-muted"
+                  size="compact"
+                  onClick={() => {
+                    cancelDrafting();
+                    if (localError && !repair) {
+                      const markdown = updateStoryMarkdown(
+                        artifact.markdown,
+                        bodyFields,
+                        { allowSectionBreaks: true },
+                      );
+                      change({ markdown }, false);
+                      setSectionSource(markdown);
+                      setLocalError(undefined);
+                    } else {
+                      setBodyFields(projectStoryMarkdown(artifact.markdown));
+                    }
+                    setRepair(!repair);
+                  }}
+                >
+                  {repair ? (
+                    <LayoutListIcon data-icon="inline-start" />
+                  ) : (
+                    <FileCode2Icon data-icon="inline-start" />
+                  )}
+                  {repair ? "Return to story fields" : "Edit full Markdown"}
+                </Button>
+              </div>
+
+              {projection.errors.length ? (
+                <Alert variant="destructive">
+                  <AlertTitle>Repair story sections</AlertTitle>
+                  <AlertDescription>
+                    {projection.errors.map((item) => item.message).join(" ")}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              {repair ? (
+                <Field>
+                  <FieldLabel htmlFor="story-markdown">
+                    Markdown body
+                  </FieldLabel>
+                  <MarkdownSource
+                    id="story-markdown"
+                    value={artifact.markdown}
+                    onChange={(event) => {
+                      setSectionSource(event.target.value);
+                      change({ markdown: event.target.value });
+                    }}
+                  />
+                  <FieldDescription>
+                    Fix these headings. Other sections are left as they are.
+                  </FieldDescription>
+                </Field>
+              ) : (
+                <>
+                  <Field data-invalid={errors("description").length > 0}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <FieldLabel htmlFor="story-description">
+                        Description
+                      </FieldLabel>
+                      <SectionFindingPills
+                        findings={descriptionFindings}
+                        ordinalById={ordinalById}
+                        activeFindingId={activeFindingId}
+                        onSelectFinding={onSelectFinding}
+                      />
+                    </div>
+                    <MarkdownSource
+                      ref={descriptionRef}
+                      id="story-description"
+                      className="min-h-32 font-sans leading-relaxed"
+                      placeholder="Describe the user problem, context, and intended outcome..."
+                      disabled={projection.errors.length > 0}
+                      value={bodyFields.description}
+                      onChange={(event) =>
+                        markdownChange("description", event.target.value)
+                      }
+                      aria-invalid={errors("description").length > 0}
+                    />
+                    <FieldError errors={errors("description")} />
+                  </Field>
+                  <Field data-invalid={errors("acceptanceCriteria").length > 0}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <FieldLabel htmlFor="story-criteria">
+                        Acceptance criteria
+                      </FieldLabel>
+                      <SectionFindingPills
+                        findings={criteriaFindings}
+                        ordinalById={ordinalById}
+                        activeFindingId={activeFindingId}
+                        onSelectFinding={onSelectFinding}
+                      />
+                    </div>
+                    <MarkdownSource
+                      ref={criteriaRef}
+                      id="story-criteria"
+                      className="min-h-32 font-sans leading-relaxed"
+                      placeholder="- Given ... when ... then ..."
+                      disabled={projection.errors.length > 0}
+                      value={bodyFields.acceptanceCriteria}
+                      onChange={(event) =>
+                        markdownChange("acceptanceCriteria", event.target.value)
+                      }
+                      aria-invalid={errors("acceptanceCriteria").length > 0}
+                    />
+                    <FieldDescription>
+                      List the outcomes a reviewer can verify.
+                    </FieldDescription>
+                    <FieldError errors={errors("acceptanceCriteria")} />
+                  </Field>
+                </>
+              )}
+            </div>
+
             <Field data-invalid={errors("owners").length > 0}>
               <FieldLabel htmlFor="story-owner">Owner</FieldLabel>
               <OwnerPicker
@@ -981,130 +1103,6 @@ export function StoryForm({
                 }
               />
             </Field>
-
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Story content
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost-muted"
-                  size="compact"
-
-                  onClick={() => {
-                    cancelDrafting();
-                    if (localError && !repair) {
-                      const markdown = updateStoryMarkdown(
-                        artifact.markdown,
-                        bodyFields,
-                        { allowSectionBreaks: true },
-                      );
-                      change({ markdown }, false);
-                      setSectionSource(markdown);
-                      setLocalError(undefined);
-                    } else {
-                      setBodyFields(projectStoryMarkdown(artifact.markdown));
-                    }
-                    setRepair(!repair);
-                  }}
-                >
-                  {repair ? (
-                    <LayoutListIcon data-icon="inline-start" />
-                  ) : (
-                    <FileCode2Icon data-icon="inline-start" />
-                  )}
-                  {repair ? "Return to story fields" : "Edit full Markdown"}
-                </Button>
-              </div>
-
-              {projection.errors.length ? (
-                <Alert variant="destructive">
-                  <AlertTitle>Repair story sections</AlertTitle>
-                  <AlertDescription>
-                    {projection.errors.map((item) => item.message).join(" ")}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-
-              {repair ? (
-                <Field>
-                  <FieldLabel htmlFor="story-markdown">
-                    Markdown body
-                  </FieldLabel>
-                  <MarkdownSource
-                    id="story-markdown"
-                    value={artifact.markdown}
-                    onChange={(event) => {
-                      setSectionSource(event.target.value);
-                      change({ markdown: event.target.value });
-                    }}
-                  />
-                  <FieldDescription>
-                    Fix these headings. Other sections are left as they are.
-                  </FieldDescription>
-                </Field>
-              ) : (
-                <>
-                  <Field data-invalid={errors("description").length > 0}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FieldLabel htmlFor="story-description">
-                        Description
-                      </FieldLabel>
-                      <SectionFindingPills
-                        findings={descriptionFindings}
-                        ordinalById={ordinalById}
-                        activeFindingId={activeFindingId}
-                        onSelectFinding={onSelectFinding}
-                      />
-                    </div>
-                    <MarkdownSource
-                      ref={descriptionRef}
-                      id="story-description"
-                      className="min-h-36"
-                      placeholder="Describe the user problem, context, and intended outcome..."
-                      disabled={projection.errors.length > 0}
-                      value={bodyFields.description}
-                      onChange={(event) =>
-                        markdownChange("description", event.target.value)
-                      }
-                      aria-invalid={errors("description").length > 0}
-                    />
-                    <FieldDescription>Markdown is supported.</FieldDescription>
-                    <FieldError errors={errors("description")} />
-                  </Field>
-                  <Field data-invalid={errors("acceptanceCriteria").length > 0}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FieldLabel htmlFor="story-criteria">
-                        Acceptance criteria
-                      </FieldLabel>
-                      <SectionFindingPills
-                        findings={criteriaFindings}
-                        ordinalById={ordinalById}
-                        activeFindingId={activeFindingId}
-                        onSelectFinding={onSelectFinding}
-                      />
-                    </div>
-                    <MarkdownSource
-                      ref={criteriaRef}
-                      id="story-criteria"
-                      className="min-h-36"
-                      placeholder="- Given ... when ... then ..."
-                      disabled={projection.errors.length > 0}
-                      value={bodyFields.acceptanceCriteria}
-                      onChange={(event) =>
-                        markdownChange("acceptanceCriteria", event.target.value)
-                      }
-                      aria-invalid={errors("acceptanceCriteria").length > 0}
-                    />
-                    <FieldDescription>
-                      What must be true when this is done. Markdown lists work.
-                    </FieldDescription>
-                    <FieldError errors={errors("acceptanceCriteria")} />
-                  </Field>
-                </>
-              )}
-            </div>
 
             <div className="rounded-md border bg-muted/20 p-3">
               <button
