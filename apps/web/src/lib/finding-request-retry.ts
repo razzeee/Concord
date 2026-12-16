@@ -1,6 +1,7 @@
 import { omitUndefined, postWorkbenchMessageSchema } from "@concord/contracts";
 import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody as MessageBody } from "@/api/generated/models";
 import { createUuid } from "@/lib/uuid";
+import { openDB } from "idb";
 import { z } from "zod";
 
 type FindingSend = MessageBody &
@@ -27,37 +28,32 @@ export function findingSendKey(
   }
 }
 
-async function openDrafts() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("concord.finding-requests", 1);
-    request.onupgradeneeded = () =>
-      request.result
-        .createObjectStore("expiring-requests")
-        .createIndex("expiresAt", "expiresAt");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+function openDrafts() {
+  return openDB("concord.finding-requests", 1, {
+    upgrade(db) {
+      db.createObjectStore("expiring-requests").createIndex(
+        "expiresAt",
+        "expiresAt",
+      );
+    },
   });
 }
 
 export async function readFindingSend(key: string) {
   const db = await openDrafts();
   try {
-    const contents = await new Promise<unknown>((resolve, reject) => {
-      const store = db
-        .transaction("expiring-requests", "readwrite")
-        .objectStore("expiring-requests");
-      const expired = store
-        .index("expiresAt")
-        .openKeyCursor(IDBKeyRange.upperBound(Date.now()));
-      expired.onsuccess = () => {
-        if (!expired.result) return;
-        store.delete(expired.result.primaryKey);
-        expired.result.continue();
-      };
-      const request = store.get(key);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
+    const tx = db.transaction("expiring-requests", "readwrite");
+    const expired = IDBKeyRange.upperBound(Date.now());
+    const index = tx.store.index("expiresAt");
+    for (
+      let cursor = await index.openKeyCursor(expired);
+      cursor;
+      cursor = await cursor.continue()
+    ) {
+      await tx.store.delete(cursor.primaryKey);
+    }
+    const contents = await tx.store.get(key);
+    await tx.done;
     const saved = savedSendSchema.safeParse(contents).data;
     if (!saved || saved.expiresAt <= Date.now()) return null;
     const { data } = saved;
@@ -88,29 +84,20 @@ async function updateFindingSend(
 ) {
   const db = await openDrafts();
   try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction("expiring-requests", "readwrite");
-      const drafts = tx.objectStore("expiring-requests");
-      const request = drafts.get(key);
-      request.onsuccess = () => {
-        const previous = savedSendSchema.safeParse(request.result).data;
-        if (saved) {
-          if (
-            previous &&
-            previous.expiresAt > Date.now() &&
-            previous.data.requestId !== requestId
-          ) {
-            reject(new FindingSendPendingError());
-            return;
-          }
-          drafts.put(saved, key);
-        } else if (previous?.data.requestId === requestId) {
-          drafts.delete(key);
-        }
-      };
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-    });
+    const tx = db.transaction("expiring-requests", "readwrite");
+    const previous = savedSendSchema.safeParse(await tx.store.get(key)).data;
+    if (saved) {
+      if (
+        previous &&
+        previous.expiresAt > Date.now() &&
+        previous.data.requestId !== requestId
+      )
+        throw new FindingSendPendingError();
+      await tx.store.put(saved, key);
+    } else if (previous?.data.requestId === requestId) {
+      await tx.store.delete(key);
+    }
+    await tx.done;
   } finally {
     db.close();
   }
