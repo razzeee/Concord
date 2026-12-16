@@ -24,6 +24,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import {
   commandLimits,
   idSchema,
@@ -69,6 +70,7 @@ async function runGit(
     cwd?: string;
     auth?: { username: string; token: string };
     author?: { name: string; email: string };
+    indexFile?: string;
     timeoutMs?: number;
   } = {},
 ): Promise<string> {
@@ -82,6 +84,7 @@ async function runGit(
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
+      ...(opts.indexFile ? { GIT_INDEX_FILE: opts.indexFile } : {}),
       ...(opts.author
         ? {
             GIT_AUTHOR_NAME: opts.author.name,
@@ -417,17 +420,68 @@ export async function readPullRequestChanges(input: {
   }
 }
 
+export async function previewWorkbenchCommit(worktreePath: string) {
+  return withWorkbenchFiles(worktreePath, async () => {
+    const git = { cwd: worktreePath };
+    const head = (await runGit(["rev-parse", "HEAD"], git)).trim();
+    const status = await runGit(["status", "--porcelain"], git);
+    if (!status.trim()) return { head, changes: null };
+
+    const index = (
+      await runGit(
+        ["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        git,
+      )
+    ).trim();
+    const directory = await mkdtemp(join(tmpdir(), "concord-commit-"));
+    const indexFile = join(directory, "index");
+    const preview = { ...git, indexFile };
+    try {
+      if (existsSync(index)) await cp(index, indexFile);
+      else await runGit(["read-tree", head], preview);
+      await runGit(["add", "-A"], preview);
+      const tree = (await runGit(["write-tree"], preview)).trim();
+      const [diff, recentMessages, ...guides] = await Promise.all([
+        readPatch(
+          worktreePath,
+          "--no-color",
+          "--stat",
+          "--patch",
+          head,
+          tree,
+          "--",
+        ),
+        runGit(["log", "-12", "--no-merges", "--format=%B", head], git),
+        ...["AGENTS.md", "CONTRIBUTING.md", ".gitmessage"].map((file) =>
+          runGit(["show", `${head}:${file}`], git).catch(() => ""),
+        ),
+      ]);
+      return {
+        head,
+        tree,
+        changes: {
+          diff: boundedDiff(diff),
+          recentMessages: recentMessages.slice(0, 8000),
+          guides: guides.filter(Boolean).map((text) => text.slice(0, 8000)),
+        },
+      };
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
+
 export async function commitAndPushWorktree(input: {
   worktreePath: string;
   repositoryUrl: string;
   branch: string;
-  commitMessage: string;
+  commitMessage?: string | undefined;
   author: { name: string; email: string };
   username: string;
   token: string;
   expectedBranchHead?: string | undefined;
-  expectedTree?: string;
-  expectedHead?: string;
+  expectedTree?: string | undefined;
+  expectedHead?: string | undefined;
   beforePush?: (headSha: string) => Promise<void>;
 }): Promise<{ committed: boolean; headSha: string }> {
   const { committed, headSha } = await withWorkbenchFiles(
@@ -445,6 +499,7 @@ export async function commitAndPushWorktree(input: {
       )
         throw new WorkbenchReviewHeadChangedError();
       if (statusOut.trim().length > 0) {
+        if (!input.commitMessage) throw new WorkbenchReviewHeadChangedError();
         await runGit(["add", "-A"], { cwd: input.worktreePath });
         if (
           input.expectedTree &&

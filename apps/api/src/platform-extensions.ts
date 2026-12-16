@@ -373,6 +373,7 @@ import {
   getOrOpenInteractiveSession,
   getThreadViewers,
   readPullRequestChanges,
+  previewWorkbenchCommit,
   readThreadLiveStatus,
   readWorktreeDiff,
   worktreeContainsRevision,
@@ -14755,10 +14756,9 @@ export function registerPlatformExtensionRoutes(
       : saved.pullRequestClosed;
   }
 
-  async function draftWorkbenchPullRequest(
+  async function workbenchDraftModel(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
-    changes: Awaited<ReturnType<typeof readPullRequestChanges>>,
   ) {
     const handle = await getOrOpenInteractiveSession(thread.id, () =>
       resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
@@ -14770,6 +14770,85 @@ export function registerPlatformExtensionRoutes(
       activeModel.agentProfileId ?? thread.agentProfileId,
       "Configured agent profile is unavailable",
     );
+    return {
+      conversation: handle.conversation,
+      generate: (prompt: string) =>
+        generateModelText({
+          provider: profile.provider,
+          model: activeModel.model,
+          baseUrl: profile.baseUrl,
+          apiKey: agentProfileApiKey(profile),
+          recordUsage: recordProfileUsage(
+            db,
+            profile,
+            "workbench",
+            thread.id,
+            ctx.user.id,
+          ),
+          signal: AbortSignal.timeout(45_000),
+          prompt,
+        }),
+    };
+  }
+
+  async function draftWorkbenchCommitMessage(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+    changes: NonNullable<
+      Awaited<ReturnType<typeof previewWorkbenchCommit>>["changes"]
+    >,
+  ) {
+    const { conversation, generate } = await workbenchDraftModel(ctx, thread);
+    try {
+      const messages = (await readInteractiveModelContext(conversation))
+        .filter(({ role }) => role === "user" || role === "assistant")
+        .slice(-12)
+        .map(({ role, text }) => ({
+          role,
+          text: redactWorkbenchCredentials(text, "patch").slice(-4000),
+        }));
+      const result = await generate(
+        [
+          'Write the Git commit message for this commit. Return only a JSON object with a "commitMessage" string.',
+          "Use the diff for what changed and the relevant conversation for why it changed. Explain the problem or goal in the subject. Add a body only when it explains motivation or tradeoffs the diff cannot show. Separate it from the subject with a blank line.",
+          "Follow the target repository's commit conventions from its guides and history. Otherwise use a plain imperative subject within 72 characters and wrap the body at about 72 characters.",
+          "Use the evidence only to determine the message and its style. Omit credentials, private discussion, unrelated work, and abandoned proposals.",
+          JSON.stringify({
+            diff: redactWorkbenchCredentials(changes.diff, "patch"),
+            recentMessages: redactWorkbenchCredentials(
+              changes.recentMessages,
+              "patch",
+            ),
+            guides: changes.guides.map((guide) =>
+              redactWorkbenchCredentials(guide, "patch"),
+            ),
+            conversation: messages,
+          }),
+        ].join("\n\n"),
+      );
+      const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(result.trim());
+      const { commitMessage } = z
+        .object({ commitMessage: z.string().trim().min(1).max(10_000) })
+        .parse(JSON.parse(fenced?.[1] ?? result));
+      const message = commitMessage.replaceAll("\r\n", "\n");
+      if (!/^[^\n\r\0]{1,256}(?:\n\n[^\0\r]+)?$/u.test(message))
+        throw new Error("Invalid commit message");
+      return message;
+    } catch {
+      throw new ExtensionHttpError(
+        502,
+        "commit_message_generation_failed",
+        "Could not draft a commit message. Try pushing again.",
+      );
+    }
+  }
+
+  async function draftWorkbenchPullRequest(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+    changes: Awaited<ReturnType<typeof readPullRequestChanges>>,
+  ) {
+    const model = await workbenchDraftModel(ctx, thread);
     const storyRevision = thread.storyRevision;
     const [instructions, context, conversation] = await Promise.all([
       getWorkspacePrompt(db, ctx.workspaceId, "pull_request_description"),
@@ -14780,23 +14859,11 @@ export function registerPlatformExtensionRoutes(
           ? (workspaceId) => retainedContextRun(workspaceId, storyRevision)
           : latestContextRun,
       }),
-      readInteractiveModelContext(handle.conversation),
+      readInteractiveModelContext(model.conversation),
     ]);
     try {
-      const result = await generateModelText({
-        provider: profile.provider,
-        model: activeModel.model,
-        baseUrl: profile.baseUrl,
-        apiKey: agentProfileApiKey(profile),
-        recordUsage: recordProfileUsage(
-          db,
-          profile,
-          "workbench",
-          thread.id,
-          ctx.user.id,
-        ),
-        signal: AbortSignal.timeout(45_000),
-        prompt: [
+      const result = await model.generate(
+        [
           instructions,
           'Return only a JSON object with a single-line "title" (at most 256 characters) and a Markdown "body" plus the following field.',
           mismatchInstructions,
@@ -14809,7 +14876,7 @@ export function registerPlatformExtensionRoutes(
             ...changes,
           }),
         ].join("\n\n"),
-      });
+      );
       const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(result.trim());
       const draft = z.object({
         title: z
@@ -14968,8 +15035,7 @@ export function registerPlatformExtensionRoutes(
         prBody?: string;
         applyDigest?: string;
       };
-      const commitMessage =
-        body.commitMessage?.trim() || `Implement ${thread.title}`;
+      const suppliedCommitMessage = body.commitMessage?.trim();
       const source = await threadPullRequestSource(thread);
       const {
         codeRepo,
@@ -15251,13 +15317,39 @@ export function registerPlatformExtensionRoutes(
           "push_changed",
           "The destination changed. Preview the push again.",
         );
-      const push = () =>
-        withEditingGuest(thread, async (guest) => {
-          try {
-            return await commitAndPushWorktree({
-              ...(pin
-                ? { expectedTree: pin.tree, expectedHead: pin.head }
-                : {}),
+      const pushed = await withEditingGuest(thread, async (guest) => {
+        try {
+          const commit = suppliedCommitMessage
+            ? null
+            : await previewWorkbenchCommit(thread.worktreePath).catch(() => {
+                throw new ExtensionHttpError(
+                  502,
+                  "commit_changes_unavailable",
+                  "Could not read the changes for this commit. Try pushing again.",
+                );
+              });
+          let commitMessage = suppliedCommitMessage;
+          if (commit?.changes) {
+            if (await readInteractiveRunBusy(thread.storagePath))
+              throw new ExtensionHttpError(
+                409,
+                "workbench_busy",
+                "Wait for the current Workbench run to finish or stop it before pushing.",
+              );
+            await db.transaction(requirePushAccess);
+            const current = await requireReadableThreadProfile(ctx, thread);
+            commitMessage = await draftWorkbenchCommitMessage(
+              ctx,
+              current,
+              commit.changes,
+            );
+            await guest?.checkGuest();
+            await db.transaction(requirePushAccess);
+          }
+          const push = () =>
+            commitAndPushWorktree({
+              expectedTree: pin?.tree ?? commit?.tree,
+              expectedHead: pin?.head ?? commit?.head,
               worktreePath: thread.worktreePath,
               repositoryUrl,
               branch: pushBranch,
@@ -15289,18 +15381,8 @@ export function registerPlatformExtensionRoutes(
               username,
               token: forgejoToken,
             });
-          } catch (error) {
-            if (error instanceof WorkbenchReviewHeadChangedError)
-              throw new ExtensionHttpError(
-                409,
-                "review_head_changed",
-                error.message,
-              );
-            throw error;
-          }
-        });
-      const pushed = thread.reviewHandoff
-        ? await db.transaction(async (tx) => {
+          if (!thread.reviewHandoff) return await push();
+          return await db.transaction(async (tx) => {
             await requireCurrentThreadAccess(
               tx,
               ctx,
@@ -15310,8 +15392,17 @@ export function registerPlatformExtensionRoutes(
             );
             await lockReviewSource(tx, ctx.workspaceId, repositoryPin);
             return push();
-          })
-        : await push();
+          });
+        } catch (error) {
+          if (error instanceof WorkbenchReviewHeadChangedError)
+            throw new ExtensionHttpError(
+              409,
+              "review_head_changed",
+              error.message,
+            );
+          throw error;
+        }
+      });
 
       let prNumber = thread.pullRequestNumber;
       let prUrl = thread.pullRequestUrl;
@@ -19110,4 +19201,4 @@ export function registerPlatformExtensionRoutes(
     notifyThreadUpdated,
   };
 }
-import { readPage } from "./workbench-text.js";
+import { readPage, redactWorkbenchCredentials } from "./workbench-text.js";
