@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { createParser } from "eventsource-parser";
 import {
   patchWorkbenchThreadSchema,
   postWorkbenchMessageResponseSchema,
@@ -230,47 +231,24 @@ export async function consumeSseStream(
 ): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  let buffer = "";
-  let currentEvent = "message";
-  let dataLines: string[] = [];
-
-  const flushEvent = () => {
-    if (dataLines.length === 0) {
-      currentEvent = "message";
-      return;
-    }
-    const data = dataLines.join("\n");
-    const event = currentEvent;
-    currentEvent = "message";
-    dataLines = [];
-    return onEvent({ event, data });
-  };
+  const pending: SseEvent[] = [];
+  const parser = createParser({
+    onEvent({ event, data }) {
+      pending.push({ event: event ?? "message", data });
+    },
+  });
 
   try {
     while (!signal?.aborted) {
       const { value, done } = await reader.read();
+      parser.feed(
+        done
+          ? decoder.decode() + "\n"
+          : decoder.decode(value, { stream: true }),
+      );
+      for (const event of pending) await onEvent(event);
+      pending.length = 0;
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let newlineIndex = buffer.indexOf("\n");
-      while (newlineIndex >= 0) {
-        const line = buffer.slice(0, newlineIndex).replace(/\r$/, "");
-        buffer = buffer.slice(newlineIndex + 1);
-
-        if (line === "") {
-          await flushEvent();
-        } else if (line.startsWith("event:")) {
-          currentEvent = line.slice("event:".length).trim() || "message";
-        } else if (line.startsWith("data:")) {
-          const raw = line.slice("data:".length);
-          dataLines.push(raw.startsWith(" ") ? raw.slice(1) : raw);
-        }
-
-        newlineIndex = buffer.indexOf("\n");
-      }
-    }
-    if (dataLines.length > 0) {
-      await flushEvent();
     }
   } finally {
     try {
