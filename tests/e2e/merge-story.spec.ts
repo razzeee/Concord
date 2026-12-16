@@ -575,6 +575,29 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         await expect(
           page.getByText("b".repeat(40), { exact: true }),
         ).toHaveCount(mergeReceipt.mergeCommitSha ? 1 : 0);
+        draft.mergeReceipt = {
+          ...mergeReceipt,
+          receiptId: 43,
+          pullRequestNumber: 8,
+          pullRequestUrl: thread.pullRequestUrl.replace(/7$/, "8"),
+        };
+        await page.goto(deliveryPath);
+        await followUp.click();
+        await page.getByRole("button", { name: "Edit story" }).click();
+        await expect(
+          page.getByText(/already linked to the merge/),
+        ).toBeVisible();
+        const patch = page.waitForRequest(
+          (request) =>
+            request.method() === "PATCH" &&
+            request.url().endsWith(`/drafts/${thread.id}`),
+        );
+        await page
+          .getByLabel("Title", { exact: true })
+          .fill("Keep the existing merge link");
+        expect((await patch).postDataJSON()).not.toHaveProperty(
+          "mergeReceiptId",
+        );
       } else {
         if (scenario === "deleted story")
           await expect(row).toContainText("unavailable for editing");
