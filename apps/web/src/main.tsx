@@ -188,6 +188,7 @@ import {
   submissionPending,
   forgetEdit,
   forgetRevertedEdit,
+  useSeparateDraft,
   forgetRecoveredStory,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -6584,9 +6585,9 @@ function useStoryViews(
                 {dirty && storyView === "review" && (
                   <span
                     className="size-2 rounded-full bg-warning"
-                    title="Unsaved edits"
+                    title="Unsaved changes"
                   >
-                    <span className="sr-only">Unsaved edits</span>
+                    <span className="sr-only">Unsaved changes</span>
                   </span>
                 )}
               </TabsTrigger>
@@ -6735,7 +6736,10 @@ function LocalChangeEditor({
     recovered?.artifact.type === "story" ? undefined : recoveredEntry?.snapshot,
   );
   const editId = recovered?.requestId ?? routeId;
-  const [separateRequestId, setSeparateRequestId] = useState<string>();
+  const { separateRequestId, handleConflict } = useSeparateDraft(
+    { workspaceId, user, id: routeId, lastSnapshot },
+    recovered?.separateRequestId,
+  );
   const [copyId] = useState(createUuid);
   const recoveredDocument =
     recovered?.existing && recovered.artifact.type !== "story"
@@ -7044,9 +7048,8 @@ function LocalChangeEditor({
             },
             {
               onError: (error) => {
-                if (!story && error.code === "draft_changed")
-                  setSeparateRequestId(createUuid());
                 if (story) void concurrent.refetch();
+                else handleConflict(error.code);
               },
             },
           );
@@ -7119,6 +7122,7 @@ function LocalChangeEditor({
       {
         ...change,
         artifact,
+        separateRequestId,
         assistance:
           assistance?.signature === savedAssistance.current
             ? undefined
@@ -7448,8 +7452,7 @@ function LocalChangeEditor({
                 role="status"
                 className="mb-4 border-s-2 border-warning ps-3 text-sm"
               >
-                Concord restored your edits from this device. Changes save
-                automatically for workspace editors.
+                Concord restored your edits from this device.
               </p>
             )}
             <fieldset
@@ -7541,7 +7544,7 @@ function LocalChangeEditor({
                     saveBlocked
                   }
                   saveLabel={saveLabel}
-                  submitAction={submitAction}
+                  submitAction={separateRequestId ? () => null : submitAction}
                 />
               )}
             </fieldset>

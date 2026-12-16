@@ -50,6 +50,7 @@ import {
   rememberEdit,
   forgetEdit,
   forgetRevertedEdit,
+  useSeparateDraft,
   discardEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -824,7 +825,6 @@ export function NewDocumentDraftPage({
   onResume?: () => void;
 }) {
   const [requestId] = useState(() => initial?.requestId ?? createUuid());
-  const [saveRequestId, setSaveRequestId] = useState(requestId);
   const repositories =
     concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const navigate = useNavigate();
@@ -943,6 +943,10 @@ export function NewDocumentDraftPage({
     "";
   const [assistance, setAssistance] = useState(initial?.assistance);
   const lastSnapshot = useRef(initialSnapshot);
+  const { separateRequestId, handleConflict } = useSeparateDraft(
+    { workspaceId, user: currentUserEmail, id: requestId, lastSnapshot },
+    initial?.separateRequestId,
+  );
   const [touched, setTouched] = useState(false);
   const defaultType = allowedTypes.includes("feature")
     ? "feature"
@@ -1060,6 +1064,7 @@ export function NewDocumentDraftPage({
       currentUserEmail,
       {
         requestId,
+        separateRequestId,
         path: effectivePath,
         baseRevision,
         existing: false,
@@ -1081,6 +1086,7 @@ export function NewDocumentDraftPage({
     workspaceId,
     currentUserEmail,
     requestId,
+    separateRequestId,
     effectivePath,
     baseRevision,
     touched,
@@ -1099,7 +1105,7 @@ export function NewDocumentDraftPage({
   const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       onError: (error) => {
-        if (error.code === "draft_changed") setSaveRequestId(createUuid());
+        handleConflict(error.code);
         context.onSaveError(error, artifact);
         if (isAuthoringReadinessError(error)) {
           toast({ title: error.message });
@@ -1278,9 +1284,8 @@ export function NewDocumentDraftPage({
                   data: {
                     path: effectivePath,
                     baseRevision,
-                    requestId: saveRequestId,
-                    ...(saveRequestId === requestId &&
-                      assistance && { assistance }),
+                    requestId: separateRequestId ?? requestId,
+                    ...(!separateRequestId && assistance && { assistance }),
                     ...(context.confirmedRelated && {
                       confirmedRelated: context.confirmedRelated,
                     }),
@@ -1551,7 +1556,7 @@ export function NewDocumentDraftPage({
               !isAuthoringReadinessError(create.error) ? (
                 <ErrorAlert message={create.error.message} />
               ) : null}
-              {saveRequestId !== requestId && assistance && (
+              {separateRequestId && assistance && (
                 <p role="status" className="text-sm text-muted-foreground">
                   The separate draft will not include the AI sources linked to
                   the original draft.
@@ -1569,36 +1574,38 @@ export function NewDocumentDraftPage({
                 >
                   {create.isPending
                     ? "Saving..."
-                    : saveRequestId !== requestId
+                    : separateRequestId
                       ? "Save as separate draft"
                       : "Save draft"}
                 </Button>
-                <SubmitContextChange
-                  lastSnapshot={lastSnapshot}
-                  workspaceId={workspaceId}
-                  {...(onResume && { onResume })}
-                  overrides={{ customId, customPath, customCapabilities }}
-                  requestId={requestId}
-                  path={effectivePath}
-                  baseRevision={baseRevision}
-                  mode={workspace?.contextPublicationMode}
-                  existing={false}
-                  artifact={artifact}
-                  onSubmitted={(number) => {
-                    if (currentUserEmail)
-                      forgetEdit(
-                        workspaceId,
-                        currentUserEmail,
-                        requestId,
-                        lastSnapshot,
-                      );
-                    void navigate({
-                      to: "/$workspaceSlug/drafts/$draftNumber",
-                      search: navigation,
-                      params: { workspaceSlug, draftNumber: String(number) },
-                    });
-                  }}
-                />
+                {!separateRequestId && (
+                  <SubmitContextChange
+                    lastSnapshot={lastSnapshot}
+                    workspaceId={workspaceId}
+                    {...(onResume && { onResume })}
+                    overrides={{ customId, customPath, customCapabilities }}
+                    requestId={requestId}
+                    path={effectivePath}
+                    baseRevision={baseRevision}
+                    mode={workspace?.contextPublicationMode}
+                    existing={false}
+                    artifact={artifact}
+                    onSubmitted={(number) => {
+                      if (currentUserEmail)
+                        forgetEdit(
+                          workspaceId,
+                          currentUserEmail,
+                          requestId,
+                          lastSnapshot,
+                        );
+                      void navigate({
+                        to: "/$workspaceSlug/drafts/$draftNumber",
+                        search: navigation,
+                        params: { workspaceSlug, draftNumber: String(number) },
+                      });
+                    }}
+                  />
+                )}
                 {dirty && currentUserEmail && (
                   <Button
                     variant="ghost"

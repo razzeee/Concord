@@ -3,6 +3,7 @@ import {
   contextChangeSchema,
   storyAssistanceSchema,
 } from "@concord/contracts";
+import { useState } from "react";
 import { z } from "zod";
 import { toast } from "@/components/ui/toast";
 import { createUuid } from "@/lib/uuid";
@@ -14,6 +15,7 @@ const localEditSchema = contextChangeSchema.extend({
   customCapabilities: z.string().optional(),
   customId: z.string().optional(),
   customPath: z.string().optional(),
+  separateRequestId: z.uuid().optional(),
 });
 export type LocalContextEdit = ReturnType<typeof localEditSchema.parse>;
 const storedEditSchema = localEditSchema
@@ -127,6 +129,37 @@ export function localEdits(workspaceId: string, user: string) {
 }
 
 export type SnapshotRef = { current: string | undefined };
+
+type RecoveryTarget = {
+  workspaceId: string;
+  user: string | undefined;
+  id: string;
+  lastSnapshot: SnapshotRef;
+};
+
+export function useSeparateDraft(
+  { workspaceId, user, id, lastSnapshot }: RecoveryTarget,
+  initial?: string,
+) {
+  const [separateRequestId, setSeparateRequestId] = useState(initial);
+  function handleConflict(code: string | undefined) {
+    if (code !== "draft_changed" || !user) return;
+    const next = createUuid();
+    const entry = localEdits(workspaceId, user).find(
+      (item) => item.storageId === id,
+    );
+    if (entry && entry.snapshot === lastSnapshot.current)
+      rememberEdit(
+        workspaceId,
+        user,
+        { ...entry.edit, separateRequestId: next },
+        id,
+        { lastSnapshot, fromDocuments: entry.fromDocuments },
+      );
+    setSeparateRequestId(next);
+  }
+  return { separateRequestId, handleConflict };
+}
 
 function snapshotChanged(current: string | null, expected: string | undefined) {
   if (current === (expected ?? null)) return false;
@@ -246,17 +279,7 @@ export function forgetEdit(
 }
 
 export function forgetRevertedEdit(
-  {
-    workspaceId,
-    user,
-    id,
-    lastSnapshot,
-  }: {
-    workspaceId: string;
-    user: string;
-    id: string;
-    lastSnapshot: SnapshotRef;
-  },
+  { workspaceId, user, id, lastSnapshot }: RecoveryTarget & { user: string },
   onCleared?: () => void,
 ) {
   const expected = lastSnapshot.current;

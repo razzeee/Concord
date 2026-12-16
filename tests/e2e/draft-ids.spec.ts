@@ -1906,6 +1906,11 @@ for (const kind of ["published", "AI-assisted"])
     await page.route(`**${base}/drafts`, (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       requests.push(route.request().postDataJSON());
+      if (requests.length === 2)
+        return route.fulfill({
+          status: 503,
+          json: { error: { message: "Save response lost." } },
+        });
       return requests.length === 1
         ? route.fulfill({
             status: 409,
@@ -1923,9 +1928,25 @@ for (const kind of ["published", "AI-assisted"])
       await expect(
         page.getByText(/will not include the AI sources/),
       ).toBeVisible();
-    await page.getByRole("button", { name: "Save as separate draft" }).click();
-    await expect(page).toHaveURL(/\/drafts\/1$/);
+    const separate = page.getByRole("button", {
+      name: "Save as separate draft",
+    });
+    const publish = page.getByRole("button", { name: "Publish document" });
+    await expect(publish).toHaveCount(0);
+    await separate.click();
+    await expect(page.getByText("Save response lost.")).toBeVisible();
+    await page.goto("/product-workspace/artifacts");
+    await page
+      .getByRole("link", {
+        name: "Restore unsaved edits: Updated refund limit",
+      })
+      .click();
+    await expect(separate).toBeVisible();
+    await expect(publish).toHaveCount(0);
+    await separate.click();
+    await expect(page).toHaveURL(/\/drafts\/1\?documents=/);
     expect(requests[1]!.requestId).not.toBe(requests[0]!.requestId);
+    expect(requests[2]!.requestId).toBe(requests[1]!.requestId);
     if (kind === "AI-assisted") expect(requests[0]!.assistance).toBeDefined();
     expect(requests[1]!.assistance).toBeUndefined();
   });
