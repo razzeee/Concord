@@ -58,6 +58,7 @@ import {
   useDocumentRecoveryGuard,
   useDocumentRequestId,
   usePendingSubmission,
+  usePendingDraftRecoveries,
   discardEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -189,6 +190,10 @@ export function DocumentsPage({
     canEditDrafts,
   } = useDocumentReadiness(workspaceId);
   const session = concord.useGetApiSession();
+  const pendingRecoveries = usePendingDraftRecoveries(
+    workspaceId,
+    session.data?.user.email,
+  );
   const [abandoningDraftId, setAbandoningDraftId] = useState<string | null>(
     null,
   );
@@ -704,7 +709,10 @@ export function DocumentsPage({
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                disabled={abandonDraft.isPending}
+                                disabled={
+                                  abandonDraft.isPending ||
+                                  pendingRecoveries.has(draft.id)
+                                }
                                 onClick={() => setPendingAbandonDraft(draft)}
                               >
                                 {abandoningDraftId === draft.id
@@ -811,6 +819,12 @@ export function DocumentsPage({
           if (!pendingAbandonDraft) return;
           const id = pendingAbandonDraft.id;
           setPendingAbandonDraft(null);
+          if (pendingRecoveries.has(id)) {
+            toast({
+              title: "Check submission status before abandoning this draft.",
+            });
+            return;
+          }
           setAbandoningDraftId(id);
           abandonDraft.mutate({ workspaceId, draftId: id });
         }}
@@ -1662,6 +1676,11 @@ export function NewDocumentDraftPage({
                 </Button>
                 <SubmitContextChange
                   reviewOnly={Boolean(separateRequestId)}
+                  compareSeparate={
+                    create.error?.code === "stale_base"
+                      ? separateRequestId
+                      : undefined
+                  }
                   lastSnapshot={lastSnapshot}
                   getRecoveryId={() => storageId}
                   workspaceId={workspaceId}

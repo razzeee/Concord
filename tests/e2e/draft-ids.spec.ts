@@ -2527,6 +2527,50 @@ test("reverting an open review restores the review after reload", async ({
   await expect(edit).toBeVisible();
 });
 
+for (const state of ["closed", "merged"])
+  test(`a review ${state} during editing allows a separate document draft`, async ({
+    page,
+  }) => {
+    const draft = {
+      ...savedDocument,
+      status: "reviewing",
+      review: { ...review, state: "open" },
+    };
+    for (const id of [draftNumber, draftId])
+      await page.route(`**${base}/drafts/${id}`, (route) =>
+        route.fulfill({ json: draft }),
+      );
+    await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    await page.getByRole("button", { name: "Edit review" }).click();
+    await page.getByLabel("Title", { exact: true }).fill("Higher refund limit");
+    draft.review.state = state;
+    if (state === "merged")
+      Object.assign(draft, {
+        status: "published",
+        publishedRevision: "c".repeat(40),
+      });
+    await expect(
+      page.getByText(
+        state === "closed" ? /The review is closed/ : /The review was merged/,
+      ),
+    ).toBeVisible({
+      timeout: 10000,
+    });
+    await page.route(`**${base}/drafts`, (route) =>
+      route.fulfill({ json: savedDocument }),
+    );
+    const request = page.waitForRequest(
+      (req) => req.method() === "POST" && req.url().endsWith("/drafts"),
+    );
+    await page.getByRole("button", { name: "Save as separate draft" }).click();
+    const data = (await request).postDataJSON();
+    expect(data.reviewUpdate).toBeUndefined();
+    expect(data.baseRevision).toBe(
+      state === "merged" ? "c".repeat(40) : draft.baseRevision,
+    );
+    expect(data.artifact.title).toBe("Higher refund limit");
+  });
+
 test("shows a closed document review without an active review label", async ({
   page,
 }) => {
@@ -2979,6 +3023,131 @@ async function leaveUnsavedDocument(
   return markdown;
 }
 
+for (const scenario of [
+  "reloading",
+  "saving later edits",
+  "checking in another tab",
+  "checking without Web Locks",
+])
+  test(`a saved document waits for submission status before ${scenario}`, async ({
+    page,
+  }) => {
+    await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+      route.fulfill({ json: savedDocument }),
+    );
+    await page.route(`**${base}/changes/preview`, (route) =>
+      route.fulfill({
+        json: {
+          errors: [],
+          contentHash: "a".repeat(64),
+          diff: "+ rule",
+          markdown: "Rule",
+        },
+      }),
+    );
+    const release = Promise.withResolvers<void>();
+    await page.route(`**${base}/changes/submit`, async (route) => {
+      if (scenario.startsWith("checking")) await release.promise;
+      await route.abort();
+    });
+    await page.context().route(`**${base}/changes/submissions/*`, (route) =>
+      route.fulfill({
+        status: 404,
+        json: { error: { code: "submission_not_found", message: "Not found" } },
+      }),
+    );
+    await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    const body = page.getByLabel("Markdown body", { exact: true });
+    if (scenario === "saving later edits") await body.fill("First rule.");
+    await page.getByRole("button", { name: "Publish document" }).click();
+    const dialog = page.getByRole("dialog", { name: "Check changes" });
+    await dialog.getByRole("button", { name: "Publish document" }).click();
+    if (scenario.startsWith("checking")) {
+      const other = await page.context().newPage();
+      if (scenario === "checking without Web Locks")
+        await other.addInitScript(() =>
+          Object.defineProperty(navigator, "locks", { value: undefined }),
+        );
+      await other.goto("/product-workspace/artifacts");
+      await other.getByRole("button", { name: "Discard local copy" }).click();
+      await expect(other.getByText(/Submission in progress/)).toBeVisible();
+      for (const id of [draftNumber, draftId])
+        await other.route(`**${base}/drafts/${id}`, (route) =>
+          route.fulfill({ json: savedDocument }),
+        );
+      await other.goto(page.url());
+      await other
+        .getByRole("link", { name: "Check submission status" })
+        .click();
+      if (scenario === "checking without Web Locks") {
+        await expect(other.getByText(/Submission in progress/)).toBeVisible();
+        release.resolve();
+        await expect(
+          dialog.getByRole("button", { name: "Check submission status" }),
+        ).toBeVisible();
+        await other
+          .getByRole("button", { name: "Check submission status" })
+          .click();
+      } else
+        await expect
+          .poll(() =>
+            other.evaluate(async () =>
+              (await navigator.locks.query()).pending?.some((lock) =>
+                lock.name?.startsWith("concord:submission:"),
+              ),
+            ),
+          )
+          .toBe(true);
+      release.resolve();
+      await expect(
+        other.getByRole("link", { name: "Open saved draft" }),
+      ).toBeVisible();
+      return;
+    }
+    await expect(
+      dialog.getByRole("button", { name: "Check submission status" }),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Continue editing" }).click();
+    if (scenario === "reloading") {
+      await page.route(`**${base}/drafts/${draftId}`, (route) =>
+        route.fulfill({ json: savedDocument }),
+      );
+      await page.reload();
+      await page.getByRole("link", { name: "Check submission status" }).click();
+      await page.getByRole("link", { name: "Open saved draft" }).click();
+      await expect(body).toHaveValue(savedDocument.artifact.markdown);
+      await expect(page.getByRole("button", { name: "Abandon" })).toBeEnabled();
+      return;
+    }
+    await body.fill("Later rule.");
+    const save = page.getByRole("button", { name: "Save draft" });
+    await expect(save).toBeDisabled();
+    await expect(dialog).toBeHidden();
+    const reopened = await page.context().newPage();
+    await reopened.route(`**${base}/drafts/${draftNumber}`, (route) =>
+      route.fulfill({ json: savedDocument }),
+    );
+    await reopened.goto(page.url());
+    await expect(
+      reopened.getByRole("button", { name: "Save draft" }),
+    ).toBeDisabled();
+    await expect(
+      reopened.getByRole("button", { name: "Abandon" }),
+    ).toBeDisabled();
+    await expect(
+      reopened.getByRole("link", { name: "Check submission status" }),
+    ).toBeVisible();
+    await reopened.close();
+    await page.getByRole("button", { name: "Check submission status" }).click();
+    await dialog
+      .getByRole("button", { name: "Check submission status" })
+      .click();
+    await expect(dialog.getByText(/No submission was found/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Continue editing" }).click();
+    await expect(save).toBeEnabled();
+    await expect(body).toHaveValue("Later rule.");
+  });
+
 test("a saved document warns before leaving edits that another tab prevented storing", async ({
   page,
   context,
@@ -3029,6 +3198,28 @@ test("a saved document warns before leaving edits that another tab prevented sto
   await expect(page.locator('textarea[name="markdown"]')).toHaveValue(
     "Another rule.",
   );
+});
+
+test("restoring an edit already saved by the server offers the shared draft", async ({
+  page,
+}) => {
+  let latest = savedDocument;
+  await leaveUnsavedDocument(page, () => latest);
+  latest = {
+    ...latest,
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    artifact: { ...latest.artifact, markdown: "My unsaved refund rule." },
+  };
+  await page
+    .getByRole("link", { name: /Restore unsaved edits: Refund limit/ })
+    .click();
+  await expect(page.getByText("Matches the saved draft.")).toBeVisible();
+  await page.getByRole("link", { name: "Open saved draft" }).click();
+  await expect(page.getByLabel("Markdown body", { exact: true })).toHaveValue(
+    latest.artifact.markdown,
+  );
+  await page.goto("/product-workspace/artifacts");
+  await expectNoDocumentRecovery(page);
 });
 
 test("a later shared save does not recreate reverted document edits", async ({
@@ -3133,6 +3324,20 @@ for (const entry of [
     let newBase = "b".repeat(40);
     const oldTarget = { draftId: workspaceId, head: "c".repeat(40) };
     const newTarget = { ...oldTarget, head: "d".repeat(40) };
+    await page.route(`**${base}/drafts/${oldTarget.draftId}`, (route) =>
+      route.fulfill({
+        json: {
+          ...savedDocument,
+          id: oldTarget.draftId,
+          status: "reviewing",
+          review: {
+            ...review,
+            state: "open",
+            head: { ...review.head, revision: newTarget.head },
+          },
+        },
+      }),
+    );
     for (const id of [draftId, draftNumber])
       await page.route(`**${base}/drafts/${id}`, (route) =>
         route.fulfill({ json: { ...savedDocument, reviewUpdate: oldTarget } }),
