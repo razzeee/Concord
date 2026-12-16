@@ -17,6 +17,7 @@ import {
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   commandPreparationLimits,
   commandSourceDescriptorSchema,
@@ -490,7 +491,7 @@ export async function createCommandSources(
         throw error;
       }
       deadline.remaining();
-      const manifest = JSON.parse(raw.toString()) as PreparedCommandSources;
+      const manifest: unknown = JSON.parse(raw.toString());
       const expected: PreparedCommandSources = {
         version: "command-source-manifest-v1",
         executionOperationId: descriptor.executionOperationId,
@@ -503,17 +504,17 @@ export async function createCommandSources(
             path: join(target, source.kind),
           })),
       };
-      if (JSON.stringify(manifest) !== JSON.stringify(expected))
+      if (!isDeepStrictEqual(manifest, expected))
         throw new CommandSourceError("source_unsafe");
       const signal = deadline.signal;
-      for (const source of manifest.sources)
+      for (const source of expected.sources)
         await validate(source.path, source.revision, signal);
       deadline.remaining();
       state
         .prepare("UPDATE targets SET manifest = ? WHERE id = ? AND fenced = 0")
-        .run(JSON.stringify(manifest), descriptor.executionOperationId);
+        .run(JSON.stringify(expected), descriptor.executionOperationId);
       deadline.remaining();
-      return manifest;
+      return expected;
     };
     return locked
       ? inspect()
