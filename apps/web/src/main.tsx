@@ -548,7 +548,19 @@ const workspaceListOptions = concord.getGetApiWorkspacesQueryOptions({
   },
 });
 
-const rootRoute = createRootRoute({ component: () => <Outlet /> });
+const Devtools = import.meta.env.DEV ? lazy(() => import("./devtools")) : null;
+const rootRoute = createRootRoute({
+  component: () => (
+    <>
+      <Outlet />
+      {Devtools && (
+        <Suspense fallback={null}>
+          <Devtools />
+        </Suspense>
+      )}
+    </>
+  ),
+});
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/login",
