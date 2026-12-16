@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { workspaceNavigation } from "./workspace-navigation";
 
 for (const tab of ["Stories", "Documents"]) {
@@ -104,7 +104,7 @@ test("the overview retries missing decisions and shows a scheduled question only
   const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
   const base = `/api/workspaces/${id}`;
   let outage = true;
-  await page.route("**/api/**", async (route) => {
+  await page.route("/api/**", async (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
@@ -195,15 +195,24 @@ test("the overview retries missing decisions and shows a scheduled question only
   ).toContainText("2");
 });
 
-test("narrow navigation keeps labels after collapsing the sidebar and closes on Escape or selection", async ({
-  page,
-}) => {
+async function readerWorkspaces(page: Page, signedIn: boolean) {
+  const session = {
+    user: {
+      name: "Reader",
+      email: "reader@example.com",
+      themePreference: "system",
+    },
+  };
   await page.route("/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/login") {
+      signedIn = true;
+      return route.fulfill({ json: session });
+    }
     if (path === "/api/session")
-      return route.fulfill({
-        json: { user: { name: "Reader", email: "reader@example.com" } },
-      });
+      return signedIn
+        ? route.fulfill({ json: session })
+        : route.fulfill({ status: 401, json: { message: "Sign in" } });
     if (path === "/api/workspaces")
       return route.fulfill({
         json: ["Billing", "Orders"].map((name) => ({
@@ -216,9 +225,42 @@ test("narrow navigation keeps labels after collapsing the sidebar and closes on 
         })),
       });
     if (path.endsWith("/artifacts"))
-      return route.fulfill({ json: { artifacts: [] } });
+      return route.fulfill({
+        json: {
+          artifacts: [],
+          sourceStatus: "current",
+          indexStatus: "current",
+        },
+      });
     return route.fulfill({ json: [] });
   });
+  return session.user;
+}
+
+test("password sign-in returns to the requested workspace and document filters", async ({
+  page,
+}) => {
+  const reader = await readerWorkspaces(page, false);
+  await page.goto("/billing/artifacts?q=refund");
+  await page.getByLabel("Email").fill(reader.email);
+  await page.getByLabel("Password").fill("reader-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === "/billing/artifacts" &&
+      url.searchParams.get("q") === "refund",
+  );
+  await expect(
+    page.getByRole("searchbox", { name: "Search documents" }),
+  ).toHaveValue("refund");
+  await page.getByRole("link", { name: "Concord", exact: true }).click();
+  await expect(page).toHaveURL("/");
+});
+
+test("narrow navigation keeps labels after collapsing the sidebar and closes on Escape or selection", async ({
+  page,
+}) => {
+  await readerWorkspaces(page, true);
   await page.setViewportSize({ width: 1024, height: 720 });
   await page.goto("/billing/artifacts");
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
@@ -235,7 +277,22 @@ test("narrow navigation keeps labels after collapsing the sidebar and closes on 
   await page.keyboard.press("Enter");
   await nav.getByText("Documents").click();
   await expect(nav).toBeHidden();
+  await expect(toggle).toBeFocused();
+  const documentsUrl = page.url();
+  const switcher = page.getByRole("button", {
+    name: "Switch workspace: Billing",
+  });
+  await switcher.press("Enter");
+  await page.getByRole("menuitem", { name: /Orders/ }).click();
+  await expect(page).toHaveURL("/orders");
+  await page.goBack();
+  await expect(page).toHaveURL(documentsUrl);
+  await expect(toggle).toBeVisible();
+  await expect(nav).toBeHidden();
   await page.setViewportSize({ width: 1024, height: 720 });
+  await switcher.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(switcher).toBeFocused();
   await page.getByRole("button", { name: "Expand sidebar" }).click();
   await expect(nav.getByText("Documents")).toBeVisible();
   await page.keyboard.press("Control+k");
@@ -255,7 +312,7 @@ test("replayed setup failures can be retried after an earlier recovery", async (
     "workspace.provisioning_retry_requested",
     "workspace.provisioning_failed",
   ];
-  await page.route("**/api/**", async (route) => {
+  await page.route("/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === `${base}/events`) {
       const body = events
@@ -346,7 +403,7 @@ test("opens empty Documents and Code collections from workspace navigation and g
 }) => {
   const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
   const base = `/api/workspaces/${id}`;
-  await page.route("**/api/**", async (route) => {
+  await page.route("/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const responses: Record<string, unknown> = {
       "/api/session": { user: { name: "Viewer", email: "viewer@example.com" } },
