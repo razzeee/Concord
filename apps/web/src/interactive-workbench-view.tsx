@@ -243,6 +243,7 @@ import { formatWorkbenchAttachmentSize } from "@/lib/workbench-files";
 import { useWorkbenchAttachments } from "@/lib/use-workbench-attachments";
 import { hasDraggedFiles } from "@/lib/workbench-images";
 import { useWorkbenchTranscript } from "@/lib/use-workbench-transcript";
+import { canReadTranscript } from "@/lib/workbench-transcript";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
 import { ReviewMergeButton } from "./merge-receipt";
 import {
@@ -1320,9 +1321,7 @@ export function InteractiveWorkbenchPanel({
   const threads = threadsQuery.data ?? [];
   const railThreads = useMemo(() => {
     const readableParents = new Set(
-      threads
-        .filter((thread) => !thread.profileRestriction)
-        .map(({ id }) => id),
+      threads.filter(canReadTranscript).map(({ id }) => id),
     );
     return threads.filter(
       (thread) =>
@@ -1343,6 +1342,7 @@ export function InteractiveWorkbenchPanel({
 
   const detailTargetId = matchedThread?.id ?? rawActiveId ?? "";
   const profileRestriction = matchedThread?.profileRestriction;
+  const transcriptReadable = !matchedThread || canReadTranscript(matchedThread);
   const detailKey = useMemo(
     () =>
       concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
@@ -1357,10 +1357,11 @@ export function InteractiveWorkbenchPanel({
       detailTargetId,
       {
         query: {
-          enabled: Boolean(detailTargetId) && !profileRestriction,
+          enabled: Boolean(detailTargetId) && transcriptReadable,
           refetchOnMount: "always",
           staleTime: 0,
           refetchInterval: (q) =>
+            q.state.data?.thread.profileRestriction === "private" ||
             q.state.data?.tasks?.some(
               (task) =>
                 task.state !== "Completed" && task.state !== "Cancelled",
@@ -1385,13 +1386,21 @@ export function InteractiveWorkbenchPanel({
     detailQuery.data?.thread.id ??
     (rawActiveId && isUuid(rawActiveId) ? rawActiveId : null);
   const profileUnavailable = Boolean(
-    profileRestriction ||
+    !transcriptReadable ||
     (detailQuery.isError &&
       detailQuery.error.code === "agent_profile_required"),
   );
   const accessibleDetail = profileUnavailable ? undefined : detailQuery.data;
+  const personalHandoff =
+    profileRestriction === "private" ||
+    accessibleDetail?.thread.profileRestriction === "private";
   const historyOnly =
     accessibleDetail?.view.runFailure?.reason === "history_only";
+  const showPersonalHandoff =
+    personalHandoff &&
+    canEdit &&
+    accessibleDetail?.canSwitchPersonalAgent &&
+    !historyOnly;
   const linkedMessageId = search.message?.split(".")[0];
   const [messageLink, setMessageLink] = useState<{
     entryId: string;
@@ -1458,8 +1467,16 @@ export function InteractiveWorkbenchPanel({
   const replacementProfiles = concord.useGetApiWorkspacesWorkspaceIdAgents(
     workspaceId,
     {
-      query: { enabled: canEdit && profileRestriction === "disabled" },
+      query: {
+        enabled: Boolean(
+          showPersonalHandoff || (canEdit && profileRestriction === "disabled"),
+        ),
+      },
     },
+  );
+  const availableProfiles = replacementProfiles.data?.filter(
+    (profile) =>
+      profile.enabled && (!personalHandoff || profile.scope === "user_agent"),
   );
 
   const threadSkillsQuery =
@@ -1581,13 +1598,34 @@ export function InteractiveWorkbenchPanel({
     ? threads.find(
         (candidate) =>
           candidate.id === thread.parentThreadId &&
-          !candidate.profileRestriction,
+          canReadTranscript(candidate),
       )
     : undefined;
-  const canAccessProfile = Boolean(accessibleDetail);
+  const canAccessProfile = Boolean(accessibleDetail) && !personalHandoff;
   const canManageRun =
     canEdit && (canAccessProfile || profileRestriction === "disabled");
   const canEditRun = canEdit && canAccessProfile && !historyOnly;
+  const handoffStatus = !showPersonalHandoff
+    ? null
+    : view?.busy || view?.compacting || view?.pendingQuestions.length
+      ? "busy"
+      : replacementProfiles.isError
+        ? "error"
+        : replacementProfiles.isPending
+          ? "loading"
+          : availableProfiles?.length
+            ? "ready"
+            : "empty";
+  const handoffMessages = {
+    busy: "Wait for the current run to finish before switching agents.",
+    error: "Could not load your personal agents.",
+    loading: "Loading your personal agents...",
+    empty: "Set up a personal agent to continue this thread.",
+    ready: "Choose your personal agent to continue this thread.",
+  };
+  const canSwitchProfile =
+    (canManageRun && profileRestriction === "disabled") ||
+    handoffStatus === "ready";
   const canPush =
     canEditRun &&
     thread?.status === "active" &&
@@ -2122,12 +2160,14 @@ export function InteractiveWorkbenchPanel({
   const updateThread =
     concord.usePatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
       mutation: {
-        onError: (error) =>
+        onError: (error) => {
+          if (error.code === "thread_changed") void refreshThreadDetail();
           toast({
             type: "error",
             title: "Could not update thread",
             description: error.message,
-          }),
+          });
+        },
         onSuccess: async (updated, variables) => {
           await Promise.all([
             client.invalidateQueries({ queryKey: threadsKey }),
@@ -3589,25 +3629,37 @@ export function InteractiveWorkbenchPanel({
               </div>
             </header>
 
-            {profileUnavailable && (
+            {(profileUnavailable || showPersonalHandoff) && (
               <Alert>
                 <AlertTitle>
-                  {profileRestriction === "disabled"
-                    ? "This thread uses a disabled agent profile."
-                    : "The agent profile for this thread is unavailable."}
+                  {handoffStatus
+                    ? handoffMessages[handoffStatus]
+                    : profileRestriction === "disabled"
+                      ? "This thread uses a disabled agent profile."
+                      : "The agent profile for this thread is unavailable."}
                 </AlertTitle>
-                {canManageRun && profileRestriction === "disabled" && (
+                {handoffStatus === "error" && (
                   <AlertDescription>
-                    <DropdownMenu>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void replacementProfiles.refetch()}
+                    >
+                      Try again
+                    </Button>
+                  </AlertDescription>
+                )}
+                {canSwitchProfile && (
+                  <AlertDescription>
+                    <DropdownMenu key={thread.agentProfileId}>
                       <DropdownMenuTrigger
                         render={
                           <Button
                             size="sm"
                             variant="outline"
                             disabled={
-                              !replacementProfiles.data?.some(
-                                (profile) => profile.enabled,
-                              ) || updateThread.isPending
+                              !availableProfiles?.length ||
+                              updateThread.isPending
                             }
                           />
                         }
@@ -3615,22 +3667,23 @@ export function InteractiveWorkbenchPanel({
                         Switch agent profile
                       </DropdownMenuTrigger>
                       <DropdownMenuContent>
-                        {replacementProfiles.data
-                          ?.filter((profile) => profile.enabled)
-                          .map((profile) => (
-                            <DropdownMenuItem
-                              key={profile.id}
-                              onSelect={() =>
-                                updateThread.mutate({
-                                  workspaceId,
-                                  threadId: thread.id,
-                                  data: { agentProfileId: profile.id },
-                                })
-                              }
-                            >
-                              {profile.name}
-                            </DropdownMenuItem>
-                          ))}
+                        {availableProfiles?.map((profile) => (
+                          <DropdownMenuItem
+                            key={profile.id}
+                            onSelect={() =>
+                              updateThread.mutate({
+                                workspaceId,
+                                threadId: thread.id,
+                                data: {
+                                  agentProfileId: profile.id,
+                                  expectedAgentProfileId: thread.agentProfileId,
+                                },
+                              })
+                            }
+                          >
+                            {profile.name}
+                          </DropdownMenuItem>
+                        ))}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </AlertDescription>
@@ -3912,6 +3965,7 @@ export function InteractiveWorkbenchPanel({
                           </span>
                         )}
                         {canUseEngineering &&
+                          canAccessProfile &&
                           !wait.outcome &&
                           (!wait.deliveryStatus ||
                             wait.deliveryStatus === "retrying") && (
@@ -4706,10 +4760,19 @@ export function InteractiveWorkbenchPanel({
                         commands={threadCommands}
                         commandGrants={detailQuery.data?.commandGrants ?? []}
                         userId={currentUserId}
-                        canManageReviews={canManageReviews}
-                        canUseEngineering={canUseEngineering}
-                        canAlwaysAllow={thread.status === "active"}
+                        canManageReviews={
+                          canManageReviews &&
+                          canAccessProfile &&
+                          accessibleDetail?.canApproveCommands !== false
+                        }
+                        canUseEngineering={
+                          canUseEngineering && canAccessProfile
+                        }
+                        canAlwaysAllow={
+                          canAccessProfile && thread.status === "active"
+                        }
                         canRevokeGrants={
+                          canAccessProfile &&
                           (canUseEngineering || canManageReviews) &&
                           thread.status === "active"
                         }

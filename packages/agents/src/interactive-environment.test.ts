@@ -34,6 +34,7 @@ import {
   normalizeConversationView,
   openInteractivePiSession,
   readInteractivePendingQuestions,
+  readInteractiveTranscriptPage,
 } from "./interactive.js";
 import * as pi from "./pi-durable.js";
 
@@ -2064,6 +2065,12 @@ test("snapshot stays bounded to the watch window and entries() pages full histor
     let pages = 0;
     while (cursor) {
       const page = await session.entries({ before: cursor, limit: 7 });
+      const readOnly = await readInteractiveTranscriptPage(
+        storageDir,
+        async () => undefined,
+        { before: cursor, limit: 7 },
+      );
+      expect(readOnly).toEqual(page);
       pages += 1;
       collectedOlder.unshift(...page.items);
       if (!page.hasEarlier) {
