@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/native-select";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { MarkdownSource } from "@/components/markdown-editor";
+import { Textarea } from "@/components/ui/textarea";
 import { RichCombobox } from "@/components/rich-combobox";
 import {
   buildStoryInlineFindings,
@@ -925,10 +926,10 @@ export function StoryForm({
                         onSelectFinding={onSelectFinding}
                       />
                     </div>
-                    <MarkdownSource
+                    <Textarea
                       ref={descriptionRef}
                       id="story-description"
-                      className="min-h-32 font-sans leading-relaxed"
+                      className="min-h-32 leading-relaxed"
                       placeholder="Describe the user problem, context, and intended outcome..."
                       disabled={projection.errors.length > 0}
                       value={bodyFields.description}
@@ -951,10 +952,10 @@ export function StoryForm({
                         onSelectFinding={onSelectFinding}
                       />
                     </div>
-                    <MarkdownSource
+                    <Textarea
                       ref={criteriaRef}
                       id="story-criteria"
-                      className="min-h-32 font-sans leading-relaxed"
+                      className="min-h-32 leading-relaxed"
                       placeholder="- Given ... when ... then ..."
                       disabled={projection.errors.length > 0}
                       value={bodyFields.acceptanceCriteria}
