@@ -6907,7 +6907,9 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
               draftId: change.savedDraft.id,
               data: omitUndefined({
                 ...artifact,
-                mergeReceiptId: change.mergeReceiptId,
+                mergeReceiptId: latest.data?.mergeReceipt
+                  ? undefined
+                  : change.mergeReceiptId,
                 assistance:
                   savedAssistance.current === assistance?.signature
                     ? undefined
@@ -7819,8 +7821,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     (draft.data.status !== editedDraft.base.status ||
       draft.data.updatedAt !== editedDraft.base.updatedAt);
   const current = savedDraftChanged ? editedDraft.base : draft.data;
-  const mergeReceiptId =
-    current?.mergeReceipt?.receiptId === receiptId ? undefined : receiptId;
+  const mergeReceiptId = current?.mergeReceipt ? undefined : receiptId;
   function markDraftEdited(
     fields?: Record<string, unknown>,
     artifact?: DraftArtifactInput,
@@ -8343,6 +8344,14 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
           {publicationNotice}
           {!competingStory && savedAttribution}
           {assistanceHistory}
+          {receiptId &&
+            current.mergeReceipt &&
+            current.mergeReceipt.receiptId !== receiptId && (
+              <p>
+                These changes are already linked to the merge below. Saving
+                keeps that link.
+              </p>
+            )}
           {draft.data?.findingSources?.length ? (
             <DraftFindings draft={draft.data} />
           ) : null}
