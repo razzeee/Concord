@@ -211,7 +211,12 @@ export function CommandPalette({
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, []);
-  function item(label: string, href: string, keywords?: string) {
+  function item(
+    label: string,
+    href: string,
+    keywords?: string,
+    detail?: string,
+  ) {
     return (
       <CommandItem
         key={`${label}:${href}`}
@@ -221,7 +226,12 @@ export function CommandPalette({
           void navigate({ href });
         }}
       >
-        {label}
+        <span>{label}</span>
+        {detail && (
+          <span className="ms-auto text-xs text-muted-foreground">
+            {detail}
+          </span>
+        )}
       </CommandItem>
     );
   }
@@ -259,7 +269,7 @@ export function CommandPalette({
             }
           }}
         >
-          <CommandInput placeholder="Search pages, documents, commands…" />
+          <CommandInput placeholder="Search pages, documents, workspaces…" />
           <CommandList className="max-h-[min(26rem,calc(80dvh-3rem))] wrap-anywhere">
             <CommandEmpty>No matches. Try a shorter search.</CommandEmpty>
             {workspace && (
@@ -277,6 +287,22 @@ export function CommandPalette({
                   )
                   .map(({ label, path, keywords }) =>
                     item(label, base + path, keywords),
+                  )}
+              </CommandGroup>
+            )}
+            {workspaces.data?.some((w) => w.id !== workspaceId) && (
+              <CommandGroup
+                heading={workspace ? "Other workspaces" : "Workspaces"}
+              >
+                {workspaces.data
+                  .filter((w) => w.id !== workspaceId)
+                  .map((w) =>
+                    item(
+                      `${w.organizationName ? `${w.organizationName} / ` : ""}${w.name}${w.archivedAt ? " (archived)" : ""}`,
+                      `/${w.slug}`,
+                      "switch workspace",
+                      `/${w.slug}`,
+                    ),
                   )}
               </CommandGroup>
             )}
@@ -307,7 +333,7 @@ export function CommandPalette({
                   Reset context
                 </CommandItem>
               ) : null}
-              {item("Switch workspace", "/")}
+              {item("All workspaces", "/", "switch workspace")}
               <CommandItem
                 onSelect={() => {
                   setOpen(false);
@@ -337,19 +363,6 @@ export function CommandPalette({
                 </CommandItem>
               ) : null}
             </CommandGroup>
-            {workspaces.data?.some((w) => w.id !== workspaceId) && (
-              <CommandGroup heading="Other workspaces">
-                {workspaces.data
-                  .filter((w) => w.id !== workspaceId)
-                  .map((w) =>
-                    item(
-                      `${w.organizationName ? `${w.organizationName} / ` : ""}${w.name}${w.archivedAt ? " (archived)" : ""}`,
-                      `/${w.slug}`,
-                      "switch workspace",
-                    ),
-                  )}
-              </CommandGroup>
-            )}
             {user ? (
               <CommandGroup heading="Themes">
                 {BUILTIN_THEMES.map((preset) => (
@@ -569,6 +582,12 @@ export function CommandPalette({
               </CommandGroup>
             )}
           </CommandList>
+          <div className="hidden items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground sm:flex">
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd> Navigate
+            <Kbd className="ms-2">Enter</Kbd> Select
+            <Kbd className="ms-auto">Esc</Kbd> Close
+          </div>
         </Command>
       </CommandDialog>
     </>
