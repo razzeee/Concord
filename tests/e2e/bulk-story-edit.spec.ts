@@ -151,6 +151,11 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
   ).toBeDisabled();
   await dialog.getByLabel("Artifact status").selectOption("approved");
   await expect(button("Publish 2 stories")).toBeEnabled();
+  await expect(
+    dialog.getByRole("listitem").filter({ hasText: "View payment history" }),
+  ).toContainText("Unchanged");
+  await dialog.getByLabel("Artifact status").selectOption("");
+  await expect(dialog.getByText("Unchanged")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(batches).toHaveLength(0);
   await button("Deselect all").click();

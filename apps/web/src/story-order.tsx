@@ -1,9 +1,13 @@
-import type { ArtifactCollection, ContextDraft } from "@concord/contracts";
+import {
+  artifactSearchFiltersSchema,
+  artifactStatusSchema,
+  type ArtifactCollection,
+  type ContextDraft,
+} from "@concord/contracts";
 import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-
 const orders = {
   updated: "Recently updated",
   newest: "Newest first",
@@ -16,6 +20,30 @@ export function storyOrder(value: unknown) {
   return typeof value === "string" && Object.hasOwn(orders, value)
     ? (value as keyof typeof orders)
     : undefined;
+}
+
+export function storyFilters(search: Record<string, unknown>) {
+  const q = typeof search.q === "string" ? search.q.trim().slice(0, 200) : "";
+  const owner =
+    typeof search.owner === "string" ? search.owner.trim().slice(0, 200) : "";
+  const status = artifactStatusSchema.safeParse(search.status).data;
+  const feature = artifactSearchFiltersSchema.shape.feature.safeParse(
+    search.feature,
+  ).data;
+  return {
+    ...(q ? { q } : {}),
+    ...(owner ? { owner } : {}),
+    ...(status ? { status } : {}),
+    ...(feature ? { feature } : {}),
+  };
+}
+export function productSearch(search: Record<string, unknown>) {
+  const sort = storyOrder(search.sort);
+  return {
+    ...storyFilters(search),
+    ...(sort && { sort }),
+    ...(search.tab === "reviews" ? { tab: "reviews" as const } : {}),
+  };
 }
 
 export type StoryOrder = keyof typeof orders;
