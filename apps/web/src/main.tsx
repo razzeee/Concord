@@ -978,6 +978,7 @@ function parsePrSearchParam(raw: unknown): number | undefined {
 }
 function moduleSearch(search: Record<string, unknown>) {
   const pr = parsePrSearchParam(search.pr);
+  const { prState } = search;
   const repositoryKind = connectedRepositoryKindSchema.safeParse(
     search.repositoryKind,
   ).data;
@@ -985,6 +986,9 @@ function moduleSearch(search: Record<string, unknown>) {
   return {
     ...productSearch(search),
     ...(pr ? { pr } : {}),
+    ...((prState === "open" ||
+      prState === "closed" ||
+      prState === "merged") && { prState }),
     ...(typeof search.connectionId === "string" && {
       connectionId: search.connectionId,
     }),
@@ -11799,6 +11803,7 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
               workspace?.actions.includes("engineering.use"),
             )}
             initialPrNumber={search.pr}
+            prState={search.prState}
             initialPrUrl={search.prUrl}
             initialFindingId={search.finding}
           />
