@@ -707,7 +707,11 @@ test("reviewed Workbench session provides read-only ls, find, and grep tools wit
       [
         fauxToolCall("ls", { path: "." }),
         fauxToolCall("find", { pattern: "**/*.ts" }),
-        fauxToolCall("grep", { pattern: "hello concord", literal: true }),
+        fauxToolCall("grep", {
+          pattern: "hello concord",
+          literal: true,
+          glob: "*.{ts,tsx}",
+        }),
       ],
       { stopReason: "toolUse" },
     ),

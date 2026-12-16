@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { defineTool } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -24,43 +25,14 @@ function clampLimit(
   return Math.max(1, Math.min(max, Math.floor(value ?? fallback)));
 }
 
-function globToRegExp(pattern: string): RegExp {
-  const normalized = pattern.replace(/\\/g, "/");
-  let re = "^";
-  for (let i = 0; i < normalized.length; i += 1) {
-    const ch = normalized[i]!;
-    if (ch === "*") {
-      if (normalized[i + 1] === "*") {
-        i += 1;
-        if (normalized[i + 1] === "/") {
-          i += 1;
-          re += "(?:.*/)?";
-        } else {
-          re += ".*";
-        }
-      } else {
-        re += "[^/]*";
-      }
-    } else if (ch === "?") {
-      re += "[^/]";
-    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
-      re += `\\${ch}`;
-    } else {
-      re += ch;
-    }
-  }
-  re += "$";
-  return new RegExp(re);
-}
-
 function matchesGlobPattern(relativePath: string, pattern: string): boolean {
   const normalizedPath = relativePath.replace(/\\/g, "/");
-  const trimmed = pattern.trim().replace(/^\.\//, "");
+  const trimmed = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
   if (!trimmed) return true;
-  const regex = globToRegExp(trimmed);
-  if (trimmed.includes("/")) return regex.test(normalizedPath);
-  const basename = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1);
-  return regex.test(basename) || regex.test(normalizedPath);
+  const candidate = trimmed.includes("/")
+    ? normalizedPath
+    : posix.basename(normalizedPath);
+  return candidate === trimmed || posix.matchesGlob(candidate, trimmed);
 }
 
 async function requireEnvPath(
