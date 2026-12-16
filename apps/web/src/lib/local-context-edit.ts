@@ -320,6 +320,26 @@ function subscribeToReceipts(notify: () => void) {
     window.removeEventListener("context-receipt-changed", notify);
   };
 }
+export function usePendingDraftRecoveries(
+  workspaceId: string,
+  user: string | undefined,
+  submissionId?: string,
+) {
+  const [, refresh] = useState(0);
+  useEffect(() => subscribeToReceipts(() => refresh((n) => n + 1)), []);
+  const pending = new Map<string, string>();
+  if (user)
+    for (const { edit, storageId } of recoverableEdits(workspaceId, user)) {
+      if (
+        edit.savedDraft &&
+        edit.requestId !== submissionId &&
+        submissionPending(workspaceId, user, edit.requestId)
+      )
+        pending.set(edit.savedDraft.id, storageId);
+    }
+  return pending;
+}
+
 export function usePendingSubmission(
   workspaceId: string,
   user: string | undefined,
@@ -668,6 +688,49 @@ export function submissionRecord(
   }
 }
 
+export function submitting(id: string) {
+  try {
+    return localStorage.getItem(`concord:submitting:${id}`) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function retrySubmissionLookup(id: string) {
+  if (navigator.locks || !submitting(id)) return true;
+  const key = `concord:submitting:${id}`;
+  const owner = localStorage.getItem(key);
+  if (
+    !owner ||
+    !window.confirm(
+      "Is the submitting tab closed? Only check again if it has stopped submitting.",
+    )
+  )
+    return false;
+  if (localStorage.getItem(key) !== owner) return false;
+  localStorage.removeItem(key);
+  return true;
+}
+
+export async function trackPublication<T>(id: string, run: () => Promise<T>) {
+  const key = `concord:submitting:${id}`;
+  const token = createUuid();
+  localStorage.setItem(key, token);
+  function release() {
+    if (localStorage.getItem(key) === token) localStorage.removeItem(key);
+  }
+  function unloading(event: PageTransitionEvent) {
+    if (!event.persisted) release();
+  }
+  window.addEventListener("pagehide", unloading);
+  try {
+    return await run();
+  } finally {
+    window.removeEventListener("pagehide", unloading);
+    release();
+  }
+}
+
 export function submissionPending(
   workspaceId: string,
   user: string,
@@ -856,6 +919,16 @@ export function discardEdit(
 ) {
   if (expected) {
     const record = JSON.parse(expected);
+    if (
+      submitting(record.edit.requestId) &&
+      submissionPending(workspaceId, user, record.edit.requestId)
+    ) {
+      toast({
+        title:
+          "Submission in progress. Wait for it to finish before discarding these edits.",
+      });
+      return false;
+    }
     if (editor) {
       const marker = submissionRecord(workspaceId, user, record.edit.requestId);
       if (marker && marker !== editor.attempt && marker !== expected) {

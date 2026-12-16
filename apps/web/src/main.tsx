@@ -170,7 +170,10 @@ import { FindGaps } from "@/components/find-gaps";
 import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
 import { editableArtifactFields } from "@concord/context/editable";
 import { MarkdownSource } from "@/components/markdown-editor";
-import { SubmitContextChange } from "@/components/submit-context-change";
+import {
+  SubmitContextChange,
+  useSubmissionStatus,
+} from "@/components/submit-context-change";
 import { ChangeComparison } from "@/components/change-comparison";
 import {
   ContextReviewList,
@@ -187,6 +190,7 @@ import {
   discardEdit,
   keepEditsAfterSubmission,
   submissionPending,
+  retrySubmissionLookup,
   forgetEdit,
   forgetRevertedEdit,
   useSeparateDraft,
@@ -195,6 +199,7 @@ import {
   editDomain,
   useDocumentRequestId,
   usePendingSubmission,
+  usePendingDraftRecoveries,
   forgetRecoveredStory,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -6754,7 +6759,6 @@ function LocalChangeEditor({
     { workspaceId, user, id: routeId, lastSnapshot },
     routeId !== initialRouteId ? routeId : (recovered?.requestId ?? routeId),
   );
-  const pendingSubmission = usePendingSubmission(workspaceId, user, editId);
   const { separateRequestId, handleConflict, recoveryExists, resetConflict } =
     useSeparateDraft(
       { workspaceId, user, id: routeId, lastSnapshot },
@@ -6949,23 +6953,16 @@ function LocalChangeEditor({
     });
   }, [sharedNumber, search.mergeReceiptId, draftDestination]);
   const requestId = change?.savedDraft?.id === editId ? submissionId : editId;
+  const pendingSubmission = usePendingSubmission(workspaceId, user, requestId);
   const awaitingReceipt = Boolean(
     story && user && submissionPending(workspaceId, user, requestId),
   );
   const receiptOnly = recoveredEntry?.reverted ?? false;
-  const receipt =
-    concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
-      workspaceId,
-      requestId,
-      {
-        query: {
-          enabled: Boolean(
-            receiptOnly || (competing && (!story || awaitingReceipt)),
-          ),
-          retry: false,
-        },
-      },
-    );
+  const receipt = useSubmissionStatus(
+    workspaceId,
+    requestId,
+    Boolean(receiptOnly || (competing && (!story || awaitingReceipt))),
+  );
   const missingReceipt = !receipt.isFetching && receipt.error?.status === 404;
   const lookupMarker = useRef<string | null>(null);
   useEffect(() => {
@@ -7044,13 +7041,38 @@ function LocalChangeEditor({
     latest.data,
     draftDestination,
   ]);
+  const reviewId = change?.reviewUpdate?.draftId;
+  const target = useReviewTarget(workspaceId, reviewId);
+  const reviewDraft = target.data;
+  const pendingRecovery = usePendingDraftRecoveries(
+    workspaceId,
+    story ? undefined : user,
+    requestId,
+  ).get(change?.savedDraft?.id ?? "");
+  const mergedReview =
+    reviewId && reviewDraft?.review?.state === "merged"
+      ? reviewDraft
+      : undefined;
+  const reviewNotice =
+    reviewId && reviewDraft && !canUpdateReview(reviewDraft)
+      ? mergedReview
+        ? "The review was merged."
+        : reviewDraft.review?.state === "closed"
+          ? "The review is closed."
+          : "This review is unavailable for updates."
+      : undefined;
   const saveLabel =
-    separateSave || separateRequestId ? "Save as separate draft" : "Save draft";
+    separateSave || separateRequestId || reviewNotice
+      ? "Save as separate draft"
+      : "Save draft";
   const staleStory =
     story &&
     (saveDocument.error?.code === "stale_base" ||
       saveExisting.error?.code === "stale_base");
   const saveBlocked = Boolean(
+    pendingRecovery ||
+    (story && reviewNotice) ||
+    (reviewId && (!reviewDraft || target.isError)) ||
     staleStory ||
     interrupted ||
     competing ||
@@ -7104,7 +7126,9 @@ function LocalChangeEditor({
   ) {
     if (!change || saveBlocked) return;
     const saved =
-      change.savedDraft && (!separateSave || (story && !change.reviewUpdate))
+      change.savedDraft &&
+      !reviewNotice &&
+      (!separateSave || (story && !change.reviewUpdate))
         ? await saveExisting.mutateAsync(
             {
               workspaceId,
@@ -7137,10 +7161,15 @@ function LocalChangeEditor({
                 requestId: separateRequestId ?? editId,
                 ...(assistance && { assistance }),
                 ...(confirmedRelated && { confirmedRelated }),
-                baseRevision: change.baseRevision,
+                baseRevision:
+                  mergedReview?.publishedRevision ?? change.baseRevision,
                 ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
-                ...omitUndefined({ reviewUpdate: change.reviewUpdate }),
-                ...(change.existing ? { existing: true as const } : {}),
+                ...omitUndefined({
+                  reviewUpdate: reviewNotice ? undefined : change.reviewUpdate,
+                }),
+                ...(mergedReview || change.existing
+                  ? { existing: true as const }
+                  : {}),
                 artifact: omitUndefined(artifact),
               },
             },
@@ -7242,14 +7271,17 @@ function LocalChangeEditor({
       }
     }
   };
-  function resumeStory(next: Omit<LocalContextEdit, "requestId">) {
+  function resumeStory(
+    next: Omit<LocalContextEdit, "requestId">,
+    separate = false,
+  ) {
     const id = createUuid();
     if (
       !user ||
       !rememberEdit(
         workspaceId,
         user,
-        { ...next, requestId: next.existing ? id : editId },
+        { ...next, requestId: separate || next.existing ? id : editId },
         id,
         { origin },
       )
@@ -7276,11 +7308,33 @@ function LocalChangeEditor({
     saveDocument.reset();
     saveExisting.reset();
   }
+  const updatedDraft =
+    change?.savedDraft &&
+    !story &&
+    !separateSave &&
+    (!competing || missingReceipt) &&
+    latest.data?.status === "draft"
+      ? latest.data
+      : undefined;
   const submitAction = (
     artifact: DraftArtifactInput,
     assistance?: LocalContextEdit["assistance"],
   ) =>
-    !receiptOnly && interrupted && change ? (
+    pendingRecovery && !pendingSubmission && !receiptOnly ? (
+      <Link
+        className={buttonVariants()}
+        to="/$workspaceSlug/changes/$editId"
+        params={{ workspaceSlug, editId: pendingRecovery }}
+        search={restoreEditSearch()}
+      >
+        Check submission status
+      </Link>
+    ) : reviewId &&
+      (!reviewDraft || target.isError) &&
+      !pendingSubmission &&
+      !receiptOnly ? (
+      <ReviewLookupStatus target={target} />
+    ) : !receiptOnly && interrupted && change ? (
       <section aria-label="Compare shared changes">
         <ChangeComparison
           before={interrupted.artifact}
@@ -7317,9 +7371,17 @@ function LocalChangeEditor({
             View submission
           </Button>
         ) : receipt.isError ? (
-          <Button type="button" onClick={() => void receipt.refetch()}>
-            Check submission status
-          </Button>
+          <>
+            <p>{receipt.error.message}</p>
+            <Button
+              type="button"
+              onClick={() => {
+                if (retrySubmissionLookup(requestId)) void receipt.refetch();
+              }}
+            >
+              Check submission status
+            </Button>
+          </>
         ) : (
           "Checking submission status..."
         )}
@@ -7391,8 +7453,15 @@ function LocalChangeEditor({
               const {
                 savedDraft: _savedDraft,
                 reviewUpdate: _reviewUpdate,
-                ...separate
+                ...originalProposal
               } = change;
+              const separate = mergedReview?.publishedRevision
+                ? {
+                    ...originalProposal,
+                    existing: true,
+                    baseRevision: mergedReview.publishedRevision,
+                  }
+                : originalProposal;
               const currentCopy = localEdits(workspaceId, user).find(
                 (entry) => entry.storageId === storageId,
               );
@@ -7439,22 +7508,71 @@ function LocalChangeEditor({
       </section>
     ) : (
       change && (
-        <SubmitContextChange
-          lastSnapshot={lastSnapshot}
-          workspaceId={workspaceId}
-          {...change}
-          getRecoveryId={receiptStorageId}
-          reviewOnly={Boolean(separateRequestId)}
-          requestId={requestId}
-          artifact={artifact}
-          mode={workspace?.contextPublicationMode}
-          onSubmitted={done}
-          {...(staleStory && {
-            onRebase: (next) =>
-              resumeStory({ ...next, ...omitUndefined({ assistance }) }),
-          })}
-          {...(requestId === editId && { onResume })}
-        />
+        <>
+          {updatedDraft &&
+            !documentChanges(
+              updatedDraft.artifact,
+              documentFields(artifact),
+            ) && (
+              <Link
+                className="font-medium text-primary underline"
+                {...draftDestination(updatedDraft.number)}
+              >
+                Open saved draft
+              </Link>
+            )}
+          {mergedReview && (
+            <ChangeComparison before={mergedReview.artifact} after={artifact} />
+          )}
+          {reviewNotice &&
+            !pendingSubmission &&
+            (story || saveDocument.error?.code === "stale_base") && (
+              <>
+                {story && <p role="status">{reviewNotice}</p>}
+                <Button
+                  type="button"
+                  onClick={() =>
+                    resumeStory(
+                      {
+                        artifact,
+                        path: change.path,
+                        existing: mergedReview ? true : change.existing,
+                        baseRevision:
+                          mergedReview?.publishedRevision ??
+                          change.baseRevision,
+                        ...omitUndefined({ assistance }),
+                      },
+                      true,
+                    )
+                  }
+                >
+                  Continue as a separate proposal
+                </Button>
+              </>
+            )}
+          <SubmitContextChange
+            lastSnapshot={lastSnapshot}
+            workspaceId={workspaceId}
+            {...change}
+            getRecoveryId={receiptStorageId}
+            reviewOnly={Boolean(separateRequestId) || Boolean(reviewNotice)}
+            compareSeparate={
+              saveDocument.error?.code === "stale_base"
+                ? separateRequestId
+                : undefined
+            }
+            publishedRevision={mergedReview?.publishedRevision ?? undefined}
+            requestId={requestId}
+            artifact={artifact}
+            mode={workspace?.contextPublicationMode}
+            onSubmitted={done}
+            {...(staleStory && {
+              onRebase: (next) =>
+                resumeStory({ ...next, ...omitUndefined({ assistance }) }),
+            })}
+            {...(requestId === editId && { onResume })}
+          />
+        </>
       )
     );
   const domain = change && editDomain(change);
@@ -7478,7 +7596,22 @@ function LocalChangeEditor({
           />
           <h1 className={`${pageTitle} mb-4`}>{change.artifact.title}</h1>
           {missingReceipt ? (
-            <p role="status">No submission was found.</p>
+            <>
+              <p role="status">No submission was found.</p>
+              {change.savedDraft && latest.isError && (
+                <Button onClick={() => void latest.refetch()}>
+                  Retry loading draft
+                </Button>
+              )}
+              {change.savedDraft && latest.data && (
+                <Link
+                  className="font-medium text-primary underline"
+                  {...draftDestination(latest.data.number)}
+                >
+                  Open saved draft
+                </Link>
+              )}
+            </>
           ) : (
             submitAction(change.artifact)
           )}
@@ -7519,6 +7652,12 @@ function LocalChangeEditor({
   function syncDocument(artifact: DraftArtifactInput, dirty: boolean) {
     if (!user || !change) return;
     if (dirty) return cache(artifact);
+    if (
+      competing &&
+      updatedDraft &&
+      !documentChanges(updatedDraft.artifact, documentFields(artifact))
+    )
+      acceptSharedBaseline(updatedDraft);
     if (saveDocument.isError) saveDocument.reset();
     if (saveExisting.isError) saveExisting.reset();
     forgetRevertedEdit(
@@ -7717,10 +7856,13 @@ function LocalChangeEditor({
                   suggestEnabled={workspace?.aiValidationEnabled === true}
                   workspaceId={workspaceId}
                   change={change}
-                  pendingSubmission={pendingSubmission}
+                  pendingSubmission={
+                    pendingSubmission || Boolean(pendingRecovery)
+                  }
                   restored={Boolean(recovered && !continuingEdit)}
                   baseline={documentBaseline()}
-                  reviewClosed={latest.data?.review?.state === "closed"}
+                  reviewNotice={reviewNotice}
+                  updatedDraft={updatedDraft?.artifact}
                   onChange={syncDocument}
                   onSave={(artifact) => void save(artifact).catch(() => {})}
                   saving={
@@ -7744,7 +7886,8 @@ function LocalDocumentForm({
   pendingSubmission,
   separateRetry,
   baseline: loadedBaseline,
-  reviewClosed,
+  reviewNotice,
+  updatedDraft,
   restored,
   suggestEnabled,
   workspaceId,
@@ -7759,7 +7902,8 @@ function LocalDocumentForm({
   workspaceId: string;
   change: LocalContextEdit;
   baseline: DraftArtifactInput | null;
-  reviewClosed: boolean;
+  reviewNotice: string | undefined;
+  updatedDraft: DraftArtifactInput | undefined;
   restored: boolean;
   onChange: (artifact: DraftArtifactInput, dirty: boolean) => void;
   onSave: (artifact: DraftArtifactInput) => void;
@@ -7773,18 +7917,22 @@ function LocalDocumentForm({
   if (!baseline && loadedBaseline) setBaseline(loadedBaseline);
   const [artifact, setArtifact] = useState(change.artifact);
   const form = useRef<HTMLFormElement>(null);
+  const matchesLatest =
+    updatedDraft && !documentChanges(updatedDraft, documentFields(artifact));
+  if (matchesLatest && baseline !== artifact) setBaseline(artifact);
   const dirty =
-    !baseline || Boolean(documentChanges(baseline, documentFields(artifact)));
+    !matchesLatest &&
+    (!baseline || Boolean(documentChanges(baseline, documentFields(artifact))));
   const shared = !dirty && Boolean(change.savedDraft || change.reviewUpdate);
   const saveDisabled =
     pendingSubmission ||
     saving ||
     (separateRetry && !dirty) ||
-    (shared && Boolean(change.savedDraft));
+    (shared && Boolean(change.savedDraft) && !reviewNotice);
   const syncLocalEdit = useEffectEvent(onChange);
   useEffect(() => {
     if (!dirty || artifact !== change.artifact) syncLocalEdit(artifact, dirty);
-  }, [artifact, change.artifact, dirty]);
+  }, [artifact, change.artifact, dirty, matchesLatest]);
   return (
     <form
       ref={form}
@@ -7809,23 +7957,26 @@ function LocalDocumentForm({
         />
       )}
       <p role="status" className="mb-4 text-sm text-muted-foreground">
-        {dirty
-          ? restored && artifact === change.artifact
-            ? pendingSubmission
-              ? "Concord restored your submission. Check its status before publishing again."
-              : "Concord restored your unsaved edits from this device."
-            : "Unsaved edits"
-          : separateRetry
-            ? "Make an edit to save a separate draft."
-            : reviewClosed
-              ? "The review is closed."
-              : shared && !loadedBaseline
-                ? "No local edits since you opened this version."
-                : change.savedDraft
-                  ? "Matches the saved draft."
-                  : change.reviewUpdate
-                    ? "Matches the version in review."
-                    : "Save a draft to share edits with workspace editors."}
+        {reviewNotice && `${reviewNotice} `}
+        {reviewNotice && pendingSubmission
+          ? "Check submission status before saving a separate draft."
+          : dirty
+            ? restored && artifact === change.artifact
+              ? pendingSubmission
+                ? "Concord restored your submission. Check its status before publishing again."
+                : "Concord restored your unsaved edits from this device."
+              : "Unsaved edits"
+            : separateRetry
+              ? "Make an edit to save a separate draft."
+              : reviewNotice
+                ? "You can save a separate draft."
+                : shared && !loadedBaseline && !matchesLatest
+                  ? "No local edits since you opened this version."
+                  : change.savedDraft
+                    ? "Matches the saved draft."
+                    : change.reviewUpdate
+                      ? "Matches the version in review."
+                      : "Save a draft to share edits with workspace editors."}
       </p>
       <ArtifactFields
         workspaceId={workspaceId}
@@ -8134,7 +8285,19 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   const [submissionId, setSubmissionId] = useState(
     () => router.state.location.state.storySubmissionId ?? createUuid(),
   );
+  const reviewId = draft.data?.reviewUpdate?.draftId;
+  const reviewTarget = useReviewTarget(workspaceId, reviewId);
   const draftSnapshot = useRecoverySnapshot();
+  const pendingRecovery = usePendingDraftRecoveries(
+    workspaceId,
+    draft.data?.artifact.type === "story" ? undefined : localUser,
+    submissionId,
+  ).get(draftId);
+  const pendingSubmission = usePendingSubmission(
+    workspaceId,
+    localUser,
+    submissionId,
+  );
   useDocumentRecoveryGuard(
     {
       workspaceId,
@@ -8321,7 +8484,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   }
   function rememberDraft(artifact: DraftArtifactInput, base = current) {
     if (!base || !localUser) return;
-    rememberEdit(
+    return rememberEdit(
       workspaceId,
       localUser,
       {
@@ -8536,47 +8699,84 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     );
   function submitSaved(artifact: DraftArtifactInput) {
     if (!current) return null;
+    const blocked = Boolean(
+      reviewId &&
+      (!reviewTarget.data ||
+        reviewTarget.isError ||
+        !canUpdateReview(reviewTarget.data)),
+    );
+    const notice = () => {
+      if (!blocked || pendingSubmission) return null;
+      if (!reviewTarget.data || reviewTarget.isError)
+        return <ReviewLookupStatus target={reviewTarget} />;
+      if (!canUpdateReview(reviewTarget.data))
+        return (
+          <>
+            <p role="status">This review can no longer be updated.</p>
+            <Button
+              type="button"
+              onClick={() => {
+                if (!rememberDraft(artifact)) return;
+                void router.navigate({
+                  to: "/$workspaceSlug/changes/$editId",
+                  params: { workspaceSlug, editId: recoveryId },
+                  search: restoreEditSearch(),
+                  ignoreBlocker: true,
+                });
+              }}
+            >
+              Continue as a separate proposal
+            </Button>
+          </>
+        );
+      return null;
+    };
     return (
-      <SubmitContextChange
-        lastSnapshot={draftSnapshot}
-        getRecoveryId={() => recoveryId}
-        workspaceId={workspaceId}
-        requestId={submissionId}
-        baseRevision={current.baseRevision}
-        path={current.path}
-        savedDraft={{ id: current.id, updatedAt: current.updatedAt }}
-        prioritizeSave={
-          current.artifact.type !== "story" && Boolean(editedDraft)
-        }
-        {...omitUndefined({
-          reviewUpdate: current.reviewUpdate,
-          mergeReceiptId,
-        })}
-        existing={current.existing ?? true}
-        artifact={artifact}
-        mode={workspace?.contextPublicationMode}
-        onSubmitted={(number) => {
-          if (number !== current.number) {
-            void router.navigate({
-              to: "/$workspaceSlug/drafts/$draftNumber",
-              params: { workspaceSlug, draftNumber: String(number) },
-              search: returnFilters,
-              replace: true,
-            });
+      <>
+        {notice()}
+        <SubmitContextChange
+          reviewOnly={blocked}
+          publishedRevision={reviewTarget.data?.publishedRevision ?? undefined}
+          lastSnapshot={draftSnapshot}
+          getRecoveryId={() => recoveryId}
+          workspaceId={workspaceId}
+          requestId={submissionId}
+          baseRevision={current.baseRevision}
+          path={current.path}
+          savedDraft={{ id: current.id, updatedAt: current.updatedAt }}
+          prioritizeSave={
+            current.artifact.type !== "story" && Boolean(editedDraft)
           }
-          setOpenPublishedStory(
-            current.existing === true &&
-              workspace?.contextPublicationMode === "direct",
-          );
-          if (localUser)
-            forgetEdit(workspaceId, localUser, recoveryId, draftSnapshot);
-          setSubmissionId(createUuid());
-          setEditedDraft(undefined);
-          setLiveArtifact(undefined);
-          void client.invalidateQueries({ queryKey: draftKey });
-          void invalidateDraftLists();
-        }}
-      />
+          {...omitUndefined({
+            reviewUpdate: current.reviewUpdate,
+            mergeReceiptId,
+          })}
+          existing={current.existing ?? true}
+          artifact={artifact}
+          mode={workspace?.contextPublicationMode}
+          onSubmitted={(number) => {
+            if (number !== current.number) {
+              void router.navigate({
+                to: "/$workspaceSlug/drafts/$draftNumber",
+                params: { workspaceSlug, draftNumber: String(number) },
+                search: returnFilters,
+                replace: true,
+              });
+            }
+            setOpenPublishedStory(
+              current.existing === true &&
+                workspace?.contextPublicationMode === "direct",
+            );
+            if (localUser)
+              forgetEdit(workspaceId, localUser, recoveryId, draftSnapshot);
+            setSubmissionId(createUuid());
+            setEditedDraft(undefined);
+            setLiveArtifact(undefined);
+            void client.invalidateQueries({ queryKey: draftKey });
+            void invalidateDraftLists();
+          }}
+        />
+      </>
     );
   }
   const savedAttribution =
@@ -9215,9 +9415,25 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
                   provider={reviewProvider}
                   preview={preview}
                   saving={save.isPending}
+                  pendingSubmission={
+                    pendingSubmission || Boolean(pendingRecovery)
+                  }
                   abandoning={abandon.isPending}
                   onSave={save.mutate}
-                  renderSubmission={submitSaved}
+                  renderSubmission={
+                    pendingRecovery
+                      ? () => (
+                          <Link
+                            className={buttonVariants()}
+                            to="/$workspaceSlug/changes/$editId"
+                            params={{ workspaceSlug, editId: pendingRecovery }}
+                            search={restoreEditSearch()}
+                          >
+                            Check submission status
+                          </Link>
+                        )
+                      : submitSaved
+                  }
                   onArtifactChange={rememberDraft}
                   onAbandon={() => abandon.mutate({ workspaceId, draftId })}
                   onChange={markDraftEdited}
@@ -9265,6 +9481,7 @@ function SavedImplementationPlan({ draft }: { draft: ContextDraft }) {
 }
 
 function ArtifactDraftEditor({
+  pendingSubmission,
   suggestEnabled,
   draft,
   mode,
@@ -9278,6 +9495,7 @@ function ArtifactDraftEditor({
   onAbandon,
   onChange,
 }: {
+  pendingSubmission: boolean;
   suggestEnabled: boolean;
   draft: ContextDraft;
   mode: Workspace["contextPublicationMode"] | undefined;
@@ -9295,6 +9513,7 @@ function ArtifactDraftEditor({
   const [live, setLive] = useState(draft.artifact);
   const [dirty, setDirty] = useState(false);
   const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
+  if (pendingSubmission && confirmAbandonOpen) setConfirmAbandonOpen(false);
   const [owners, setOwners] = useState<DraftArtifactInput["owners"]>(
     draft.artifact.owners,
   );
@@ -9354,7 +9573,8 @@ function ArtifactDraftEditor({
         onChange={() => markEdited()}
         onSubmit={(event) => {
           event.preventDefault();
-          onSave(artifactInput(new FormData(event.currentTarget)));
+          if (!pendingSubmission)
+            onSave(artifactInput(new FormData(event.currentTarget)));
         }}
       >
         {suggestEnabled && (
@@ -9387,11 +9607,17 @@ function ArtifactDraftEditor({
           provider={provider}
           artifactType={draft.artifact.type}
         />
+        {pendingSubmission && (
+          <p role="status" className="mt-4 text-sm">
+            Check the previous submission before saving or abandoning this
+            draft.
+          </p>
+        )}
         <div className="mt-6 flex flex-wrap gap-3">
           <Button
             type="submit"
             variant={dirty ? "default" : "outline"}
-            disabled={saving}
+            disabled={saving || pendingSubmission}
           >
             {saving ? "Saving..." : "Save draft"}
           </Button>
@@ -9399,7 +9625,7 @@ function ArtifactDraftEditor({
           <Button
             type="button"
             variant="ghost"
-            disabled={abandoning}
+            disabled={abandoning || pendingSubmission}
             onClick={() => setConfirmAbandonOpen(true)}
           >
             Abandon
@@ -9415,10 +9641,10 @@ function ArtifactDraftEditor({
               : "This draft will be closed without publishing. Previously saved content stays in history and can be reopened later."
           }
           confirmLabel="Abandon draft"
-          pending={abandoning}
+          pending={abandoning || pendingSubmission}
           onConfirm={() => {
             setConfirmAbandonOpen(false);
-            onAbandon();
+            if (!pendingSubmission) onAbandon();
           }}
         />
       </form>
@@ -9664,14 +9890,40 @@ function ReviewDraft({
         </summary>
         <ReviewDetails draft={draft} />
       </details>
-      {review.pullRequest &&
-        (review.state === "open" ||
-          review.state === "approved" ||
-          (review.state === "stale" &&
-            review.error?.code === "target_changed")) && (
-          <ReviseReviewButton draft={draft} update />
-        )}
+      {canUpdateReview(draft) && <ReviseReviewButton draft={draft} update />}
     </section>
+  );
+}
+
+function useReviewTarget(workspaceId: string, reviewId: string | undefined) {
+  return concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
+    workspaceId,
+    reviewId ?? "",
+    { query: { enabled: Boolean(reviewId), refetchInterval: 5000 } },
+  );
+}
+function ReviewLookupStatus({
+  target,
+}: {
+  target: ReturnType<typeof useReviewTarget>;
+}) {
+  return target.isError ? (
+    <Button type="button" onClick={() => void target.refetch()}>
+      Retry loading review status
+    </Button>
+  ) : (
+    <p role="status">Checking review status...</p>
+  );
+}
+
+function canUpdateReview(draft: ContextDraft) {
+  const review = draft.review;
+  return (
+    draft.status === "reviewing" &&
+    review?.pullRequest &&
+    (review.state === "open" ||
+      review.state === "approved" ||
+      (review.state === "stale" && review.error?.code === "target_changed"))
   );
 }
 

@@ -38,6 +38,9 @@ import {
   submissionRecord,
   submissionAttempt,
   trackSubmission,
+  submitting,
+  retrySubmissionLookup,
+  trackPublication,
   retainMissingSubmission,
   rememberEdit,
   retainedInputs,
@@ -61,10 +64,47 @@ function snapshotStory(input: string) {
   return undefined;
 }
 
+async function withSubmissionLock<T>(requestId: string, run: () => Promise<T>) {
+  return navigator.locks
+    ? navigator.locks.request(`concord:submission:${requestId}`, run)
+    : run();
+}
+
+export function useSubmissionStatus(
+  workspaceId: string,
+  requestId: string,
+  enabled: boolean,
+) {
+  return concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
+    workspaceId,
+    requestId,
+    {
+      query: {
+        enabled,
+        retry: false,
+        queryFn: ({ signal }) =>
+          withSubmissionLock(requestId, () => {
+            if (!navigator.locks && submitting(requestId))
+              throw new Error(
+                "Submission in progress. Check again when it finishes.",
+              );
+            return concord.getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
+              workspaceId,
+              requestId,
+              { signal },
+            );
+          }),
+      },
+    },
+  );
+}
+
 export function SubmitContextChange({
   lastSnapshot,
   getRecoveryId,
   reviewOnly = false,
+  compareSeparate,
+  publishedRevision,
   workspaceId,
   requestId,
   path,
@@ -84,6 +124,8 @@ export function SubmitContextChange({
   lastSnapshot: SnapshotRef;
   getRecoveryId: () => string;
   reviewOnly?: boolean;
+  compareSeparate?: string | undefined;
+  publishedRevision?: string | undefined;
   workspaceId: string;
   mode: ContextPublicationMode | undefined;
   prioritizeSave?: boolean;
@@ -163,7 +205,17 @@ export function SubmitContextChange({
       ? preview.data
       : undefined;
   const reviewKey = savedDraft?.id ?? requestId;
-  const inputVersion = JSON.stringify({ ...data, requestId: reviewKey });
+  const reviewData =
+    reviewOnly && reviewUpdate
+      ? {
+          requestId,
+          path,
+          artifact: data.artifact,
+          existing: publishedRevision ? true : data.existing,
+          baseRevision: publishedRevision ?? data.baseRevision,
+        }
+      : data;
+  const inputVersion = JSON.stringify({ ...reviewData, requestId: reviewKey });
   const inputs = user ? retainedInputs(workspaceId, user, reviewKey) : [];
   const selected =
     inputs.find((item) => item.id === selectedInput) ?? inputs[0];
@@ -185,7 +237,7 @@ export function SubmitContextChange({
         label: "Update review",
         pending: "Updating review…",
         description:
-          "This updates the open review. Concord publishes your changes when a maintainer merges the pull request.",
+          "Concord publishes your changes when a maintainer merges the pull request.",
       }
     : mode === "forge_review"
       ? {
@@ -203,18 +255,13 @@ export function SubmitContextChange({
     submit.reset();
     setStatusMessage("");
     rebase.reset();
-    if (onRebase) {
+    if (onRebase || compareSeparate) {
       setResolutions({});
       rebase.mutate({ workspaceId, data });
     } else preview.mutate({ workspaceId, data });
     setOpen(true);
   };
-  const status =
-    concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
-      workspaceId,
-      requestId,
-      { query: { enabled: false, retry: false } },
-    );
+  const status = useSubmissionStatus(workspaceId, requestId, false);
   function changeOpen(next: boolean) {
     if (!next && submit.isPending) return;
     if (!next && rebased?.original === original) {
@@ -234,6 +281,7 @@ export function SubmitContextChange({
           user,
           {
             ...data,
+            ...(compareSeparate && { requestId: compareSeparate }),
             ...omitUndefined({
               customId: previous?.customId,
               customPath: previous?.customPath,
@@ -275,18 +323,22 @@ export function SubmitContextChange({
   }
   return (
     <>
-      {(!reviewOnly || checkReceipt) && (
+      {(!reviewOnly || checkReceipt || compareSeparate) && (
         <Button
           type="button"
           variant={prioritizeSave ? "outline" : "default"}
           disabled={!baseRevision || !mode}
           onClick={check}
         >
-          {reviewOnly
-            ? "Check publication"
-            : onRebase
+          {checkReceipt && savedDraft && !isStory
+            ? "Check submission status"
+            : compareSeparate && !checkReceipt
               ? "Compare latest version"
-              : action.label}
+              : reviewOnly
+                ? "Check publication"
+                : onRebase
+                  ? "Compare latest version"
+                  : action.label}
         </Button>
       )}
       {!onRebase &&
@@ -300,7 +352,7 @@ export function SubmitContextChange({
               onClick={() => {
                 if (isStory) setStoryReviewOpen(true);
                 review.mutate(
-                  { workspaceId, data },
+                  { workspaceId, data: reviewData },
                   {
                     onSuccess: (record) => {
                       if (user)
@@ -673,6 +725,9 @@ export function SubmitContextChange({
             >
               Continue editing
             </Button>
+            {reviewOnly && reviewUpdate && !checkReceipt && (
+              <p role="status">This review can no longer be updated.</p>
+            )}
             {checkReceipt && !submit.isPending && (
               <Button
                 disabled={status.isFetching}
@@ -682,6 +737,7 @@ export function SubmitContextChange({
                   const button = event.currentTarget;
                   const marker =
                     user && submissionPending(workspaceId, user, requestId);
+                  if (!retrySubmissionLookup(requestId)) return;
                   const result = await status.refetch();
                   const active =
                     user && submissionRecord(workspaceId, user, requestId);
@@ -773,11 +829,12 @@ export function SubmitContextChange({
                     }
                     setUncertain(false);
                     setStatusMessage(
-                      "No submission was found. You can confirm again.",
+                      "No submission was found. Choose Continue editing to return to your changes.",
                     );
                   } else
                     setStatusMessage(
-                      "Could not verify the submission. Check again.",
+                      result.error?.message ??
+                        "Could not verify the submission. Check again.",
                     );
                 }}
               >
@@ -850,66 +907,63 @@ export function SubmitContextChange({
                     origin,
                   });
                 }
-                void submit
-                  .mutateAsync({
-                    workspaceId,
-                    data: {
-                      ...data,
-                      publicationMode: mode,
-                      contentHash: current.contentHash,
-                    },
-                  })
-                  .then(
-                    (result) => {
-                      if (
-                        !keepEditsAfterSubmission(
-                          workspaceId,
-                          user,
-                          requestId,
-                          getRecoveryId(),
-                          lastSnapshot,
-                          attempt,
-                        )
+                void trackPublication(requestId, () =>
+                  withSubmissionLock(requestId, () =>
+                    submit.mutateAsync({
+                      workspaceId,
+                      data: {
+                        ...data,
+                        publicationMode: mode,
+                        contentHash: current.contentHash,
+                      },
+                    }),
+                  ),
+                ).then(
+                  (result) => {
+                    if (
+                      !keepEditsAfterSubmission(
+                        workspaceId,
+                        user,
+                        requestId,
+                        getRecoveryId(),
+                        lastSnapshot,
+                        attempt,
                       )
-                        return;
-                      submissionPending(workspaceId, user, requestId, false);
-                      if (button.isConnected) onSubmitted(result.number);
-                      else if (lastSnapshot.current)
-                        forgetEdit(
+                    )
+                      return;
+                    submissionPending(workspaceId, user, requestId, false);
+                    if (button.isConnected) onSubmitted(result.number);
+                    else if (lastSnapshot.current)
+                      forgetEdit(
+                        workspaceId,
+                        user,
+                        getRecoveryId(),
+                        lastSnapshot,
+                      );
+                  },
+                  (error) => {
+                    if (
+                      submissionPending(workspaceId, user, requestId) !==
+                      attempt
+                    )
+                      return;
+                    if (error.status && error.status < 500) {
+                      if (
+                        lastSnapshot.current === attempt ||
+                        lastSnapshot.conflicted
+                      )
+                        retainMissingSubmission(
                           workspaceId,
                           user,
-                          getRecoveryId(),
+                          attempt,
                           lastSnapshot,
                         );
-                    },
-                    (error) => {
-                      if (
-                        submissionPending(workspaceId, user, requestId) !==
-                        attempt
-                      )
-                        return;
-                      if (error.status && error.status < 500) {
-                        if (
-                          lastSnapshot.current === attempt ||
-                          lastSnapshot.conflicted
-                        )
-                          retainMissingSubmission(
-                            workspaceId,
-                            user,
-                            attempt,
-                            lastSnapshot,
-                          );
-                        else
-                          submissionPending(
-                            workspaceId,
-                            user,
-                            requestId,
-                            false,
-                          );
-                      }
-                      setUncertain(!error.status || error.status >= 500);
-                    },
-                  );
+                      else
+                        submissionPending(workspaceId, user, requestId, false);
+                    }
+                    setUncertain(!error.status || error.status >= 500);
+                  },
+                );
               }}
             >
               {submit.isPending ? action.pending : action.label}
