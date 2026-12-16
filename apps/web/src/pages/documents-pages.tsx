@@ -4,7 +4,7 @@ import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
 import { LinkedDrafts } from "@/linked-drafts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   documentFilters,
   documentNavigation,
@@ -941,17 +941,26 @@ export function NewDocumentDraftPage({
     repositories.data?.find((repo) => repo.kind === "context")?.revision ??
     "";
   const [assistance, setAssistance] = useState(initial?.assistance);
-  const values = {
-    artifact,
-    customId,
-    customPath,
-    customCapabilities,
-    assistance,
-  };
   const lastSnapshot = useRef(initialSnapshot);
-  const [baseline, setBaseline] = useState<typeof values>();
-  const dirty =
-    baseline !== undefined && replaceEqualDeep(baseline, values) !== baseline;
+  const [touched, setTouched] = useState(false);
+  const defaultType = allowedTypes.includes("feature")
+    ? "feature"
+    : (allowedTypes[0] ?? "feature");
+  const dirty = !touched
+    ? Boolean(initial)
+    : Boolean(
+        title.trim() ||
+        docType !== defaultType ||
+        status !== "proposed" ||
+        owners.length !== 1 ||
+        owners[0] !== currentUserEmail ||
+        relationships.length ||
+        markdown !== defaultMarkdownForType(defaultType) ||
+        customId ||
+        customPath ||
+        customCapabilities ||
+        assistance,
+      );
   const context = useAuthoringContext(workspaceId, docType, baseRevision);
   const [suggestion, setSuggestion] = useState<{
     result: Awaited<
@@ -988,7 +997,7 @@ export function NewDocumentDraftPage({
       setNotice("Your notes changed. Draft again to include your edits.");
     }
     if (baseRevision && !pinnedRevision) setPinnedRevision(baseRevision);
-    if (baseline === undefined) setBaseline(values);
+    setTouched(true);
   }
   async function draftDocument() {
     if (active.current || docType === "story") return;
@@ -1028,14 +1037,22 @@ export function NewDocumentDraftPage({
     }
   }
   useEffect(() => {
-    if (!currentUserEmail || !baseRevision || baseline === undefined) return;
-    if (!dirty && !initial) {
+    if (!currentUserEmail || !baseRevision || !touched) return;
+    if (!dirty) {
       forgetRevertedEdit(
         workspaceId,
         currentUserEmail,
         requestId,
         lastSnapshot.current,
       );
+      if (initial)
+        void navigate({
+          to: "/$workspaceSlug/changes/$editId",
+          params: { workspaceSlug, editId: requestId },
+          search: { ...navigation, restore: true, newDocument: true },
+          replace: true,
+          resetScroll: false,
+        });
       return;
     }
     rememberEdit(
@@ -1066,7 +1083,10 @@ export function NewDocumentDraftPage({
     requestId,
     effectivePath,
     baseRevision,
-    baseline,
+    touched,
+    workspaceSlug,
+    navigate,
+    navigation,
     dirty,
     initial,
     assistance,
@@ -1130,12 +1150,12 @@ export function NewDocumentDraftPage({
         <header className="flex flex-col gap-1.5 border-b border-border/80 pb-5">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className={pageTitle}>New document</h1>
-            {(initial || dirty) && (
+            {dirty && (
               <span
                 role="status"
                 className="text-sm font-medium text-warning motion-safe:animate-in motion-safe:fade-in"
               >
-                {initial && !dirty && !continuingEdit
+                {initial && !touched && !continuingEdit
                   ? "Restored unsaved edits"
                   : "Unsaved edits"}
               </span>
@@ -1560,7 +1580,7 @@ export function NewDocumentDraftPage({
                     });
                   }}
                 />
-                {(dirty || initial) && currentUserEmail && (
+                {dirty && currentUserEmail && (
                   <Button
                     variant="ghost"
                     className="ms-auto"

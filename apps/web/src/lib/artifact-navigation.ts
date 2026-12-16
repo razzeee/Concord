@@ -2,9 +2,8 @@ import {
   artifactTypeSchema,
   artifactStatusSchema,
   capabilitySchema,
-  type ArtifactStatus,
 } from "@concord/contracts";
-import { productSearch, type StoryOrder } from "@/story-order";
+import { productSearch } from "@/story-order";
 
 function normalizedSearchValues(value: unknown) {
   const values = Array.isArray(value)
@@ -62,16 +61,7 @@ export function documentNavigation(search: Record<string, unknown>) {
     : {};
 }
 
-export type ProductNavigationContext = {
-  documents?: ReturnType<typeof documentFilters>;
-  sort?: StoryOrder;
-  product?: true;
-  q?: string;
-  owner?: string;
-  status?: ArtifactStatus;
-  feature?: string;
-  tab?: "drafts" | "reviews";
-};
+export type ProductNavigationContext = ReturnType<typeof productNavigation>;
 
 export function artifactNavigationSearch(
   revision?: string,

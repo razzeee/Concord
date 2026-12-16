@@ -236,7 +236,7 @@ export function SubmitContextChange({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug: workspace.slug, editId: storageId },
           search: restoreEditSearch(isStory),
-          state: { continuingEdit: true },
+          state: { continuedAtTimeOrigin: performance.timeOrigin },
           ignoreBlocker: true,
         });
     }

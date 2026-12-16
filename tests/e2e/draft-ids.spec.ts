@@ -1768,6 +1768,24 @@ test("reverting a new document clears its status and recovery entry", async ({
   await expectNoDocumentRecovery(page);
 });
 
+test("reverting a restored new document clears its copy and reloads a blank editor", async ({
+  page,
+}) => {
+  const title = await startRefundDocument(page);
+  await page.goto("/product-workspace/artifacts");
+  await page
+    .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+    .click();
+  await expect(title).toHaveValue("Card refunds");
+  await title.clear();
+  await expect(page.getByText(/unsaved edits/i)).toHaveCount(0);
+  await expect(page).toHaveURL(/newDocument=true/);
+  await page.reload();
+  await expect(title).toHaveValue("");
+  await page.getByRole("link", { name: "All documents" }).click();
+  await expectNoDocumentRecovery(page);
+});
+
 test("reverting a document preserves newer edits in another tab", async ({
   page,
   context,
@@ -1785,6 +1803,7 @@ test("reverting a document preserves newer edits in another tab", async ({
   await page.getByRole("button", { name: "Discard unsaved edits" }).click();
   await expect(page.getByText(/Another tab changed these edits/)).toBeVisible();
   await expect(title).toHaveValue("Card refunds");
+  await title.fill("Card refunds in dollars");
   await title.clear();
   await page.goto("/product-workspace/artifacts");
   await expect(
@@ -1844,6 +1863,29 @@ test("discarding in-memory edits works when storage never saved a copy", async (
     .getByRole("button", { name: "Discard unsaved edits and view saved draft" })
     .click();
   await expect(body).toHaveValue(latest.artifact.markdown);
+});
+
+test("discard keeps the story open when its saved local copy becomes inaccessible", async ({
+  page,
+}) => {
+  await page.route(`**${base}/drafts`, (route) =>
+    route.fulfill({ status: 503, json: { error: { message: "Offline" } } }),
+  );
+  await page.goto("/product-workspace/product");
+  await page.locator("#start-story").click();
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("Print receipts");
+  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
+  await blockLocalStorage(page);
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Discard changes" })
+    .click();
+  await expect(
+    page.getByText("Concord could not remove the local copy of your edits."),
+  ).toBeVisible();
+  await expect(title).toHaveValue("Print receipts");
 });
 
 test("failed local discard keeps the document editor open", async ({
@@ -2122,6 +2164,9 @@ test("reverting an open review restores the review after reload", async ({
   await edit.click();
   const title = page.getByLabel("Title", { exact: true });
   await title.fill("Larger refund limit");
+  await page.reload();
+  await expect(title).toHaveValue("Larger refund limit");
+  await expect(page.getByText(/restored your unsaved edits/)).toBeVisible();
   await title.fill(draft.artifact.title);
   await expect(page.getByText(/Save a draft to share/)).toBeVisible();
   await page.reload();
@@ -2821,6 +2866,12 @@ for (const entry of [
       await page.reload();
       await expect(title).toHaveValue("Resolved title");
       return;
+    }
+    if (entry === "shared review draft") {
+      await title.fill(savedDocument.artifact.title);
+      await page.reload();
+      await expect(title).toHaveValue(savedDocument.artifact.title);
+      await expect(page.getByText(/restored your unsaved edits/)).toBeVisible();
     }
     await title.fill("Edited after resolution");
     await page.reload();
