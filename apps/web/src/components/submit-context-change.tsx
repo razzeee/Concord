@@ -27,7 +27,7 @@ import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
 import { markdownBody, useWorkspace } from "@/lib/page-primitives";
 import { createUuid } from "@/lib/uuid";
-import { restoreStorySearch } from "@/story-order";
+import { restoreEditSearch } from "@/story-order";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   localEdits,
@@ -169,14 +169,14 @@ export function SubmitContextChange({
         label: "Update review",
         pending: "Updating review…",
         description:
-          "This updates the open review. Concord publishes your changes after the review is merged.",
+          "This updates the open review. Concord publishes your changes when a maintainer merges the pull request.",
       }
     : mode === "forge_review"
       ? {
           label: "Request review",
           pending: "Requesting review…",
           description:
-            "This opens a review. Concord publishes your changes after the review is merged.",
+            "This opens a review. Concord publishes your changes when a maintainer merges the pull request.",
         }
       : {
           label: isStory ? "Publish story" : "Publish document",
@@ -231,7 +231,7 @@ export function SubmitContextChange({
         void navigate({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug: workspace.slug, editId: storageId },
-          search: isStory ? restoreStorySearch : { restore: true },
+          search: restoreEditSearch(isStory),
           ignoreBlocker: true,
         });
     }
