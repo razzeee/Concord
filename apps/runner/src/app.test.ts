@@ -4,21 +4,24 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { createRunnerApp } from "./app.js";
 
 const exec = promisify(execFile);
 const token = "runner-test-token-at-least-24-characters";
 
+let testRoot: string;
+
 async function fixtureRepository() {
-  const directory = await mkdtemp(join(tmpdir(), "concord-git-fixture-"));
+  const directory = await mkdtemp(join(testRoot, "concord-git-fixture-"));
   await exec("git", ["init", "--initial-branch=main", directory]);
   await exec("git", ["config", "user.email", "fixture@example.com"], {
     cwd: directory,
@@ -42,11 +45,22 @@ async function fixtureRepository() {
 
 describe("repository runner", () => {
   let app: FastifyInstance | undefined;
-  afterEach(async () => app?.close());
+  beforeEach(async () => {
+    testRoot = await mkdtemp(join(tmpdir(), "concord-runner-test-"));
+    return async () => {
+      try {
+        await app?.close();
+      } finally {
+        app = undefined;
+        await exec("chmod", ["-R", "u+w", testRoot]);
+        await rm(testRoot, { recursive: true, force: true });
+      }
+    };
+  });
 
   test("resolves a local repository and checks out the recorded revision after its branch advances", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -93,7 +107,7 @@ describe("repository runner", () => {
 
   test("returns sanitized errors for inaccessible repositories and missing revisions", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -144,7 +158,7 @@ describe("repository runner", () => {
     await exec("git", ["commit", "-am", "advance"], cwd);
     app = await createRunnerApp({
       token,
-      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      checkoutRoot: await mkdtemp(join(testRoot, "concord-runner-")),
       allowLocalRepositories: true,
       logger: false,
     });
@@ -172,7 +186,7 @@ describe("repository runner", () => {
 
   test("reads the context snapshot from an exact recorded revision", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -243,7 +257,7 @@ describe("repository runner", () => {
     await commit("2026-04-03T10:00:00.000Z");
     app = await createRunnerApp({
       token,
-      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      checkoutRoot: await mkdtemp(join(testRoot, "concord-runner-")),
       allowLocalRepositories: true,
       logger: false,
     });
@@ -296,7 +310,7 @@ describe("repository runner", () => {
     ).stdout.trim();
     app = await createRunnerApp({
       token,
-      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      checkoutRoot: await mkdtemp(join(testRoot, "concord-runner-")),
       allowLocalRepositories: true,
       logger: false,
     });
@@ -338,7 +352,7 @@ describe("repository runner", () => {
     });
     app = await createRunnerApp({
       token,
-      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      checkoutRoot: await mkdtemp(join(testRoot, "concord-runner-")),
       allowLocalRepositories: true,
       logger: false,
     });
@@ -423,7 +437,7 @@ describe("repository runner", () => {
       "export const version = 'new';\n",
     );
     await exec("git", ["commit", "-am", "advance"], { cwd: fixture.directory });
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -513,7 +527,7 @@ describe("repository runner", () => {
     const revision = (
       await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })
     ).stdout.trim();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -554,7 +568,7 @@ describe("repository runner", () => {
     const revision = (
       await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })
     ).stdout.trim();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -582,7 +596,7 @@ describe("repository runner", () => {
 
   test("namespaces application mirrors by isolation key and repository URL", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -613,7 +627,7 @@ describe("repository runner", () => {
 
   test("previews the exact file diff and publishes one deterministic branch commit after retry", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -699,7 +713,7 @@ describe("repository runner", () => {
 
   test("direct story publication advances the pinned source once with exact Git read-back", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-story-publication-"));
+    const root = await mkdtemp(join(testRoot, "concord-story-publication-"));
     const remote = join(root, "remote.git");
     await exec("git", ["clone", "--bare", fixture.directory, remote]);
     app = await createRunnerApp({
@@ -755,7 +769,7 @@ describe("repository runner", () => {
 
   test("a review update advances only the reviewed branch and a competing editor keeps their commit", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-review-update-"));
+    const root = await mkdtemp(join(testRoot, "concord-review-update-"));
     const remote = join(root, "remote.git");
     await exec("git", ["clone", "--bare", fixture.directory, remote]);
     app = await createRunnerApp({
@@ -829,7 +843,7 @@ describe("repository runner", () => {
     "rejects a recovered publication branch with an unvalidated %s",
     async (alteration) => {
       const fixture = await fixtureRepository();
-      const root = await mkdtemp(join(tmpdir(), "concord-recovered-"));
+      const root = await mkdtemp(join(testRoot, "concord-recovered-"));
       app = await createRunnerApp({
         token,
         checkoutRoot: root,
@@ -907,7 +921,7 @@ describe("repository runner", () => {
 
   test("a source CAS failure can rebase and publish a new operation without rewriting the old branch", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-republish-"));
+    const root = await mkdtemp(join(testRoot, "concord-republish-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -979,7 +993,7 @@ describe("repository runner", () => {
 
   test("rejects stale draft publication without creating a branch", async () => {
     const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
@@ -1019,7 +1033,7 @@ describe("repository runner", () => {
 
   test("does not follow repository symlinks while writing a draft", async () => {
     const fixture = await fixtureRepository();
-    const outside = await mkdtemp(join(tmpdir(), "concord-runner-outside-"));
+    const outside = await mkdtemp(join(testRoot, "concord-runner-outside-"));
     await symlink(
       outside,
       join(fixture.directory, "context", "product", "decisions"),
@@ -1029,7 +1043,7 @@ describe("repository runner", () => {
     const revision = (
       await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })
     ).stdout.trim();
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    const root = await mkdtemp(join(testRoot, "concord-runner-"));
     app = await createRunnerApp({
       token,
       checkoutRoot: root,
