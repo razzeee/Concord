@@ -84,7 +84,13 @@ test("private abuse reports require reasons from both participants", async ({
   const uphold = page.getByRole("button", { name: "Uphold" });
   await expect(uphold).toBeDisabled();
   await page.getByLabel("Decision reason").fill("Confirmed spam");
+  await page.getByRole("button", { name: "Needs review (1)" }).press("Enter");
+  await expect(page.getByLabel("Decision reason")).toHaveValue(
+    "Confirmed spam",
+  );
   await uphold.click();
+  await expect(page.getByText("No reports need review.")).toBeVisible();
+  await page.getByRole("button", { name: "All (1)" }).click();
   await expect(page.getByText("Confirmed spam")).toBeVisible();
   await expect(uphold).toHaveCount(0);
 });

@@ -29,7 +29,11 @@ import {
   FieldSet,
   FieldLegend,
 } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
@@ -105,12 +109,15 @@ function RoleChoices({
   lastAdmin?: boolean;
 }) {
   return (
-    <FieldSet disabled={disabled}>
+    <FieldSet
+      disabled={disabled}
+      className="min-w-0 flex-row flex-wrap gap-x-4 gap-y-2"
+    >
       <FieldLegend variant="label">{legend}</FieldLegend>
       {roleOptions.map(({ value, label }) => {
         const checked = roles.includes(value);
         return (
-          <FieldLabel key={value}>
+          <FieldLabel key={value} className="font-normal">
             <Checkbox
               checked={checked}
               disabled={
@@ -130,6 +137,11 @@ function RoleChoices({
           </FieldLabel>
         );
       })}
+      {lastAdmin && (
+        <p className="w-full text-xs text-muted-foreground">
+          Assign another admin before removing this role.
+        </p>
+      )}
     </FieldSet>
   );
 }
@@ -187,19 +199,20 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     variables?.workspaceId === workspaceId && variables.data.query === query
       ? accounts
       : undefined;
-  const choices =
-    selected && !results?.some((item) => item.id === selected.id)
-      ? [selected, ...(results ?? [])]
-      : (results ?? []);
+  const choices = selected
+    ? [selected, ...(results ?? []).filter((item) => item.id !== selected.id)]
+    : (results ?? []);
   const [searchQuery, setSearchQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
+  const [roleFilter, setRoleFilter] = useState<
+    WorkspaceRole | "all" | "inherited"
+  >("all");
   const [impersonateTarget, setImpersonateTarget] =
     useState<ImpersonationActor | null>(null);
   const canImpersonate =
     Boolean(session.data?.user.isAdministrator) && !session.data?.impersonation;
   const memberGridColumns = canImpersonate
-    ? "md:grid-cols-[minmax(0,1fr)_200px_210px]"
-    : "md:grid-cols-[minmax(0,1fr)_200px_88px]";
+    ? "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] @4xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_210px]"
+    : "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_100px]";
 
   const refreshMembers = () =>
     client.invalidateQueries({
@@ -286,18 +299,35 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   });
 
   const memberList = members.data ?? [];
-  const adminCount = memberList.filter(
-    (m) =>
-      m.roles.includes("admin") ||
-      m.organizationRole === "owner" ||
-      m.organizationRole === "admin",
+  const managerCount = memberList.filter(
+    (m) => m.actions?.includes("members.manage") ?? m.roles.includes("admin"),
   ).length;
   const currentUserId = session.data?.user.id;
 
+  const filters = [
+    { value: "all", label: "All", count: memberList.length },
+    ...roleOptions.map(({ value, label }) => ({
+      value,
+      label,
+      count: memberList.filter(
+        (m) => !m.inheritedOnly && m.roles.includes(value),
+      ).length,
+    })),
+    {
+      value: "inherited",
+      label: "Inherited only",
+      count: memberList.filter((m) => m.inheritedOnly).length,
+    },
+  ] as const;
   const filteredMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return memberList.filter((member) => {
-      if (roleFilter !== "all" && !member.roles.includes(roleFilter))
+      if (roleFilter === "inherited") {
+        if (!member.inheritedOnly) return false;
+      } else if (
+        roleFilter !== "all" &&
+        (member.inheritedOnly || !member.roles.includes(roleFilter))
+      )
         return false;
       if (!q) return true;
       return (
@@ -322,12 +352,13 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   return (
     <WorkspaceShell workspace={workspace} active="members">
       <section className={`${pagePad} max-w-5xl`}>
-        {/* Page Header */}
         <header className="flex flex-col gap-4 pb-7 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <h1 className={pageTitle}>Members</h1>
             <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-              Manage workspace access and assign roles across your team.
+              {workspace?.organizationName
+                ? `Members of ${workspace.organizationName} inherit access. Direct assignments add workspace roles.`
+                : "Each member needs at least one role. Role changes take effect immediately."}
             </p>
           </div>
           {canManageMembers && members.isSuccess ? (
@@ -342,7 +373,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                 className="font-normal text-muted-foreground"
               >
                 <ShieldIcon />
-                {adminCount} {adminCount === 1 ? "admin" : "admins"}
+                Can manage members: {managerCount}
               </Badge>
             </div>
           ) : null}
@@ -404,7 +435,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
 
         {canManageMembers ? (
           <div className="flex flex-col gap-8">
-            {/* Add Member Panel */}
             <section
               aria-labelledby="add-member-heading"
               className="rounded-lg border border-border bg-card p-5"
@@ -461,14 +491,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   );
                 }}
               >
-                <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,1fr)_220px_auto]">
+                <div className="flex flex-col gap-4">
                   <Field>
-                    <FieldLabel
-                      htmlFor="member-account"
-                      className="text-xs text-muted-foreground"
-                    >
-                      Account
-                    </FieldLabel>
+                    <FieldLabel htmlFor="member-account">Account</FieldLabel>
                     <RichCombobox
                       id="member-account"
                       aria-label="Account"
@@ -492,11 +517,14 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       disabled={sending}
                       value={selected?.id ?? ""}
                       onSearch={setQuery}
-                      onValueChange={(id) =>
+                      onValueChange={(id) => {
+                        add.reset();
+                        invite.reset();
+                        revoke.reset();
                         setSelected(
                           choices.find((item) => item.id === id) ?? null,
-                        )
-                      }
+                        );
+                      }}
                       options={choices.map((item) => ({
                         value: item.id,
                         label: item.name,
@@ -508,9 +536,24 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   <RoleChoices
                     legend="Roles"
                     roles={inviteRoles}
+                    disabled={sending}
                     onChange={setInviteRoles}
                   />
-                  <div className="flex flex-wrap gap-2 md:flex-col">
+                  <p
+                    className="-mt-2 text-sm text-muted-foreground"
+                    role="status"
+                  >
+                    {inviteRoles
+                      .map((role) => roleSummaryByValue[role])
+                      .join(" ")}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3 border-t pt-4">
+                    <p className="min-w-0 flex-[1_1_18rem] text-sm text-muted-foreground">
+                      {selected?.pending
+                        ? "This account has a pending invitation."
+                        : "Invitations appear on the Workspaces page for seven days."}{" "}
+                      Add member grants access immediately.
+                    </p>
                     {selected?.pending ? (
                       <Button
                         type="submit"
@@ -518,7 +561,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                         variant="outline"
                         disabled={sending}
                       >
-                        Revoke invitation
+                        {revoke.isPending ? "Revoking…" : "Revoke invitation"}
                       </Button>
                     ) : (
                       <Button
@@ -526,7 +569,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                         value="invite"
                         disabled={!selected || sending}
                       >
-                        Invite member
+                        {invite.isPending ? "Inviting…" : "Invite member"}
                       </Button>
                     )}
                     <Button
@@ -535,23 +578,13 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       variant="outline"
                       disabled={!selected || sending}
                     >
-                      {add.isPending ? "Adding..." : "Add member"}
+                      {add.isPending ? "Adding…" : "Add member"}
                     </Button>
                   </div>
                 </div>
-                <p className="mt-3 text-sm text-muted-foreground">
-                  Invitations appear on the Workspaces page for seven days. Add
-                  member grants access immediately.
-                </p>
-                <p className="mt-2.5 text-xs text-muted-foreground">
-                  {inviteRoles
-                    .map((role) => roleSummaryByValue[role])
-                    .join(" ")}
-                </p>
               </form>
             </section>
 
-            {/* Roster Section */}
             <section
               aria-labelledby="roster-heading"
               className="flex flex-col gap-3.5"
@@ -562,33 +595,25 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
               >
                 Workspace roster
               </h2>
-              {memberList.length > 1 ? (
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="relative w-full sm:max-w-xs">
-                    <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <Input
+              {memberList.length > 1 || searchQuery || roleFilter !== "all" ? (
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <InputGroup className="min-w-0 grow basis-60 sm:max-w-xs">
+                    <InputGroupAddon>
+                      <SearchIcon />
+                    </InputGroupAddon>
+                    <InputGroupInput
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter by name or email..."
+                      placeholder="Filter by name or email"
                       aria-label="Filter members"
-                      className="h-8 pl-8 text-xs"
+                      type="search"
                     />
-                  </div>
+                  </InputGroup>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      type="button"
-                      onClick={() => setRoleFilter("all")}
-                      variant="filter"
-                      aria-pressed={roleFilter === "all"}
-                    >
-                      All ({memberList.length})
-                    </Button>
-                    {roleOptions.map((role) => {
-                      const count = memberList.filter((m) =>
-                        m.roles.includes(role.value),
-                      ).length;
-                      if (count === 0) return null;
+                    {filters.map((role) => {
                       const active = roleFilter === role.value;
+                      if (!role.count && !active && role.value !== "all")
+                        return null;
                       return (
                         <Button
                           key={role.value}
@@ -599,7 +624,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                           variant="filter"
                           aria-pressed={active}
                         >
-                          {role.label} ({count})
+                          {role.label} ({role.count})
                         </Button>
                       );
                     })}
@@ -607,16 +632,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                 </div>
               ) : null}
 
-              <div className="overflow-hidden rounded-lg border border-border bg-card">
-                {/* Column Header */}
-                <div
-                  className={`hidden items-center gap-4 border-b border-border/80 bg-muted/25 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid ${memberGridColumns}`}
-                >
-                  <span>Member</span>
-                  <span>Roles</span>
-                  <span className="text-right">Action</span>
-                </div>
-
+              <div className="@container overflow-hidden rounded-lg border border-border bg-card">
                 {members.isPending ? (
                   <div className="flex flex-col gap-3 p-5">
                     <Skeleton className="h-12 w-full rounded-md" />
@@ -635,13 +651,13 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       const isLastAdmin =
                         !workspace?.organizationName &&
                         member.roles.includes("admin") &&
-                        adminCount <= 1;
+                        managerCount <= 1;
                       const showImpersonate =
                         canImpersonate && !isSelf && !member.isAdministrator;
                       return (
                         <article
                           key={member.id}
-                          className={`grid grid-cols-1 items-center gap-3.5 px-5 py-3.5 md:gap-4 ${memberGridColumns}`}
+                          className={`grid grid-cols-1 items-start gap-4 p-5 ${memberGridColumns}`}
                         >
                           <div className="flex min-w-0 items-center gap-3">
                             <Avatar className="size-8 shrink-0">
@@ -666,9 +682,16 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                   </span>
                                 ) : null}
                               </div>
-                              <p className="truncate text-xs text-muted-foreground">
+                              <p className="text-xs wrap-anywhere text-muted-foreground">
                                 {member.email}
                               </p>
+                              {member.actions && (
+                                <p className="mt-1 text-sm font-medium">
+                                  {member.organizationRole
+                                    ? `Inherited access: ${member.organizationRole[0]!.toUpperCase()}${member.organizationRole.slice(1)}`
+                                    : "Outside collaborator"}
+                                </p>
+                              )}
                               {member.actions ? (
                                 <p className="mt-1 text-xs text-muted-foreground">
                                   {member.actions
@@ -680,13 +703,11 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                           </div>
 
                           <div className="min-w-0">
-                            {member.actions ? (
-                              <p className="text-sm font-medium">
-                                {member.organizationRole
-                                  ? `Inherited access: ${member.organizationRole[0]!.toUpperCase()}${member.organizationRole.slice(1)}`
-                                  : "Outside collaborator"}
-                              </p>
-                            ) : null}
+                            {member.inheritedOnly && (
+                              <span className="text-sm text-muted-foreground">
+                                No direct assignment
+                              </span>
+                            )}
                             {!member.inheritedOnly ? (
                               <RoleChoices
                                 legend={
@@ -711,7 +732,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                             ) : null}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-1.5 md:justify-end">
+                          <div className="flex flex-wrap items-center gap-1.5 empty:hidden @2xl:flex-col @2xl:items-end @4xl:flex-row @4xl:justify-end">
                             {showImpersonate ? (
                               <Button
                                 type="button"
@@ -731,9 +752,11 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                 title={
                                   isLastAdmin
                                     ? "Workspaces must retain at least one admin"
-                                    : isSelf
-                                      ? "Leave this workspace"
-                                      : `Remove ${member.name}`
+                                    : member.organizationRole
+                                      ? `Remove direct assignment for ${member.name}`
+                                      : isSelf
+                                        ? "Leave this workspace"
+                                        : `Remove ${member.name}`
                                 }
                                 onClick={() => {
                                   remove.reset();
@@ -747,7 +770,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                 }}
                               >
                                 <Trash2Icon data-icon="inline-start" />
-                                Remove
+                                {member.organizationRole
+                                  ? "Remove roles"
+                                  : "Remove"}
                               </Button>
                             ) : null}
                           </div>
@@ -786,7 +811,11 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
               : ""
           }
           confirmLabel={
-            pendingRemoveMember?.isSelf ? "Remove myself" : "Remove member"
+            pendingRemoveMember?.inherited
+              ? "Remove roles"
+              : pendingRemoveMember?.isSelf
+                ? "Remove myself"
+                : "Remove member"
           }
           pending={remove.isPending}
           error={remove.error}
