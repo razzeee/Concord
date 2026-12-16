@@ -203,10 +203,17 @@ for (const theme of ["light", "dark"] as const)
     const dock = page.getByRole("region", { name: "Pending question" });
     await expect(dock).toBeVisible();
     await expect(
+      page.getByText("Awaiting answer", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Thinking…")).toHaveCount(0);
+    await expect(
       page.locator('[data-slot="composer-approval-banner"]'),
     ).toBeVisible();
     includeQuestion = false;
     await page.reload();
+    await expect(
+      page.locator("header").getByText("Awaiting approval", { exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByPlaceholder(/Resolve this approval request/),
     ).toBeVisible();

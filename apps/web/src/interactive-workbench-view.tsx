@@ -210,7 +210,6 @@ import {
 } from "@/components/ui/trace";
 import {
   AiContextUsage,
-  AiPromptSuggestions,
   ChangedFilesTree,
   WorkspaceModelPicker,
   type SelectedModel,
@@ -279,6 +278,17 @@ type GroupedTurn =
   | { kind: "user"; item: NormalizedTranscriptItem }
   | { kind: "assistant"; item: NormalizedTranscriptItem }
   | { kind: "trace"; id: string; steps: TraceStep[] };
+
+function formatThreadAge(iso: string) {
+  const minutes = Math.max(
+    0,
+    Math.floor((Date.now() - Date.parse(iso)) / 60000),
+  );
+  if (minutes === 0) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+}
 
 function initialsFor(name: string, email?: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -2002,7 +2012,7 @@ export function InteractiveWorkbenchPanel({
     );
   };
 
-  const [settledOpen, setSettledOpen] = useState(false);
+  const [settledOpen, setSettledOpen] = useState<boolean>();
 
   const stories = storiesQuery.data?.artifacts ?? [];
   const isWorkingThread = (t: (typeof threads)[number]) =>
@@ -2045,7 +2055,12 @@ export function InteractiveWorkbenchPanel({
   const settledBucket = bucketByStory(settledThreads);
   const workingCount = workingThreads.length;
   const settledCount = settledThreads.length;
-  const settledSectionOpen = hasRailSearch || settledOpen;
+  const settledSectionOpen =
+    hasRailSearch ||
+    (settledOpen ?? settledThreads.some((t) => t.id === activeId));
+  const revealSelectedThread = useCallback((row: HTMLButtonElement | null) => {
+    row?.scrollIntoView({ block: "nearest" });
+  }, []);
   const unreadThreadCount = useMemo(
     () =>
       railThreads.reduce(
@@ -2448,18 +2463,24 @@ export function InteractiveWorkbenchPanel({
       },
     });
   }
-  const renderThreadStatus = (
-    status: string,
-    isBusy: boolean,
-    compact = false,
-  ) => {
-    const cls = compact ? "h-5 px-1.5 text-3xs" : undefined;
+  const renderThreadStatus = (status: string, isBusy: boolean) => {
+    const cls = "h-5 px-1.5 text-2xs";
     if (status === "merged" || status === "settled")
       return (
         <Badge variant="outline" className={cls}>
           {status === "merged" ? "Merged" : "Settled"}
         </Badge>
       );
+    if (activePendingQuestionCount || activePendingApprovalCount) {
+      return (
+        <Badge
+          variant="outline"
+          className={cn(cls, "border-warning/40 text-warning")}
+        >
+          {activePendingQuestionCount ? "Awaiting answer" : "Awaiting approval"}
+        </Badge>
+      );
+    }
     if (isBusy) {
       return (
         <Badge variant="default" className={cls}>
@@ -2503,9 +2524,9 @@ export function InteractiveWorkbenchPanel({
     });
 
   const assistantProse =
-    "max-w-none text-sm leading-relaxed text-foreground [&>:first-child]:mt-0 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-sm [&_h3]:font-medium [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[.8em] [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-primary [&_a]:underline";
+    "max-w-none text-sm leading-relaxed text-foreground sm:text-body [&>:first-child]:mt-0 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:ps-5 [&_li]:my-0.5 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:font-semibold [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-compact [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-primary [&_a]:underline";
 
-  const renderThreadRow = (t: (typeof threads)[number], showTitle: boolean) => {
+  const renderThreadRow = (t: (typeof threads)[number]) => {
     const selected = activeId === t.id;
     const isBusy = selected ? Boolean(view?.busy ?? t.busy) : Boolean(t.busy);
     const pendingQuestions = selected
@@ -2517,7 +2538,6 @@ export function InteractiveWorkbenchPanel({
         : t.pendingApprovalCount
       : t.pendingApprovalCount;
     const unreadStatus = getWorkbenchThreadUnreadState(t, seenState, selected);
-    const label = showTitle ? t.title : formatBranchLabel(t.branch);
     const statusHints = [
       unreadStatus.unread
         ? unreadStatus.reason === "blocked"
@@ -2535,6 +2555,8 @@ export function InteractiveWorkbenchPanel({
     return (
       <button
         key={t.id}
+        ref={selected ? revealSelectedThread : undefined}
+        aria-current={selected ? "page" : undefined}
         type="button"
         onClick={() => {
           markThreadSeenNow({
@@ -2548,7 +2570,7 @@ export function InteractiveWorkbenchPanel({
         }}
         title={`${t.title} (${t.branch})${statusHints.length ? ` · ${statusHints.join(", ")}` : ""}`}
         className={cn(
-          "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+          "flex w-full items-center gap-2 rounded-md px-2 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring",
           selected
             ? "bg-accent font-medium text-accent-foreground"
             : unreadStatus.unread
@@ -2568,13 +2590,20 @@ export function InteractiveWorkbenchPanel({
         ) : (
           <span className="size-1.5 shrink-0 rounded-full bg-primary" />
         )}
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate",
-            !showTitle && "font-mono text-2xs",
-          )}
-        >
-          {label}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="line-clamp-2 wrap-anywhere">{t.title}</span>
+          <span className="flex items-baseline justify-between gap-2 text-2xs font-normal text-muted-foreground">
+            <span className="truncate font-mono">
+              {formatBranchLabel(t.branch)}
+            </span>
+            <time
+              dateTime={t.updatedAt}
+              title={formatExactTime(t.updatedAt)}
+              className="shrink-0 tabular-nums"
+            >
+              {formatThreadAge(t.updatedAt)}
+            </time>
+          </span>
         </span>
         {unreadStatus.unread ? (
           <Tooltip>
@@ -2652,10 +2681,6 @@ export function InteractiveWorkbenchPanel({
             #{t.pullRequestNumber}
           </span>
         ) : null}
-        <RelativeTime
-          iso={t.updatedAt}
-          className="shrink-0 text-2xs text-muted-foreground tabular-nums"
-        />
       </button>
     );
   };
@@ -2686,7 +2711,7 @@ export function InteractiveWorkbenchPanel({
               </Button>
             ) : null}
           </div>
-          {sThreads.map((t) => renderThreadRow(t, false))}
+          {sThreads.map(renderThreadRow)}
         </div>
       ))}
 
@@ -2697,7 +2722,7 @@ export function InteractiveWorkbenchPanel({
               Other
             </span>
           ) : null}
-          {bucket.otherThreads.map((t) => renderThreadRow(t, true))}
+          {bucket.otherThreads.map(renderThreadRow)}
         </div>
       ) : null}
     </div>
@@ -2707,10 +2732,9 @@ export function InteractiveWorkbenchPanel({
   const totalRailItems = workingCount + settledCount;
 
   return (
-    <div className="grid min-h-[540px] flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[260px_minmax(0,1fr)] lg:overflow-hidden">
-      {/* Left rail: edge-to-edge collapsible Working / Settled sessions */}
+    <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden [contain:size] lg:grid-cols-[17rem_minmax(0,1fr)] lg:grid-rows-1">
       <aside
-        className="flex min-w-0 flex-col border-b bg-card/30 lg:overflow-hidden lg:border-r lg:border-b-0"
+        className="flex min-w-0 flex-col border-b bg-card/30 lg:overflow-hidden lg:border-e lg:border-b-0"
         aria-label="Stories and threads"
       >
         <div className="flex shrink-0 items-center justify-between gap-1 border-b px-2.5 py-2">
@@ -2750,7 +2774,7 @@ export function InteractiveWorkbenchPanel({
               aria-pressed={scheduledOnly}
               onClick={() => setScheduledOnly((v) => !v)}
               className={cn(
-                "rounded-full border px-1.5 py-0.5 text-3xs font-medium transition-colors",
+                "rounded-md border px-1.5 py-1 text-xs font-medium transition-colors",
                 scheduledOnly
                   ? "border-primary bg-primary/10 text-primary"
                   : "border-transparent text-muted-foreground hover:border-border hover:text-foreground",
@@ -2787,7 +2811,7 @@ export function InteractiveWorkbenchPanel({
                     align="end"
                     className="max-h-72 w-64 overflow-y-auto"
                   >
-                    <DropdownMenuItem onClick={() => openNewThreadDialog()}>
+                    <DropdownMenuItem onSelect={() => openNewThreadDialog()}>
                       <MessageSquarePlusIcon className="size-3.5 shrink-0 text-primary" />
                       <span>New thread…</span>
                     </DropdownMenuItem>
@@ -2797,7 +2821,7 @@ export function InteractiveWorkbenchPanel({
                       {startableStories.map((story) => (
                         <DropdownMenuItem
                           key={story.id}
-                          onClick={() => submitStartForStory(story)}
+                          onSelect={() => submitStartForStory(story)}
                         >
                           <BookOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
                           <span className="truncate">
@@ -3064,12 +3088,10 @@ export function InteractiveWorkbenchPanel({
         ) : null}
       </aside>
 
-      {/* Center pane: flush open canvas + docked composer */}
-      <div className="flex min-h-0 min-w-0 flex-col bg-background">
+      <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto bg-background">
         {thread ? (
-          <div className="flex min-h-[540px] flex-1 flex-col overflow-hidden bg-background lg:min-h-0">
-            {/* Compact top bar */}
-            <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
+          <div className="flex min-h-0 flex-1 flex-col bg-background">
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-card/60 px-4 py-2">
               <div className="flex min-w-0 flex-col gap-0.5">
                 {parentThread ? (
                   <Link
@@ -3087,10 +3109,10 @@ export function InteractiveWorkbenchPanel({
                   </Link>
                 ) : null}
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">
+                  <h2 className="line-clamp-2 wrap-anywhere text-base font-semibold tracking-tight text-foreground">
                     {thread.title}
                   </h2>
-                  {renderThreadStatus(thread.status, Boolean(view?.busy), true)}
+                  {renderThreadStatus(thread.status, Boolean(view?.busy))}
                   {thread.activeModel ? (
                     <Badge
                       variant="secondary"
@@ -3105,7 +3127,7 @@ export function InteractiveWorkbenchPanel({
                     <AiContextUsage usage={view.contextUsage} />
                   ) : null}
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                   {thread.applicationRepositoryUrl &&
                     coding.applications.some(
                       (repo) => repo.kind === "application",
@@ -3432,7 +3454,7 @@ export function InteractiveWorkbenchPanel({
                     <DropdownMenuContent align="end" className="w-48">
                       {canOpenEvidence && !hasEvidence && (
                         <DropdownMenuItem
-                          onClick={() =>
+                          onSelect={() =>
                             openReviewDialog(thread.id, "evidence", true)
                           }
                         >
@@ -3442,7 +3464,7 @@ export function InteractiveWorkbenchPanel({
                       )}
                       {canOpenPrStack && pullRequestCount < 2 && (
                         <DropdownMenuItem
-                          onClick={() =>
+                          onSelect={() =>
                             openReviewDialog(thread.id, "pullRequests", true)
                           }
                         >
@@ -3451,7 +3473,7 @@ export function InteractiveWorkbenchPanel({
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem
-                        onClick={() => {
+                        onSelect={() => {
                           setRenameValue(thread.title);
                           setRenameDialogOpen(true);
                         }}
@@ -3462,7 +3484,7 @@ export function InteractiveWorkbenchPanel({
                       {canEditRun && thread.status === "active" ? (
                         <DropdownMenuItem
                           disabled={resetThread.isPending}
-                          onClick={() => {
+                          onSelect={() => {
                             setResetHandoff("");
                             setResetDialogOpen(true);
                           }}
@@ -3498,7 +3520,7 @@ export function InteractiveWorkbenchPanel({
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
                             variant="destructive"
-                            onClick={() => setDeleteDialogOpen(true)}
+                            onSelect={() => setDeleteDialogOpen(true)}
                           >
                             <Trash2Icon className="size-3.5" />
                             Delete thread
@@ -3542,7 +3564,7 @@ export function InteractiveWorkbenchPanel({
                           .map((profile) => (
                             <DropdownMenuItem
                               key={profile.id}
-                              onClick={() =>
+                              onSelect={() =>
                                 updateThread.mutate({
                                   workspaceId,
                                   threadId: thread.id,
@@ -3561,7 +3583,7 @@ export function InteractiveWorkbenchPanel({
             )}
 
             <div
-              className="relative flex min-h-0 flex-1 flex-col"
+              className="relative flex min-h-32 flex-1 flex-col"
               onDragEnter={(e) => {
                 if (!canDropAttachments(e.dataTransfer)) return;
                 e.preventDefault();
@@ -4028,7 +4050,7 @@ export function InteractiveWorkbenchPanel({
                 </div>
               ) : null}
 
-              <div className="min-h-0 flex-1">
+              <div className="min-h-32 flex-1">
                 {profileUnavailable ? null : !view && detailQuery.isPending ? (
                   <TranscriptSkeleton label="Loading transcript" />
                 ) : !view && detailQuery.isError ? (
@@ -4053,9 +4075,12 @@ export function InteractiveWorkbenchPanel({
                     key={`${thread.id}:${search.message ?? ""}`}
                     autoScroll={!linkedMessageId}
                   >
-                    <MessageScroller className="max-lg:max-h-[60dvh]">
-                      <MessageScrollerViewport className="px-4 py-5">
-                        <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
+                    <MessageScroller>
+                      <MessageScrollerViewport
+                        aria-label="Thread messages"
+                        className="px-4 py-4"
+                      >
+                        <MessageScrollerContent className="mx-auto w-full max-w-[46rem] gap-4 pb-2 wrap-anywhere">
                           {linkedMessageId ? (
                             <div className="flex flex-wrap justify-center gap-2">
                               <Button
@@ -4488,9 +4513,11 @@ export function InteractiveWorkbenchPanel({
                             </MessageScrollerItem>
                           ) : liveTranscriptActivity?.busy &&
                             liveTranscriptActivity.activeTools.length === 0 &&
+                            !activePendingQuestionCount &&
+                            !activePendingApprovalCount &&
                             !liveTranscriptActivity.retry ? (
                             <MessageScrollerItem messageId="thinking-marker">
-                              <Marker className="pl-1">
+                              <Marker className="ps-1">
                                 <MarkerIcon>
                                   <Spinner />
                                 </MarkerIcon>
@@ -4614,28 +4641,7 @@ export function InteractiveWorkbenchPanel({
                   />
                 ) : null;
                 return (
-                  <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
-                    {showComposer &&
-                    !view?.busy &&
-                    !composer.trim() &&
-                    attachments.images.length === 0 &&
-                    attachments.files.length === 0 &&
-                    !hasPendingApproval ? (
-                      <AiPromptSuggestions
-                        disabled={sendMessage.isPending}
-                        suggestions={[
-                          "Run tests and fix any failures",
-                          "Review the current diff for edge cases",
-                          "Summarize what changed so far",
-                        ]}
-                        onSelect={(prompt) =>
-                          submitSendMessage({
-                            content: prompt,
-                            mode: "follow-up",
-                          })
-                        }
-                      />
-                    ) : null}
+                  <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-3 pt-2 pb-3 sm:px-4 sm:pb-4">
                     <div className="flex flex-col">
                       <ComposerCommandDock
                         key={thread.id}
@@ -4867,9 +4873,9 @@ export function InteractiveWorkbenchPanel({
                 {threads.length === 0 ? "No threads yet" : "Select a thread"}
               </EmptyTitle>
               <EmptyDescription>
-                Start a thread in an isolated git worktree to watch the agent
-                read, edit, and run commands live. Steer mid-run, review the
-                diff, push a PR, and merge code with the story.
+                {threads.length
+                  ? "Open a thread to read the conversation and review changes."
+                  : "Each thread has its own working copy. Follow the agent's progress and review changes here."}
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent orientation="horizontal">
