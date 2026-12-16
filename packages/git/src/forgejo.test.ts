@@ -1031,6 +1031,12 @@ describe("normalizeForgejoPullRequestEvent", () => {
       action: "opened",
       number: 12,
       repository: { id: 42 },
+      pull_request: pullRequestPayload({ state: ["open"] }),
+    },
+    {
+      action: "opened",
+      number: 12,
+      repository: { id: 42 },
       pull_request: pullRequestPayload({ head: { ref: "main", sha: "bad" } }),
     },
     {
