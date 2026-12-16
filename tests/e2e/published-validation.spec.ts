@@ -37,6 +37,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     id: "bbbbbbbb-2222-4333-8444-555555555555",
     number: 1,
     status: "completed",
+    stale: false,
     requestedByUserId: userId,
     origin: { kind: "artifact", artifactId: story.id },
     executionProvenance: { model: "reviewer" },
@@ -63,6 +64,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     status: "queued",
   };
   const list = `${base}/analysis-sessions`;
+  const sessions = [previous];
   const detail = `${list}/${latest.id}`;
   let canRetryValidation = false;
   let indexedRevision = revision;
@@ -142,7 +144,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
         [`${base}/drafts/${draft.id}`]: draft,
         [`${base}/context-evidence`]: { artifact: story },
         [`${base}/code/file`]: { path: "src/notify.ts", revision },
-        [list]: { sessions: [latest, previous] },
+        [list]: { sessions },
         [detail]: {
           session: {
             ...latest,
@@ -189,14 +191,35 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   const validationTab = page.getByRole("link", { name: "AI validation" });
   const storyText = page.getByText("Saved preferences apply immediately.");
   await expect(storyText).toBeVisible();
+  const header = page.locator("header").filter({ hasText: story.title });
+  const navigation =
+    testInfo.project.name === "desktop"
+      ? page.locator('a[aria-current="location"][title="Stories"]')
+      : page.getByRole("button", { name: "Workspace navigation: Stories" });
+  await expect(navigation).toBeVisible();
+  await expect(header).toContainText("Validation: 1 finding");
+  previous.stale = true;
+  await page.clock.fastForward(16_000);
+  await expect(header).toContainText("Validation out of date");
+  previous.stale = false;
+  sessions.unshift(latest);
+  await page.clock.fastForward(16_000);
+  await expect(header).toContainText("Validation queued");
+  await expect(page.getByText("Validated", { exact: true })).toHaveCount(0);
   const history = page.getByLabel("Validation history");
   await expect(history).toBeHidden();
-  await validationTab.click();
+  await validationTab.press("Enter");
+  await expect(navigation).toBeVisible();
   await expect(validationTab).toHaveAttribute("aria-current", "page");
   await expect(storyText).toBeHidden();
   await expect(history).toHaveValue(latest.id);
   await expect(history.locator("option:checked")).toContainText("Queued");
+  latest.status = "running";
+  await page.clock.fastForward(3000);
+  await expect(header).toContainText("Validation running");
   latest.status = "failed";
+  await page.clock.fastForward(3000);
+  await expect(header).toContainText("Validation failed");
   await expect(history.locator("option:checked")).toContainText("Failed");
   await expect(page.getByText("The agent was unavailable.")).toBeVisible();
   const retry = page.getByRole("button", { name: "Retry", exact: true });
@@ -207,6 +230,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await history.selectOption(previous.id);
   const finding = page.getByText("Missing email acceptance criterion");
   await expect(finding).toBeVisible();
+  await expect(header).toContainText("Validation failed");
   await expect(page.getByRole("heading", { name: "1 finding" })).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Pinned sources" }),
@@ -280,6 +304,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await page.reload();
   await expect(validationTab).toHaveAttribute("aria-current", "page");
   await expect(history).toHaveValue("");
+  await expect(header).not.toContainText("Validation failed");
   await history.selectOption(previous.id);
   await expect(
     page.getByRole("checkbox", { name: /Stale finding/ }),
@@ -292,8 +317,18 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await retry.click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
-  historical = true;
+  latest.status = "completed";
   indexedRevision = revision;
+  const documents = encodeURIComponent(JSON.stringify({ q: "notifications" }));
+  await page.goto(`/atlas/artifacts/${path}?documents=${documents}`);
+  await expect(header).toContainText("Validation: no findings");
+  await expect(page.getByRole("main", { name: "Documents" })).toBeVisible();
+  await validationTab.press("Enter");
+  await expect(
+    page.getByRole("link", { name: "All documents" }),
+  ).toHaveAttribute("href", /q=notifications/);
+  await expect(page.getByRole("main", { name: "Documents" })).toBeVisible();
+  historical = true;
   await page.reload();
   await history.selectOption(previous.id);
   await expect(finding).toBeVisible();

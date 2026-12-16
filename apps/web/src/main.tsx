@@ -182,7 +182,7 @@ import {
   isUnfinishedDraft,
   isSharedStoryEdit,
 } from "@/components/context-review-list";
-import { LocalEditList } from "@/components/local-edit-list";
+import { useLocalEditList } from "@/components/local-edit-list";
 import {
   localEdits,
   recoverableEdits,
@@ -3541,10 +3541,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-function activeWorkspaceTab(
-  pathname: string,
-  search: Record<string, unknown>,
-): string | undefined {
+function activeWorkspaceTab(pathname: string): string | undefined {
   const segments = pathname.split("/").filter(Boolean);
   const section = segments[1] ?? "";
   if (!section) return "activity";
@@ -3552,9 +3549,7 @@ function activeWorkspaceTab(
   if (section === "product" || section === "design" || section === "delivery")
     return section;
   if (section === "artifacts")
-    return segments.length > 2 && search.product === true
-      ? "product"
-      : "artifacts";
+    return segments.length > 2 ? undefined : "artifacts";
   if (section === "context-evidence") return "artifacts";
   if (section === "changes" || section === "drafts") return undefined;
   if (section === "design-evidence") return "design";
@@ -3609,7 +3604,7 @@ function WorkspaceLayout() {
       search: state.location.search as Record<string, unknown>,
     }),
   });
-  const routeTab = activeWorkspaceTab(pathname, search);
+  const routeTab = activeWorkspaceTab(pathname);
   const [editorTab, setEditorTab] = useState("artifacts");
   const active = routeTab ?? editorTab;
   const [mobileNavigationPath, setMobileNavigationPath] = useState<string>();
@@ -4649,7 +4644,9 @@ function ArtifactPage() {
   );
   const storyList = artifact ? storyLists.get(artifact.path) : undefined;
   const validationHistory = (
-    storySessionsQuery.isSuccess ? storySessionsQuery.data.sessions : []
+    canReadValidation && storySessionsQuery.isSuccess
+      ? storySessionsQuery.data.sessions
+      : []
   ).flatMap((session) => {
     const pin = storyValidationRevision(session, artifact?.id);
     if (
@@ -4693,9 +4690,7 @@ function ArtifactPage() {
   );
   const openStoryPr = storyPrs.find((pr) => pr.state === "open");
   const mergedStoryPr = storyPrs.find((pr) => pr.state === "merged");
-  const hasCompletedValidation = currentValidations.some(
-    ({ session }) => session.status === "completed",
-  );
+  const latestValidation = currentValidations[0]?.session;
 
   const countsByState = new Map<string, number>();
   for (const { state } of storyPrs) {
@@ -4719,9 +4714,7 @@ function ArtifactPage() {
         }
       : activeStoryThread
         ? { stage: "In progress", dotClass: "bg-warning" }
-        : hasCompletedValidation
-          ? { stage: "Validated", dotClass: "bg-success/80" }
-          : { stage: "Published", dotClass: "bg-muted-foreground/70" };
+        : { stage: "Published", dotClass: "bg-muted-foreground/70" };
 
   const owners = Array.isArray(artifact?.properties?.owners)
     ? (artifact.properties.owners as string[])
@@ -5011,6 +5004,13 @@ function ArtifactPage() {
                       {artifact.status}
                     </span>
                   ) : null}
+                  {latestValidation && artifact.id && (
+                    <ValidationSummary
+                      workspaceId={workspaceId}
+                      artifactId={artifact.id}
+                      session={latestValidation}
+                    />
+                  )}
                   {artifact.type === "story" ? (
                     <StoryFeatureLink
                       artifact={artifact}
@@ -5198,6 +5198,7 @@ function ArtifactPage() {
                   to="/$workspaceSlug/artifacts/$"
                   params={{ workspaceSlug, _splat: path }}
                   search={overviewSearch}
+                  state
                   hash={hash}
                   activeOptions={{ exact: true }}
                   aria-current={showStoryValidation ? undefined : "page"}
@@ -5209,6 +5210,7 @@ function ArtifactPage() {
                   to="/$workspaceSlug/artifacts/$"
                   params={{ workspaceSlug, _splat: path }}
                   search={{ ...overviewSearch, view: "validation" }}
+                  state
                   hash={hash}
                   activeOptions={{ exact: true }}
                   aria-current={showStoryValidation ? "page" : undefined}
@@ -6024,6 +6026,48 @@ function StartImplementationPlan({
         </CardContent>
       </Card>
     </section>
+  );
+}
+
+function ValidationSummary({
+  workspaceId,
+  artifactId,
+  session,
+}: {
+  workspaceId: string;
+  artifactId: string;
+  session: Pick<AnalysisSession, "id" | "status" | "stale">;
+}) {
+  const completed = session.status === "completed";
+  const detail =
+    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
+      workspaceId,
+      session.id,
+      { artifactId },
+      {
+        query: {
+          enabled: completed && !session.stale,
+          staleTime: 0,
+          retry: false,
+        },
+      },
+    );
+  let label = `Validation ${session.status.replaceAll("_", " ")}`;
+  if (completed && (session.stale || detail.data?.session.stale)) {
+    label = "Validation out of date";
+  } else if (completed && detail.isError) {
+    label = "Validation results unavailable";
+  } else if (completed && detail.data?.session.status === "completed") {
+    const count = detail.data.findings.length;
+    label = count
+      ? `Validation: ${count} ${count === 1 ? "finding" : "findings"}`
+      : "Validation: no findings";
+  }
+  return (
+    <span role="status" className="inline-flex items-center gap-1.5">
+      <SparklesIcon className="size-3.5" />
+      {label}
+    </span>
   );
 }
 
@@ -10960,6 +11004,13 @@ function ProductStories({
   const hasFilters = Boolean(
     filters.q || filters.status || filters.feature || filters.owner,
   );
+  const localEdits = useLocalEditList({
+    actions: workspace?.actions ?? [],
+    workspaceId,
+    workspaceSlug,
+    user: canEdit ? session.data?.user.email : undefined,
+    stories: true,
+  });
 
   type Filters = ReturnType<typeof productSearch>;
   const updateFilter = (patch: {
@@ -11108,15 +11159,7 @@ function ProductStories({
         />
       )}
 
-      {canEdit && session.data && (
-        <LocalEditList
-          actions={workspace?.actions ?? []}
-          workspaceId={workspaceId}
-          workspaceSlug={workspaceSlug}
-          user={session.data.user.email}
-          stories
-        />
-      )}
+      {localEdits}
       {bulk.dialog}
       {canEdit && tab === "reviews" ? (
         <ContextReviewList
@@ -11246,7 +11289,7 @@ function ProductStories({
             !rows.length &&
             draftsReady ? (
             <SourcesRequiredEmpty
-              title="No stories yet"
+              title={localEdits ? "Story index unavailable" : "No stories yet"}
               description="Stories are read from the context repository. They appear here once it is connected and indexed."
             />
           ) : stories.error ? (
@@ -11550,6 +11593,7 @@ function ProductStories({
             </StoryList>
           ) : stories.isSuccess &&
             draftsReady &&
+            (hasFilters || !localEdits) &&
             (!matchingPaths.size || matchingStories.isSuccess) ? (
             <Empty variant="outline">
               <EmptyHeader>
@@ -11559,32 +11603,20 @@ function ProductStories({
                 <EmptyDescription>
                   {hasFilters
                     ? "Try clearing or adjusting your search and status filters."
-                    : "Create your first story to link Penpot designs and start coding in a worktree."}
+                    : "Describe what someone needs to do and how to check that it works."}
                 </EmptyDescription>
               </EmptyHeader>
               {canEdit && !hasFilters && contextReady ? (
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button
-                    size="sm"
-                    disabled={
-                      newStory.isPending || !session.data || drafts.isError
-                    }
-                    onClick={newStory.create}
-                  >
-                    <PlusIcon data-icon="inline-start" />
-                    New story
-                  </Button>
-                  <Link
-                    to="/$workspaceSlug/repositories/import"
-                    params={{ workspaceSlug }}
-                    className={buttonVariants({
-                      size: "sm",
-                      variant: "outline",
-                    })}
-                  >
-                    Import stories
-                  </Link>
-                </div>
+                <Link
+                  to="/$workspaceSlug/repositories/import"
+                  params={{ workspaceSlug }}
+                  className={buttonVariants({
+                    size: "sm",
+                    variant: "outline",
+                  })}
+                >
+                  Import stories
+                </Link>
               ) : null}
             </Empty>
           ) : null}
