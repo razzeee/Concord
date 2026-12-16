@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import { commitShaSchema, type CommitStatus } from "@concord/contracts";
 import {
   GitForgeError,
@@ -1178,52 +1179,75 @@ function repositoryParts(fullName: string): [string, string] {
   return [parts[0]!, parts[1]!];
 }
 
-function parseHook(value: unknown): ForgejoHook {
-  if (
-    !isRecord(value) ||
-    !Number.isSafeInteger(value.id) ||
-    (value.id as number) <= 0 ||
-    typeof value.type !== "string" ||
-    typeof value.active !== "boolean" ||
-    !isRecord(value.config) ||
-    typeof value.config.url !== "string"
-  ) {
-    throw new ForgejoError("git_forge_unavailable");
-  }
-  return {
-    id: value.id as number,
-    type: value.type,
-    active: value.active,
-    url: value.config.url,
-  };
+const webhookSchema = z.object({ id: z.int().positive() });
+const hookSchema = webhookSchema.extend({
+  type: z.string(),
+  active: z.boolean(),
+  config: z.object({ url: z.string() }),
+});
+const repositorySchema = z.object({
+  id: z.int(),
+  full_name: z.string(),
+  clone_url: z.string(),
+  default_branch: z.string(),
+  private: z.boolean().nullish(),
+  internal: z.boolean().nullish(),
+  permissions: z.object({
+    pull: z.boolean().nullish(),
+    push: z.boolean(),
+    admin: z.boolean(),
+  }),
+});
+const branchSchema = z.object({
+  ref: z.string().regex(/^\S+$/),
+  sha: z.string().refine(validRevision),
+});
+const pullRequestSchema = z
+  .object({
+    id: z.int().positive(),
+    number: z.int().positive(),
+    html_url: z.string().refine(validHttpUrl),
+    state: z.enum(["open", "closed"]),
+    body: z.string(),
+    head: branchSchema,
+    base: branchSchema,
+    merged: z.boolean(),
+    merge_commit_sha: z.string().refine(validRevision).nullable(),
+    updated_at: z
+      .string()
+      .transform((value) => Date.parse(value))
+      .pipe(z.number()),
+  })
+  .refine((value) =>
+    value.merged
+      ? value.state === "closed" && value.merge_commit_sha !== null
+      : value.merge_commit_sha === null,
+  );
+
+function parseResponse<T>(
+  schema: z.ZodType<T>,
+  raw: unknown,
+  invalidMessage?: string,
+): T {
+  const result = schema.safeParse(raw);
+  if (result.success) return result.data;
+  if (invalidMessage) throw new Error(invalidMessage);
+  throw new ForgejoError("git_forge_unavailable");
 }
 
-function parseWebhook(value: unknown): ForgejoRepositoryWebhook {
-  if (
-    !isRecord(value) ||
-    !Number.isSafeInteger(value.id) ||
-    (value.id as number) <= 0
-  ) {
-    throw new ForgejoError("git_forge_unavailable");
-  }
-  return { id: value.id as number };
+function parseHook(raw: unknown): ForgejoHook {
+  const { id, type, active, config } = parseResponse(hookSchema, raw);
+  return { id, type, active, url: config.url };
 }
 
-function parseRepository(value: unknown): ForgejoRepository {
-  if (
-    !isRecord(value) ||
-    !Number.isInteger(value.id) ||
-    typeof value.full_name !== "string" ||
-    typeof value.clone_url !== "string" ||
-    typeof value.default_branch !== "string" ||
-    !isRecord(value.permissions) ||
-    typeof value.permissions.push !== "boolean" ||
-    typeof value.permissions.admin !== "boolean"
-  ) {
-    throw new ForgejoError("git_forge_unavailable");
-  }
+function parseWebhook(raw: unknown): ForgejoRepositoryWebhook {
+  return parseResponse(webhookSchema, raw);
+}
+
+function parseRepository(raw: unknown): ForgejoRepository {
+  const value = parseResponse(repositorySchema, raw);
   return {
-    id: value.id as number,
+    id: value.id,
     fullName: value.full_name,
     cloneUrl: value.clone_url,
     ...(value.private === false && value.internal !== true
@@ -1238,64 +1262,28 @@ function parseRepository(value: unknown): ForgejoRepository {
   };
 }
 
-function parsePullRequest(
-  value: unknown,
-  invalidMessage?: string,
-): {
-  pullRequest: ForgejoPullRequest;
-  pullRequestWithBody: ForgejoPullRequest & { body: string };
-  updatedAt: string;
-} {
-  const invalid = () => {
-    if (invalidMessage) throw new Error(invalidMessage);
-    throw new ForgejoError("git_forge_unavailable");
-  };
-  if (
-    !isRecord(value) ||
-    !Number.isSafeInteger(value.id) ||
-    (value.id as number) <= 0 ||
-    !Number.isSafeInteger(value.number) ||
-    (value.number as number) <= 0 ||
-    typeof value.html_url !== "string" ||
-    !validHttpUrl(value.html_url) ||
-    !["open", "closed"].includes(String(value.state)) ||
-    typeof value.body !== "string" ||
-    !validPullRequestBranch(value.head) ||
-    !validPullRequestBranch(value.base) ||
-    typeof value.merged !== "boolean" ||
-    (value.merge_commit_sha !== null &&
-      (typeof value.merge_commit_sha !== "string" ||
-        !validRevision(value.merge_commit_sha))) ||
-    (value.merged &&
-      (value.state !== "closed" ||
-        typeof value.merge_commit_sha !== "string")) ||
-    (!value.merged && value.merge_commit_sha !== null) ||
-    typeof value.updated_at !== "string"
-  ) {
-    return invalid();
-  }
-  const milliseconds = Date.parse(value.updated_at);
-  if (!Number.isFinite(milliseconds)) return invalid();
+function parsePullRequest(raw: unknown, invalidMessage?: string) {
+  const value = parseResponse(pullRequestSchema, raw, invalidMessage);
   const pullRequest: ForgejoPullRequest = {
-    id: value.id as number,
-    number: value.number as number,
+    id: value.id,
+    number: value.number,
     url: value.html_url,
-    state: value.state as ForgejoPullRequest["state"],
+    state: value.state,
     head: {
-      ref: (value.head as Record<string, unknown>).ref as string,
-      revision: (value.head as Record<string, unknown>).sha as string,
+      ref: value.head.ref,
+      revision: value.head.sha,
     },
     base: {
-      ref: (value.base as Record<string, unknown>).ref as string,
-      revision: (value.base as Record<string, unknown>).sha as string,
+      ref: value.base.ref,
+      revision: value.base.sha,
     },
     merged: value.merged,
-    mergeRevision: value.merge_commit_sha as string | null,
+    mergeRevision: value.merge_commit_sha,
   };
   return {
     pullRequest,
     pullRequestWithBody: { ...pullRequest, body: value.body },
-    updatedAt: new Date(milliseconds).toISOString(),
+    updatedAt: new Date(value.updated_at).toISOString(),
   };
 }
 
@@ -1340,19 +1328,6 @@ function validRepositoryId(value: unknown): value is Record<string, unknown> {
     isRecord(value) &&
     Number.isSafeInteger(value.id) &&
     (value.id as number) > 0
-  );
-}
-
-function validPullRequestBranch(
-  value: unknown,
-): value is Record<string, unknown> {
-  return (
-    isRecord(value) &&
-    typeof value.ref === "string" &&
-    value.ref.length > 0 &&
-    !/\s/.test(value.ref) &&
-    typeof value.sha === "string" &&
-    validRevision(value.sha)
   );
 }
 
