@@ -1941,21 +1941,24 @@ describe.skipIf(!url)(
       const firstMessage = "Preserve the receipt when the page reloads";
       const secondMessage = "Prevent duplicate receipts when a request retries";
       let commitDraft = JSON.stringify({ commitMessage: firstMessage });
+      let duringCommitDraft: (() => Promise<void>) | undefined;
       const draft = vi
         .spyOn(piDurable, "generateModelText")
-        .mockImplementation(async ({ prompt }) =>
-          prompt.includes('"commitMessage"')
-            ? commitDraft
-            : JSON.stringify({
-                title: "Keep receipts",
-                body: "Retain receipt history.",
-              }),
-        );
-      const forge = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-          Response.json({
-            number: 31,
+        .mockImplementation(async ({ prompt }) => {
+          if (prompt.includes('"commitMessage"')) {
+            await duringCommitDraft?.();
+            return commitDraft;
+          }
+          return JSON.stringify({
             title: "Keep receipts",
-            html_url: "https://forge.example/acme/app/pulls/31",
+            body: "Retain receipt history.",
+          });
+        });
+      const forge = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+        Response.json({
+          number: 31,
+          title: "Keep receipts",
+          html_url: "https://forge.example/acme/app/pulls/31",
           state: "open",
           head: { ref: branch, sha: await remoteGit("rev-parse", branch) },
           base: { ref: "main", sha: thread!.baseRevision },
@@ -1984,6 +1987,21 @@ describe.skipIf(!url)(
         expect(await remoteGit("rev-parse", branch)).toBe(first.json().headSha);
 
         commitDraft = JSON.stringify({ commitMessage: secondMessage });
+        duringCommitDraft = () =>
+          writeFile(
+            join(worktreePath, "retry.txt"),
+            "changed during drafting\n",
+          );
+        const stale = await push();
+        expect(stale.statusCode, stale.body).toBe(409);
+        expect(await localGit("status", "--short")).toBe("?? retry.txt");
+        expect(await remoteGit("rev-parse", branch)).toBe(first.json().headSha);
+
+        duringCommitDraft = undefined;
+        await writeFile(
+          join(worktreePath, "retry.txt"),
+          "deduplicate receipt\n",
+        );
         const second = await push();
         expect(second.statusCode, second.body).toBe(200);
         const prompt = draft.mock.lastCall?.[0].prompt;
