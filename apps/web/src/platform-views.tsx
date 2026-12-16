@@ -11,6 +11,7 @@ import { FindingDecision } from "@/components/finding-decision";
 import { FindingWorkbench } from "@/components/finding-workbench";
 import { DeliveryMergeReceipt, ReviewMergeButton } from "./merge-receipt";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { EvidenceExcerpt } from "@/components/evidence-excerpt";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -265,7 +266,7 @@ export function RequirementImpactCard({
           features, decisions, plans, and acceptance evidence.
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4 pt-5">
+      <CardContent className="flex flex-col gap-4">
         {revisions.isError ? (
           <p role="alert" className="text-sm text-destructive">
             {revisions.error.message}
@@ -321,7 +322,9 @@ export function RequirementImpactCard({
                 })
               }
             >
-              Compare requirement revisions
+              {report.isPending
+                ? "Comparing revisions…"
+                : "Compare requirement revisions"}
             </Button>
           </div>
         )}
@@ -336,59 +339,75 @@ export function RequirementImpactCard({
             >
               <section
                 aria-label="Changed meaning"
-                className="flex flex-col gap-2"
+                className="@container flex flex-col gap-2"
               >
                 <h3 className="font-semibold">Changed meaning</h3>
                 <p>{report.data.change.explanation}</p>
-                {(["Before", "After"] as const).map((label) => {
-                  const version =
-                    label === "Before" ? report.data.before : report.data.after;
-                  const quote =
-                    label === "Before"
-                      ? report.data.change.beforeExcerpt
-                      : report.data.change.afterExcerpt;
-                  return (
-                    <div
-                      role="group"
-                      aria-label={`${label} evidence`}
-                      key={label}
-                    >
-                      <p>
-                        {label} evidence:{" "}
-                        <Citation
-                          href={links.context(version.path, version.revision)}
-                        >
-                          {version.path} @ {version.revision}
-                        </Citation>
-                      </p>
-                      {quote ? (
-                        <blockquote className="whitespace-pre-wrap">
-                          {quote}
-                        </blockquote>
-                      ) : (
-                        <p>No changed passage.</p>
-                      )}
-                    </div>
-                  );
-                })}
+                <div className="grid gap-4 @xl:grid-cols-2">
+                  {(["Before", "After"] as const).map((label) => {
+                    const version =
+                      label === "Before"
+                        ? report.data.before
+                        : report.data.after;
+                    const quote =
+                      label === "Before"
+                        ? report.data.change.beforeExcerpt
+                        : report.data.change.afterExcerpt;
+                    return (
+                      <div
+                        role="group"
+                        aria-label={`${label} evidence`}
+                        key={label}
+                        className="grid min-w-0 content-start gap-1.5 border-s-2 border-primary/50 ps-3 [overflow-wrap:anywhere] @xl:row-span-3 @xl:grid-rows-subgrid"
+                      >
+                        <h4 className="font-semibold">{label}</h4>
+                        {quote ? (
+                          <blockquote className="whitespace-pre-wrap">
+                            <EvidenceExcerpt
+                              text={quote}
+                              compare={
+                                label === "Before"
+                                  ? report.data.change.afterExcerpt
+                                  : report.data.change.beforeExcerpt
+                              }
+                            />
+                          </blockquote>
+                        ) : (
+                          <p>No changed passage.</p>
+                        )}
+                        <p className="font-mono text-xs text-muted-foreground">
+                          <Citation
+                            href={links.context(version.path, version.revision)}
+                          >
+                            {version.path} @ {version.revision}
+                          </Citation>
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </section>
               <details>
-                <summary>Full requirement revisions</summary>
+                <summary className="cursor-pointer">
+                  Full requirement revisions
+                </summary>
                 {(["before", "after"] as const).map((key) => (
                   <div key={key}>
                     <h4 className="capitalize">{key}</h4>
                     <code className="break-all">
                       {report.data[key].path} @ {report.data[key].revision}
                     </code>
-                    <pre className="whitespace-pre-wrap">
+                    <pre className="font-mono text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
                       {report.data[key].text}
                     </pre>
                   </div>
                 ))}
               </details>
-              <h3 className="font-semibold">
-                Affected features and application references
-              </h3>
+              {report.data.features.length > 0 && (
+                <h3 className="font-semibold">
+                  Affected features and application references
+                </h3>
+              )}
               {report.data.features.map((feature) => (
                 <div
                   key={`${feature.path}:${feature.relationship}`}
@@ -474,7 +493,9 @@ export function RequirementImpactCard({
                   </p>
                 </div>
               ))}
-              <h3 className="font-semibold">Coverage and uncertainty</h3>
+              {report.data.notes.length > 0 && (
+                <h3 className="font-semibold">Coverage and uncertainty</h3>
+              )}
               {report.data.notes.map((note) => (
                 <p key={note}>{note}</p>
               ))}
@@ -2692,7 +2713,7 @@ function DeliveryPrDiffPanel({
             ? ` (${diffQuery.data.changedFiles.length} ${diffQuery.data.changedFiles.length === 1 ? "file" : "files"})`
             : ""}
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {diffQuery.data && diffQuery.data.changedFiles.length > 0 ? (
             <Popover open={filesOpen} onOpenChange={setFilesOpen}>
               <PopoverTrigger
