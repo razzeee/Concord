@@ -554,7 +554,9 @@ export function WorkbenchSkillComposer({
         />
         <InputGroupAddon align="block-end" className="justify-between gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-y-1 sm:gap-x-1">
-            {modelPicker}
+            <div className="grid min-w-0 grid-cols-1 empty:hidden max-sm:max-w-2/5">
+              {modelPicker}
+            </div>
             {permissionModePicker}
             <Tooltip>
               <TooltipTrigger
