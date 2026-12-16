@@ -1952,9 +1952,10 @@ describe.skipIf(!url)(
               }),
         );
       const forge = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-        Response.json({
-          number: 31,
-          html_url: "https://forge.example/acme/app/pulls/31",
+          Response.json({
+            number: 31,
+            title: "Keep receipts",
+            html_url: "https://forge.example/acme/app/pulls/31",
           state: "open",
           head: { ref: branch, sha: await remoteGit("rev-parse", branch) },
           base: { ref: "main", sha: thread!.baseRevision },
