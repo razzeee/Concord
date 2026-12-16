@@ -50,6 +50,10 @@ type StoryEdit = {
   draft?: ContextDraft;
 };
 
+function editKey({ draft, path }: StoryEdit) {
+  return draft?.id ?? path;
+}
+
 export function useBulkStoryEdit({
   workspaceId,
   publicationMode,
@@ -265,9 +269,7 @@ function BulkStoryDialog({
     return artifact === original ? [] : [{ ...edit, artifact }];
   });
   const saving = progress !== undefined || publish.isPending;
-  const changedKeys = new Set(
-    changes.map(({ draft, path }) => draft?.id ?? path),
-  );
+  const changedKeys = new Set(changes.map(editKey));
   const retries = failures?.filter((failure) => failure.retryable);
   const reviewUrl = publish.data?.reviewUrl;
   const storyCount =
@@ -409,14 +411,14 @@ function BulkStoryDialog({
             >
               {edits.map((edit) => (
                 <li
-                  key={edit.draft?.id ?? edit.path}
+                  key={editKey(edit)}
                   className="flex items-baseline justify-between gap-3 py-2"
                 >
                   <span className="min-w-0 wrap-anywhere">
                     {edit.artifact.title || edit.path}
                   </span>
                   {(status || feature || owners.length > 0) &&
-                    !changedKeys.has(edit.draft?.id ?? edit.path) && (
+                    !changedKeys.has(editKey(edit)) && (
                       <span className="text-xs text-muted-foreground">
                         Unchanged
                       </span>

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import { localEdits, discardEdit } from "@/lib/local-context-edit";
 import { Button } from "@/components/ui/button";
+import { restoreStorySearch } from "@/story-order";
 
 export function LocalEditList({
   workspaceId,
@@ -43,7 +44,7 @@ export function LocalEditList({
             <Link
               to="/$workspaceSlug/changes/$editId"
               params={{ workspaceSlug, editId: storageId }}
-              search={{ restore: true }}
+              search={stories ? restoreStorySearch : { restore: true }}
               className="min-w-0 basis-full font-medium wrap-anywhere text-primary underline-offset-4 hover:underline sm:flex-1"
             >
               Restore unsaved edits:{" "}
