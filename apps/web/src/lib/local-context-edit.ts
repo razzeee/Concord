@@ -147,13 +147,26 @@ export function reconcileStorySave(
   id: string,
   savedDraft: NonNullable<LocalContextEdit["savedDraft"]>,
   current: boolean,
+  savedSignature?: string,
 ) {
   if (current) return forgetEdit(workspaceId, user, id);
   const pending = localEdits(workspaceId, user).find(
     ({ storageId }) => storageId === id,
   );
-  if (pending)
-    rememberEdit(workspaceId, user, { ...pending.edit, savedDraft }, id);
+  if (pending) {
+    const { assistance, mergeReceiptId: _receipt, ...edit } = pending.edit;
+    rememberEdit(
+      workspaceId,
+      user,
+      {
+        ...edit,
+        savedDraft,
+        assistance:
+          assistance?.signature === savedSignature ? undefined : assistance,
+      },
+      id,
+    );
+  }
 }
 
 export function forgetRecoveredStory(

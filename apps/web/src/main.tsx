@@ -6945,6 +6945,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           storageId,
           savedDraft,
           isCurrent(),
+          savedAssistance.current,
         );
       if (
         (!change.savedDraft ||
@@ -6988,7 +6989,10 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         {
           ...change,
           artifact,
-          assistance,
+          assistance:
+            assistance?.signature === savedAssistance.current
+              ? undefined
+              : assistance,
           requestId: submissionPending(workspaceId, user, requestId)
             ? requestId
             : editId,
