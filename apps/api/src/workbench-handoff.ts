@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { redactWorkbenchCredentials } from "./workbench-text.js";
 import { commitShaSchema, idSchema } from "@concord/contracts";
+import { pullRequestAttribution } from "@concord/git";
 import {
   MAX_MCP_TOOL_OUTPUT_BYTES,
   withWorkbenchFiles,
@@ -468,6 +469,7 @@ export function lockedHandoff(
 export function pullRequestDescription(
   thread: typeof threads.$inferSelect,
   description: string,
+  requester?: string,
 ) {
   return [
     description,
@@ -476,6 +478,8 @@ export function pullRequestDescription(
     thread.storyPath ? `Story: \`${thread.storyPath}\`` : null,
     thread.storyRevision ? `Story revision: \`${thread.storyRevision}\`` : null,
     `Branch: \`${thread.branch}\``,
+    "",
+    pullRequestAttribution(requester),
   ]
     .filter((line) => line !== null)
     .join("\n");
@@ -490,6 +494,7 @@ export async function previewPush(
     z.infer<typeof pushInput>,
     "prTitle" | "prBody" | "commitMessage"
   >,
+  requester?: string,
 ) {
   const { tree, head, patch, names } = await withWorkbenchFiles(
     thread.worktreePath,
@@ -504,7 +509,7 @@ export async function previewPush(
     remoteHead,
     prBody: thread.pullRequestNumber
       ? null
-      : pullRequestDescription(thread, description.prBody),
+      : pullRequestDescription(thread, description.prBody, requester),
   };
   const proposal = {
     commitMessage: description.commitMessage,

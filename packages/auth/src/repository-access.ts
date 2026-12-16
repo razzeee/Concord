@@ -111,6 +111,7 @@ async function verifiedRepositories(
   const needsProof = (repo: GitForgeRepository) =>
     !repo.public || repo.cloneUrl === options.writeUrl;
   const personal = new Map<number, GitForgeRepository>();
+  let personalProvider;
   if (
     userId &&
     personalId &&
@@ -122,6 +123,8 @@ async function verifiedRepositories(
     if (token === serviceToken) return null;
     const client = provider(type, baseUrl, token);
     if ((await client.testConnection()).id !== personalId) return null;
+    if (options.writeUrl)
+      personalProvider = createGitForgeProvider(type, baseUrl, token);
     for (const repo of await client.listRepositories())
       personal.set(repo.id, repo);
   }
@@ -170,7 +173,13 @@ async function verifiedRepositories(
       )?.public ?? null
     );
   }
-  return { baseUrl, provider: type, repositories, visibility };
+  return {
+    baseUrl,
+    provider: type,
+    repositories,
+    visibility,
+    personalProvider,
+  };
 }
 
 export async function contextVisibility(
@@ -246,7 +255,7 @@ export async function resolveRepositorySource(
   }
 }
 
-export async function verifyRepositoryAccess(
+async function checkRepositoryAccess(
   db: Executor,
   userId: string | undefined,
   workspaceId: string,
@@ -274,7 +283,7 @@ export async function verifyRepositoryAccess(
     : [];
   if (!selected.length && options.requireTracked) return false;
   const sources = selected.length ? selected : registered;
-  if (!sources.length) return true;
+  if (!sources.length) return { personalProvider: undefined };
   try {
     const verified = await verifiedRepositories(db, userId, workspaceId, {
       ...options,
@@ -303,8 +312,35 @@ export async function verifyRepositoryAccess(
           userId,
           selected.length ? options.readUrl : undefined,
         );
-    return true;
+    const trackedWrite = sources.some(
+      (source) => source.url === options.writeUrl,
+    );
+    if (trackedWrite && !verified.personalProvider) return false;
+    return {
+      personalProvider: trackedWrite ? verified.personalProvider : undefined,
+    };
   } catch {
     return false;
   }
+}
+
+export async function verifyRepositoryAccess(
+  ...args: Parameters<typeof checkRepositoryAccess>
+) {
+  return Boolean(await checkRepositoryAccess(...args));
+}
+
+export function repositoryWriteAccess(
+  db: Executor,
+  userId: string | undefined,
+  workspaceId: string,
+  options: {
+    writeUrl: string;
+    encryptionKey?: string;
+    installationRepositoryId?: number;
+    requireTracked?: boolean;
+    readUrl?: string;
+  },
+) {
+  return checkRepositoryAccess(db, userId, workspaceId, options);
 }
