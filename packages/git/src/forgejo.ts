@@ -5,6 +5,7 @@ import {
   GitForgeError,
   GitForgePullRequestRejectedError,
   GitForgeRequestError,
+  parseRetryAt,
   rethrowForgeConnectionError,
   pullRequestBody,
   type GitForgeConnection,
@@ -398,7 +399,7 @@ export function createForgejoProvider(
     if (response.status === 429) {
       throw new ForgejoError(
         "git_forge_rate_limited",
-        parseRetryAt(response.headers.get("retry-after")),
+        parseRetryAt(response.headers),
       );
     }
     if (!response.ok && !acceptedStatuses.includes(response.status))
@@ -1293,16 +1294,6 @@ async function readJson(response: Response): Promise<unknown> {
   } catch {
     throw new ForgejoError("git_forge_unavailable");
   }
-}
-
-function parseRetryAt(value: string | null): Date | undefined {
-  if (value === null) return undefined;
-  const seconds = Number(value);
-  const milliseconds =
-    Number.isFinite(seconds) && seconds >= 0
-      ? Date.now() + seconds * 1_000
-      : Date.parse(value);
-  return Number.isFinite(milliseconds) ? new Date(milliseconds) : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -6,6 +6,7 @@ import {
   GitForgeError,
   GitForgePullRequestRejectedError,
   GitForgeRequestError,
+  parseRetryAt,
   pullRequestBody,
   rethrowForgeConnectionError,
   type GitForgeCreatePullRequestInput,
@@ -376,13 +377,9 @@ export function createGitHubProvider(
         (response.headers.get("x-ratelimit-remaining") === "0" ||
           response.headers.has("retry-after")))
     ) {
-      const delay = response.headers.get("retry-after");
-      const reset = delay
-        ? Date.now() + Number(delay) * 1000
-        : Number(response.headers.get("x-ratelimit-reset")) * 1000;
       throw new GitForgeError(
         "git_forge_rate_limited",
-        reset > 0 && Number.isFinite(reset) ? new Date(reset) : undefined,
+        parseRetryAt(response.headers),
       );
     }
     if (response.status === 403)
