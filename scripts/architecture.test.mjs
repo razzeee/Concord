@@ -68,6 +68,27 @@ test("the generated browser client cannot reach database types through a lazy al
   ]);
 });
 
+test("workspace cycles include type re-exports and lazy imports in separate files", () => {
+  const files = {
+    "packages/first/src/index.ts":
+      'export type { Role } from "@concord/second";',
+    "packages/second/src/index.ts": "export type Role = string;",
+    "packages/second/src/load.ts":
+      'export const load = () => import("@concord/third");',
+    "packages/third/src/index.ts": "export const value = 1;",
+  };
+  expect(check(files)).toEqual([]);
+  const errors = check({
+    ...files,
+    "packages/third/src/index.ts": 'export * from "@concord/first";',
+  });
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toContain("Workspace cycle:");
+  expect(errors[0]).toContain("packages/first/src/index.ts:1");
+  expect(errors[0]).toContain("packages/second/src/load.ts:1");
+  expect(errors[0]).toContain("packages/third/src/index.ts:1");
+});
+
 test("package dependencies cannot point into apps by manifest, relative path or name", () => {
   expect(
     check(
