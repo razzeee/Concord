@@ -3,7 +3,7 @@ import { useAuthoringContext } from "@/authoring-context";
 import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
 import { LinkedDrafts } from "@/linked-drafts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   documentFilters,
@@ -1041,6 +1041,7 @@ export function NewDocumentDraftPage({
       if (!controller.signal.aborted) cancelDrafting();
     }
   }
+  const retryId = useEffectEvent(() => separateRequestId);
   useEffect(() => {
     if (!currentUserEmail || !baseRevision || !touched) return;
     if (!dirty) {
@@ -1064,7 +1065,7 @@ export function NewDocumentDraftPage({
       currentUserEmail,
       {
         requestId,
-        separateRequestId,
+        separateRequestId: retryId(),
         path: effectivePath,
         baseRevision,
         existing: false,
@@ -1086,7 +1087,6 @@ export function NewDocumentDraftPage({
     workspaceId,
     currentUserEmail,
     requestId,
-    separateRequestId,
     effectivePath,
     baseRevision,
     touched,

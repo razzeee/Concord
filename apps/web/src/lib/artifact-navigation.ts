@@ -89,7 +89,7 @@ export function restoreEditSearch(
   return story
     ? restoreStorySearch
     : (previous: Record<string, unknown>) => ({
-        ...(documents ? { documents } : documentNavigation(previous)),
+        ...(documents ? { documents } : productNavigation(previous)),
         restore: true as const,
       });
 }

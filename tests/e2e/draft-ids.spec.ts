@@ -1877,7 +1877,7 @@ for (const kind of ["published", "AI-assisted"])
         }),
       );
       await page.goto(
-        `/product-workspace/changes/${draftId}?path=${path}&revision=${baseRevision}`,
+        `/product-workspace/changes/${draftId}?path=${path}&revision=${baseRevision}&product=true&q=refund&sort=az`,
       );
       await title.fill("Updated refund limit");
     } else {
@@ -1902,10 +1902,12 @@ for (const kind of ["published", "AI-assisted"])
       await page.getByRole("button", { name: "Draft with AI" }).click();
       await expect(title).toHaveValue("Updated refund limit");
     }
+    const release = Promise.withResolvers<void>();
     const requests: { requestId: string; assistance?: unknown }[] = [];
-    await page.route(`**${base}/drafts`, (route) => {
+    await page.route(`**${base}/drafts`, async (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       requests.push(route.request().postDataJSON());
+      if (kind === "published" && requests.length === 1) await release.promise;
       if (requests.length === 2)
         return route.fulfill({
           status: 503,
@@ -1924,6 +1926,23 @@ for (const kind of ["published", "AI-assisted"])
         : route.fulfill({ json: savedDocument });
     });
     await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    const restore = page.getByRole("link", {
+      name: "Restore unsaved edits: Updated refund limit",
+    });
+    if (kind === "published") {
+      await expect.poll(() => requests.length).toBe(1);
+      await page.getByRole("link", { name: "All stories" }).click();
+      await expectStoryFilters(page, "refund");
+      const conflict = page.waitForResponse(
+        (response) =>
+          response.status() === 409 &&
+          response.url().endsWith(`${base}/drafts`),
+      );
+      release.resolve();
+      await conflict;
+      await page.goto("/product-workspace/artifacts");
+      await restore.click();
+    }
     if (kind === "AI-assisted")
       await expect(
         page.getByText(/will not include the AI sources/),
@@ -1936,11 +1955,7 @@ for (const kind of ["published", "AI-assisted"])
     await separate.click();
     await expect(page.getByText("Save response lost.")).toBeVisible();
     await page.goto("/product-workspace/artifacts");
-    await page
-      .getByRole("link", {
-        name: "Restore unsaved edits: Updated refund limit",
-      })
-      .click();
+    await restore.click();
     await expect(separate).toBeVisible();
     await expect(publish).toHaveCount(0);
     await separate.click();
