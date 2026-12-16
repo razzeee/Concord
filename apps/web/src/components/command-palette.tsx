@@ -73,12 +73,14 @@ const destinations: Array<{
 ];
 
 export function CommandPalette({
+  narrow,
   openSettings,
   isAdministrator = false,
   user,
   isImpersonating = false,
   onStopImpersonating,
 }: {
+  narrow: boolean;
   openSettings: (section?: string) => void;
   isAdministrator?: boolean;
   user?: Session["user"];
@@ -203,9 +205,16 @@ export function CommandPalette({
   );
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if (
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.metaKey !== event.ctrlKey &&
+        event.key.toLowerCase() === "k"
+      ) {
         event.preventDefault();
-        setOpen((value) => !value);
+        if (!event.repeat) setOpen((value) => !value);
       }
     }
     window.addEventListener("keydown", keydown);
@@ -244,6 +253,8 @@ export function CommandPalette({
         variant="outline"
         size="sm"
         aria-label="Search or jump to commands"
+        aria-haspopup="dialog"
+        aria-keyshortcuts="Control+k Meta+k"
         onClick={() => setOpen(true)}
         className="h-8 gap-2 bg-background/60 px-2.5 text-muted-foreground hover:text-foreground sm:w-56 sm:justify-between"
       >
@@ -256,6 +267,7 @@ export function CommandPalette({
         <Kbd className="hidden sm:inline-flex">{shortcutLabel}</Kbd>
       </Button>
       <CommandDialog
+        showCloseButton
         open={open}
         onOpenChange={setOpen}
         className="top-[10dvh] sm:max-w-lg"
@@ -269,7 +281,14 @@ export function CommandPalette({
             }
           }}
         >
-          <CommandInput placeholder="Search pages, documents, workspaces…" />
+          <CommandInput
+            aria-label="Search pages, documents, workspaces…"
+            placeholder={
+              narrow
+                ? "Search pages, documents…"
+                : "Search pages, documents, workspaces…"
+            }
+          />
           <CommandList className="max-h-[min(26rem,calc(80dvh-3rem))] wrap-anywhere">
             <CommandEmpty>No matches. Try a shorter search.</CommandEmpty>
             {workspace && (
