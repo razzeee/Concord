@@ -447,7 +447,7 @@ export function WorkbenchSkillComposer({
           aria-label="Message the agent"
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          className="max-h-[25dvh] overflow-y-auto"
+          className="max-h-[25dvh] overflow-y-auto max-lg:[@media(max-height:36rem)]:max-h-16"
           rows={2}
           placeholder={
             hasPendingApproval
@@ -554,7 +554,7 @@ export function WorkbenchSkillComposer({
         />
         <InputGroupAddon align="block-end" className="justify-between gap-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-y-1 sm:gap-x-1">
-            <div className="grid min-w-0 grid-cols-1 empty:hidden max-sm:max-w-2/5">
+            <div className="grid min-w-0 grid-cols-1 empty:hidden max-sm:max-w-1/2">
               {modelPicker}
             </div>
             {permissionModePicker}

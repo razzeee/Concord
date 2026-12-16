@@ -1274,7 +1274,7 @@ test("publishing a status change ignores relationship order and returns to the s
   await expect(
     page.getByRole("button", { name: "Edit story", exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Product stories" }).click();
+  await page.getByRole("link", { name: "Back to Stories" }).click();
   await expectStoryFilters(page, "refund");
 });
 
