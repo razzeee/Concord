@@ -319,6 +319,13 @@ export function forgeWriteRejected(error: unknown) {
   );
 }
 
+export function pullRequestAttribution(requester?: string) {
+  const name = requester?.replace(/[\s`]+/g, " ").trim();
+  return name
+    ? `Created by Concord on behalf of \`${name}\`.`
+    : "Created by Concord.";
+}
+
 export function pullRequestBody(
   input: GitForgeCreatePullRequestInput,
   marker: (id: string) => string,

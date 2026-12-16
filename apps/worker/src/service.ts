@@ -97,6 +97,7 @@ import {
 import {
   loadWorkspaceAccess,
   loadWorkspaceMembership,
+  repositoryWriteAccess,
   verifyRepositoryAccess,
 } from "@concord/auth";
 import {
@@ -170,6 +171,7 @@ import {
   GitForgeError,
   getGitForgeWebhookAdapter,
   parseGitForgeType,
+  pullRequestAttribution,
   RepositoryPublicationError,
   ApplicationSnapshotError,
   type ApplicationRepositorySnapshotReader,
@@ -5573,16 +5575,15 @@ export async function processContextReviewOpening(
       data.action,
       access?.archived,
     );
-    if (
+    const writeAccess =
       decision.outcome === "allow" &&
-      (await verifyRepositoryAccess(
+      (await repositoryWriteAccess(
         tx,
         data.requestedByUserId,
         data.workspaceId,
         { writeUrl: prepared.repository.url!, encryptionKey },
-      ))
-    )
-      return true;
+      ));
+    if (writeAccess) return writeAccess;
     const reason =
       decision.outcome === "allow" ? "repository_unavailable" : decision.reason;
     await tx
@@ -5627,18 +5628,26 @@ export async function processContextReviewOpening(
     ReturnType<GitForgeCoreProvider["ensurePullRequest"]>
   >;
   try {
-    const token = decryptRepositoryCredential(
-      prepared.forgejoConnection.apiTokenEncrypted,
-      encryptionKey,
-    ).token;
-    pullRequest = await providerFactory(
-      parseGitForgeType(prepared.forgejoConnection.provider),
-      prepared.forgejoConnection.baseUrl,
-      token,
-    ).ensurePullRequest({
+    const author =
+      authorizedToOpen.personalProvider ??
+      providerFactory(
+        parseGitForgeType(prepared.forgejoConnection.provider),
+        prepared.forgejoConnection.baseUrl,
+        decryptRepositoryCredential(
+          prepared.forgejoConnection.apiTokenEncrypted,
+          encryptionKey,
+        ).token,
+      );
+    const [requester] = prepared.forgejoConnection.managed
+      ? await db
+          .select({ name: users.name })
+          .from(users)
+          .where(eq(users.id, data.requestedByUserId))
+      : [];
+    pullRequest = await author.ensurePullRequest({
       fullName: prepared.repository.fullName!,
       title: `Concord context review: ${prepared.draft.artifact.title}`,
-      body: `Review the Concord context draft at \`${prepared.draft.path}\`.`,
+      body: `Review the Concord context draft at \`${prepared.draft.path}\`.\n\n${pullRequestAttribution(requester?.name)}`,
       head: prepared.review.headBranch,
       base: prepared.review.targetBranch,
       operationId: prepared.review.operationId,
