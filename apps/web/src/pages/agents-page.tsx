@@ -294,15 +294,9 @@ export function WorkspaceAgentsView({
   return (
     <section className={`${pagePad} max-w-6xl`}>
       {/* Page Header */}
-      <header className="flex flex-col gap-4 pb-6 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <h1 className={pageTitle}>Agents &amp; skills</h1>
-          <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-            Manage AI providers, usage, reusable workspace skills, workflow
-            prompts, and connections to external clients.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:pt-1">
+      <header className="flex flex-wrap items-center justify-between gap-2 pb-4">
+        <h1 className={pageTitle}>Agents &amp; skills</h1>
+        {totalProvidersCount > 0 && (
           <Badge variant="count">
             <span
               aria-hidden
@@ -313,11 +307,7 @@ export function WorkspaceAgentsView({
               {activeProvidersCount === 1 ? "" : "s"}
             </span>
           </Badge>
-          <Badge variant="count" className="font-normal text-muted-foreground">
-            <SparklesIcon />
-            {totalSkillsCount} skill{totalSkillsCount === 1 ? "" : "s"}
-          </Badge>
-        </div>
+        )}
       </header>
 
       <Tabs
@@ -332,7 +322,7 @@ export function WorkspaceAgentsView({
         <div className="border-b border-border/80">
           <TabsList
             variant="line"
-            className="h-auto w-full justify-start gap-2 overflow-x-auto p-0 sm:gap-6"
+            className="w-full flex-wrap justify-start gap-x-3 gap-y-1 p-0 group-data-horizontal/tabs:h-auto lg:gap-x-6"
           >
             <TabsTrigger
               value="providers"
@@ -626,8 +616,8 @@ function ProvidersTab({
             AI model providers
           </h2>
           <p className="text-xs text-muted-foreground">
-            Connect an endpoint once and choose from its models across
-            workflows. API keys are encrypted at rest.
+            Choose a provider and model for your agents. Concord encrypts saved
+            API keys.
           </p>
         </div>
         {canManageProviders && agents.length > 0 ? (
@@ -656,15 +646,15 @@ function ProvidersTab({
       ) : null}
 
       {showForm ? (
-        <div className="rounded-lg border border-border bg-card p-5">
+        <div className="rounded-lg border border-border bg-card p-4 sm:p-5">
           <div className="mb-4 flex items-center justify-between gap-3 border-b border-border/70 pb-3.5">
             <div>
               <h3 className="text-sm font-semibold text-foreground">
                 Connect AI provider
               </h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Admins can add shared workspace bots; members can add private
-                personal agents.
+                Personal agents are private. Workspace bots are shared with
+                workspace members.
               </p>
             </div>
             {agents.length > 0 ? (

@@ -319,6 +319,7 @@ test("searches Workbench messages from the rail and command palette", async ({
   ).toBeVisible();
 
   await searchFor("request_command");
+  await expect(page.locator("mark")).toHaveText("request_command");
   await expect(
     page.getByRole("link", { name: /Call `request_command`/ }),
   ).toHaveCount(1);

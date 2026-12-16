@@ -76,7 +76,7 @@ export function WorkbenchPermissionModePicker({
         disabled={disabled || pending}
         aria-label={`Permissions: ${label}`}
         className={cn(
-          "h-7 gap-1.5 px-2 text-xs",
+          "h-7 gap-1 px-1 text-xs sm:gap-1.5 sm:px-2",
           isFullAccess
             ? "text-warning hover:text-warning"
             : "text-muted-foreground hover:text-foreground",

@@ -121,6 +121,7 @@ export function useComposerMentions({
       setActiveIndex((i) => (i - 1 + items.length) % items.length);
       return true;
     }
+    if (event.key === "Tab" && !items.length) return false;
     if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
       event.preventDefault();
       if (items.length > 0) {
@@ -190,6 +191,7 @@ export function ComposerMentionMenu({
               key={mentionKey(item)}
               type="button"
               role="option"
+              tabIndex={-1}
               aria-selected={selected}
               data-highlighted={selected ? "true" : undefined}
               onMouseEnter={() => onHover(index)}
