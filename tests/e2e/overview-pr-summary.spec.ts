@@ -125,7 +125,10 @@ async function openOverview(
           delivery: { unavailable: scenario === "outage" },
           pullRequests:
             scenario === "recent" && fullName !== "team/mobile"
-              ? ["open", "closed", "merged"].map((state, index) => ({
+              ? (fullName === "team/docs"
+                  ? ["open"]
+                  : ["open", "closed", "merged"]
+                ).map((state, index) => ({
                   number: index + 1,
                   title: `Change ${index + 1}`,
                   state,
@@ -148,6 +151,7 @@ async function openOverview(
                   ]
                 : [],
         },
+        [`${base}/pull-requests/3/diff`]: { changedFiles: [], diff: "" },
         [`${base}/pull-requests/41/diff`]: { changedFiles: [], diff: "" },
       };
       return route.fulfill({ json: responses[pathname] ?? [] });
@@ -193,6 +197,46 @@ test("Overview reports a disconnected primary application", async ({
   await expect(
     page.getByText(/the primary application repository is not connected/),
   ).toBeVisible();
+});
+test("Filter recent pull requests by state and return from a review", async ({
+  page,
+}) => {
+  const { card } = await openOverview(page, "recent");
+  await card.click();
+  const tabs = page.getByRole("tablist", { name: "Pull request state" });
+  const rows = page.getByRole("link", { name: /^Change \d / });
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(rows).toHaveCount(3);
+  for (const [index, state] of ["Open", "Closed", "Merged"].entries()) {
+    await tabs.getByRole("tab", { name: state }).click();
+    await expect(heading).toHaveAccessibleName("Recent pull requests 1");
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText(`Change ${index + 1}`);
+  }
+  await rows.click();
+  await page
+    .getByRole("link", { name: "Back to recent pull requests" })
+    .click();
+  await expect(
+    tabs.getByRole("tab", { name: "Merged", selected: true }),
+  ).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await tabs.getByRole("tab", { name: "All" }).click();
+  await expect(heading).toHaveAccessibleName("Recent pull requests 3");
+  await expect(rows).toHaveCount(3);
+  await tabs.getByRole("tab", { name: "Closed" }).click();
+  await page
+    .getByRole("combobox", { name: "Repository under review" })
+    .selectOption("context");
+  await expect(page.getByText("No recent closed pull requests")).toBeVisible();
+  await page
+    .getByRole("link", { name: "Show all recent pull requests" })
+    .click();
+  await expect(
+    tabs.getByRole("tab", { name: "All", selected: true }),
+  ).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByText("team/docs", { exact: true })).toBeVisible();
 });
 test("Recent pull requests show creation and last update dates", async ({
   page,

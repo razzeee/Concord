@@ -95,6 +95,7 @@ import {
   ExternalLinkIcon,
   FileDiffIcon,
   FilesIcon,
+  GitPullRequestClosedIcon,
   GitPullRequestIcon,
   HistoryIcon,
   LayersIcon,
@@ -106,6 +107,7 @@ import {
 import { ErrorAlert, ListSkeleton } from "@/lib/page-primitives";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
 import { Badge } from "./components/ui/badge.js";
+import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs.js";
 import { Button, buttonVariants } from "./components/ui/button.js";
 import {
   DropdownMenu,
@@ -2900,6 +2902,7 @@ export function DeliveryHubView({
   productEnabled,
   canUseEngineering = false,
   initialPrNumber,
+  prState,
   initialPrUrl,
   initialFindingId,
   connectionId,
@@ -2912,6 +2915,7 @@ export function DeliveryHubView({
   productEnabled: boolean;
   canUseEngineering?: boolean;
   initialPrNumber?: number | undefined;
+  prState?: string | undefined;
   initialPrUrl?: string | undefined;
   initialFindingId?: string | undefined;
   connectionId?: string | undefined;
@@ -3098,6 +3102,7 @@ export function DeliveryHubView({
   const stories = storiesQuery.data?.artifacts ?? [];
 
   const repositorySearch = omitUndefined({
+    prState,
     repositoryKind: prsQuery.data?.repositoryKind ?? initialKind,
     connectionId: source.connectionId ?? connectionId,
     sourceGeneration: source.sourceGeneration ?? sourceGeneration,
@@ -3125,16 +3130,25 @@ export function DeliveryHubView({
     }
   }
 
+  const visiblePrs = prState ? prs.filter((pr) => pr.state === prState) : prs;
+  const showStateTabs = !initialPrNumber && prs.length > 0;
+  const listSearch = omitUndefined({
+    repositoryKind: initialKind,
+    connectionId,
+    sourceGeneration,
+  });
   const prGroups = stories
     .map((story) => ({
       story,
-      prs: prs.filter((pr) => matchesStoryPullRequest(pr, story)),
+      prs: visiblePrs.filter((pr) => matchesStoryPullRequest(pr, story)),
     }))
     .filter((g) => g.prs.length > 0);
   const groupedPrNumbers = new Set(
     prGroups.flatMap((g) => g.prs.map((p) => p.number)),
   );
-  const ungroupedPrs = prs.filter((pr) => !groupedPrNumbers.has(pr.number));
+  const ungroupedPrs = visiblePrs.filter(
+    (pr) => !groupedPrNumbers.has(pr.number),
+  );
 
   function recheckButton(
     finding: DiffReviewFinding,
@@ -3515,7 +3529,12 @@ export function DeliveryHubView({
         row.pullRequestNumber === pr.number && row.pullRequestUrl === pr.url,
     );
     const open = summary?.openFindings;
-    const StateIcon = pr.state === "merged" ? GitMergeIcon : GitPullRequestIcon;
+    const StateIcon =
+      pr.state === "merged"
+        ? GitMergeIcon
+        : pr.state === "closed"
+          ? GitPullRequestClosedIcon
+          : GitPullRequestIcon;
     return (
       <Link
         key={pr.url}
@@ -3529,7 +3548,10 @@ export function DeliveryHubView({
       >
         <StateIcon
           aria-hidden="true"
-          className="size-5 self-start text-muted-foreground"
+          className={cn(
+            "mt-0.5 size-5 self-start",
+            pr.state === "open" ? "text-success" : "text-muted-foreground",
+          )}
         />
         <div className="min-w-0">
           <span className="block text-base font-semibold leading-snug group-hover:text-primary [overflow-wrap:anywhere]">
@@ -3626,7 +3648,12 @@ export function DeliveryHubView({
       )}
     >
       <section id={selectedPr ? `delivery-pr-${selectedPr.number}` : undefined}>
-        <header className="flex flex-wrap items-end justify-between gap-2 border-b pb-3 sm:gap-4 sm:pb-5">
+        <header
+          className={cn(
+            "flex flex-wrap justify-between gap-2 border-b sm:gap-4",
+            showStateTabs ? "items-start" : "items-end pb-3 sm:pb-5",
+          )}
+        >
           <div className="flex min-w-0 flex-col gap-1">
             {initialPrNumber ? (
               <Link
@@ -3658,7 +3685,7 @@ export function DeliveryHubView({
                 !prsQuery.data.delivery?.unavailable && (
                   <span className="ms-3 text-xl font-normal text-muted-foreground">
                     {" "}
-                    {prs.length}
+                    {visiblePrs.length}
                   </span>
                 )}
             </h1>
@@ -3723,6 +3750,7 @@ export function DeliveryHubView({
                   to: "/$workspaceSlug/delivery",
                   params: { workspaceSlug },
                   search: omitUndefined({
+                    prState,
                     repositoryKind:
                       value === "context"
                         ? "context"
@@ -3823,6 +3851,44 @@ export function DeliveryHubView({
               </DropdownMenu>
             ) : null}
           </div>
+          {showStateTabs && (
+            <Tabs
+              className="basis-full"
+              value={prState ?? "all"}
+              onValueChange={(value) => {
+                void navigate({
+                  to: "/$workspaceSlug/delivery",
+                  params: { workspaceSlug },
+                  search: omitUndefined({
+                    ...listSearch,
+                    prState: value === "all" ? undefined : value,
+                  }),
+                });
+              }}
+            >
+              <TabsList
+                variant="line"
+                aria-label="Pull request state"
+                className="max-sm:w-full"
+              >
+                {["All", "Open", "Merged", "Closed"].map((label) => {
+                  const state = label.toLowerCase();
+                  const count =
+                    state === "all"
+                      ? prs.length
+                      : prs.filter((pr) => pr.state === state).length;
+                  return (
+                    <TabsTrigger key={state} value={state}>
+                      {label}
+                      <Badge variant="secondary" className="max-sm:hidden">
+                        {count}
+                      </Badge>
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
+          )}
         </header>
         {initialPrNumber &&
         prsQuery.isSuccess &&
@@ -3995,6 +4061,22 @@ export function DeliveryHubView({
                   </Link>
                 </EmptyContent>
               )}
+            </Empty>
+          ) : !initialPrNumber && visiblePrs.length === 0 ? (
+            <Empty variant="outline">
+              <EmptyHeader>
+                <EmptyTitle>No recent {prState} pull requests</EmptyTitle>
+                <EmptyDescription>
+                  <Link
+                    to="/$workspaceSlug/delivery"
+                    params={{ workspaceSlug }}
+                    search={listSearch}
+                    className="text-primary hover:underline"
+                  >
+                    Show all recent pull requests
+                  </Link>
+                </EmptyDescription>
+              </EmptyHeader>
             </Empty>
           ) : null}
         </div>
