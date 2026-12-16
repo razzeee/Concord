@@ -413,6 +413,9 @@ importers:
       '@earendil-works/pi-schema':
         specifier: 1.8.0
         version: 1.8.0
+      cron-parser:
+        specifier: 5.10.0
+        version: 5.10.0
     devDependencies:
       typescript:
         specifier: ^5.9.2
