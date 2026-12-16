@@ -211,8 +211,11 @@ export function forgetEdit(
 ) {
   try {
     const key = prefix(workspaceId, user) + id;
-    if (expected !== undefined && localStorage.getItem(key) !== expected)
-      return false;
+    if (expected !== undefined) {
+      const current = localStorage.getItem(key);
+      if (current === null) return true;
+      if (current !== expected) return false;
+    }
     localStorage.removeItem(key);
     submissionPending(workspaceId, user, id, false);
     return true;
@@ -268,29 +271,35 @@ export function keepEditsAfterSubmission(
       JSON.stringify(entry.edit)
   )
     return true;
-  const kept = rememberEdit(workspaceId, user, {
-    ...entry.edit,
-    requestId: createUuid(),
-  });
+  const kept = rememberEdit(
+    workspaceId,
+    user,
+    {
+      ...entry.edit,
+      requestId: createUuid(),
+    },
+    undefined,
+    { fromDocuments: entry.fromDocuments },
+  );
   if (kept && entry.storageId !== requestId)
     forgetRecoveredStory(workspaceId, user, entry.storageId, entry.edit);
-  return Boolean(kept);
+  return kept;
 }
 
 export function discardEdit(
   workspaceId: string,
   user: string,
   id: string,
-  expected?: string,
+  expected: string | undefined,
 ) {
   const entry = localEdits(workspaceId, user).find(
     ({ storageId }) => storageId === id,
   );
   if (!entry) {
-    toast({ title: "Concord could not find the local copy of your edits." });
-    return false;
+    if (!expected) return true;
+    return forgetEdit(workspaceId, user, id, expected);
   }
-  if (expected !== undefined && expected !== entry.snapshot) {
+  if (expected !== entry.snapshot) {
     toast({
       title: "Another tab changed these edits. Concord kept the newer copy.",
     });

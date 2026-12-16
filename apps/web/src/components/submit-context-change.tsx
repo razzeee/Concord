@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as concord from "@/api/generated/concord";
 import {
   omitUndefined,
@@ -88,6 +88,9 @@ export function SubmitContextChange({
   const [open, setOpen] = useState(false);
   const [storyReviewOpen, setStoryReviewOpen] = useState(false);
   const navigate = useNavigate();
+  const fromDocuments = useLocation({
+    select: (location) => Boolean(location.search.documents),
+  });
   const { data: workspace } = useWorkspace(workspaceId);
   const session = concord.useGetApiSession();
   const user = session.data?.user.email;
@@ -223,6 +226,7 @@ export function SubmitContextChange({
             }),
           },
           storageId,
+          { fromDocuments },
         )
       )
         return;
