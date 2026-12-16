@@ -1786,32 +1786,149 @@ test("reverting a restored new document clears its copy and reloads a blank edit
   await expectNoDocumentRecovery(page);
 });
 
-test("reverting a document preserves newer edits in another tab", async ({
-  page,
-  context,
-}) => {
-  const title = await startRefundDocument(page);
-  const second = await context.newPage();
-  await second.goto("/product-workspace/artifacts");
-  await second
-    .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
-    .click();
-  await second
-    .getByLabel("Title", { exact: true })
-    .fill("Card refunds in euros");
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Discard unsaved edits" }).click();
-  await expect(page.getByText(/Another tab changed these edits/)).toBeVisible();
-  await expect(title).toHaveValue("Card refunds");
-  await title.fill("Card refunds in dollars");
-  await title.clear();
-  await page.goto("/product-workspace/artifacts");
-  await expect(
-    page.getByRole("link", {
-      name: "Restore unsaved edits: Card refunds in euros",
-    }),
-  ).toBeVisible();
-});
+for (const action of ["reverting", "saving"])
+  test(`${action} a document preserves newer edits in another tab`, async ({
+    page,
+    context,
+  }) => {
+    const title = await startRefundDocument(page);
+    const second = await context.newPage();
+    await second.goto("/product-workspace/artifacts");
+    await second
+      .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+      .click();
+    await second
+      .getByLabel("Title", { exact: true })
+      .fill("Card refunds in euros");
+    if (action === "saving") {
+      let savedId: string;
+      await page.route(`**${base}/drafts`, (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        savedId = route.request().postDataJSON().requestId;
+        return route.fulfill({ json: savedDocument });
+      });
+      await page
+        .getByRole("button", { name: "Save draft", exact: true })
+        .click();
+      await expect(page).toHaveURL(/\/drafts\/1$/);
+      await page.goto("/product-workspace/artifacts");
+      await expect(
+        page.getByRole("link", {
+          name: "Restore unsaved edits: Card refunds in euros",
+        }),
+      ).toBeVisible();
+      await second.route(`**${base}/drafts`, (route) =>
+        route.request().method() !== "POST"
+          ? route.fallback()
+          : route.request().postDataJSON().requestId === savedId
+            ? route.fulfill({
+                status: 409,
+                json: {
+                  error: {
+                    code: "draft_changed",
+                    message: "This save was already used.",
+                  },
+                },
+              })
+            : route.fulfill({ json: { ...savedDocument, number: 2 } }),
+      );
+      await second
+        .getByRole("button", { name: "Save draft", exact: true })
+        .click();
+      const separate = second.getByRole("button", {
+        name: "Save as separate draft",
+      });
+      await separate.scrollIntoViewIfNeeded();
+      await second.screenshot({ path: test.info().outputPath("separate.png") });
+      await separate.click();
+      await expect(second).toHaveURL(/\/drafts\/2\?documents=/);
+      return;
+    } else {
+      page.once("dialog", (dialog) => dialog.accept());
+      await page.getByRole("button", { name: "Discard unsaved edits" }).click();
+      await expect(
+        page.getByText(/Another tab changed these edits/),
+      ).toBeVisible();
+      await expect(title).toHaveValue("Card refunds");
+      await title.fill("Card refunds in dollars");
+      await title.clear();
+    }
+    await page.goto("/product-workspace/artifacts");
+    await expect(
+      page.getByRole("link", {
+        name: "Restore unsaved edits: Card refunds in euros",
+      }),
+    ).toBeVisible();
+  });
+
+for (const kind of ["published", "AI-assisted"])
+  test(`saves a separate ${kind} document when the first request ID was used`, async ({
+    page,
+  }) => {
+    const { path, baseRevision, artifact } = savedDocument;
+    const title = page.getByLabel("Title", { exact: true });
+    if (kind === "published") {
+      await page.route(`**${base}/artifact?*`, (route) =>
+        route.fulfill({
+          json: {
+            artifact: { ...artifact, path, properties: {} },
+            indexedRevision: baseRevision,
+          },
+        }),
+      );
+      await page.goto(
+        `/product-workspace/changes/${draftId}?path=${path}&revision=${baseRevision}`,
+      );
+      await title.fill("Updated refund limit");
+    } else {
+      await page.route(`**${base}/changes/draft-document`, (route) =>
+        route.fulfill({
+          json: {
+            title: "Updated refund limit",
+            markdown: "Refunds are capped.",
+            questions: [],
+            citations: [],
+            related: { matches: [], version: "c".repeat(64) },
+            assistance: {
+              runId: draftId,
+              sources: [],
+              revision: baseRevision,
+              signature: "b".repeat(64),
+            },
+          },
+        }),
+      );
+      await startRefundDocument(page);
+      await page.getByRole("button", { name: "Draft with AI" }).click();
+      await expect(title).toHaveValue("Updated refund limit");
+    }
+    const requests: { requestId: string; assistance?: unknown }[] = [];
+    await page.route(`**${base}/drafts`, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      requests.push(route.request().postDataJSON());
+      return requests.length === 1
+        ? route.fulfill({
+            status: 409,
+            json: {
+              error: {
+                code: "draft_changed",
+                message: "This save was already used.",
+              },
+            },
+          })
+        : route.fulfill({ json: savedDocument });
+    });
+    await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    if (kind === "AI-assisted")
+      await expect(
+        page.getByText(/will not include the AI sources/),
+      ).toBeVisible();
+    await page.getByRole("button", { name: "Save as separate draft" }).click();
+    await expect(page).toHaveURL(/\/drafts\/1$/);
+    expect(requests[1]!.requestId).not.toBe(requests[0]!.requestId);
+    if (kind === "AI-assisted") expect(requests[0]!.assistance).toBeDefined();
+    expect(requests[1]!.assistance).toBeUndefined();
+  });
 
 test("reverting after a failed write clears the last saved local copy", async ({
   page,
@@ -2702,6 +2819,7 @@ test("compares restored edits with a competing save and saves a separate proposa
 
 for (const entry of [
   "new document",
+  "blocked recovery",
   "published document",
   "publish resolved document",
   "shared review draft",
@@ -2832,6 +2950,19 @@ for (const entry of [
       ).toBeVisible();
     }
     await compareLatest();
+    if (entry === "blocked recovery") {
+      await blockLocalStorage(page);
+      await dialog.getByRole("button", { name: "Continue editing" }).click();
+      const discard = dialog.getByRole("button", {
+        name: "Discard resolution",
+      });
+      await expect(discard).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath("resolution.png") });
+      await discard.click();
+      await expect(dialog).toBeHidden();
+      await expect(title).toHaveValue("My proposed title");
+      return;
+    }
     if (entry === "publish resolved document") {
       await page.route(`**${base}/changes/submit`, (route) =>
         route.fulfill({ status: 202, json: { number: 17 } }),
