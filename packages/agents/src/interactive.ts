@@ -1,6 +1,7 @@
 import { createHash, type Hash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
+import { LRUCache } from "lru-cache";
 import {
   findProtectedWorktreePrefix,
   isRelativePathWithinRoot,
@@ -1614,7 +1615,9 @@ type VerifiedJournal = {
   hash: Hash;
   identity?: string;
 };
-const verifiedJournalVersions = new Map<string, VerifiedJournal>();
+const verifiedJournalVersions = new LRUCache<string, VerifiedJournal>({
+  max: 2048,
+});
 
 async function journalVersion(file: string) {
   const [main, wal] = await Promise.all([
@@ -1640,13 +1643,6 @@ async function verifyJournalEntries(
   if (check?.quick_check !== "ok") return null;
   if ((await journalVersion(file)) !== version) {
     throw new Error("Workbench journal changed during verification");
-  }
-  if (
-    !verifiedJournalVersions.has(file) &&
-    verifiedJournalVersions.size >= 2048
-  ) {
-    const oldest = verifiedJournalVersions.keys().next().value;
-    if (oldest !== undefined) verifiedJournalVersions.delete(oldest);
   }
   const verified = { version, cursor: -1, hash: startJournalHash(version) };
   verifiedJournalVersions.set(file, verified);
