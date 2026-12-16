@@ -59,6 +59,7 @@ import {
   useDocumentRequestId,
   usePendingSubmission,
   usePendingDraftRecoveries,
+  pendingDraftRecoveries,
   discardEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -819,7 +820,11 @@ export function DocumentsPage({
           if (!pendingAbandonDraft) return;
           const id = pendingAbandonDraft.id;
           setPendingAbandonDraft(null);
-          if (pendingRecoveries.has(id)) {
+          if (
+            pendingDraftRecoveries(workspaceId, session.data?.user.email).has(
+              id,
+            )
+          ) {
             toast({
               title: "Check submission status before abandoning this draft.",
             });
