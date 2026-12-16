@@ -809,6 +809,9 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
     "href",
     new RegExp(`rev=${storyRevision}`),
   );
+  await pinnedStory.press("Enter");
+  await page.getByRole("link", { name: "Back to thread #2" }).press("Enter");
+  await expect(page).toHaveURL(/workbench\/2$/);
   await page.getByRole("link", { name: "View in Delivery" }).press("Enter");
   await expect(page).toHaveURL(/delivery\?pr=1/);
   await expect(pinnedStory).toHaveAttribute(
@@ -829,17 +832,29 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
   ).toBeVisible();
   const validation = page.getByRole("link", { name: "AI validation" });
   await expect(validation).toHaveCount(0);
-  await page.getByRole("link", { name: "Open current artifact" }).click();
+  await page.getByRole("link", { name: "Back to PR #1" }).press("Enter");
+  await expect(page.locator("#delivery-pr-1")).toBeVisible();
+  await expect(page).toHaveURL(
+    /connectionId=55555555-5555-4555-8555-555555555555/,
+  );
+  await pinnedStory.press("Enter");
+  await page.getByRole("link", { name: "Open current story" }).click();
   await expect(
     page.getByRole("heading", { name: "Current cube story" }),
   ).toBeVisible();
   await expect(page.getByText("Pull requests: 1 merged")).toHaveCount(0);
   await expect(validation).toBeVisible();
+  await expect(page.getByRole("link", { name: "Back to PR #1" })).toBeVisible();
   await page.goBack();
   await expect(
     page.getByRole("heading", { name: "Original cube story" }),
   ).toBeVisible();
   await expect(validation).toHaveCount(0);
+  await page.goto("/rubix/product?status=approved&sort=za");
+  await page.getByRole("link", { name: "Resume thread" }).press("Enter");
+  await page.getByRole("link", { name: "Published story" }).press("Enter");
+  await page.getByRole("link", { name: "Product stories" }).press("Enter");
+  await expect(page).toHaveURL(/product\?status=approved&sort=za$/);
   currentRevision = "c".repeat(40);
   await page.goto(`/rubix/artifacts/${activeThread.storyPath}`);
   await validation.click();

@@ -1,4 +1,4 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import {
@@ -105,7 +105,8 @@ function watchWidth(update: () => void) {
 }
 
 function GapDetails({ gap }: { gap: Gap }) {
-  const { workspaceId } = useWorkspaceRoute();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const search = useSearch({ from: "/app/$workspaceSlug/gaps" });
   const design = gap.designEvidence;
   const citations: Gap["relatedEvidence"][] = [
     gap.evidence,
@@ -119,6 +120,25 @@ function GapDetails({ gap }: { gap: Gap }) {
           {gap.assignee?.name ?? "Unassigned"}
         </p>
         <p>{gap.reason}</p>
+        {gap.proposal && (
+          <p role="status" className="mt-3">
+            <Link
+              to="/$workspaceSlug/drafts/$draftNumber"
+              params={{
+                workspaceSlug,
+                draftNumber: String(gap.proposal.draftNumber),
+              }}
+              state={{ returnToGap: search }}
+              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+            >
+              Open {gap.proposal.kind} #{gap.proposal.draftNumber}
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="size-4 rtl:rotate-180"
+              />
+            </Link>
+          </p>
+        )}
       </div>
       <section className="grid gap-2">
         <h2 className="font-semibold">{gap.impact} impact</h2>
@@ -140,7 +160,19 @@ function GapDetails({ gap }: { gap: Gap }) {
                 className="grid min-w-0 content-start gap-1.5 border-s-2 border-primary/50 ps-3 @xl:row-span-3 @xl:grid-rows-subgrid"
                 key={index}
               >
-                <p className="font-medium">{citation.title}</p>
+                {citation.code ? (
+                  <p className="font-medium">{citation.title}</p>
+                ) : (
+                  <Link
+                    to="/$workspaceSlug/artifacts/$"
+                    params={{ workspaceSlug, _splat: citation.path }}
+                    search={{ rev: citation.revision }}
+                    state={{ returnToGap: search }}
+                    className="w-fit font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    {citation.title}
+                  </Link>
+                )}
                 {citation.code ? (
                   <code className="font-mono text-sm whitespace-pre-wrap">
                     {citation.quote}
@@ -201,14 +233,6 @@ function GapDetails({ gap }: { gap: Gap }) {
               </code>
             </div>
           ))}
-        </section>
-      )}
-      {gap.proposal && (
-        <section>
-          <h2 className="mb-1 font-semibold">Linked work</h2>
-          <a className="text-primary underline" href={gap.proposal.href}>
-            {label(gap.proposal.kind)} #{gap.proposal.draftNumber}
-          </a>
         </section>
       )}
       {gap.verification && (

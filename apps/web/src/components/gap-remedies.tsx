@@ -118,7 +118,9 @@ export function GapRemedies({
     ) : null;
   return (
     <section className="grid gap-2">
-      <h2 className="font-semibold">Possible actions</h2>
+      <h2 className="font-semibold">
+        {gap.proposal ? "Start another draft" : "Propose a change"}
+      </h2>
       <div className="flex flex-wrap gap-2">
         {available.map(([remedy, label]) => (
           <Button
