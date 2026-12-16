@@ -5,9 +5,13 @@ import { ProposedEdits } from "@/proposed-edits";
 import { LinkedDrafts } from "@/linked-drafts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
 import {
-  omitUndefined,
+  documentFilters,
+  documentNavigation,
+  documentQuery,
+} from "@/lib/artifact-navigation";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import {
   contextDraftPathSchema,
   defaultMarkdownForType,
   documentDirectories,
@@ -45,7 +49,7 @@ import { MarkdownPreview, MarkdownSource } from "@/components/markdown-editor";
 import {
   rememberEdit,
   forgetEdit,
-  submissionPending,
+  forgetRevertedEdit,
   discardEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -112,13 +116,7 @@ import {
 const artifactTypes = artifactTypeSchema.options;
 const artifactStatuses = artifactStatusSchema.options;
 
-export type DocumentsSearchParams = {
-  q: string;
-  type: ArtifactType[];
-  status: ArtifactStatus[];
-  owner: string[];
-  capability: Capability[];
-};
+export type DocumentsSearchParams = ReturnType<typeof documentFilters>;
 
 interface DocumentTemplate {
   type: ArtifactType;
@@ -182,7 +180,6 @@ export function DocumentsPage({
     canCreateDraft,
     canEditDrafts,
   } = useDocumentReadiness(workspaceId);
-  const [viewTab, setViewTab] = useState("published");
   const session = concord.useGetApiSession();
   const [abandoningDraftId, setAbandoningDraftId] = useState<string | null>(
     null,
@@ -191,7 +188,7 @@ export function DocumentsPage({
     useState<ContextDraft | null>(null);
   const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
-    omitUndefined({ ...search, q: search.q || undefined }),
+    documentQuery(search),
     {
       query: {
         refetchInterval: (query) =>
@@ -234,7 +231,7 @@ export function DocumentsPage({
   const abandonedDrafts = nonStoryDrafts.filter(
     (d) => d.status === "abandoned",
   );
-  const activeTab = canEditDrafts ? viewTab : "published";
+  const activeTab = canEditDrafts ? (search.tab ?? "published") : "published";
   const activeTypeTab = search.type.length === 1 ? search.type[0]! : "all";
   const hasFilters = Boolean(
     search.q ||
@@ -244,11 +241,15 @@ export function DocumentsPage({
     search.capability.length,
   );
 
+  const navigation =
+    hasFilters || activeTab !== "published" ? { documents: search } : {};
   const updateSearch = (patch: Partial<DocumentsSearchParams>) => {
+    const next = { ...search, ...patch };
+    if (next.tab === "published") delete next.tab;
     void navigate({
       to: "/$workspaceSlug/artifacts",
       params: { workspaceSlug },
-      search: { ...search, ...patch },
+      search: next,
     });
   };
 
@@ -277,6 +278,7 @@ export function DocumentsPage({
                 render={
                   <Link
                     to="/$workspaceSlug/drafts/new"
+                    search={navigation}
                     params={{ workspaceSlug }}
                   />
                 }
@@ -307,7 +309,7 @@ export function DocumentsPage({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <Tabs
             value={activeTab}
-            onValueChange={(value) => value && setViewTab(value)}
+            onValueChange={(value) => value && updateSearch({ tab: value })}
           >
             <TabsList>
               <TabsTrigger value="published">
@@ -347,12 +349,14 @@ export function DocumentsPage({
             workspaceSlug={workspaceSlug}
             user={session.data.user.email}
             stories={false}
+            documents={search}
           />
         )}
         {activeTab === "reviews" ? (
           <ContextReviewList
             workspaceSlug={workspaceSlug}
             drafts={nonStoryDrafts}
+            search={navigation}
           />
         ) : activeTab === "published" ? (
           <>
@@ -507,6 +511,7 @@ export function DocumentsPage({
                           <li key={artifact.path}>
                             <Link
                               to="/$workspaceSlug/artifacts/$"
+                              search={{ documents: search }}
                               params={{ workspaceSlug, _splat: artifact.path }}
                               className="grid grid-cols-1 items-center gap-3 px-5 py-4 no-underline transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1fr)_auto]"
                             >
@@ -577,6 +582,7 @@ export function DocumentsPage({
                             render={
                               <Link
                                 to="/$workspaceSlug/drafts/new"
+                                search={navigation}
                                 params={{ workspaceSlug }}
                               />
                             }
@@ -633,7 +639,7 @@ export function DocumentsPage({
                                       workspaceSlug,
                                       draftNumber: String(draft.number),
                                     }}
-                                    search={{}}
+                                    search={navigation}
                                     className="no-underline hover:text-primary"
                                   >
                                     {draftDisplayTitle(draft)}
@@ -676,7 +682,7 @@ export function DocumentsPage({
                                 workspaceSlug,
                                 draftNumber: String(draft.number),
                               }}
-                              search={{}}
+                              search={navigation}
                               className={buttonVariants({
                                 size: "sm",
                                 variant: "outline",
@@ -719,6 +725,7 @@ export function DocumentsPage({
                         render={
                           <Link
                             to="/$workspaceSlug/drafts/new"
+                            search={navigation}
                             params={{ workspaceSlug }}
                           />
                         }
@@ -749,7 +756,7 @@ export function DocumentsPage({
                                 workspaceSlug,
                                 draftNumber: String(draft.number),
                               }}
-                              search={{}}
+                              search={navigation}
                             >
                               {draftDisplayTitle(draft)}
                             </Link>
@@ -806,18 +813,24 @@ export function DocumentsPage({
 export function NewDocumentDraftPage({
   workspaceId,
   initial,
-  revisingReview,
+  initialSnapshot,
+  continuingEdit,
   onResume,
 }: {
   workspaceId: string;
   initial?: LocalContextEdit;
-  revisingReview?: boolean;
+  initialSnapshot?: string | undefined;
+  continuingEdit?: boolean;
   onResume?: () => void;
 }) {
   const [requestId] = useState(() => initial?.requestId ?? createUuid());
   const repositories =
     concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const navigate = useNavigate();
+  const navigation = useLocation({
+    select: (location) => documentNavigation(location.search),
+    structuralSharing: true,
+  });
   const queryClient = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { workspace, ready, checking, failed, retry, canCreateDraft } =
@@ -935,6 +948,7 @@ export function NewDocumentDraftPage({
     customCapabilities,
     assistance,
   };
+  const lastSnapshot = useRef(initialSnapshot);
   const [baseline, setBaseline] = useState<typeof values>();
   const dirty =
     baseline !== undefined && replaceEqualDeep(baseline, values) !== baseline;
@@ -1016,26 +1030,36 @@ export function NewDocumentDraftPage({
   useEffect(() => {
     if (!currentUserEmail || !baseRevision || baseline === undefined) return;
     if (!dirty && !initial) {
-      if (!submissionPending(workspaceId, currentUserEmail, requestId))
-        forgetEdit(workspaceId, currentUserEmail, requestId);
+      forgetRevertedEdit(
+        workspaceId,
+        currentUserEmail,
+        requestId,
+        lastSnapshot.current,
+      );
       return;
     }
-    rememberEdit(workspaceId, currentUserEmail, {
-      requestId,
-      path: effectivePath,
-      baseRevision,
-      existing: false,
-      assistance,
-      artifact: {
-        ...artifact,
-        capabilities: effectiveCapabilities.filter((c) =>
-          ["core", "product", "design", "delivery"].includes(c),
-        ),
+    rememberEdit(
+      workspaceId,
+      currentUserEmail,
+      {
+        requestId,
+        path: effectivePath,
+        baseRevision,
+        existing: false,
+        assistance,
+        artifact: {
+          ...artifact,
+          capabilities: effectiveCapabilities.filter((c) =>
+            ["core", "product", "design", "delivery"].includes(c),
+          ),
+        },
+        customCapabilities,
+        customId,
+        customPath,
       },
-      customCapabilities,
-      customId,
-      customPath,
-    });
+      requestId,
+      { lastSnapshot },
+    );
   }, [
     workspaceId,
     currentUserEmail,
@@ -1070,6 +1094,7 @@ export function NewDocumentDraftPage({
         });
         await navigate({
           to: "/$workspaceSlug/drafts/$draftNumber",
+          search: navigation,
           params: { workspaceSlug, draftNumber: String(draft.number) },
         });
       },
@@ -1092,7 +1117,7 @@ export function NewDocumentDraftPage({
           <Link
             to="/$workspaceSlug/artifacts"
             params={{ workspaceSlug }}
-            search={{ q: "", type: [], status: [], owner: [], capability: [] }}
+            search={navigation.documents ?? documentFilters()}
             className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
           >
             <ArrowLeftIcon className="size-3.5" />
@@ -1110,7 +1135,7 @@ export function NewDocumentDraftPage({
                 role="status"
                 className="text-sm font-medium text-warning motion-safe:animate-in motion-safe:fade-in"
               >
-                {initial && !dirty && !revisingReview
+                {initial && !dirty && !continuingEdit
                   ? "Restored unsaved edits"
                   : "Unsaved edits"}
               </span>
@@ -1530,6 +1555,7 @@ export function NewDocumentDraftPage({
                       forgetEdit(workspaceId, currentUserEmail, requestId);
                     void navigate({
                       to: "/$workspaceSlug/drafts/$draftNumber",
+                      search: navigation,
                       params: { workspaceSlug, draftNumber: String(number) },
                     });
                   }}
@@ -1542,17 +1568,19 @@ export function NewDocumentDraftPage({
                     onClick={() => {
                       if (!window.confirm("Discard these unsaved edits?"))
                         return;
-                      discardEdit(workspaceId, currentUserEmail, requestId);
+                      if (
+                        !discardEdit(
+                          workspaceId,
+                          currentUserEmail,
+                          requestId,
+                          lastSnapshot.current,
+                        )
+                      )
+                        return;
                       void navigate({
                         to: "/$workspaceSlug/artifacts",
                         params: { workspaceSlug },
-                        search: {
-                          q: "",
-                          type: [],
-                          status: [],
-                          owner: [],
-                          capability: [],
-                        },
+                        search: navigation.documents ?? documentFilters(),
                       });
                     }}
                   >

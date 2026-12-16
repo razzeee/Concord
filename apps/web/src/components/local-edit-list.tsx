@@ -2,18 +2,21 @@ import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import { localEdits, discardEdit } from "@/lib/local-context-edit";
 import { Button } from "@/components/ui/button";
-import { restoreEditSearch } from "@/story-order";
+import { restoreEditSearch } from "@/lib/artifact-navigation";
+import type { ProductNavigationContext } from "@/lib/artifact-navigation";
 
 export function LocalEditList({
   workspaceId,
   workspaceSlug,
   user,
   stories,
+  documents,
 }: {
   workspaceId: string;
   workspaceSlug: string;
   user: string;
   stories: boolean;
+  documents?: ProductNavigationContext["documents"];
 }) {
   const [, refresh] = useState(0);
   useEffect(() => {
@@ -26,7 +29,9 @@ export function LocalEditList({
     };
   }, []);
   const entries = localEdits(workspaceId, user).filter(
-    ({ edit }) => (edit.artifact.type === "story") === stories,
+    ({ edit, fromDocuments }) =>
+      (edit.artifact.type === "story") === stories ||
+      (!stories && fromDocuments),
   );
   if (!entries.length) return null;
   return (
@@ -36,7 +41,7 @@ export function LocalEditList({
     >
       <h2 className="font-semibold">Unsaved edits on this device</h2>
       <ul className="mt-1 divide-y">
-        {entries.map(({ edit, savedAt, storageId }) => (
+        {entries.map(({ edit, savedAt, storageId, snapshot }) => (
           <li
             key={storageId}
             className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
@@ -44,12 +49,14 @@ export function LocalEditList({
             <Link
               to="/$workspaceSlug/changes/$editId"
               params={{ workspaceSlug, editId: storageId }}
-              search={restoreEditSearch(stories)}
+              search={restoreEditSearch(stories, documents)}
               className="min-w-0 basis-full font-medium wrap-anywhere text-primary underline-offset-4 hover:underline sm:flex-1"
             >
               Restore unsaved edits:{" "}
               {edit.artifact.title ||
-                (stories ? "Untitled story" : "Untitled document")}
+                (edit.artifact.type === "story"
+                  ? "Untitled story"
+                  : "Untitled document")}
             </Link>
             <time
               className="me-auto text-xs text-muted-foreground"
@@ -63,7 +70,9 @@ export function LocalEditList({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => discardEdit(workspaceId, user, storageId)}
+              onClick={() =>
+                discardEdit(workspaceId, user, storageId, snapshot)
+              }
             >
               Discard unsaved edits
             </Button>

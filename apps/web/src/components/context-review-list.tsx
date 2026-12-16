@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ContextDraft } from "@concord/contracts";
 import { draftDisplayTitle } from "@/story-guidance";
-import type { productSearch } from "@/story-order";
+import type { ProductNavigationContext } from "@/lib/artifact-navigation";
 
 export function isUnfinishedDraft(draft: ContextDraft) {
   return (
@@ -22,11 +22,11 @@ export function isSharedStoryEdit(draft: ContextDraft) {
 export function ContextReviewList({
   drafts,
   workspaceSlug,
-  storySearch,
+  search,
 }: {
   drafts: ContextDraft[];
   workspaceSlug: string;
-  storySearch?: ReturnType<typeof productSearch>;
+  search: ProductNavigationContext;
 }) {
   const reviews = drafts.filter(
     (draft) =>
@@ -43,7 +43,7 @@ export function ContextReviewList({
           <Link
             to="/$workspaceSlug/drafts/$draftNumber"
             params={{ workspaceSlug, draftNumber: String(draft.number) }}
-            search={storySearch ?? {}}
+            search={search}
           >
             {draftDisplayTitle(draft)}
           </Link>
