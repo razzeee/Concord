@@ -491,6 +491,37 @@ test("review a correction before saving linked work", async ({
   await expect(detail.getByRole("link", { name: "Draft #7" })).toBeVisible();
 });
 
+test("search cited evidence and return to the same gap after reload", async ({
+  page,
+  isMobile,
+}) => {
+  await workspaceGaps(page);
+  await page.goto("/atlas/gaps?kind=inconsistent");
+  const search = page.getByRole("searchbox", { name: "Search gaps" });
+  await search.pressSequentially("checkout.tsx");
+  const row = page.getByRole("button", { name: /Mobile refund policy/ });
+  await expect(page.getByText("1 gap", { exact: true })).toBeVisible();
+  await row.press("Enter");
+  await expect(page).toHaveURL(/gap=mobile/);
+  await page.reload();
+  await page
+    .getByRole("button", {
+      name: isMobile ? "Back to gaps" : "Close",
+      exact: true,
+    })
+    .click();
+  await expect(row).toBeFocused();
+  await expect(search).toHaveValue("checkout.tsx");
+  await expect(page.getByRole("combobox", { name: "Kind" })).toHaveValue(
+    "inconsistent",
+  );
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(search).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: /Download receipts/ }),
+  ).toBeVisible();
+});
+
 test("browse consolidated gaps and return to the selected finding", async ({
   page,
   isMobile,

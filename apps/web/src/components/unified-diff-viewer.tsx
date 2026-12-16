@@ -172,12 +172,12 @@ function InlineDiffFindingCard({
     >
       <div
         className={cn(
-          "absolute inset-y-0 left-0 w-[3px]",
+          "absolute inset-y-0 start-0 w-[3px]",
           isResolved ? "bg-muted-foreground/40" : style.rail,
         )}
         aria-hidden="true"
       />
-      <div className="flex flex-col gap-2 py-2.5 pr-3.5 pl-4">
+      <div className="flex flex-col gap-2 py-2.5 ps-4 pe-3.5 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span
@@ -202,7 +202,7 @@ function InlineDiffFindingCard({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-2xs text-muted-foreground tabular-nums">
               {formatLineRange(finding.startLine, finding.endLine)}
             </span>
@@ -310,6 +310,7 @@ export default function UnifiedDiffViewer({
     ((finding: DiffReviewFinding) => ReactNode) | undefined;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
   const client = useQueryClient();
   const preferencesQuery = concord.useGetApiAccountDiffPreferences();
   const savePreferences = concord.usePatchApiAccountDiffPreferences({
@@ -413,6 +414,21 @@ export default function UnifiedDiffViewer({
     return { byFile: fileMap, unmatchedFindings: unmatched };
   }, [files, findings, showFindings]);
 
+  const hasAnnotations = visible.some(
+    (file) => byFile.get(file.name)?.annotations.length,
+  );
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || !hasAnnotations) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setNarrow(entry.contentRect.width < 720);
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [hasAnnotations]);
+  const stackFindings =
+    hasAnnotations && narrow && preferences.layout === "split";
+
   useEffect(() => {
     if (!activeFindingId || !containerRef.current) return;
     const escaped =
@@ -423,9 +439,14 @@ export default function UnifiedDiffViewer({
       `[data-finding-id="${escaped}"]`,
     );
     if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+        block: "center",
+      });
     }
-  }, [activeFindingId, selectedFile]);
+  }, [activeFindingId, selectedFile, showFindings, stackFindings]);
 
   if (!visible.length && (selectedFile || !unmatchedFindings.length)) {
     return (
@@ -437,7 +458,12 @@ export default function UnifiedDiffViewer({
 
   return (
     <div ref={containerRef} className="flex min-w-0 flex-col gap-3">
-      <div className="flex min-w-0 items-center justify-end gap-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+        {stackFindings && (
+          <span className="me-auto text-xs text-muted-foreground">
+            Unified view fits inline findings at this width.
+          </span>
+        )}
         <DiffSettingsMenu
           preferences={preferences}
           disabled={!preferencesQuery.isSuccess || savePreferences.isPending}
@@ -539,7 +565,7 @@ export default function UnifiedDiffViewer({
               : {})}
             selectedLines={selectedLines}
             options={{
-              diffStyle: preferences.layout,
+              diffStyle: stackFindings ? "unified" : preferences.layout,
               lineDiffType: "word",
               diffIndicators: "classic",
               themeType: dark ? "dark" : "light",
@@ -582,7 +608,7 @@ export default function UnifiedDiffViewer({
                     const items = annotation.metadata?.items;
                     if (!items?.length) return null;
                     return (
-                      <div className="sticky left-0 flex w-full max-w-[min(100%,calc(100vw-5.5rem))] flex-col gap-2 border-y border-border/70 bg-muted/25 px-3 py-2.5 md:max-w-full">
+                      <div className="sticky start-0 flex w-full max-w-[min(100%,calc(100vw-5.5rem))] flex-col gap-2 border-y border-border/70 bg-muted/25 px-1 py-2 sm:px-3 md:max-w-full">
                         {items.map((item) => (
                           <InlineDiffFindingCard
                             key={`${item.finding.id}:${minimizeComments}:${activeFindingId === item.finding.id}`}
