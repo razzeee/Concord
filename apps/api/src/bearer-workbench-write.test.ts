@@ -1399,6 +1399,9 @@ describe.skipIf(!url)(
           expect(await remoteGit("branch", "--list", branch)).toBe("");
           const generate = vi
             .spyOn(piDurable, "generateModelText")
+            .mockResolvedValueOnce(
+              JSON.stringify({ commitMessage: "Write the shared file" }),
+            )
             .mockResolvedValue(
               JSON.stringify({ title: "Guest edit", body: "Shared file" }),
             );
@@ -1752,6 +1755,9 @@ describe.skipIf(!url)(
       let changeRepository = false;
       const generate = vi
         .spyOn(piDurable, "generateModelText")
+        .mockResolvedValueOnce(
+          JSON.stringify({ commitMessage: "Restore receipts on reload" }),
+        )
         .mockResolvedValueOnce("Invalid response")
         .mockResolvedValue(JSON.stringify({ title, body }));
       const forge = vi
@@ -1888,6 +1894,227 @@ describe.skipIf(!url)(
       } finally {
         forge.mockRestore();
         generate.mockRestore();
+        await workbench.closeInteractiveSession(threadId);
+      }
+    });
+
+    test("writes a fresh commit message for each fix pushed from the same Workbench thread", async () => {
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const headers = { cookie: engineerCookie, origin: "http://web.test" };
+      const branch = `review-fixes-${randomUUID()}`;
+      const started = await app.inject({
+        method: "POST",
+        url: root,
+        headers,
+        payload: {
+          title: "Keep receipts",
+          branch,
+          agentProfileId: _botProfileId,
+        },
+      });
+      expect(started.statusCode, started.body).toBe(201);
+      const threadId = started.json().id as string;
+      const [thread] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, threadId));
+      const worktreePath = thread!.worktreePath;
+      const localGit = async (...args: string[]) =>
+        (
+          await execFileAsync("git", ["-C", worktreePath, ...args])
+        ).stdout.trim();
+      const remoteGit = async (...args: string[]) =>
+        (
+          await execFileAsync("git", [
+            "-C",
+            join(tempRoot, "forge/acme/app.git"),
+            ...args,
+          ])
+        ).stdout.trim();
+      const push = () =>
+        app.inject({
+          method: "POST",
+          url: `${root}/${threadId}/push-pr`,
+          headers,
+          payload: {},
+        });
+      const firstMessage = "Preserve the receipt when the page reloads";
+      const secondMessage = "Prevent duplicate receipts when a request retries";
+      const convention =
+        "Use an imperative subject that names the user impact.";
+      const answer = "A retry must leave exactly one receipt in the ledger.";
+      let commitDraft = JSON.stringify({ commitMessage: firstMessage });
+      let duringCommitDraft: (() => Promise<void>) | undefined;
+      const draft = vi
+        .spyOn(piDurable, "generateModelText")
+        .mockImplementation(async ({ prompt }) => {
+          if (prompt.includes('"commitMessage"')) {
+            await duringCommitDraft?.();
+            return commitDraft;
+          }
+          return JSON.stringify({
+            title: "Keep receipts",
+            body: "Retain receipt history.",
+          });
+        });
+      const request = globalThis.fetch;
+      const forge = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (input, init) => {
+          if (!String(input).includes("/api/v1/repos/acme/app/pulls"))
+            return request(input, init);
+          return Response.json({
+            number: 31,
+            title: "Keep receipts",
+            html_url: "https://forge.example/acme/app/pulls/31",
+            state: "open",
+            head: { ref: branch, sha: await remoteGit("rev-parse", branch) },
+            base: { ref: "main", sha: thread!.baseRevision },
+          });
+        });
+      try {
+        await writeFile(
+          join(worktreePath, ".commit-format"),
+          `${convention}\n`,
+        );
+        await localGit("add", ".commit-format");
+        await localGit("commit", "-m", "Record commit conventions");
+        await localGit(
+          "config",
+          "--local",
+          "commit.template",
+          ".commit-format",
+        );
+        await localGit("update-index", "--assume-unchanged", "README.md");
+        await writeFile(join(worktreePath, "README.md"), "Local notes\n");
+        await writeFile(join(worktreePath, "reload.txt"), "restore receipt\n");
+        const first = await push();
+        expect(first.statusCode, first.body).toBe(200);
+        expect(await remoteGit("log", "-1", "--format=%B", branch)).toBe(
+          firstMessage,
+        );
+        expect(draft.mock.calls[0]?.[0].prompt).toContain(convention);
+
+        guestCalls.push({
+          name: "question",
+          arguments: {
+            questions: [
+              {
+                id: "receipt-retry",
+                header: "Receipt retries",
+                question: "What should happen when a receipt request retries?",
+                options: [
+                  { label: answer },
+                  { label: "Create a new receipt." },
+                ],
+              },
+            ],
+          },
+        });
+        const promptResponse = await app.inject({
+          method: "POST",
+          url: `${root}/${threadId}/messages`,
+          headers,
+          payload: {
+            content: "Check what should happen when a request retries.",
+            requestId: randomUUID(),
+          },
+        });
+        expect(promptResponse.statusCode, promptResponse.body).toBe(202);
+        const handle = (await workbench.getCachedInteractiveSession(threadId))!;
+        const question = await vi.waitFor(async () => {
+          const [pending] = (await handle.snapshot()).pendingQuestions;
+          expect(pending).toBeDefined();
+          return pending!;
+        });
+        const answered = await app.inject({
+          method: "POST",
+          url: `${root}/${threadId}/questions/${question.taskId}/respond`,
+          headers,
+          payload: {
+            kind: "answered",
+            answers: [{ id: "receipt-retry", values: [answer] }],
+          },
+        });
+        expect(answered.statusCode, answered.body).toBe(200);
+        await vi.waitFor(async () =>
+          expect((await handle.snapshot()).busy).toBe(false),
+        );
+
+        await writeFile(
+          join(worktreePath, "retry.txt"),
+          "deduplicate receipt\n",
+        );
+        commitDraft = "Invalid response";
+        const failed = await push();
+        expect(failed.statusCode, failed.body).toBe(502);
+        expect(failed.json().error.code).toBe(
+          "commit_message_generation_failed",
+        );
+        expect(await localGit("status", "--short")).toBe("?? retry.txt");
+        expect(await localGit("rev-parse", "HEAD")).toBe(first.json().headSha);
+        expect(await remoteGit("rev-parse", branch)).toBe(first.json().headSha);
+
+        commitDraft = JSON.stringify({ commitMessage: secondMessage });
+        duringCommitDraft = () =>
+          writeFile(
+            join(worktreePath, "retry.txt"),
+            "changed during drafting\n",
+          );
+        const stale = await push();
+        expect(stale.statusCode, stale.body).toBe(409);
+        expect(stale.json().error).toMatchObject({
+          code: "commit_changed",
+          message:
+            "The working copy changed while Concord prepared the commit. Try pushing again.",
+        });
+        expect(await localGit("status", "--short")).toBe("?? retry.txt");
+        expect(await remoteGit("rev-parse", branch)).toBe(first.json().headSha);
+        const staleBlob = await localGit("hash-object", "retry.txt");
+        await expect(localGit("cat-file", "-e", staleBlob)).rejects.toThrow();
+
+        duringCommitDraft = undefined;
+        await writeFile(
+          join(worktreePath, "retry.txt"),
+          "deduplicate receipt\n",
+        );
+        const second = await push();
+        expect(second.statusCode, second.body).toBe(200);
+        const prompt = draft.mock.lastCall?.[0].prompt;
+        expect(prompt).toContain("+deduplicate receipt");
+        expect(prompt).not.toContain("+restore receipt");
+        expect(prompt).toContain(answer);
+        expect(await remoteGit("log", "-2", "--format=%s", branch)).toBe(
+          `${secondMessage}\n${firstMessage}`,
+        );
+        expect(await localGit("ls-files", "-v", "README.md")).toBe(
+          "h README.md",
+        );
+        expect(await remoteGit("show", `${branch}:README.md`)).toBe(
+          "# Acme App",
+        );
+
+        await writeFile(join(worktreePath, "reload.txt"), "Staged edit\n");
+        await localGit("add", "reload.txt");
+        await writeFile(join(worktreePath, "reload.txt"), "restore receipt\n");
+        draft.mockClear();
+        const unchanged = await push();
+        expect(unchanged.statusCode, unchanged.body).toBe(200);
+        expect(unchanged.json()).toMatchObject({
+          committed: false,
+          headSha: second.json().headSha,
+        });
+        expect(draft).not.toHaveBeenCalled();
+        expect(await localGit("status", "--short")).toBe("MM reload.txt");
+      } finally {
+        forge.mockRestore();
+        draft.mockRestore();
+        await localGit(
+          "config",
+          "--local",
+          "--unset-all",
+          "commit.template",
+        ).catch(() => "");
         await workbench.closeInteractiveSession(threadId);
       }
     });

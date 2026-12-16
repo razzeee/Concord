@@ -23,7 +23,14 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import {
   commandLimits,
   idSchema,
@@ -39,6 +46,11 @@ import {
   type InteractiveSessionReport,
   type InteractiveThreadView,
 } from "@concord/agents/interactive";
+import {
+  publishWorkbenchCommit,
+  type TemporaryWorkbenchIndex,
+  withTemporaryWorkbenchIndex,
+} from "./workbench-git-index.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -69,6 +81,7 @@ async function runGit(
     cwd?: string;
     auth?: { username: string; token: string };
     author?: { name: string; email: string };
+    env?: NodeJS.ProcessEnv;
     timeoutMs?: number;
   } = {},
 ): Promise<string> {
@@ -82,6 +95,7 @@ async function runGit(
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
+      ...opts.env,
       ...(opts.author
         ? {
             GIT_AUTHOR_NAME: opts.author.name,
@@ -238,11 +252,15 @@ function boundedDiff(diff: string) {
     ? diff.slice(0, diffLimit - notice.length) + notice
     : diff;
 }
-async function readPatch(cwd: string, ...args: string[]) {
+async function readPatch(
+  git: { cwd: string; env?: NodeJS.ProcessEnv },
+  ...args: string[]
+) {
   try {
-    return await runGit(["diff", "--no-ext-diff", "--no-textconv", ...args], {
-      cwd,
-    });
+    return await runGit(
+      ["diff", "--no-ext-diff", "--no-textconv", ...args],
+      git,
+    );
   } catch (error) {
     if (
       error instanceof Error &&
@@ -313,8 +331,14 @@ async function readStableDiff({
     /* ignore if base ref missing */
   }
   if (baseSha)
-    baseDiff = await readPatch(worktreePath, baseSha, headSha ?? "HEAD");
-  const workingDiff = headSha ? await readPatch(worktreePath, "HEAD") : "";
+    baseDiff = await readPatch(
+      { cwd: worktreePath },
+      baseSha,
+      headSha ?? "HEAD",
+    );
+  const workingDiff = headSha
+    ? await readPatch({ cwd: worktreePath }, "HEAD")
+    : "";
 
   const untrackedBlocks: string[] = [];
   for (const rel of untrackedPaths.slice(0, 12)) {
@@ -403,7 +427,7 @@ export async function readPullRequestChanges(input: {
         git,
       ),
       readPatch(
-        input.worktreePath,
+        git,
         "--no-color",
         "--stat",
         "--patch",
@@ -417,51 +441,156 @@ export async function readPullRequestChanges(input: {
   }
 }
 
+async function stageWorkbenchTree(
+  git: { cwd: string },
+  { env, index }: TemporaryWorkbenchIndex,
+) {
+  const staged = { ...git, env };
+  if (existsSync(index)) await cp(index, env.GIT_INDEX_FILE);
+  else await runGit(["read-tree", "HEAD"], staged);
+  await runGit(["add", "-A"], staged);
+  const tree = (await runGit(["write-tree"], staged)).trim();
+  return { tree, staged };
+}
+
+export async function previewWorkbenchCommit(worktreePath: string) {
+  return withWorkbenchFiles(worktreePath, async () => {
+    const git = { cwd: worktreePath };
+    const head = (await runGit(["rev-parse", "HEAD"], git)).trim();
+    const status = await runGit(
+      ["--no-optional-locks", "status", "--porcelain"],
+      git,
+    );
+    if (!status.trim()) return { head, tree: undefined, changes: null };
+
+    return withTemporaryWorkbenchIndex(git.cwd, async (temporary) => {
+      const { tree, staged } = await stageWorkbenchTree(git, temporary);
+      if (tree === (await runGit(["rev-parse", `${head}^{tree}`], git)).trim())
+        return { head, tree, changes: null };
+      const configured = (
+        await runGit(
+          ["config", "--path", "--get", "commit.template"],
+          git,
+        ).catch(() => "")
+      ).trimEnd();
+      const template = relative(
+        worktreePath,
+        resolve(worktreePath, configured),
+      );
+      const guidePaths = new Set([
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        ".github/CONTRIBUTING.md",
+        "docs/CONTRIBUTING.md",
+        ".gitmessage",
+      ]);
+      if (
+        template &&
+        !isAbsolute(template) &&
+        template !== ".." &&
+        !template.startsWith("../")
+      )
+        guidePaths.add(template);
+      const [diff, recentMessages, ...guides] = await Promise.all([
+        readPatch(staged, "--no-color", "--stat", "--patch", head, tree, "--"),
+        runGit(["log", "-12", "--no-merges", "--format=%B", head], git),
+        ...[...guidePaths].map((file) =>
+          runGit(["show", `${head}:${file}`], git).catch(() => ""),
+        ),
+      ]);
+      return {
+        head,
+        tree,
+        changes: {
+          diff: boundedDiff(diff),
+          recentMessages: recentMessages.slice(0, 8000),
+          guides: guides.filter(Boolean).map((text) => text.slice(0, 8000)),
+        },
+      };
+    });
+  });
+}
+
 export async function commitAndPushWorktree(input: {
   worktreePath: string;
   repositoryUrl: string;
   branch: string;
-  commitMessage: string;
+  commitMessage?: string | undefined;
   author: { name: string; email: string };
   username: string;
   token: string;
   expectedBranchHead?: string | undefined;
-  expectedTree?: string;
-  expectedHead?: string;
+  expectedTree?: string | undefined;
+  expectedHead?: string | undefined;
   beforePush?: (headSha: string) => Promise<void>;
 }): Promise<{ committed: boolean; headSha: string }> {
   const { committed, headSha } = await withWorkbenchFiles(
     input.worktreePath,
     async () => {
-      const statusOut = await runGit(["status", "--porcelain"], {
-        cwd: input.worktreePath,
-      });
-      let committed = false;
-      if (
-        input.expectedHead &&
-        (
-          await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
-        ).trim() !== input.expectedHead
-      )
-        throw new WorkbenchReviewHeadChangedError();
-      if (statusOut.trim().length > 0) {
-        await runGit(["add", "-A"], { cwd: input.worktreePath });
-        if (
-          input.expectedTree &&
-          (await runGit(["write-tree"], { cwd: input.worktreePath })).trim() !==
-            input.expectedTree
-        )
-          throw new WorkbenchReviewHeadChangedError();
-        await runGit(["commit", "-m", input.commitMessage], {
-          cwd: input.worktreePath,
-          author: input.author,
+      const git = { cwd: input.worktreePath };
+      const statusOut = await runGit(
+        ["--no-optional-locks", "status", "--porcelain"],
+        git,
+      );
+      const parent = (await runGit(["rev-parse", "HEAD"], git)).trim();
+      if (input.expectedHead && parent !== input.expectedHead)
+        throw new WorkbenchCommitChangedError();
+      if (!statusOut.trim()) return { committed: false, headSha: parent };
+      const { commitMessage, expectedTree } = input;
+      if (expectedTree) {
+        return withTemporaryWorkbenchIndex(git.cwd, async (temporary) => {
+          const validate = async () => {
+            const { tree, staged } = await stageWorkbenchTree(git, temporary);
+            if (tree !== expectedTree) throw new WorkbenchCommitChangedError();
+            return staged;
+          };
+          if (!commitMessage) {
+            await validate();
+            return { committed: false, headSha: parent };
+          }
+          const headSha = await publishWorkbenchCommit(
+            temporary,
+            async () => {
+              const staged = await validate();
+              return (
+                await runGit(
+                  [
+                    "commit-tree",
+                    expectedTree,
+                    "-p",
+                    parent,
+                    "-m",
+                    commitMessage,
+                  ],
+                  { ...staged, author: input.author },
+                )
+              ).trim();
+            },
+            async (sha) => {
+              try {
+                await runGit(["update-ref", "HEAD", sha, parent], git);
+              } catch (error) {
+                if (
+                  (await runGit(["rev-parse", "HEAD"], git)).trim() !== parent
+                )
+                  throw new WorkbenchCommitChangedError();
+                throw error;
+              }
+            },
+          );
+          return { committed: true, headSha };
         });
-        committed = true;
       }
-      const headSha = (
-        await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
-      ).trim();
-      return { committed, headSha };
+      if (!commitMessage) throw new WorkbenchCommitChangedError();
+      await runGit(["add", "-A"], git);
+      await runGit(["commit", "-m", commitMessage], {
+        ...git,
+        author: input.author,
+      });
+      return {
+        committed: true,
+        headSha: (await runGit(["rev-parse", "HEAD"], git)).trim(),
+      };
     },
   );
   const destination = `refs/heads/${input.branch}`;
@@ -473,7 +602,7 @@ export async function commitAndPushWorktree(input: {
       })
     ).trim() !== input.expectedTree
   )
-    throw new WorkbenchReviewHeadChangedError();
+    throw new WorkbenchCommitChangedError();
   if (
     input.expectedBranchHead &&
     !(await worktreeContainsRevision(
@@ -526,6 +655,8 @@ export class WorkbenchReviewHeadChangedError extends Error {
     );
   }
 }
+
+export class WorkbenchCommitChangedError extends WorkbenchReviewHeadChangedError {}
 
 export async function removeExpiredWorktrees(
   workspaceId: string,
