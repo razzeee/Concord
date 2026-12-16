@@ -13,7 +13,8 @@ import { DeliveryMergeReceipt, ReviewMergeButton } from "./merge-receipt";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { EvidenceExcerpt } from "@/components/evidence-excerpt";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { productNavigation } from "@/lib/artifact-navigation";
 import {
   useWorkbenchReadiness,
   WorkbenchRepositorySelect,
@@ -1546,6 +1547,9 @@ export function ImplementStoryCard({
       },
     },
   );
+  const storyFilters = useLocation({
+    select: (location) => productNavigation(location.search),
+  });
   const startInteractiveMutation =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
       mutation: {
@@ -1553,6 +1557,7 @@ export function ImplementStoryCard({
           void navigate({
             to: "/$workspaceSlug/workbench/$threadNumber",
             params: { workspaceSlug, threadNumber: String(res.number) },
+            state: { storyFilters },
           });
         },
       },
@@ -2916,6 +2921,9 @@ export function DeliveryHubView({
   const client = useQueryClient();
   const navigate = useNavigate();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const storyFilters = useLocation({
+    select: (location) => location.state.storyFilters,
+  });
   const pinnedFinding =
     concord.useGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
       workspaceId,
@@ -3337,6 +3345,7 @@ export function DeliveryHubView({
                     workspaceSlug,
                     threadNumber: String(pr.workbenchThreadNumber),
                   }}
+                  state={{ storyFilters }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >
                   <TerminalSquareIcon className="size-3" />
@@ -3347,8 +3356,17 @@ export function DeliveryHubView({
                 <Link
                   to="/$workspaceSlug/artifacts/$"
                   params={{ workspaceSlug, _splat: pr.storyPath }}
+                  state={{
+                    storyFilters,
+                    returnToReview: {
+                      ...repositorySearch,
+                      ...deliveryPullRequestSearch(pr),
+                      ...omitUndefined({ finding: initialFindingId }),
+                    },
+                  }}
                   search={omitUndefined({
                     product: true,
+                    ...storyFilters,
                     rev: pr.storyRevision ?? undefined,
                   })}
                   className="text-xs font-medium text-primary hover:underline"
@@ -3414,8 +3432,8 @@ export function DeliveryHubView({
                   {reviewingPr === pr.number
                     ? "Reviewing..."
                     : latestReview
-                      ? "Re-run review"
-                      : "Review PR"}
+                      ? "Repeat AI review"
+                      : "Review with AI"}
                 </Button>
               </>
             ) : null}
@@ -3766,7 +3784,7 @@ export function DeliveryHubView({
                         }
                       >
                         <TerminalSquareIcon />
-                        Open workbench
+                        Open Workbench
                       </DropdownMenuItem>
                     ) : null}
                     {prsQuery.data?.repositoryUrl ? (

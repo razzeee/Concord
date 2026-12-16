@@ -4,7 +4,7 @@ import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { omitUndefined, type PatchWorkbenchThread } from "@concord/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   useWorkbenchReadiness,
   WorkspaceSetupHint,
@@ -1064,6 +1064,9 @@ export function InteractiveWorkbenchPanel({
   const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const coding = useWorkbenchReadiness(workspaceId, true, canEdit);
+  const storyFilters = useLocation({
+    select: (location) => location.state.storyFilters,
+  });
   const explicitSelection = search.thread ? { id: search.thread } : null;
   const [composer, setComposer] = useState("");
   const [composerFinding, setComposerFinding] = useState<FindingRequest | null>(
@@ -3149,8 +3152,10 @@ export function InteractiveWorkbenchPanel({
                     <Link
                       to="/$workspaceSlug/artifacts/$"
                       params={{ workspaceSlug, _splat: thread.storyPath }}
+                      state={{ returnToThread: thread.number, storyFilters }}
                       search={omitUndefined({
                         product: true,
+                        ...storyFilters,
                         rev: thread.storyRevision ?? undefined,
                       })}
                       className="font-medium text-primary hover:underline"
@@ -3288,6 +3293,7 @@ export function InteractiveWorkbenchPanel({
                       repositoryKind: knownRepositoryKind,
                       ...threadSource,
                     })}
+                    state={{ storyFilters }}
                     className={buttonVariants({
                       variant: "outline",
                       size: "sm",
@@ -3393,7 +3399,7 @@ export function InteractiveWorkbenchPanel({
                         ? "Review history unavailable"
                         : selectedPrReview
                           ? `${openReviewFindings} open ${openReviewFindings === 1 ? "finding" : "findings"} at ${selectedPrReview.headRevision.slice(0, 8)}`
-                          : "Run code review"}
+                          : "Review with AI"}
                   </Button>
                 ) : null}
                 {sourceAvailable &&
@@ -4963,8 +4969,8 @@ export function InteractiveWorkbenchPanel({
                     {reviewPr.isPending
                       ? "Reviewing..."
                       : selectedPrReview
-                        ? "Re-run review"
-                        : "Run review"}
+                        ? "Repeat AI review"
+                        : "Review with AI"}
                   </Button>
                 ) : null}
                 {activeId ? (
@@ -5076,21 +5082,6 @@ export function InteractiveWorkbenchPanel({
                   No AI code review on PR #{thread.pullRequestNumber} yet.
                   Findings will appear inline in this diff.
                 </span>
-                {canEdit ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!sourceAvailable || reviewPr.isPending}
-                    title={
-                      sourceAvailable
-                        ? undefined
-                        : "Concord could not verify this pull request in the thread's repository."
-                    }
-                    onClick={submitReviewPr}
-                  >
-                    {reviewPr.isPending ? "Reviewing..." : "Run code review"}
-                  </Button>
-                ) : null}
               </div>
             ) : null}
 
