@@ -2,6 +2,8 @@ import type {
   InteractiveActiveTool,
   InteractiveNestedTool,
 } from "@concord/contracts";
+import { differenceInSeconds } from "date-fns";
+import { formatMinutesAndSeconds } from "./time";
 
 export function groupNestedToolsByParent<T extends InteractiveNestedTool>(
   activeTools: readonly Pick<InteractiveActiveTool, "id">[],
@@ -66,17 +68,7 @@ export function formatNestedToolStatus(tool: InteractiveNestedTool): string {
 }
 
 export function formatRetryCountdown(atMs: number, nowMs: number): string {
-  const remainingMs = atMs - nowMs;
-  if (remainingMs <= 0) {
-    return "Retrying now…";
-  }
-  const totalSeconds = Math.ceil(remainingMs / 1000);
-  if (totalSeconds < 60) {
-    return `Retrying in ${totalSeconds}s`;
-  }
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return seconds > 0
-    ? `Retrying in ${minutes}m ${seconds}s`
-    : `Retrying in ${minutes}m`;
+  if (atMs <= nowMs) return "Retrying now…";
+  const seconds = differenceInSeconds(atMs, nowMs, { roundingMethod: "ceil" });
+  return `Retrying in ${formatMinutesAndSeconds(seconds)}`;
 }

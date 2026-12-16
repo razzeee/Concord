@@ -9,6 +9,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useForm, useStore } from "@tanstack/react-form";
 import { useDebouncer } from "@tanstack/react-pacer";
 import { browserForgeUrl } from "@/lib/git-forge";
+import { differenceInSeconds } from "date-fns";
+import { formatMinutesAndSeconds } from "@/lib/time";
 import {
   useWorkbenchReadiness,
   WorkspaceSetupHint,
@@ -122,7 +124,9 @@ function formatRelativeTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const ts = new Date(iso).getTime();
   if (Number.isNaN(ts)) return "—";
-  const diffSec = Math.round((ts - Date.now()) / 1000);
+  const diffSec = differenceInSeconds(ts, Date.now(), {
+    roundingMethod: "round",
+  });
   const abs = Math.abs(diffSec);
   const past = diffSec < 0;
 
@@ -165,13 +169,10 @@ function formatDuration(
   finishedAt: string | null | undefined,
 ): string | null {
   if (!startedAt || !finishedAt) return null;
-  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime();
-  if (Number.isNaN(ms) || ms < 0) return null;
-  const sec = Math.floor(ms / 1000);
-  if (sec < 60) return `${sec}s`;
-  const mins = Math.floor(sec / 60);
-  const remSec = sec % 60;
-  return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
+  const seconds = differenceInSeconds(finishedAt, startedAt, {
+    roundingMethod: "floor",
+  });
+  return seconds >= 0 ? formatMinutesAndSeconds(seconds) : null;
 }
 
 function runStatusLabel(status: RunItem["status"]): string {
