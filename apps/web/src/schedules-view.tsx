@@ -7,6 +7,7 @@ import { ScheduleDisclosures } from "@/components/schedule-disclosures";
 import { ScheduleWebhook } from "@/components/schedule-webhook";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useForm, useStore } from "@tanstack/react-form";
+import { useDebouncer } from "@tanstack/react-pacer";
 import { browserForgeUrl } from "@/lib/git-forge";
 import {
   useWorkbenchReadiness,
@@ -1608,32 +1609,35 @@ function ScheduleFormDialog({
       ? wallClockLocalToUtcIso(runAtLocal, timezone)
       : null;
 
+  const previewRequest = useDebouncer(previewMutation.mutate, { wait: 150 });
   useEffect(() => {
     if (!open) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      previewMutation
-        .mutateAsync({
-          workspaceId,
-          data: {
-            triggerKind: effectiveTriggerKind,
-            cronExpression: effectiveCron,
-            runAt: effectiveRunAt,
-            timezone,
-          },
-        })
-        .then((res) => {
-          if (!cancelled) setPreview(res);
-        })
-        .catch(() => {
-          if (!cancelled) setPreview(null);
-        });
-    }, 150);
+    let active = true;
+    previewRequest.maybeExecute(
+      {
+        workspaceId,
+        data: {
+          triggerKind: effectiveTriggerKind,
+          cronExpression: effectiveCron,
+          runAt: effectiveRunAt,
+          timezone,
+        },
+      },
+      {
+        onSuccess: (res) => {
+          if (active) setPreview(res);
+        },
+        onError: () => {
+          if (active) setPreview(null);
+        },
+      },
+    );
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      active = false;
+      previewRequest.cancel();
     };
   }, [
+    previewRequest,
     open,
     workspaceId,
     effectiveTriggerKind,
