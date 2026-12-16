@@ -8,6 +8,40 @@
   },
   "overrides": [
     {
+      "files": ["apps/web/src/**"],
+      "plugins": ["unicorn", "typescript", "oxc", "react"],
+      "rules": {
+        "concord/require-compiler-lint": "error",
+        "react/rules-of-hooks": "error",
+        "react/set-state-in-render": "error",
+        "react/static-components": "error",
+        "react/use-memo": "error",
+        "react/unsupported-syntax": "error",
+        "react/globals": "error",
+        "react/rule-suppression": "error",
+        "react/syntax": "error"
+      }
+    },
+    {
+      "files": [
+        "apps/web/src/components/assistant-markdown.tsx",
+        "apps/web/src/formatted-message.tsx"
+      ],
+      "plugins": ["unicorn", "typescript", "oxc", "react"],
+      "rules": {
+        "concord/require-compiler-lint": "off",
+        "react/error-boundaries": "error",
+        "react/exhaustive-deps": "error",
+        "react/hooks": "error",
+        "react/immutability": "error",
+        "react/incompatible-library": "error",
+        "react/preserve-manual-memoization": "error",
+        "react/purity": "error",
+        "react/refs": "error",
+        "react/set-state-in-effect": "error"
+      }
+    },
+    {
       "files": ["packages/*/src/**"],
       "rules": {
         "no-restricted-imports": [

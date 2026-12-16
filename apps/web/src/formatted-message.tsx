@@ -87,6 +87,8 @@ export function FormattedMessage({
   className?: string;
   linkUrls?: boolean;
 }) {
+  "use memo";
+
   const renderText = linkUrls ? linkWebUrls : (value: string) => value;
   const lines = text.split(/\r?\n/);
   const blocks: Array<

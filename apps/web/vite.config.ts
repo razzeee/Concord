@@ -46,7 +46,17 @@ function highlightingAssets(): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), highlightingAssets()],
+  plugins: [
+    react({
+      babel: {
+        plugins: [
+          ["babel-plugin-react-compiler", { compilationMode: "annotation" }],
+        ],
+      },
+    }),
+    tailwindcss(),
+    highlightingAssets(),
+  ],
   define: {
     __CONCORD_BUILD_COMMIT__: JSON.stringify(getBuildCommit()),
   },
