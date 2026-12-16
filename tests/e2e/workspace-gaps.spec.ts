@@ -497,6 +497,21 @@ test("review a correction before saving linked work", async ({
     ? page.getByRole("article")
     : page.getByRole("dialog");
   await expect(detail).toContainText(gap.relatedEvidence.quote);
+  const source = detail
+    .getByRole("blockquote")
+    .filter({ hasText: gap.evidence.path });
+  const hash = source.getByTitle(gap.evidence.revision);
+  await expect(hash).toHaveText(gap.evidence.revision);
+  expect(await hash.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+    true,
+  );
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await source
+    .getByRole("button", { name: `Copy revision ${gap.evidence.revision}` })
+    .press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(gap.evidence.revision);
   await detail
     .getByRole("button", { name: "Draft a corrective story" })
     .click();

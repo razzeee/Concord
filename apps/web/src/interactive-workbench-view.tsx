@@ -470,7 +470,7 @@ function TranscriptSkeleton({
   if (!withHeader) return body;
   return (
     <div
-      className="flex min-h-[540px] flex-1 flex-col overflow-hidden bg-background lg:min-h-0"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       aria-label={label}
     >
       <header className="flex shrink-0 items-center justify-between gap-3 border-b bg-card/60 px-4 py-3">
@@ -1254,6 +1254,7 @@ export function InteractiveWorkbenchPanel({
     taskId: string;
   } | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [threadDetailsOpen, setThreadDetailsOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
   const [reviewDialog, setReviewDialog] = useState<{
     threadId: string;
@@ -2822,7 +2823,7 @@ export function InteractiveWorkbenchPanel({
         className="flex min-w-0 flex-col border-b bg-card/30 lg:overflow-hidden lg:border-e lg:border-b-0"
         aria-label="Stories and threads"
       >
-        <div className="flex shrink-0 items-center justify-between gap-1 border-b px-2.5 py-2">
+        <div className="flex shrink-0 items-center justify-between gap-1 border-b px-2.5 py-1 lg:py-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="hidden text-xs font-semibold tracking-tight text-foreground lg:inline">
               Workbench
@@ -3176,8 +3177,8 @@ export function InteractiveWorkbenchPanel({
       <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto bg-background">
         {thread ? (
           <div className="flex min-h-0 flex-1 flex-col bg-background">
-            <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-card/60 px-4 py-2">
-              <div className="flex min-w-0 flex-col gap-0.5">
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-card/60 px-4 py-1 lg:py-2">
+              <div className="flex min-w-0 flex-col gap-0.5 max-lg:w-full">
                 {parentThread ? (
                   <Link
                     to="/$workspaceSlug/workbench/$threadNumber"
@@ -3193,43 +3194,92 @@ export function InteractiveWorkbenchPanel({
                     </span>
                   </Link>
                 ) : null}
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="line-clamp-2 wrap-anywhere text-base font-semibold tracking-tight text-foreground">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <h2
+                    className={cn(
+                      "min-w-0 wrap-anywhere text-base font-semibold tracking-tight text-foreground max-lg:flex-1 max-lg:leading-5 lg:line-clamp-2",
+                      !threadDetailsOpen &&
+                        "max-lg:line-clamp-2 max-lg:[@media(max-height:36rem)]:line-clamp-1",
+                    )}
+                  >
                     {thread.title}
                   </h2>
                   {renderThreadStatus(thread.status, Boolean(view?.busy))}
-                  {thread.activeModel ? (
-                    <Badge
-                      variant="secondary"
-                      className="h-5 px-1.5 font-mono text-3xs"
-                    >
-                      {thread.activeProvider
-                        ? `${thread.activeProvider}/${thread.activeModel}`
-                        : thread.activeModel}
-                    </Badge>
-                  ) : null}
-                  {view?.contextUsage ? (
-                    <AiContextUsage usage={view.contextUsage} />
-                  ) : null}
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-sm"
+                    className="lg:hidden"
+                    aria-label="Thread details"
+                    aria-expanded={threadDetailsOpen}
+                    onClick={() => setThreadDetailsOpen((open) => !open)}
+                  >
+                    <ChevronRightIcon
+                      className={threadDetailsOpen ? "-rotate-90" : "rotate-90"}
+                    />
+                  </Button>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                  {thread.applicationRepositoryUrl &&
-                    coding.applications.some(
-                      (repo) => repo.kind === "application",
-                    ) && (
-                      <span
-                        className="min-w-0 truncate font-mono"
-                        title={thread.applicationRepositoryUrl}
-                      >
-                        {thread.applicationRepositoryUrl}
-                      </span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-compact text-foreground/80">
+                  <div
+                    className={cn(
+                      "contents",
+                      !threadDetailsOpen && "max-lg:hidden",
                     )}
-                  <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
-                    <GitBranchIcon className="size-3 shrink-0" />
-                    <span className="truncate">{thread.branch}</span>
-                    <span>into</span>
-                    <span>{thread.baseBranch}</span>
-                  </span>
+                  >
+                    {thread.activeModel ? (
+                      <Badge
+                        variant="secondary"
+                        className="h-5 px-1.5 font-mono text-3xs"
+                      >
+                        {thread.activeProvider
+                          ? `${thread.activeProvider}/${thread.activeModel}`
+                          : thread.activeModel}
+                      </Badge>
+                    ) : null}
+                    {view?.contextUsage ? (
+                      <AiContextUsage usage={view.contextUsage} />
+                    ) : null}
+                    {thread.applicationRepositoryUrl &&
+                      coding.applications.some(
+                        (repo) => repo.kind === "application",
+                      ) && (
+                        <span
+                          className="min-w-0 truncate font-mono"
+                          title={thread.applicationRepositoryUrl}
+                        >
+                          {thread.applicationRepositoryUrl}
+                        </span>
+                      )}
+                    <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
+                      <GitBranchIcon className="size-3 shrink-0" />
+                      <span className="truncate">{thread.branch}</span>
+                      <span>into</span>
+                      <span>{thread.baseBranch}</span>
+                    </span>
+                    {thread.createdBy ? (
+                      <span
+                        className="inline-flex items-center gap-1 text-muted-foreground"
+                        title={
+                          thread.createdBy.email
+                            ? `Started by ${thread.createdBy.name} (${thread.createdBy.email})`
+                            : `Started by ${thread.createdBy.name}`
+                        }
+                      >
+                        <span aria-hidden="true">·</span>
+                        <UserAvatar
+                          workspaceId={workspaceId}
+                          user={thread.createdBy}
+                          avatarUrl={
+                            thread.createdBy.id === currentUserId
+                              ? (account.data?.user.avatarUrl ?? null)
+                              : undefined
+                          }
+                        />
+                        <span className="truncate">
+                          {thread.createdBy.name}
+                        </span>
+                      </span>
+                    ) : null}
+                  </div>
                   {thread.storyPath ? (
                     <Link
                       to="/$workspaceSlug/artifacts/$"
@@ -3247,29 +3297,8 @@ export function InteractiveWorkbenchPanel({
                         : "Published story"}
                     </Link>
                   ) : null}
-                  {thread.createdBy ? (
-                    <span
-                      className="inline-flex items-center gap-1 text-muted-foreground"
-                      title={
-                        thread.createdBy.email
-                          ? `Started by ${thread.createdBy.name} (${thread.createdBy.email})`
-                          : `Started by ${thread.createdBy.name}`
-                      }
-                    >
-                      <span aria-hidden="true">·</span>
-                      <UserAvatar
-                        workspaceId={workspaceId}
-                        user={thread.createdBy}
-                        avatarUrl={
-                          thread.createdBy.id === currentUserId
-                            ? (account.data?.user.avatarUrl ?? null)
-                            : undefined
-                        }
-                      />
-                      <span className="truncate">{thread.createdBy.name}</span>
-                    </span>
-                  ) : null}
-                  {!(canEditRun && thread.status === "active") ? (
+                  {!detailQuery.isPending &&
+                  !(canEditRun && thread.status === "active") ? (
                     <Badge
                       variant={
                         thread.permissionMode === "full_access"
@@ -4160,7 +4189,7 @@ export function InteractiveWorkbenchPanel({
                 </div>
               ) : null}
 
-              <div className="min-h-32 flex-1">
+              <div className="min-h-16 flex-1 lg:min-h-32">
                 {profileUnavailable ? null : !view && detailQuery.isPending ? (
                   <TranscriptSkeleton label="Loading transcript" />
                 ) : !view && detailQuery.isError ? (
@@ -4188,9 +4217,9 @@ export function InteractiveWorkbenchPanel({
                     <MessageScroller>
                       <MessageScrollerViewport
                         aria-label="Thread messages"
-                        className="px-4 py-4"
+                        className="px-4 py-2 lg:py-4"
                       >
-                        <MessageScrollerContent className="mx-auto w-full max-w-[46rem] gap-4 pb-2 wrap-anywhere">
+                        <MessageScrollerContent className="mx-auto w-full max-w-[46rem] gap-2 wrap-anywhere lg:gap-4 lg:pb-2">
                           {linkedMessageId ? (
                             <div className="flex flex-wrap justify-center gap-2">
                               <Button
@@ -4751,7 +4780,7 @@ export function InteractiveWorkbenchPanel({
                   />
                 ) : null;
                 return (
-                  <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-3 pt-2 pb-3 sm:px-4 sm:pb-4">
+                  <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-3 pt-1 pb-2 sm:px-4 sm:pt-2 sm:pb-4">
                     <div className="flex flex-col">
                       <ComposerCommandDock
                         key={thread.id}

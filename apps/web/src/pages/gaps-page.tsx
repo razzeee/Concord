@@ -1,5 +1,11 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { ArrowLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import {
   InputGroup,
@@ -10,6 +16,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import * as concord from "@/api/generated/concord";
 import { FindGaps } from "@/components/find-gaps";
 import { EvidenceExcerpt } from "@/components/evidence-excerpt";
+import { Revision } from "@/components/revision";
 import { GapActions, ReportGapDialog } from "@/components/gap-triage";
 import { GapRemedies } from "@/components/gap-remedies";
 import { GapSelection, type SelectedGap } from "@/components/gap-selection";
@@ -115,7 +122,7 @@ function GapDetails({ gap }: { gap: Gap }) {
   return (
     <div className="grid min-w-0 gap-5 text-sm [overflow-wrap:anywhere]">
       <div>
-        <p aria-live="polite" className="mb-2 text-xs text-muted-foreground">
+        <p aria-live="polite" className="mb-2 text-compact text-foreground/80">
           {label(gap.kind)} · {label(gap.status)} ·{" "}
           {gap.assignee?.name ?? "Unassigned"}
         </p>
@@ -189,12 +196,18 @@ function GapDetails({ gap }: { gap: Gap }) {
                     />
                   </p>
                 ) : null}
-                <code className="row-start-3 font-mono text-xs text-muted-foreground">
-                  {citation.path}
-                  {citation.code && `:${citation.code.line}`}
-                  <br />
-                  {citation.revision}
-                </code>
+                <div className="row-start-3 flex flex-wrap items-center gap-x-2 text-compact text-foreground/80">
+                  <code>
+                    {citation.path.split(/(?<=\/)/).map((part, index) => (
+                      <Fragment key={index}>
+                        {index > 0 && <wbr />}
+                        {part}
+                      </Fragment>
+                    ))}
+                    {citation.code && `:${citation.code.line}`}
+                  </code>
+                  <Revision value={citation.revision} />
+                </div>
               </blockquote>
             ),
         )}
@@ -228,9 +241,7 @@ function GapDetails({ gap }: { gap: Gap }) {
                 Receipt #{record.receiptId} ·{" "}
                 {record.mergedRevision ? "Merge commit" : "Reviewed head"}
               </p>
-              <code className="text-xs text-muted-foreground">
-                {record.revision}
-              </code>
+              <Revision value={record.revision} />
             </div>
           ))}
         </section>
@@ -247,9 +258,7 @@ function GapDetails({ gap }: { gap: Gap }) {
               Concord could not confirm that publication addressed this gap.
             </p>
           )}
-          <code className="text-xs text-muted-foreground">
-            {gap.verification.revision}
-          </code>
+          <Revision value={gap.verification.revision} />
         </section>
       )}
       <GapRemedies

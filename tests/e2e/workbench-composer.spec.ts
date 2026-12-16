@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { issueStream } from "./issue-stream";
 
 for (const colorScheme of ["light", "dark"] as const) {
   test(`Workbench composer keeps attachments and typed skills in ${colorScheme}`, async ({
@@ -9,9 +10,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     const thread = {
       id: crypto.randomUUID(),
       number: 1,
-      title: "Plan the checkout release",
+      title: "Reconcile refund deadlines across checkout and customer emails",
       status: "active",
-      branch: "main",
+      branch: "fix/refund-confirmation",
       baseBranch: "main",
       permissionMode: "supervised",
       updatedAt: new Date().toISOString(),
@@ -26,6 +27,12 @@ for (const colorScheme of ["light", "dark"] as const) {
             id: "release-plan",
             kind: "assistant",
             text: "Check the payment gateway before release.\n\n".repeat(30),
+          },
+          { id: "question", kind: "user", text: "Which dates disagree?" },
+          {
+            id: "answer",
+            kind: "assistant",
+            text: "The refund window is 30 days in the requirement and 60 days at checkout. Which should customers see?",
           },
         ],
         activeTools: [],
@@ -60,6 +67,15 @@ for (const colorScheme of ["light", "dark"] as const) {
       ],
       [`${root}/1`]: detail,
       [`${root}/${thread.id}`]: detail,
+      [`/api/workspaces/${workspaceId}/agents/models`]: [
+        {
+          agentId: "test-agent",
+          name: "Test provider",
+          provider: "openai",
+          defaultModel: "checkout-review",
+          models: [{ id: "checkout-review", name: "Checkout review" }],
+        },
+      ],
       [`${root}/${thread.id}/skills`]: [
         {
           id: "invoice-review",
@@ -71,6 +87,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       ],
     };
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await issueStream(page, "/stream");
     await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
@@ -88,6 +105,47 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(composer).toBeVisible();
     await expect(attach).toBeVisible();
     await expect(attach).toBeInViewport({ ratio: 1 });
+    if (info.project.name === "narrow") {
+      const original = page.viewportSize()!;
+      const model = page.getByRole("button", {
+        name: "Model: Checkout review",
+      });
+      await expect(model).toBeVisible();
+      await composer.fill(
+        "Use the published policy.\nUpdate the checkout copy.",
+      );
+      for (const height of [740, 480]) {
+        await page.setViewportSize({ width: 375, height });
+        await expect(page.getByText("Which dates disagree?")).toBeInViewport({
+          ratio: 1,
+        });
+        await expect(page.getByText(/The refund window/)).toBeInViewport({
+          ratio: 1,
+        });
+        await expect(
+          page.getByRole("button", { name: "Send message" }),
+        ).toBeInViewport({ ratio: 1 });
+      }
+      const permissions = page.getByRole("button", {
+        name: "Permissions: Supervised",
+      });
+      expect(
+        await model.evaluate((el) => el.getBoundingClientRect().right),
+      ).toBeLessThanOrEqual(
+        await permissions.evaluate((el) => el.getBoundingClientRect().left),
+      );
+      const details = page.getByRole("button", { name: "Thread details" });
+      const branch = page.locator("header").getByText(thread.branch);
+      await details.press("Enter");
+      await expect(branch).toBeVisible();
+      await details.press("Space");
+      await expect(branch).toBeHidden();
+      await expect(page.getByText("Which dates disagree?")).toBeInViewport({
+        ratio: 1,
+      });
+      await page.setViewportSize(original);
+      await composer.fill("");
+    }
     const suggestions = page.getByRole("button", { name: "Suggested prompts" });
     await suggestions.press("Enter");
     await expect(
