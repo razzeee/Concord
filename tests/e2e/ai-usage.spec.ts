@@ -50,6 +50,16 @@ test("switches between workspace and personal provider usage", async ({
               lastCallAt: "2026-01-01T09:00:00Z",
               models: ["local/other"],
             },
+            ...[4, 12, 8].map((calls, index) => ({
+              ...totals,
+              calls,
+              kind: "workbench",
+              costUsd: 0.03,
+              missingCost: 0,
+              runId: `older-${index}`,
+              lastCallAt: `2026-01-01T0${8 - index}:00:00Z`,
+              models: ["local/other"],
+            })),
           ],
         },
       });
@@ -108,8 +118,12 @@ test("switches between workspace and personal provider usage", async ({
     usage.getByRole("link", { name: "Analysis session" }),
   ).toHaveCount(0);
   const filters = usage.getByRole("group", { name: "Filter runs by workflow" });
+  const peak = usage.getByText("Peak: 12");
+  await expect(peak).toBeVisible();
   await filters.getByRole("button", { name: "Analysis session" }).click();
+  await expect(peak).toHaveCount(0);
   await expect(usage.getByTitle("workbench-run")).toHaveCount(0);
   await filters.getByRole("button", { name: "All" }).click();
+  await expect(peak).toBeVisible();
   await expect(usage.getByTitle("workbench-run")).toBeVisible();
 });
