@@ -1,5 +1,5 @@
 import * as concord from "@/api/generated/concord";
-import { useEffect } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect } from "react";
 import type {
   ArtifactCollection,
   RepositoryConnection,
@@ -223,6 +223,10 @@ export function PageSkeleton() {
   );
 }
 
+export const WorkspaceTabContext = createContext<
+  ((tab: string) => void) | null
+>(null);
+
 export function WorkspaceShell({
   workspace,
   active,
@@ -234,6 +238,10 @@ export function WorkspaceShell({
   title?: string | undefined;
   children: React.ReactNode;
 }) {
+  const selectTab = useContext(WorkspaceTabContext);
+  useLayoutEffect(() => {
+    selectTab?.(active);
+  }, [active, selectTab]);
   const defaultTitles: Record<string, string> = {
     activity: "Overview",
     product: "Stories",
