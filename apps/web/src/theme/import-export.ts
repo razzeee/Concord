@@ -7,6 +7,7 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "@concord/contracts";
+import { parse, type ParseError } from "jsonc-parser";
 import {
   deriveThemeColors,
   ensureContrast,
@@ -35,76 +36,6 @@ export function slugifyThemeId(
     if (!used.has(next)) return next;
   }
   return `custom-${Date.now().toString(36).slice(-8)}`;
-}
-
-function scanJsonText(
-  input: string,
-  onOutsideChar: (
-    index: number,
-    ch: string,
-  ) => { skipTo?: number; drop?: boolean },
-): string {
-  let out = "";
-  let inString = false;
-  let escaped = false;
-  let i = 0;
-
-  while (i < input.length) {
-    const ch = input[i]!;
-    if (inString) {
-      out += ch;
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      i += 1;
-      continue;
-    }
-    const action = onOutsideChar(i, ch);
-    if (action.skipTo !== undefined) {
-      i = action.skipTo;
-      continue;
-    }
-    if (!action.drop) out += ch;
-    i += 1;
-  }
-  return out;
-}
-
-export function stripJsonc(input: string): string {
-  const withoutComments = scanJsonText(input, (i, ch) => {
-    const next = input[i + 1];
-    if (ch === "/" && next === "/") {
-      let end = i + 2;
-      while (end < input.length && input[end] !== "\n") end += 1;
-      return { skipTo: end };
-    }
-    if (ch === "/" && next === "*") {
-      let end = i + 2;
-      while (
-        end < input.length &&
-        !(input[end] === "*" && input[end + 1] === "/")
-      ) {
-        end += 1;
-      }
-      return { skipTo: end + 2 };
-    }
-    return {};
-  });
-
-  return scanJsonText(withoutComments, (i, ch) => {
-    if (ch !== ",") return {};
-    let k = i + 1;
-    while (k < withoutComments.length && /\s/.test(withoutComments[k]!)) k += 1;
-    return withoutComments[k] === "}" || withoutComments[k] === "]"
-      ? { drop: true }
-      : {};
-  });
 }
 
 export function exportConcordTheme(theme: CustomTheme): string {
@@ -427,7 +358,9 @@ export function parseImportedTheme(
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stripJsonc(trimmed));
+    const errors: ParseError[] = [];
+    parsed = parse(trimmed, errors, { allowTrailingComma: true });
+    if (errors.length) throw new SyntaxError();
   } catch {
     return {
       ok: false,
