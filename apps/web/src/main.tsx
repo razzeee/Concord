@@ -7028,8 +7028,13 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           <Button
             type="button"
             onClick={() => {
-              if (user && keepEditsAfterSubmission(workspaceId, user, editId))
+              if (
+                user &&
+                keepEditsAfterSubmission(workspaceId, user, requestId)
+              ) {
+                submissionPending(workspaceId, user, requestId, false);
                 done(receipt.data.number);
+              }
             }}
           >
             View submission
@@ -7753,15 +7758,22 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   }
   function rememberDraft(artifact: DraftArtifactInput, base = current) {
     if (base && localUser)
-      rememberEdit(workspaceId, localUser, {
-        requestId: recoveryId,
-        path: base.path,
-        baseRevision: base.baseRevision,
-        existing: base.existing ?? true,
-        artifact,
-        savedDraft: { id: base.id, updatedAt: base.updatedAt },
-        ...omitUndefined({ reviewUpdate: base.reviewUpdate, mergeReceiptId }),
-      });
+      rememberEdit(
+        workspaceId,
+        localUser,
+        {
+          requestId: submissionPending(workspaceId, localUser, submissionId)
+            ? submissionId
+            : recoveryId,
+          path: base.path,
+          baseRevision: base.baseRevision,
+          existing: base.existing ?? true,
+          artifact,
+          savedDraft: { id: base.id, updatedAt: base.updatedAt },
+          ...omitUndefined({ reviewUpdate: base.reviewUpdate, mergeReceiptId }),
+        },
+        recoveryId,
+      );
   }
   const checkSource =
     concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource({
@@ -8047,8 +8059,11 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
           submissionPending(workspaceId, localUser, submissionId) && (
             <Link
               to="/$workspaceSlug/changes/$editId"
-              params={{ workspaceSlug, editId: submissionId }}
+              params={{ workspaceSlug, editId: recoveryId }}
               search={{ restore: true }}
+              ignoreBlocker={localEdits(workspaceId, localUser).some(
+                (entry) => entry.storageId === recoveryId,
+              )}
             >
               Check submission status
             </Link>

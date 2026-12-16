@@ -1218,60 +1218,89 @@ test("shows the patch when a published story has no field-level changes", async 
   ).toBeDisabled();
 });
 
-test("recovers the accepted submission when the confirmation response is lost", async ({
-  page,
-}) => {
-  let submissions = 0;
-  await page.route(`**${base}/changes/preview`, (route) =>
-    route.fulfill({
-      json: {
-        errors: [],
-        contentHash: "a".repeat(64),
-        diff: "+ checked proposal",
-        markdown: "Checked proposal",
-      },
-    }),
-  );
-  await page.route(`**${base}/changes/submit`, async (route) => {
-    submissions++;
-    const { requestId, artifact } = route.request().postDataJSON();
-    await page.route(`**${base}/changes/submissions/${requestId}`, (lookup) =>
-      lookup.fulfill({
+for (const entry of ["reload", "conflict notice"])
+  test(`recovers the accepted submission when the confirmation response is lost: ${entry}`, async ({
+    page,
+  }) => {
+    let submissions = 0;
+    await page.route(`**${base}/changes/preview`, (route) =>
+      route.fulfill({
         json: {
-          number: 17,
-          artifact,
+          errors: [],
+          contentHash: "a".repeat(64),
+          diff: "+ checked proposal",
+          markdown: "Checked proposal",
         },
       }),
     );
-    await route.abort("failed");
+    await page.route(`**${base}/changes/submit`, async (route) => {
+      submissions++;
+      const { requestId, artifact } = route.request().postDataJSON();
+      await page.route(`**${base}/changes/submissions/${requestId}`, (lookup) =>
+        lookup.fulfill({
+          json: {
+            number: 17,
+            artifact,
+          },
+        }),
+      );
+      await route.abort("failed");
+    });
+    const story =
+      entry === "conflict notice" ? await mockReceiptStory(page) : undefined;
+    if (story) {
+      await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    } else {
+      await page.goto("/product-workspace/product");
+      await page.locator("#start-story").click();
+      await page
+        .getByLabel("Title", { exact: true })
+        .fill("Recover my submission");
+    }
+    await page.getByRole("button", { name: "Publish story" }).click();
+    const confirmation = page.getByRole("dialog", { name: "Check changes" });
+    await confirmation.getByRole("button", { name: "Publish story" }).click();
+    await expect(
+      confirmation.getByRole("button", { name: "Check submission status" }),
+    ).toBeVisible();
+    await confirmation
+      .getByRole("button", { name: "Continue editing" })
+      .click();
+    if (story) {
+      story.updatedAt = "2026-01-02T00:00:00.000Z";
+      await page.route(`**${base}/drafts/${draftId}`, (route) =>
+        route.request().method() === "PATCH"
+          ? route.fulfill({
+              status: 409,
+              json: {
+                error: { code: "draft_changed", message: "Already submitted" },
+              },
+            })
+          : route.fulfill({ json: story }),
+      );
+    }
+    await page.getByLabel("Title", { exact: true }).fill("My follow-up edits");
+    if (story) {
+      await page.getByRole("link", { name: "Check submission status" }).click();
+      await page.getByRole("button", { name: "View submission" }).click();
+    } else {
+      await page.reload();
+      await page
+        .getByRole("button", { name: "Publish story", exact: true })
+        .click();
+      await confirmation
+        .getByRole("button", { name: "Check submission status" })
+        .click();
+    }
+    await expect(page).toHaveURL(/\/drafts\/17$/);
+    expect(submissions).toBe(1);
+    await page.goto("/product-workspace/product");
+    await expect(
+      page.getByRole("link", {
+        name: "Restore unsaved edits: My follow-up edits",
+      }),
+    ).toBeVisible();
   });
-  await page.goto("/product-workspace/product");
-  await page.locator("#start-story").click();
-  await page.getByLabel("Title", { exact: true }).fill("Recover my submission");
-  await page.getByRole("button", { name: "Publish story" }).click();
-  const confirmation = page.getByRole("dialog", { name: "Check changes" });
-  await confirmation.getByRole("button", { name: "Publish story" }).click();
-  await expect(
-    confirmation.getByRole("button", { name: "Check submission status" }),
-  ).toBeVisible();
-  await confirmation.getByRole("button", { name: "Continue editing" }).click();
-  await page.getByLabel("Title", { exact: true }).fill("My follow-up edits");
-  await page.reload();
-  await page
-    .getByRole("button", { name: "Publish story", exact: true })
-    .click();
-  await confirmation
-    .getByRole("button", { name: "Check submission status" })
-    .click();
-  await expect(page).toHaveURL(/\/drafts\/17$/);
-  expect(submissions).toBe(1);
-  await page.goto("/product-workspace/product");
-  await expect(
-    page.getByRole("link", {
-      name: "Restore unsaved edits: My follow-up edits",
-    }),
-  ).toBeVisible();
-});
 
 test("restores the AI review input and identifies edits made since the review", async ({
   page,
