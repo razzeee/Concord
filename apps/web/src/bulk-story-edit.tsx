@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { ListChecksIcon, XIcon } from "lucide-react";
 import {
   artifactStatusSchema,
@@ -43,6 +44,8 @@ import {
 } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api-client";
+import { useWorkspaceRoute } from "@/lib/workspace-route";
+import { productSearch } from "@/story-order";
 
 type StoryEdit = {
   path: string;
@@ -231,6 +234,7 @@ type SaveFailure = {
   edit: StoryEdit;
   message: string;
   retryable: boolean;
+  conflict?: boolean;
 };
 
 function subscribeOnline(listener: () => void) {
@@ -257,6 +261,7 @@ function BulkStoryDialog({
   onClose: (finished: boolean) => void;
 }) {
   const client = useQueryClient();
+  const { workspaceSlug } = useWorkspaceRoute();
   const dialog = useRef<HTMLDivElement>(null);
   const online = useSyncExternalStore(subscribeOnline, () =>
     onlineManager.isOnline(),
@@ -335,12 +340,12 @@ function BulkStoryDialog({
     let accessDenied = false;
     for (const { edit } of pending) {
       if (!dialog.current) break;
-      const { draft, artifact, path } = edit;
+      const { draft, artifact } = edit;
       if (accessDenied || !onlineManager.isOnline()) {
         errors.push({
           edit,
           retryable: !accessDenied,
-          message: `${artifact.title || path}: Not attempted.`,
+          message: "Not attempted.",
         });
         continue;
       }
@@ -362,7 +367,11 @@ function BulkStoryDialog({
         errors.push({
           edit,
           retryable,
-          message: `${artifact.title || path}: ${error instanceof ApiError && !retryable ? error.message : "Could not confirm the save."}`,
+          conflict: error instanceof ApiError && error.code === "draft_changed",
+          message:
+            error instanceof ApiError && !retryable
+              ? error.message
+              : "Could not confirm the save.",
         });
       }
       setProgress((count) => (count ?? 0) + 1);
@@ -418,7 +427,9 @@ function BulkStoryDialog({
               : failures
                 ? retries?.length
                   ? "Retry skips saved stories and conflicts."
-                  : "Check these stories before trying again."
+                  : failures.some(({ conflict }) => conflict)
+                    ? "Open the latest draft by selecting its title."
+                    : "Check these stories before trying again."
                 : drafts
                   ? "These changes stay unpublished."
                   : review
@@ -436,9 +447,29 @@ function BulkStoryDialog({
             Open review
           </a>
         ) : failures ? (
-          <ul role="alert" className="flex flex-col gap-2 break-words">
-            {failures.map(({ edit, message }) => (
-              <li key={edit.draft?.id}>{message}</li>
+          <ul
+            role="alert"
+            className="flex flex-col gap-2 wrap-anywhere text-sm"
+          >
+            {failures.map(({ edit, message, conflict }) => (
+              <li key={edit.draft?.id}>
+                {conflict && edit.draft ? (
+                  <Link
+                    to="/$workspaceSlug/drafts/$draftNumber"
+                    params={{
+                      workspaceSlug,
+                      draftNumber: String(edit.draft.number),
+                    }}
+                    search={productSearch}
+                    className="block font-medium text-primary underline underline-offset-4"
+                  >
+                    {edit.artifact.title || edit.path}
+                  </Link>
+                ) : (
+                  `${edit.artifact.title || edit.path}: `
+                )}
+                {message}
+              </li>
             ))}
           </ul>
         ) : (
