@@ -12,7 +12,10 @@ type Edit = Result["edits"][number] & {
   start: number;
   decision?: "Accepted" | "Rejected" | undefined;
 };
+type Source = { assistance: StoryAssistance | undefined; requestId: string };
 type Review = {
+  previousSource: Source | undefined;
+  requestId: string;
   result: Result;
   captured: Fields;
   edits: Edit[];
@@ -50,6 +53,7 @@ export function ProposedEdits({
   inputs,
   references = [],
   disabled = false,
+  previousSource,
   apply,
 }: {
   workspaceId: string;
@@ -60,7 +64,13 @@ export function ProposedEdits({
   inputs: Record<string, Field>;
   references?: string[];
   disabled?: boolean;
-  apply: (field: Field, value: string, assistance: StoryAssistance) => void;
+  previousSource?: Source;
+  apply: (
+    field: Field,
+    value: string,
+    assistance: StoryAssistance | undefined,
+    requestId: string,
+  ) => void;
 }) {
   const active = useRef<AbortController | null>(null);
   const controls = useRef<HTMLDivElement>(null);
@@ -127,7 +137,7 @@ export function ProposedEdits({
         if (start < 0) throw new Error();
         return { ...edit, start: start + (range?.start ?? 0) };
       });
-      setReview({ result, edits, captured: fields });
+      setReview({ result, edits, captured: fields, requestId, previousSource });
     } catch (e) {
       if (!controller.signal.aborted)
         setError(
@@ -149,7 +159,15 @@ export function ProposedEdits({
     };
     if (decision === "Accepted" || edit.decision === "Accepted") {
       if (conflict) return;
-      apply(edit.field, editedText(next, edit.field), review.result.assistance);
+      const previous = next.edits.some((item) => item.decision === "Accepted")
+        ? undefined
+        : review.previousSource;
+      apply(
+        edit.field,
+        editedText(next, edit.field),
+        previous ? previous.assistance : review.result.assistance,
+        previous?.requestId ?? review.requestId,
+      );
     }
     setReview(next);
   }

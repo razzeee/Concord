@@ -1,13 +1,19 @@
+import { productSearch } from "@/story-order";
 import * as concord from "@/api/generated/concord";
 import { useAuthoringContext } from "@/authoring-context";
 import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
 import { LinkedDrafts } from "@/linked-drafts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
 import {
-  omitUndefined,
+  documentFilters,
+  authoringOrigin,
+  productNavigation,
+  documentQuery,
+} from "@/lib/artifact-navigation";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import {
   contextDraftPathSchema,
   defaultMarkdownForType,
   documentDirectories,
@@ -45,6 +51,15 @@ import { MarkdownPreview, MarkdownSource } from "@/components/markdown-editor";
 import {
   rememberEdit,
   forgetEdit,
+  forgetRevertedEdit,
+  useSeparateDraft,
+  useRecoverySnapshot,
+  submissionPending,
+  useDocumentRecoveryGuard,
+  useDocumentRequestId,
+  usePendingSubmission,
+  usePendingDraftRecoveries,
+  pendingDraftRecoveries,
   discardEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -111,13 +126,7 @@ import {
 const artifactTypes = artifactTypeSchema.options;
 const artifactStatuses = artifactStatusSchema.options;
 
-export type DocumentsSearchParams = {
-  q: string;
-  type: ArtifactType[];
-  status: ArtifactStatus[];
-  owner: string[];
-  capability: Capability[];
-};
+export type DocumentsSearchParams = ReturnType<typeof documentFilters>;
 
 interface DocumentTemplate {
   type: ArtifactType;
@@ -181,8 +190,11 @@ export function DocumentsPage({
     canCreateDraft,
     canEditDrafts,
   } = useDocumentReadiness(workspaceId);
-  const [viewTab, setViewTab] = useState("published");
   const session = concord.useGetApiSession();
+  const pendingRecoveries = usePendingDraftRecoveries(
+    workspaceId,
+    session.data?.user.email,
+  );
   const [abandoningDraftId, setAbandoningDraftId] = useState<string | null>(
     null,
   );
@@ -190,7 +202,7 @@ export function DocumentsPage({
     useState<ContextDraft | null>(null);
   const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
-    omitUndefined({ ...search, q: search.q || undefined }),
+    documentQuery(search),
     {
       query: {
         refetchInterval: (query) =>
@@ -233,7 +245,7 @@ export function DocumentsPage({
   const abandonedDrafts = nonStoryDrafts.filter(
     (d) => d.status === "abandoned",
   );
-  const activeTab = canEditDrafts ? viewTab : "published";
+  const activeTab = canEditDrafts ? (search.tab ?? "published") : "published";
   const activeTypeTab = search.type.length === 1 ? search.type[0]! : "all";
   const hasFilters = Boolean(
     search.q ||
@@ -243,11 +255,15 @@ export function DocumentsPage({
     search.capability.length,
   );
 
+  const navigation =
+    hasFilters || activeTab !== "published" ? { documents: search } : {};
   const updateSearch = (patch: Partial<DocumentsSearchParams>) => {
+    const next = { ...search, ...patch };
+    if (next.tab === "published") delete next.tab;
     void navigate({
       to: "/$workspaceSlug/artifacts",
       params: { workspaceSlug },
-      search: { ...search, ...patch },
+      search: next,
     });
   };
 
@@ -276,6 +292,7 @@ export function DocumentsPage({
                 render={
                   <Link
                     to="/$workspaceSlug/drafts/new"
+                    search={navigation}
                     params={{ workspaceSlug }}
                   />
                 }
@@ -306,7 +323,7 @@ export function DocumentsPage({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <Tabs
             value={activeTab}
-            onValueChange={(value) => value && setViewTab(value)}
+            onValueChange={(value) => value && updateSearch({ tab: value })}
           >
             <TabsList>
               <TabsTrigger value="published">
@@ -342,16 +359,19 @@ export function DocumentsPage({
 
         {canEditDrafts && session.data && (
           <LocalEditList
+            actions={workspace?.actions ?? []}
             workspaceId={workspaceId}
             workspaceSlug={workspaceSlug}
             user={session.data.user.email}
             stories={false}
+            documents={search}
           />
         )}
         {activeTab === "reviews" ? (
           <ContextReviewList
             workspaceSlug={workspaceSlug}
             drafts={nonStoryDrafts}
+            search={navigation}
           />
         ) : activeTab === "published" ? (
           <>
@@ -506,6 +526,7 @@ export function DocumentsPage({
                           <li key={artifact.path}>
                             <Link
                               to="/$workspaceSlug/artifacts/$"
+                              search={{ documents: search }}
                               params={{ workspaceSlug, _splat: artifact.path }}
                               className="grid grid-cols-1 items-center gap-3 px-5 py-4 no-underline transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1fr)_auto]"
                             >
@@ -576,6 +597,7 @@ export function DocumentsPage({
                             render={
                               <Link
                                 to="/$workspaceSlug/drafts/new"
+                                search={navigation}
                                 params={{ workspaceSlug }}
                               />
                             }
@@ -632,7 +654,7 @@ export function DocumentsPage({
                                       workspaceSlug,
                                       draftNumber: String(draft.number),
                                     }}
-                                    search={{}}
+                                    search={navigation}
                                     className="no-underline hover:text-primary"
                                   >
                                     {draftDisplayTitle(draft)}
@@ -675,7 +697,7 @@ export function DocumentsPage({
                                 workspaceSlug,
                                 draftNumber: String(draft.number),
                               }}
-                              search={{}}
+                              search={navigation}
                               className={buttonVariants({
                                 size: "sm",
                                 variant: "outline",
@@ -688,7 +710,10 @@ export function DocumentsPage({
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                disabled={abandonDraft.isPending}
+                                disabled={
+                                  abandonDraft.isPending ||
+                                  pendingRecoveries.has(draft.id)
+                                }
                                 onClick={() => setPendingAbandonDraft(draft)}
                               >
                                 {abandoningDraftId === draft.id
@@ -718,6 +743,7 @@ export function DocumentsPage({
                         render={
                           <Link
                             to="/$workspaceSlug/drafts/new"
+                            search={navigation}
                             params={{ workspaceSlug }}
                           />
                         }
@@ -748,7 +774,7 @@ export function DocumentsPage({
                                 workspaceSlug,
                                 draftNumber: String(draft.number),
                               }}
-                              search={{}}
+                              search={navigation}
                             >
                               {draftDisplayTitle(draft)}
                             </Link>
@@ -794,6 +820,16 @@ export function DocumentsPage({
           if (!pendingAbandonDraft) return;
           const id = pendingAbandonDraft.id;
           setPendingAbandonDraft(null);
+          if (
+            pendingDraftRecoveries(workspaceId, session.data?.user.email).has(
+              id,
+            )
+          ) {
+            toast({
+              title: "Check submission status before abandoning this draft.",
+            });
+            return;
+          }
           setAbandoningDraftId(id);
           abandonDraft.mutate({ workspaceId, draftId: id });
         }}
@@ -805,18 +841,42 @@ export function DocumentsPage({
 export function NewDocumentDraftPage({
   workspaceId,
   initial,
+  initialSnapshot,
+  recoveryId,
+  continuingEdit,
   onResume,
 }: {
   workspaceId: string;
   initial?: LocalContextEdit;
+  initialSnapshot?: string | undefined;
+  recoveryId?: string;
+  continuingEdit?: boolean;
   onResume?: () => void;
 }) {
-  const [requestId] = useState(() => initial?.requestId ?? createUuid());
+  const [initialRequestId, setRequestId] = useState(
+    () => initial?.requestId ?? createUuid(),
+  );
+  const [storageId, setStorageId] = useState(recoveryId ?? initialRequestId);
   const repositories =
     concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const navigate = useNavigate();
+  const navigation = useLocation({
+    select: (location) => productNavigation(location.search),
+    structuralSharing: true,
+  });
   const queryClient = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const origin = authoringOrigin(navigation, false);
+  const destination =
+    origin === "product"
+      ? {
+          to: "/$workspaceSlug/product" as const,
+          search: productSearch(navigation),
+        }
+      : {
+          to: "/$workspaceSlug/artifacts" as const,
+          search: navigation.documents ?? documentFilters(),
+        };
   const { workspace, ready, checking, failed, retry, canCreateDraft } =
     useDocumentReadiness(workspaceId);
   const { currentUserEmail } = useWorkspaceMembersDirectory(workspaceId);
@@ -924,8 +984,75 @@ export function NewDocumentDraftPage({
     pinnedRevision ??
     repositories.data?.find((repo) => repo.kind === "context")?.revision ??
     "";
+  const lastSnapshot = useRecoverySnapshot(
+    initialSnapshot,
+    currentUserEmail && initial
+      ? submissionPending(workspaceId, currentUserEmail, initial.requestId)
+      : null,
+  );
+  const requestId = useDocumentRequestId(
+    { workspaceId, user: currentUserEmail, id: storageId, lastSnapshot },
+    initialRequestId,
+  );
+  const pendingSubmission = usePendingSubmission(
+    workspaceId,
+    currentUserEmail,
+    requestId,
+  );
+  const [sourceInfo, setSourceInfo] = useState({
+    assistance: initial?.assistance,
+    requestId: initial?.assistanceRequestId ?? requestId,
+  });
+  const { assistance } = sourceInfo;
+  useDocumentRecoveryGuard({
+    workspaceId,
+    user: currentUserEmail,
+    id: storageId,
+    lastSnapshot,
+  });
+  const { separateRequestId, handleConflict, recoveryExists, resetConflict } =
+    useSeparateDraft(
+      { workspaceId, user: currentUserEmail, id: storageId, lastSnapshot },
+      initial?.separateRequestId,
+    );
+  const saveRequestId = separateRequestId ?? requestId;
+  const matchingSources = sourceInfo.requestId === saveRequestId;
+  function applySuggestion(
+    field: string,
+    value: string,
+    source: LocalContextEdit["assistance"],
+    sourceRequestId?: string,
+  ) {
+    markEdited();
+    setSourceInfo({
+      assistance: source,
+      requestId: sourceRequestId ?? saveRequestId,
+    });
+    if (field === "title") setTitle(value);
+    else setMarkdown(value);
+  }
+  function setAssistance(assistance: LocalContextEdit["assistance"]) {
+    setSourceInfo({ assistance, requestId: saveRequestId });
+  }
   const [touched, setTouched] = useState(false);
-  const [assistance, setAssistance] = useState(initial?.assistance);
+  const defaultType = allowedTypes.includes("feature")
+    ? "feature"
+    : (allowedTypes[0] ?? "feature");
+  const dirty = !touched
+    ? Boolean(initial)
+    : Boolean(
+        title.trim() ||
+        docType !== defaultType ||
+        status !== "proposed" ||
+        owners.length !== 1 ||
+        owners[0] !== currentUserEmail ||
+        relationships.length ||
+        markdown !== defaultMarkdownForType(defaultType) ||
+        customId ||
+        customPath ||
+        customCapabilities ||
+        assistance,
+      );
   const context = useAuthoringContext(workspaceId, docType, baseRevision);
   const [suggestion, setSuggestion] = useState<{
     result: Awaited<
@@ -935,7 +1062,7 @@ export function NewDocumentDraftPage({
     >;
     title: string;
     editedMarkdown: string | undefined;
-    previous: LocalContextEdit["assistance"];
+    previous: typeof sourceInfo;
   }>();
   const active = useRef<AbortController | null>(null);
   const [drafting, setDrafting] = useState(false);
@@ -957,6 +1084,7 @@ export function NewDocumentDraftPage({
     setNotice("");
   }
   function markEdited() {
+    if (create.isError) create.reset();
     if (active.current) {
       cancelDrafting();
       setNotice("Your notes changed. Draft again to include your edits.");
@@ -975,7 +1103,7 @@ export function NewDocumentDraftPage({
         await concord.postApiWorkspacesWorkspaceIdChangesDraftDocument(
           workspaceId,
           {
-            requestId,
+            requestId: saveRequestId,
             baseRevision,
             type: docType,
             title,
@@ -987,7 +1115,7 @@ export function NewDocumentDraftPage({
       if (controller.signal.aborted) return;
       active.current = null;
       markEdited();
-      setSuggestion({ result, title, editedMarkdown, previous: assistance });
+      setSuggestion({ result, title, editedMarkdown, previous: sourceInfo });
       setAssistance(result.assistance);
       context.showMatches(result.related);
       setTitle(result.title);
@@ -1001,31 +1129,89 @@ export function NewDocumentDraftPage({
       if (!controller.signal.aborted) cancelDrafting();
     }
   }
+  if (touched && !dirty && separateRequestId) {
+    setRequestId(createUuid());
+    resetConflict();
+  }
+  const recoveryIdentity = useEffectEvent(() => ({
+    requestId,
+    separateRequestId,
+    assistanceRequestId:
+      assistance && sourceInfo.requestId !== requestId
+        ? sourceInfo.requestId
+        : undefined,
+  }));
   useEffect(() => {
     if (!currentUserEmail || !baseRevision || !touched) return;
-    rememberEdit(workspaceId, currentUserEmail, {
-      requestId,
-      path: effectivePath,
-      baseRevision,
-      existing: false,
-      assistance,
-      artifact: {
-        ...artifact,
-        capabilities: effectiveCapabilities.filter((c) =>
-          ["core", "product", "design", "delivery"].includes(c),
-        ),
+    if (!dirty) {
+      forgetRevertedEdit(
+        {
+          workspaceId,
+          user: currentUserEmail,
+          id: storageId,
+          lastSnapshot,
+          requestId: recoveryIdentity().requestId,
+        },
+        (replaced) => {
+          const next = replaced ? createUuid() : storageId;
+          if (replaced) {
+            setStorageId(next);
+            setRequestId(next);
+          }
+          if (initial && recoveryId) {
+            void navigate({
+              to: "/$workspaceSlug/changes/$editId",
+              params: { workspaceSlug, editId: next },
+              search: { ...navigation, restore: true, newDocument: true },
+              state: (previous) => ({
+                ...previous,
+                editorSessionId: previous.editorSessionId ?? recoveryId,
+              }),
+              replace: true,
+              resetScroll: false,
+            });
+          }
+        },
+      );
+      return;
+    }
+    rememberEdit(
+      workspaceId,
+      currentUserEmail,
+      {
+        ...recoveryIdentity(),
+        path: effectivePath,
+        baseRevision,
+        existing: false,
+        assistance,
+        artifact: {
+          ...artifact,
+          capabilities: effectiveCapabilities.filter((c) =>
+            ["core", "product", "design", "delivery"].includes(c),
+          ),
+        },
+        customCapabilities,
+        customId,
+        customPath,
       },
-      customCapabilities,
-      customId,
-      customPath,
-    });
+      storageId,
+      { lastSnapshot, origin },
+    );
   }, [
     workspaceId,
     currentUserEmail,
-    requestId,
+    storageId,
+    recoveryId,
     effectivePath,
     baseRevision,
     touched,
+    workspaceSlug,
+    navigate,
+    navigation,
+    origin,
+    dirty,
+    initial,
+    sourceInfo.requestId,
     assistance,
     artifact,
     customCapabilities,
@@ -1035,7 +1221,9 @@ export function NewDocumentDraftPage({
 
   const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
-      onError: (error) => {
+      onMutate: recoveryExists,
+      onError: (error, variables, hadRecovery) => {
+        handleConflict(error.code, variables.data, hadRecovery);
         context.onSaveError(error, artifact);
         if (isAuthoringReadinessError(error)) {
           toast({ title: error.message });
@@ -1044,25 +1232,29 @@ export function NewDocumentDraftPage({
       },
       onSuccess: async (draft) => {
         if (currentUserEmail)
-          forgetEdit(workspaceId, currentUserEmail, requestId);
+          forgetEdit(workspaceId, currentUserEmail, storageId, lastSnapshot);
         await queryClient.invalidateQueries({
           queryKey:
             concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         await navigate({
           to: "/$workspaceSlug/drafts/$draftNumber",
+          search: navigation,
           params: { workspaceSlug, draftNumber: String(draft.number) },
         });
       },
     },
   });
 
+  const saveDisabled =
+    pendingSubmission ||
+    !validPath ||
+    !canCreateDraft ||
+    create.isPending ||
+    context.blocked ||
+    Boolean(separateRequestId && !dirty);
   return (
-    <WorkspaceShell
-      workspace={workspace}
-      active="artifacts"
-      title="New document"
-    >
+    <WorkspaceShell workspace={workspace} active={origin} title="New document">
       <section
         className={`${pagePad} mx-auto w-full max-w-4xl flex flex-col gap-7`}
       >
@@ -1071,20 +1263,34 @@ export function NewDocumentDraftPage({
           className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
           <Link
-            to="/$workspaceSlug/artifacts"
+            {...destination}
             params={{ workspaceSlug }}
-            search={{ q: "", type: [], status: [], owner: [], capability: [] }}
+
             className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
           >
             <ArrowLeftIcon className="size-3.5" />
-            All documents
+            {origin === "product" ? "All stories" : "All documents"}
           </Link>
           <ChevronRightIcon className="size-3 opacity-50" aria-hidden="true" />
           <span className="text-foreground/80">New document</span>
         </nav>
 
         <header className="flex flex-col gap-1.5 border-b border-border/80 pb-5">
-          <h1 className={pageTitle}>New document</h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className={pageTitle}>New document</h1>
+            {dirty && (
+              <span
+                role="status"
+                className="text-sm font-medium text-warning motion-safe:animate-in motion-safe:fade-in"
+              >
+                {initial && !touched && !continuingEdit
+                  ? pendingSubmission
+                    ? "Restored submission"
+                    : "Restored unsaved edits"
+                  : "Unsaved edits"}
+              </span>
+            )}
+          </div>
           {ready && canCreateDraft && (
             <p className="max-w-[68ch] text-sm text-muted-foreground">
               Concord generates the Git file path and document ID from the
@@ -1117,7 +1323,7 @@ export function NewDocumentDraftPage({
           />
         ) : (
           <>
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3" inert={create.isPending}>
               {templates.length > 0 && (
                 <>
                   <p className="text-xs font-medium text-muted-foreground">
@@ -1182,26 +1388,21 @@ export function NewDocumentDraftPage({
             </div>
 
             <form
+              inert={create.isPending}
               noValidate
               onChange={markEdited}
               className={`flex flex-col gap-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (
-                  !validPath ||
-                  !canCreateDraft ||
-                  create.isPending ||
-                  context.blocked
-                )
-                  return;
+                if (saveDisabled) return;
                 cancelDrafting();
                 create.mutate({
                   workspaceId,
                   data: {
                     path: effectivePath,
                     baseRevision,
-                    requestId,
-                    ...(assistance && { assistance }),
+                    requestId: saveRequestId,
+                    ...(matchingSources && assistance && { assistance }),
                     ...(context.confirmedRelated && {
                       confirmedRelated: context.confirmedRelated,
                     }),
@@ -1297,7 +1498,7 @@ export function NewDocumentDraftPage({
                             onClick={() => {
                               setTitle(suggestion.title);
                               setMarkdown(suggestion.editedMarkdown);
-                              setAssistance(suggestion.previous);
+                              setSourceInfo(suggestion.previous);
                               context.showMatches();
                               setSuggestion(undefined);
                               setNotice("Notes restored.");
@@ -1322,20 +1523,16 @@ export function NewDocumentDraftPage({
                           workspaceId={workspaceId}
                           result={suggestion.result}
                           assistance={assistance}
+                          assistanceRequestId={sourceInfo.requestId}
                           request={{
-                            requestId,
+                            requestId: saveRequestId,
                             type: docType,
                             baseRevision,
                             references: context.references,
                             fields: { title, markdown },
                           }}
                           disabled={drafting || create.isPending}
-                          apply={(field, value, source) => {
-                            markEdited();
-                            setAssistance(source);
-                            if (field === "title") setTitle(value);
-                            else setMarkdown(value);
-                          }}
+                          apply={applySuggestion}
                         />
                         {!!suggestion.result.breakdown?.length && (
                           <LinkedDrafts
@@ -1351,9 +1548,10 @@ export function NewDocumentDraftPage({
                     {context.panel}
                     <ProposedEdits
                       key={docType}
+                      previousSource={sourceInfo}
                       workspaceId={workspaceId}
                       type={docType}
-                      requestId={requestId}
+                      requestId={saveRequestId}
                       baseRevision={baseRevision}
                       references={context.references}
                       fields={{ title, markdown }}
@@ -1362,12 +1560,7 @@ export function NewDocumentDraftPage({
                         "new-doc-markdown": "markdown",
                       }}
                       disabled={drafting || create.isPending}
-                      apply={(field, value, source) => {
-                        markEdited();
-                        setAssistance(source);
-                        if (field === "title") setTitle(value);
-                        else setMarkdown(value);
-                      }}
+                      apply={applySuggestion}
                     />
                   </div>
                 )}
@@ -1472,43 +1665,29 @@ export function NewDocumentDraftPage({
               !isAuthoringReadinessError(create.error) ? (
                 <ErrorAlert message={create.error.message} />
               ) : null}
-              <div className="flex items-center gap-3">
-                {(touched || initial) && currentUserEmail && (
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    onClick={() => {
-                      if (!window.confirm("Discard these unsaved edits?"))
-                        return;
-                      discardEdit(workspaceId, currentUserEmail, requestId);
-                      void navigate({
-                        to: "/$workspaceSlug/artifacts",
-                        params: { workspaceSlug },
-                        search: {
-                          q: "",
-                          type: [],
-                          status: [],
-                          owner: [],
-                          capability: [],
-                        },
-                      });
-                    }}
-                  >
-                    Discard unsaved edits
-                  </Button>
-                )}
-                <Button
-                  type="submit"
-                  disabled={
-                    !validPath ||
-                    !canCreateDraft ||
-                    create.isPending ||
-                    context.blocked
-                  }
-                >
-                  {create.isPending ? "Saving..." : "Save draft"}
+              {!matchingSources && assistance && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  The separate draft will not include the AI sources linked to
+                  the original draft.
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+                <Button type="submit" disabled={saveDisabled}>
+                  {create.isPending
+                    ? "Saving..."
+                    : separateRequestId
+                      ? "Save as separate draft"
+                      : "Save draft"}
                 </Button>
                 <SubmitContextChange
+                  reviewOnly={Boolean(separateRequestId)}
+                  compareSeparate={
+                    create.error?.code === "stale_base"
+                      ? separateRequestId
+                      : undefined
+                  }
+                  lastSnapshot={lastSnapshot}
+                  getRecoveryId={() => storageId}
                   workspaceId={workspaceId}
                   {...(onResume && { onResume })}
                   overrides={{ customId, customPath, customCapabilities }}
@@ -1520,13 +1699,51 @@ export function NewDocumentDraftPage({
                   artifact={artifact}
                   onSubmitted={(number) => {
                     if (currentUserEmail)
-                      forgetEdit(workspaceId, currentUserEmail, requestId);
+                      forgetEdit(
+                        workspaceId,
+                        currentUserEmail,
+                        storageId,
+                        lastSnapshot,
+                      );
                     void navigate({
                       to: "/$workspaceSlug/drafts/$draftNumber",
+                      search: navigation,
                       params: { workspaceSlug, draftNumber: String(number) },
                     });
                   }}
                 />
+                {dirty && currentUserEmail && (
+                  <Button
+                    variant="ghost"
+                    className="ms-auto"
+                    type="button"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          "Discard the unsaved edits in this tab?",
+                        )
+                      )
+                        return;
+                      if (
+                        !discardEdit(
+                          workspaceId,
+                          currentUserEmail,
+                          storageId,
+                          lastSnapshot.current,
+                          lastSnapshot,
+                        )
+                      )
+                        return;
+                      void navigate({
+                        ...destination,
+                        ignoreBlocker: true,
+                        params: { workspaceSlug },
+                      });
+                    }}
+                  >
+                    Discard unsaved edits
+                  </Button>
+                )}
               </div>
             </form>
           </>

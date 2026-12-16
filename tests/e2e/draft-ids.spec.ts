@@ -7,6 +7,11 @@ const base = `/api/workspaces/${workspaceId}`;
 const uuid =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
+async function expectStoryFilters(page: Page, query: string) {
+  await expect(page.getByLabel("Search stories")).toHaveValue(query);
+  await expect(page.getByLabel("Sort stories")).toHaveValue("az");
+}
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined });
@@ -772,12 +777,19 @@ async function staleFirstSave(page: Page, baseRevision: string) {
 }
 async function resumeAutosave(page: Page) {
   await page.getByRole("button", { name: "Compare latest version" }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "This does not publish them.",
+  );
   const resumed = page.waitForRequest(
     (request) =>
       request.method() === "POST" && request.url().endsWith(`${base}/drafts`),
   );
   await page.getByRole("button", { name: "Apply and resume editing" }).click();
-  return (await resumed).postDataJSON();
+  const request = await resumed;
+  await expect(
+    page.getByText(/restored your edits from this device/i),
+  ).toHaveCount(0);
+  return request.postDataJSON();
 }
 
 test("keeps the original AI sources when the first story save needs a rebase", async ({
@@ -802,7 +814,7 @@ test("keeps the original AI sources when the first story save needs a rebase", a
       },
     }),
   );
-  await page.goto("/product-workspace/product");
+  await page.goto("/product-workspace/product?q=receipt&sort=az");
   await page.locator("#start-story").click();
   await page.getByLabel("Description", { exact: true }).fill("Find refunds");
   await page.getByRole("button", { name: "Draft with AI" }).click();
@@ -815,7 +827,7 @@ test("keeps the original AI sources when the first story save needs a rebase", a
   });
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByLabel("Title", { exact: true }).fill("Updated receipt");
-  await page.goto("/product-workspace/product");
+  await page.goto("/product-workspace/product?q=changed");
   const patch = page.waitForRequest((request) => request.method() === "PATCH");
   await page
     .getByRole("link", { name: "Restore unsaved edits: Updated receipt" })
@@ -824,6 +836,8 @@ test("keeps the original AI sources when the first story save needs a rebase", a
   expect(update.title).toBe("Updated receipt");
   expect(update).not.toHaveProperty("assistance");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "All stories" }).click();
+  await expectStoryFilters(page, "receipt");
 });
 
 test("drafts a story without losing notes or intervening edits", async ({
@@ -952,7 +966,7 @@ test("autosaves the first edit and resumes it from Stories without crypto.random
   await page.route(`**${base}/drafts/{${draftNumber},${draftId}}`, (route) =>
     route.fulfill({ json: shared }),
   );
-  await page.goto("/product-workspace/product");
+  await page.goto("/product-workspace/product?q=order&sort=az");
   const create = page.locator("#start-story");
   await expect(create).toBeEnabled();
   const saves: string[] = [];
@@ -972,7 +986,9 @@ test("autosaves the first edit and resumes it from Stories without crypto.random
     page.getByLabel("Title", { exact: true }).fill("Order history"),
   ]);
   expect(response.request().postDataJSON().requestId).toMatch(uuid);
-  await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
+  await expect(page).toHaveURL(
+    new RegExp(`/drafts/${draftNumber}[?]q=order&sort=az$`),
+  );
   await expect(page.getByLabel("Title", { exact: true })).toBeFocused();
   await page.getByRole("tab", { name: "AI story review" }).click();
   await page.getByRole("tab", { name: "Edit story" }).click();
@@ -981,6 +997,7 @@ test("autosaves the first edit and resumes it from Stories without crypto.random
   );
   await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(0);
   await page.getByRole("link", { name: "All stories" }).click();
+  await expectStoryFilters(page, "order");
   await expect(
     page.getByRole("link", { name: "Order history", exact: true }),
   ).toBeVisible();
@@ -1111,12 +1128,18 @@ test("recovers local edits, autosaves them and waits for publication confirmatio
     .getByRole("link", { name: "Restore unsaved edits: Find a refund receipt" })
     .click();
   await expect(
+    page.getByText(/Concord restored your edits from this device/),
+  ).toBeVisible();
+  await expect(
     page.getByLabel("Acceptance criteria", { exact: true }),
   ).toHaveValue("The receipt is still available after signing back in.");
   const recoveredTitle = page.getByLabel("Title", { exact: true });
   await recoveredTitle.fill("Find a refund");
   await recoveredTitle.fill("Find a refund receipt");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/restored your edits from this device/i),
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Publish story", exact: true })
     .click();
@@ -1216,8 +1239,12 @@ test("publishing a status change ignores relationship order and returns to the s
   await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
     route.fulfill({ json: published }),
   );
-  await page.goto(`/product-workspace/artifacts/${path}`);
+  await page.goto(`/product-workspace/artifacts/${path}?q=refund&sort=az`);
   await page.getByRole("button", { name: "Edit story", exact: true }).click();
+  await expect(page.getByRole("link", { name: "All stories" })).toHaveAttribute(
+    "href",
+    /product\?q=refund&sort=az/,
+  );
   await page
     .getByLabel("Artifact status", { exact: true })
     .selectOption("approved");
@@ -1235,6 +1262,8 @@ test("publishing a status change ignores relationship order and returns to the s
   await expect(
     page.getByRole("button", { name: "Edit story", exact: true }),
   ).toBeVisible();
+  await page.getByRole("link", { name: "Product stories" }).click();
+  await expectStoryFilters(page, "refund");
 });
 
 test("shows the patch when a published story has no field-level changes", async ({
@@ -1578,47 +1607,82 @@ test("restores the AI review input and identifies edits made since the review", 
   expect(requests).toEqual(["Original input"]);
 });
 
-test("publishing a preview preserves a path changed in another tab", async ({
-  page,
-  context,
-}) => {
-  await page.route(`**${base}/changes/preview`, (route) =>
-    route.fulfill({
-      json: {
-        errors: [],
-        contentHash: "a".repeat(64),
-        diff: "+ original",
-        markdown: "Original",
-      },
-    }),
-  );
-  await page.route(`**${base}/changes/submit`, (route) =>
-    route.fulfill({ status: 202, json: { number: 17 } }),
-  );
-  await page.goto("/product-workspace/drafts/new");
-  await page.getByLabel("Title", { exact: true }).fill("Card refunds");
-  await page.getByLabel("Content (Markdown)").fill("Original");
-  await page.getByRole("button", { name: "Publish document" }).click();
-  const second = await context.newPage();
-  await second.goto("/product-workspace/artifacts");
-  await second
-    .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
-    .click();
-  await second.getByRole("button", { name: /Git metadata/ }).click();
-  const newPath = "context/product/features/later.md";
-  await second.getByLabel("Repository path").fill(newPath);
-  await page
-    .getByRole("dialog", { name: "Check changes" })
-    .getByRole("button", { name: "Publish document" })
-    .click();
-  await expect(page).toHaveURL(/\/drafts\/17$/);
-  await page.goto("/product-workspace/artifacts");
-  await page
-    .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
-    .click();
-  await page.getByRole("button", { name: /Git metadata/ }).click();
-  await expect(page.getByLabel("Repository path")).toHaveValue(newPath);
-});
+for (const ordering of ["before", "after"])
+  test(`publishing a preview preserves a path changed in another tab ${ordering} publication`, async ({
+    page,
+    context,
+  }) => {
+    const submissions: string[] = [];
+    await page.route(`**${base}/changes/preview`, (route) =>
+      route.fulfill({
+        json: {
+          errors: [],
+          contentHash: "a".repeat(64),
+          diff: "+ original",
+          markdown: "Original",
+        },
+      }),
+    );
+    await page.route(`**${base}/changes/submit`, (route) => {
+      submissions.push(route.request().postDataJSON().requestId);
+      return route.fulfill({ status: 202, json: { number: 17 } });
+    });
+    await page.goto("/product-workspace/drafts/new");
+    await page.getByLabel("Title", { exact: true }).fill("Card refunds");
+    await page.getByLabel("Content (Markdown)").fill("Original");
+    await page.getByRole("button", { name: "Publish document" }).click();
+    const second = await context.newPage();
+    await second.goto("/product-workspace/artifacts");
+    await second
+      .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+      .click();
+    await second.getByRole("button", { name: /Git metadata/ }).click();
+    const newPath = "context/product/features/later.md";
+    await second.route(`**${base}/changes/preview`, (route) =>
+      route.fulfill({
+        json: {
+          errors: [],
+          contentHash: "b".repeat(64),
+          diff: "+ changed",
+          markdown: "Original",
+        },
+      }),
+    );
+    await second.route(`**${base}/changes/submit`, (route) => {
+      submissions.push(route.request().postDataJSON().requestId);
+      return route.fulfill({ status: 202, json: { number: 18 } });
+    });
+    async function changePath() {
+      await second.getByLabel("Repository path").fill(newPath);
+      await second.getByRole("button", { name: "Publish document" }).click();
+      await expect(
+        second
+          .getByRole("dialog")
+          .getByRole("button", { name: "Publish document" }),
+      ).toBeEnabled();
+    }
+    if (ordering === "before") await changePath();
+    await page
+      .getByRole("dialog", { name: "Check changes" })
+      .getByRole("button", { name: "Publish document" })
+      .click();
+    await expect(page).toHaveURL(/\/drafts\/17$/);
+    if (ordering === "after") await changePath();
+    await page.goto("/product-workspace/artifacts");
+    await page
+      .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+      .click();
+    await page.getByRole("button", { name: /Git metadata/ }).click();
+    await expect(page.getByLabel("Repository path")).toHaveValue(newPath);
+    if (ordering === "before")
+      await second.getByRole("button", { name: "Refresh preview" }).click();
+    await second
+      .getByRole("dialog", { name: "Check changes" })
+      .getByRole("button", { name: "Publish document" })
+      .click();
+    await expect(second).toHaveURL(/\/drafts\/18\?documents=/);
+    expect(new Set(submissions).size).toBe(2);
+  });
 
 test("drafts each document type without changing metadata and restores notes on undo", async ({
   page,
@@ -1711,6 +1775,547 @@ test("drafts each document type without changing metadata and restores notes on 
   }
 });
 
+async function expectNoDocumentRecovery(page: Page) {
+  await expect(
+    page.getByRole("heading", { name: "Documents", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Restore unsaved edits/ }),
+  ).toHaveCount(0);
+}
+
+async function startRefundDocument(page: Page) {
+  await page.goto("/product-workspace/drafts/new");
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("Card refunds");
+  return title;
+}
+
+for (const scenario of [
+  "reverted",
+  "reverted with blocked storage",
+  "kept with blocked storage",
+  "reverted with failed receipt removal",
+  "invalid receipt date",
+])
+  test(`checking submission status for a document: ${scenario}`, async ({
+    page,
+  }) => {
+    await page.route(`**${base}/changes/preview`, (route) =>
+      route.fulfill({
+        json: {
+          errors: [],
+          contentHash: "a".repeat(64),
+          diff: "+ original",
+          markdown: "Original",
+        },
+      }),
+    );
+    await page.route(`**${base}/changes/submit`, (route) => route.abort());
+    await page.route(`**${base}/changes/submissions/*`, (route) =>
+      route.fulfill({
+        status: 404,
+        json: { error: { code: "submission_not_found", message: "Not found" } },
+      }),
+    );
+    if (scenario.includes("blocked"))
+      await page.addInitScript(() => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key.startsWith("concord:context-edit:"))
+            throw new DOMException("Full", "QuotaExceededError");
+          write.call(this, key, value);
+        };
+      });
+    const title = await startRefundDocument(page);
+    await page.getByRole("button", { name: "Publish document" }).click();
+    const dialog = page.getByRole("dialog", { name: "Check changes" });
+    await dialog.getByRole("button", { name: "Publish document" }).click();
+    await expect(
+      dialog.getByRole("button", { name: "Check submission status" }),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Continue editing" }).click();
+    await expect(
+      page.getByRole("button", { name: "Save draft" }),
+    ).toBeDisabled();
+    if (scenario === "invalid receipt date") {
+      await page.evaluate(() => {
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith("concord:context-edit:"))
+            localStorage.removeItem(key);
+          if (key.startsWith("concord:submission:")) {
+            const record = JSON.parse(localStorage.getItem(key)!);
+            localStorage.setItem(
+              key,
+              JSON.stringify({ ...record, savedAt: 8640000000000001 }),
+            );
+          }
+        }
+      });
+      await page.goto("/product-workspace/artifacts");
+      await expect(
+        page.getByRole("link", { name: "New document" }).first(),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: /Check submission: Card refunds/ }),
+      ).toHaveCount(0);
+      return;
+    }
+    if (scenario.startsWith("reverted")) await title.clear();
+    await page.goto("/product-workspace/artifacts");
+    await page.getByRole("button", { name: "Discard local copy" }).click();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    if (scenario === "reverted with failed receipt removal") {
+      await page.evaluate(() => {
+        const remove = Storage.prototype.removeItem;
+        Storage.prototype.removeItem = function (key) {
+          if (key.startsWith("concord:submission:"))
+            throw new DOMException("Blocked");
+          remove.call(this, key);
+        };
+      });
+    }
+    await page
+      .getByRole("link", { name: "Check submission: Card refunds" })
+      .click();
+    if (scenario.startsWith("kept")) {
+      await expect(title).toHaveValue("Card refunds");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await page.getByRole("button", { name: "Publish document" }).click();
+        if (attempt)
+          await dialog
+            .getByRole("button", { name: "Publish document" })
+            .click();
+        await dialog
+          .getByRole("button", { name: "Check submission status" })
+          .click();
+        await expect(dialog.getByText(/No submission was found/)).toBeVisible();
+        await dialog.getByRole("button", { name: "Continue editing" }).click();
+        await expect(title).toHaveValue("Card refunds");
+        await expect(
+          page.getByRole("button", { name: "Save draft" }),
+        ).toBeEnabled();
+        await page.reload();
+        await expect(title).toHaveValue("Card refunds");
+        await expect(
+          page.getByRole("button", { name: "Save draft" }),
+        ).toBeEnabled();
+      }
+      return;
+    }
+    await expect(page.getByText("No submission was found.")).toBeVisible();
+    if (scenario === "reverted with failed receipt removal") {
+      await expect(
+        page.getByText(/could not clear the submission status/),
+      ).toBeVisible();
+      await page.reload();
+      await expect(page.getByText("No submission was found.")).toBeVisible();
+    }
+    await page.getByRole("link", { name: "All documents" }).click();
+    await expect(
+      page.getByRole("link", {
+        name: /Check submission: Card refunds|Restore unsaved edits: Card refunds/,
+      }),
+    ).toHaveCount(0);
+  });
+
+test("reverting a new document clears its status and recovery entry", async ({
+  page,
+}) => {
+  const title = await startRefundDocument(page);
+  const unsaved = page.getByText("Unsaved edits", { exact: true });
+  await expect(unsaved).toBeVisible();
+  await title.clear();
+  await expect(unsaved).toBeHidden();
+  await page.goto("/product-workspace/artifacts");
+  await expectNoDocumentRecovery(page);
+});
+
+test("reverting a restored new document clears its copy and reloads a blank editor", async ({
+  page,
+}) => {
+  const title = await startRefundDocument(page);
+  await page.goto("/product-workspace/artifacts");
+  await page
+    .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+    .click();
+  await expect(title).toHaveValue("Card refunds");
+  await title.clear();
+  await expect(page.getByText(/unsaved edits/i)).toHaveCount(0);
+  await expect(page).toHaveURL(/newDocument=true/);
+  await page.reload();
+  await expect(title).toHaveValue("");
+  await page.getByRole("link", { name: "All documents" }).click();
+  await expectNoDocumentRecovery(page);
+});
+
+for (const action of [
+  "reverting",
+  "saving",
+  "saving before editing",
+  "saving without further edits",
+])
+  test(`${action} a document preserves newer edits in another tab`, async ({
+    page,
+    context,
+  }) => {
+    const title = await startRefundDocument(page);
+    const second = await context.newPage();
+    await second.goto("/product-workspace/artifacts");
+    await second
+      .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+      .click();
+    const secondTitle = second.getByLabel("Title", { exact: true });
+    await expect(secondTitle).toHaveValue("Card refunds");
+    if (action === "saving without further edits")
+      await title.fill("Card refunds in dollars");
+    else if (action !== "saving before editing")
+      await secondTitle.fill("Card refunds in euros");
+    if (action !== "reverting") {
+      let savedId: string;
+      await page.route(`**${base}/drafts`, (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        savedId = route.request().postDataJSON().requestId;
+        return route.fulfill({ json: savedDocument });
+      });
+      await page
+        .getByRole("button", { name: "Save draft", exact: true })
+        .click();
+      await expect(page).toHaveURL(/\/drafts\/1$/);
+      await page.goto("/product-workspace/artifacts");
+      if (action === "saving before editing") {
+        await secondTitle.fill("Card refunds in euros");
+        await page.reload();
+      }
+      if (action !== "saving without further edits")
+        await expect(
+          page.getByRole("link", {
+            name: "Restore unsaved edits: Card refunds in euros",
+          }),
+        ).toBeVisible();
+      await second.route(`**${base}/drafts`, (route) =>
+        route.request().method() !== "POST"
+          ? route.fallback()
+          : route.request().postDataJSON().requestId === savedId
+            ? route.fulfill({
+                status: 409,
+                json: {
+                  error: {
+                    code: "draft_changed",
+                    message: "This save was already used.",
+                  },
+                },
+              })
+            : route.fulfill({ json: { ...savedDocument, number: 2 } }),
+      );
+      await second
+        .getByRole("button", { name: "Save draft", exact: true })
+        .click();
+      const separate = second.getByRole("button", {
+        name: "Save as separate draft",
+      });
+      await separate.scrollIntoViewIfNeeded();
+      if (
+        action === "saving before editing" ||
+        action === "saving without further edits"
+      ) {
+        await second.reload();
+        await expect(secondTitle).toHaveValue(
+          action === "saving before editing"
+            ? "Card refunds in euros"
+            : "Card refunds",
+        );
+        await expect(separate).toBeVisible();
+      }
+      await second.screenshot({ path: test.info().outputPath("separate.png") });
+      await separate.click();
+      await expect(second).toHaveURL(/\/drafts\/2\?documents=/);
+      return;
+    } else {
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await page.getByRole("button", { name: "Discard unsaved edits" }).click();
+      await expect(title).toHaveValue("Card refunds");
+      await title.fill("Card refunds in dollars");
+      const warning = page.waitForEvent("dialog");
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await page.getByRole("link", { name: "All documents" }).click();
+      expect((await warning).message()).toContain("Leave without saving");
+      await expect(title).toHaveValue("Card refunds in dollars");
+      await title.clear();
+    }
+    await page.goto("/product-workspace/artifacts");
+    await expect(
+      page.getByRole("link", {
+        name: "Restore unsaved edits: Card refunds in euros",
+      }),
+    ).toBeVisible();
+  });
+
+for (const kind of ["published", "AI-assisted"])
+  test(`saves a separate ${kind} document when the first request ID was used`, async ({
+    page,
+  }) => {
+    const { path, baseRevision, artifact } = savedDocument;
+    const title = page.getByLabel("Title", { exact: true });
+    if (kind === "published") {
+      await page.route(`**${base}/artifact?*`, (route) =>
+        route.fulfill({
+          json: {
+            artifact: { ...artifact, path, properties: {} },
+            indexedRevision: baseRevision,
+          },
+        }),
+      );
+      await page.goto(
+        `/product-workspace/changes/${draftId}?path=${path}&revision=${baseRevision}&product=true&q=refund&sort=az`,
+      );
+      await title.fill("Updated refund limit");
+    } else {
+      await page.route(`**${base}/changes/draft-document`, (route) =>
+        route.fulfill({
+          json: {
+            title: "Updated refund limit",
+            markdown: "Refunds are capped.",
+            questions: [],
+            citations: [],
+            related: { matches: [], version: "c".repeat(64) },
+            assistance: {
+              runId: draftId,
+              sources: [],
+              revision: baseRevision,
+              signature: "b".repeat(64),
+            },
+          },
+        }),
+      );
+      await startRefundDocument(page);
+      await page.getByRole("button", { name: "Draft with AI" }).click();
+      await expect(title).toHaveValue("Updated refund limit");
+    }
+    const release = Promise.withResolvers<void>();
+    const requests: { requestId: string; assistance?: unknown }[] = [];
+    await page.route(`**${base}/drafts`, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      requests.push(route.request().postDataJSON());
+      if (kind === "published" && requests.length === 1) await release.promise;
+      if (requests.length === 2)
+        return route.fulfill({
+          status: 503,
+          json: { error: { message: "Save response lost." } },
+        });
+      return requests.length === 1
+        ? route.fulfill({
+            status: 409,
+            json: {
+              error: {
+                code: "draft_changed",
+                message: "This save was already used.",
+              },
+            },
+          })
+        : route.fulfill({ json: savedDocument });
+    });
+    await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    const restore = page.getByRole("link", {
+      name: "Restore unsaved edits: Updated refund limit",
+    });
+    if (kind === "published") {
+      await expect.poll(() => requests.length).toBe(1);
+      await page.getByRole("link", { name: "All stories" }).click();
+      await expectStoryFilters(page, "refund");
+      const conflict = page.waitForResponse(
+        (response) =>
+          response.status() === 409 &&
+          response.url().endsWith(`${base}/drafts`),
+      );
+      release.resolve();
+      await conflict;
+      await restore.click();
+      await expect(
+        page.getByRole("link", { name: "All stories" }),
+      ).toHaveAttribute("href", /q=refund/);
+    }
+    if (kind === "AI-assisted") {
+      const warning = page.getByText(/will not include the AI sources/);
+      await expect(warning).toBeVisible();
+      await page.route(`**${base}/changes/suggest`, (route) =>
+        route.fulfill({
+          json: {
+            edits: [{ field: "markdown", before: "capped", after: "limited" }],
+            citations: [],
+            questions: [],
+            assistance: {
+              runId: draftId,
+              sources: [],
+              revision: baseRevision,
+              signature: "c".repeat(64),
+            },
+          },
+        }),
+      );
+      await page
+        .getByRole("textbox", { name: "Follow-up" })
+        .fill("Clarify the limit.");
+      await page.getByRole("button", { name: "Refine", exact: true }).click();
+      await expect(warning).toBeHidden();
+      await page.getByRole("button", { name: "Undo refinement" }).click();
+      await expect(warning).toBeVisible();
+    }
+    const separate = page.getByRole("button", {
+      name: "Save as separate draft",
+    });
+    const publish = page.getByRole("button", { name: "Publish document" });
+    await expect(publish).toHaveCount(0);
+    await separate.click();
+    await expect(page.getByText("Save response lost.")).toBeVisible();
+    await page.goto("/product-workspace/artifacts");
+    await restore.click();
+    await expect(separate).toBeVisible();
+    await expect(publish).toHaveCount(0);
+    if (kind === "AI-assisted") {
+      const generated = page.waitForRequest(`**${base}/changes/draft-document`);
+      await page.getByRole("button", { name: "Draft with AI" }).click();
+      expect((await generated).postDataJSON().requestId).toBe(
+        requests[1]!.requestId,
+      );
+      await expect(
+        page.getByText(/will not include the AI sources/),
+      ).toBeHidden();
+    }
+    await separate.click();
+    if (kind === "published")
+      await expect(page).toHaveURL(/\/drafts\/1\?q=refund&sort=az/);
+    else await expect(page).toHaveURL(/\/drafts\/1\?documents=/);
+    expect(requests[1]!.requestId).not.toBe(requests[0]!.requestId);
+    expect(requests[2]!.requestId).toBe(requests[1]!.requestId);
+    if (kind === "AI-assisted") {
+      expect(requests[0]!.assistance).toBeDefined();
+      expect(requests[2]!.assistance).toBeDefined();
+    }
+    expect(requests[1]!.assistance).toBeUndefined();
+  });
+
+test("reverting after a failed write clears the last saved local copy", async ({
+  page,
+}) => {
+  const title = await startRefundDocument(page);
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("concord:context-edit:"))
+        throw new DOMException("Full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  });
+  await title.fill("Refund limit");
+  await expect(page.getByText(/could not keep your edits/)).toBeVisible();
+  await title.clear();
+  await page.goto("/product-workspace/artifacts");
+  await expectNoDocumentRecovery(page);
+});
+
+async function blockLocalStorage(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Storage blocked", "SecurityError");
+      },
+    });
+  });
+}
+
+for (const blocked of [true, false])
+  test(
+    blocked
+      ? "discarding in-memory edits works when storage never saved a copy"
+      : "undoing discard keeps both the old edits and the next edit recoverable",
+    async ({ page }) => {
+      let latest = savedDocument;
+      await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+        route.fulfill({ json: latest }),
+      );
+      await page.goto(`/product-workspace/drafts/${draftNumber}`);
+      const body = page.getByLabel("Markdown body", { exact: true });
+      await expect(body).toHaveValue(savedDocument.artifact.markdown);
+      if (blocked) await blockLocalStorage(page);
+      await body.fill("Unsaved rule.");
+      latest = {
+        ...latest,
+        updatedAt: "2026-01-02T00:00:00.000Z",
+        artifact: { ...latest.artifact, markdown: "Updated shared rule." },
+      };
+      await page
+        .getByRole("button", {
+          name: "Discard unsaved edits and view saved draft",
+        })
+        .click();
+      await expect(body).toHaveValue(latest.artifact.markdown);
+      if (!blocked) {
+        await page.getByRole("button", { name: "Undo", exact: true }).click();
+        await body.fill("My next edit.");
+        await page.goto("/product-workspace/artifacts");
+        await expect(
+          page.getByRole("link", {
+            name: /Restore unsaved edits: Refund limit/,
+          }),
+        ).toHaveCount(2);
+      }
+    },
+  );
+
+test("discard keeps the story open when its saved local copy becomes inaccessible", async ({
+  page,
+}) => {
+  await page.route(`**${base}/drafts`, (route) =>
+    route.fulfill({ status: 503, json: { error: { message: "Offline" } } }),
+  );
+  await page.goto("/product-workspace/product");
+  await page.locator("#start-story").click();
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("Print receipts");
+  await expect(page.getByText("Save failed", { exact: true })).toBeVisible();
+  await blockLocalStorage(page);
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Discard changes" })
+    .click();
+  await expect(
+    page.getByText("Concord could not remove the local copy of your edits."),
+  ).toBeVisible();
+  await expect(title).toHaveValue("Print receipts");
+});
+
+test("failed local discard keeps the document editor open", async ({
+  page,
+}) => {
+  const title = await startRefundDocument(page);
+  await page.evaluate(() => {
+    Storage.prototype.removeItem = () => {
+      throw new DOMException("Storage blocked", "SecurityError");
+    };
+  });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Discard unsaved edits" }).click();
+  await expect(
+    page.getByText("Concord could not remove the local copy of your edits."),
+  ).toBeVisible();
+  await expect(title).toHaveValue("Card refunds");
+});
+
+test("reverting a document still works when local storage is blocked", async ({
+  page,
+}) => {
+  const title = await startRefundDocument(page);
+  await blockLocalStorage(page);
+  await title.clear();
+  await expect(
+    page.getByText("Concord could not remove the local copy of your edits."),
+  ).toBeVisible();
+  await expect(title).toHaveValue("");
+  await expect(page.getByText("Unsaved edits", { exact: true })).toBeHidden();
+});
+
 test("recovers a document while its custom repository path is incomplete", async ({
   page,
 }) => {
@@ -1793,6 +2398,337 @@ const savedDocument = {
   },
 };
 
+test("returning from an abandoned draft keeps the document tab and filters", async ({
+  page,
+}) => {
+  const draft = { ...savedDocument, status: "abandoned" };
+  await page.route(`**${base}/drafts*`, (route) =>
+    route.fulfill({ json: { drafts: [draft] } }),
+  );
+  await page.route(`**${base}/drafts/1`, (route) =>
+    route.fulfill({ json: draft }),
+  );
+  await page.goto("/product-workspace/artifacts?q=refund");
+  const drafts = page.getByRole("tab", { name: /^Drafts/ });
+  await drafts.click();
+  await page.getByText(/Abandoned drafts/).click();
+  await page.getByRole("link", { name: "Refund limit" }).click();
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  await expect(drafts).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: /^Published/ }).click();
+  await expect(
+    page.getByRole("searchbox", { name: "Search documents" }),
+  ).toHaveValue("refund");
+});
+
+for (const [kind, filtered] of [
+  ["document", true],
+  ["story", true],
+  ["story", false],
+] as const)
+  test(`returns to the ${filtered ? "filtered" : "unfiltered"} documents after editing a published ${kind}`, async ({
+    page,
+  }) => {
+    const source =
+      kind === "story" ? await mockReceiptStory(page) : savedDocument;
+    const { path, baseRevision } = source;
+    const artifact = {
+      ...source.artifact,
+      path,
+      properties: {},
+      links: [],
+      errors: [],
+      authoritative: true,
+    };
+    const collection = {
+      indexStatus: "current",
+      sourceStatus: "current",
+      indexedRevision: baseRevision,
+      sourceRevision: baseRevision,
+    };
+    await page.route(/\/artifacts(?:\?|$)/, (route) =>
+      route.request().url().includes("/api/")
+        ? route.fulfill({ json: { ...collection, artifacts: [artifact] } })
+        : route.fallback(),
+    );
+    await page.route(`**${base}/artifact?*`, (route) =>
+      route.fulfill({
+        json: {
+          ...collection,
+          artifact,
+          incomingRelationships: [],
+          outgoingRelationships: [],
+          backlinks: [],
+        },
+      }),
+    );
+    await page.goto(
+      filtered
+        ? `/product-workspace/artifacts?q=${artifact.title.split(" ")[0]}&type=${artifact.type}&status=proposed`
+        : "/product-workspace/artifacts",
+    );
+    await page
+      .getByRole("link", { name: new RegExp(artifact.title) })
+      .first()
+      .click();
+    await page.getByRole("button", { name: `Edit ${kind}` }).click();
+    const title = page.getByLabel("Title", { exact: true });
+    await expect(title).toHaveValue(artifact.title);
+    if (!filtered) {
+      await page.route(`**${base}/drafts`, (route) =>
+        route.fulfill({ status: 503, json: { error: { message: "Offline" } } }),
+      );
+      await title.fill("Print receipts");
+      await expect(
+        page.getByText("Save failed", { exact: true }),
+      ).toBeVisible();
+      page.on("dialog", (dialog) => dialog.accept());
+      await page.getByRole("link", { name: "All documents" }).click();
+      await page
+        .getByRole("link", { name: "Restore unsaved edits: Print receipts" })
+        .click();
+      await expect(title).toHaveValue("Print receipts");
+    }
+    await page.getByRole("link", { name: "All documents" }).click();
+    await expect(
+      page.getByRole("searchbox", { name: "Search documents" }),
+    ).toHaveValue(filtered ? artifact.title.split(" ")[0]! : "");
+    if (filtered)
+      await expect(page).toHaveURL(
+        new RegExp(`type=.*${artifact.type}.*status=.*proposed`),
+      );
+  });
+
+test("reverting all local document edits clears the recovery entry", async ({
+  page,
+}) => {
+  const { artifact, path, baseRevision } = savedDocument;
+  await page.route(`**${base}/artifact?*`, (route) =>
+    route.fulfill({
+      json: {
+        artifact: { ...artifact, path, properties: {} },
+        indexedRevision: baseRevision,
+      },
+    }),
+  );
+  await page.goto(
+    `/product-workspace/changes/${draftId}?path=${path}&revision=${baseRevision}`,
+  );
+  const title = page.getByLabel("Title", { exact: true });
+  const body = page.getByLabel("Markdown body", { exact: true });
+  const unsaved = page.getByText("Unsaved edits", { exact: true });
+  await title.fill("Refund policy");
+  await body.fill("Refund only settled payments.");
+  await page.getByRole("link", { name: "All documents" }).click();
+  await page.reload();
+  const release = Promise.withResolvers<void>();
+  await page.route(`**${base}/artifact?*`, async (route) => {
+    await release.promise;
+    await route.fallback();
+  });
+  await page
+    .getByRole("link", { name: "Restore unsaved edits: Refund policy" })
+    .click();
+  await expect(body).toHaveValue("Refund only settled payments.");
+  await title.fill(artifact.title);
+  await expect(unsaved).toBeVisible();
+  await body.fill(artifact.markdown);
+  release.resolve();
+  await expect(unsaved).toBeHidden();
+  await page.getByRole("link", { name: "All documents" }).click();
+  await expectNoDocumentRecovery(page);
+});
+
+const review = {
+  head: { branch: "refunds", revision: "b".repeat(40) },
+  target: { branch: "main", revision: savedDocument.baseRevision },
+  pullRequest: { number: 17, url: "https://git.example.test/context/pulls/17" },
+};
+
+test("reverting an open review restores the review after reload", async ({
+  page,
+}) => {
+  const draft = {
+    ...savedDocument,
+    status: "reviewing",
+    review: { ...review, state: "open" },
+  };
+  for (const id of [draftNumber, draftId])
+    await page.route(`**${base}/drafts/${id}`, (route) =>
+      route.fulfill({ json: draft }),
+    );
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  const edit = page.getByRole("button", { name: "Edit review" });
+  await edit.click();
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("Larger refund limit");
+  await page.reload();
+  await expect(title).toHaveValue("Larger refund limit");
+  await expect(page.getByText(/restored your unsaved edits/)).toBeVisible();
+  await title.fill(draft.artifact.title);
+  await expect(page.getByText("Matches the version in review.")).toBeVisible();
+  await page.reload();
+  await expect(edit).toBeVisible();
+});
+
+for (const state of ["closed", "merged"])
+  test(`a review ${state} during editing allows a separate document draft`, async ({
+    page,
+  }) => {
+    const draft = {
+      ...savedDocument,
+      status: "reviewing",
+      review: { ...review, state: "open" },
+    };
+    for (const id of [draftNumber, draftId])
+      await page.route(`**${base}/drafts/${id}`, (route) =>
+        route.fulfill({ json: draft }),
+      );
+    await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    await page.getByRole("button", { name: "Edit review" }).click();
+    await page.getByLabel("Title", { exact: true }).fill("Higher refund limit");
+    draft.review.state = state;
+    if (state === "merged")
+      Object.assign(draft, {
+        status: "published",
+        publishedRevision: "c".repeat(40),
+      });
+    await expect(
+      page.getByText(
+        state === "closed" ? /The review is closed/ : /The review was merged/,
+      ),
+    ).toBeVisible({
+      timeout: 10000,
+    });
+    await page.route(`**${base}/drafts`, (route) =>
+      route.fulfill({ json: savedDocument }),
+    );
+    const request = page.waitForRequest(
+      (req) => req.method() === "POST" && req.url().endsWith("/drafts"),
+    );
+    await page.getByRole("button", { name: "Save as separate draft" }).click();
+    const data = (await request).postDataJSON();
+    expect(data.reviewUpdate).toBeUndefined();
+    expect(data.baseRevision).toBe(
+      state === "merged" ? "c".repeat(40) : draft.baseRevision,
+    );
+    expect(data.artifact.title).toBe("Higher refund limit");
+  });
+
+test("shows a closed document review without an active review label", async ({
+  page,
+}) => {
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({
+      json: {
+        ...savedDocument,
+        status: "reviewing",
+        review: { ...review, state: "closed" },
+      },
+    }),
+  );
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  await expect(page.getByText("Review closed", { exact: true })).toBeVisible();
+  await expect(page.getByText("In review", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Revise changes" }).click();
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+    savedDocument.artifact.title,
+  );
+  await expect(page.getByText(/from this device/i)).toHaveCount(0);
+});
+
+test("keeps filters when another editor starts a shared story first", async ({
+  page,
+}) => {
+  const story = await mockReceiptStory(page);
+  let conflict = false;
+  await page
+    .context()
+    .route(`**${base}/drafts/${draftNumber}`, (route) =>
+      route.fulfill({ json: story }),
+    );
+  await page.route(`**${base}/artifact?*`, (route) =>
+    route.fulfill({
+      json: {
+        artifact: { ...story.artifact, path: story.path, properties: {} },
+        indexedRevision: story.baseRevision,
+      },
+    }),
+  );
+  await page.route(`**${base}/stories/drafts`, (route) =>
+    route.fulfill({ json: { drafts: conflict ? [story] : [] } }),
+  );
+  await page.route(`**${base}/drafts`, (route) => {
+    conflict = true;
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: {
+          code: "story_edit_started",
+          message: "Another editor started editing.",
+        },
+      },
+    });
+  });
+  await page.goto(
+    `/product-workspace/changes/2ec2e12b-826b-4eb8-a51b-49912c035be3?path=${story.path}&revision=${story.baseRevision}&q=receipt&sort=az`,
+  );
+  await page.getByLabel("Title", { exact: true }).fill("Refund receipts");
+  const link = page.getByRole("link", {
+    name: "Open shared changes in a new tab",
+  });
+  const opened = page.waitForEvent("popup");
+  await link.click();
+  const shared = await opened;
+  await shared.getByRole("link", { name: "All stories" }).click();
+  await expectStoryFilters(shared, "receipt");
+});
+
+test("keeps story filters when opening an updated review", async ({ page }) => {
+  const story = await mockReceiptStory(page);
+  await page.route(`**${base}/drafts/2`, (route) =>
+    route.fulfill({
+      json: { ...story, number: 2, updatedReviewNumber: draftNumber },
+    }),
+  );
+  await page.goto("/product-workspace/drafts/2?q=receipt&sort=az");
+  await page.getByRole("link", { name: "Open review" }).click();
+  await page.getByRole("link", { name: "All stories" }).click();
+  await expectStoryFilters(page, "receipt");
+});
+
+test("returns to the filtered review list after editing a story review", async ({
+  page,
+}) => {
+  const story = await mockReceiptStory(page);
+  const draft = {
+    ...story,
+    status: "reviewing",
+    review: { ...review, state: "open" },
+  };
+  await page.route(`**${base}/stories/drafts`, (route) =>
+    route.fulfill({ json: { drafts: [draft] } }),
+  );
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({ json: draft }),
+  );
+  await page.goto("/product-workspace/product?tab=reviews&q=receipt&sort=az");
+  await page.getByRole("link", { name: "Receipts", exact: true }).click();
+  await page.getByRole("button", { name: "Edit review" }).click();
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+    "Receipts",
+  );
+  await expect(page.getByText(/from this device/i)).toHaveCount(0);
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "All stories" }).click();
+  await expect(page.getByRole("tab", { name: "In review" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("tab", { name: /^Stories/ }).click();
+  await expectStoryFilters(page, "receipt");
+});
+
 test("shows the requester and consulted revision on a saved document", async ({
   page,
 }, info) => {
@@ -1813,6 +2749,15 @@ test("shows the requester and consulted revision on a saved document", async ({
   );
   await page.goto(`/product-workspace/drafts/${draftNumber}`);
   await expect(page.getByText(/Last saved by/)).toBeVisible();
+  await expect(
+    page.getByText(`base ${savedDocument.baseRevision}`, { exact: true }),
+  ).toBeVisible();
+  const body = page.getByLabel("Markdown body", { exact: true });
+  await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+  await body.fill("Refunds cannot exceed the amount paid.");
+  await expect(page.getByText("Unsaved edits", { exact: true })).toBeVisible();
+  await body.fill(savedDocument.artifact.markdown);
+  await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
   await page.getByText("AI draft requested by author@example.com").click();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
@@ -2093,13 +3038,13 @@ test("shows the receipt when a recovered shared draft was already submitted", as
     .getByRole("link", { name: /Restore unsaved edits: Refund limit/ })
     .click();
   await page.getByRole("button", { name: "View submission" }).click();
-  await expect(page).toHaveURL(/\/drafts\/17$/);
+  await expect(page).toHaveURL(/\/drafts\/17\?documents=/);
 });
 
-test("compares restored edits with a competing save and saves a separate proposal", async ({
-  page,
-}, testInfo) => {
-  let latest = savedDocument;
+async function leaveUnsavedDocument(
+  page: Page,
+  latest: () => typeof savedDocument,
+) {
   await page.route(`**${base}/changes/submissions/*`, (route) =>
     route.fulfill({
       status: 404,
@@ -2111,19 +3056,341 @@ test("compares restored edits with a competing save and saves a separate proposa
       },
     }),
   );
-  const writes: string[] = [];
-  page.on("request", (request) => {
-    if (["PATCH", "POST"].includes(request.method()))
-      writes.push(new URL(request.url()).pathname);
-  });
   for (const id of [draftId, draftNumber])
     await page.route(`**${base}/drafts/${id}`, (route) =>
-      route.fulfill({ json: latest }),
+      route.fulfill({ json: latest() }),
     );
   await page.goto(`/product-workspace/drafts/${draftNumber}`);
   const markdown = page.locator('textarea[name="markdown"]');
   await markdown.fill("My unsaved refund rule.");
   await page.goto("/product-workspace/artifacts");
+  return markdown;
+}
+
+test("a failed submission marker write prevents publication but failed cleanup preserves success", async ({
+  page,
+}) => {
+  await startRefundDocument(page);
+  await page.route(`**${base}/changes/preview`, (route) =>
+    route.fulfill({
+      json: {
+        errors: [],
+        contentHash: "a".repeat(64),
+        diff: "+ rule",
+        markdown: "Rule",
+      },
+    }),
+  );
+  let submissions = 0;
+  await page.route(`**${base}/changes/submit`, (route) => {
+    submissions++;
+    return route.fulfill({
+      status: 202,
+      json: { ...savedDocument, number: 17 },
+    });
+  });
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("concord:submitting:")) {
+        Storage.prototype.setItem = write;
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      write.call(this, key, value);
+    };
+    Storage.prototype.removeItem = function (key) {
+      if (key.startsWith("concord:submitting:"))
+        throw new DOMException("Blocked");
+      remove.call(this, key);
+    };
+  });
+  await page.getByRole("button", { name: "Publish document" }).click();
+  const publish = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Publish document" });
+  await publish.click();
+  await expect(
+    page.getByText(/Your changes have not been submitted/),
+  ).toBeVisible();
+  expect(submissions).toBe(0);
+  await publish.click();
+  await expect(page).toHaveURL(/\/drafts\/17(?:\?|$)/);
+  expect(submissions).toBe(1);
+});
+
+for (const scenario of [
+  "reloading",
+  "saving later edits",
+  "checking in another tab",
+  "checking without Web Locks",
+  "closing the status dialog",
+  "checking after the submitting tab closes",
+])
+  test(`a saved document waits for submission status before ${scenario}`, async ({
+    page,
+  }) => {
+    await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+      route.fulfill({ json: savedDocument }),
+    );
+    await page.route(`**${base}/changes/preview`, (route) =>
+      route.fulfill({
+        json: {
+          errors: [],
+          contentHash: "a".repeat(64),
+          diff: "+ rule",
+          markdown: "Rule",
+        },
+      }),
+    );
+    const release = Promise.withResolvers<void>();
+    await page.route(`**${base}/changes/submit`, async (route) => {
+      if (scenario.startsWith("checking")) await release.promise;
+      await route.abort();
+    });
+    await page.context().route(`**${base}/changes/submissions/*`, (route) =>
+      route.fulfill({
+        status: 404,
+        json: { error: { code: "submission_not_found", message: "Not found" } },
+      }),
+    );
+    await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    const body = page.getByLabel("Markdown body", { exact: true });
+    if (scenario === "saving later edits") await body.fill("First rule.");
+    await page.getByRole("button", { name: "Publish document" }).click();
+    const dialog = page.getByRole("dialog", { name: "Check changes" });
+    await dialog.getByRole("button", { name: "Publish document" }).click();
+    if (scenario.startsWith("checking")) {
+      const other = await page.context().newPage();
+      if (
+        scenario === "checking without Web Locks" ||
+        scenario === "checking after the submitting tab closes"
+      )
+        await other.addInitScript(() =>
+          Object.defineProperty(navigator, "locks", { value: undefined }),
+        );
+      await other.goto("/product-workspace/artifacts");
+      await other.getByRole("button", { name: "Discard local copy" }).click();
+      await expect(other.getByText(/Submission in progress/)).toBeVisible();
+      for (const id of [draftNumber, draftId])
+        await other.route(`**${base}/drafts/${id}`, (route) =>
+          route.fulfill({ json: savedDocument }),
+        );
+      await other.goto(page.url());
+      if (scenario === "checking after the submitting tab closes") {
+        await page.close();
+        await other
+          .getByRole("link", { name: "Check submission status" })
+          .click();
+        await expect(other.getByText(/Submission in progress/)).toBeVisible();
+        await other.route(`**${base}/changes/submissions/*`, (route) =>
+          route.fulfill({ json: { number: 17 } }),
+        );
+        release.resolve();
+        await other
+          .getByRole("button", { name: "Check submission status" })
+          .click();
+        await other.getByRole("button", { name: "View submission" }).click();
+        await expect(other).toHaveURL(/\/drafts\/17(?:\?|$)/);
+        return;
+      }
+      await other
+        .getByRole("link", { name: "Check submission status" })
+        .click();
+      if (scenario === "checking without Web Locks") {
+        await expect(other.getByText(/Submission in progress/)).toBeVisible();
+        release.resolve();
+        await expect(
+          dialog.getByRole("button", { name: "Check submission status" }),
+        ).toBeVisible();
+        await other
+          .getByRole("button", { name: "Check submission status" })
+          .click();
+      } else
+        await expect
+          .poll(() =>
+            other.evaluate(async () =>
+              (await navigator.locks.query()).pending?.some((lock) =>
+                lock.name?.startsWith("concord:submission:"),
+              ),
+            ),
+          )
+          .toBe(true);
+      release.resolve();
+      await expect(
+        other.getByRole("link", { name: "Open saved draft" }),
+      ).toBeVisible();
+      return;
+    }
+    await expect(
+      dialog.getByRole("button", { name: "Check submission status" }),
+    ).toBeVisible();
+    if (scenario === "closing the status dialog") {
+      await page.route(`**${base}/changes/submissions/*`, async (route) => {
+        await release.promise;
+        await route.fulfill({
+          json: { number: 17, artifact: savedDocument.artifact },
+        });
+      });
+      await dialog
+        .getByRole("button", { name: "Check submission status" })
+        .click();
+      await dialog.getByRole("button", { name: "Continue editing" }).click();
+      await expect(dialog).toHaveCount(0);
+      release.resolve();
+      await expect(page).toHaveURL(/\/drafts\/17(?:\?|$)/);
+      return;
+    }
+    await dialog.getByRole("button", { name: "Continue editing" }).click();
+    if (scenario === "reloading") {
+      await page.route(`**${base}/drafts/${draftId}`, (route) =>
+        route.fulfill({ json: savedDocument }),
+      );
+      await page.reload();
+      await page.getByRole("link", { name: "Check submission status" }).click();
+      await page.getByRole("link", { name: "Open saved draft" }).click();
+      await expect(body).toHaveValue(savedDocument.artifact.markdown);
+      await expect(page.getByRole("button", { name: "Abandon" })).toBeEnabled();
+      return;
+    }
+    await body.fill("Later rule.");
+    const save = page.getByRole("button", { name: "Save draft" });
+    await expect(save).toBeDisabled();
+    await expect(dialog).toBeHidden();
+    const reopened = await page.context().newPage();
+    await reopened.route(`**${base}/drafts/${draftNumber}`, (route) =>
+      route.fulfill({ json: savedDocument }),
+    );
+    await reopened.goto(page.url());
+    await expect(
+      reopened.getByRole("button", { name: "Save draft" }),
+    ).toBeDisabled();
+    await expect(
+      reopened.getByRole("button", { name: "Abandon" }),
+    ).toBeDisabled();
+    await expect(
+      reopened.getByRole("link", { name: "Check submission status" }),
+    ).toBeVisible();
+    await reopened.close();
+    await page.getByRole("button", { name: "Check submission status" }).click();
+    await dialog
+      .getByRole("button", { name: "Check submission status" })
+      .click();
+    await expect(dialog.getByText(/No submission was found/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Continue editing" }).click();
+    await expect(save).toBeEnabled();
+    await expect(body).toHaveValue("Later rule.");
+  });
+
+test("a saved document warns before leaving edits that another tab prevented storing", async ({
+  page,
+  context,
+}) => {
+  let latest = savedDocument;
+  for (const id of [draftId, draftNumber])
+    await context.route(`**${base}/drafts/${id}`, (route) =>
+      route.fulfill({ json: latest }),
+    );
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  const body = page.getByLabel("Markdown body", { exact: true });
+  await body.fill("First rule.");
+  const second = await context.newPage();
+  await second.goto("/product-workspace/artifacts");
+  await second
+    .getByRole("link", { name: /Restore unsaved edits: Refund limit/ })
+    .click();
+  await second.locator('textarea[name="markdown"]').fill("Another rule.");
+  await body.fill("Only in this tab.");
+  await page.locator("#draft-type").selectOption("story");
+  const warning = page.waitForEvent("dialog");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("link", { name: "All documents" }).click();
+  expect((await warning).message()).toContain("Leave without saving");
+  await expect(body).toHaveValue("Only in this tab.");
+  await page.locator("#draft-type").selectOption("feature");
+  await page.getByLabel("Title", { exact: true }).fill("My local rule");
+  latest = {
+    ...savedDocument,
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    artifact: { ...savedDocument.artifact, markdown: "Updated shared rule." },
+  };
+  const discard = page.getByRole("button", {
+    name: "Discard unsaved edits and view saved draft",
+  });
+  await expect(discard).toBeVisible({ timeout: 10000 });
+  await discard.click();
+  await expect(body).toHaveValue(latest.artifact.markdown);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("link", { name: "All documents" }).click();
+  await expect(page).toHaveURL(/\/artifacts/);
+  await expect(
+    page.getByRole("link", { name: /Restore unsaved edits: My local rule/ }),
+  ).toBeVisible();
+  await page
+    .getByRole("link", { name: /Restore unsaved edits: Refund limit/ })
+    .click();
+  await expect(page.locator('textarea[name="markdown"]')).toHaveValue(
+    "Another rule.",
+  );
+});
+
+test("restoring an edit already saved by the server offers the shared draft", async ({
+  page,
+}) => {
+  let latest = savedDocument;
+  await leaveUnsavedDocument(page, () => latest);
+  latest = {
+    ...latest,
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    artifact: { ...latest.artifact, markdown: "My unsaved refund rule." },
+  };
+  await page
+    .getByRole("link", { name: /Restore unsaved edits: Refund limit/ })
+    .click();
+  await expect(page.getByText("Matches the saved draft.")).toBeVisible();
+  await page.getByRole("link", { name: "Open saved draft" }).click();
+  await expect(page.getByLabel("Markdown body", { exact: true })).toHaveValue(
+    latest.artifact.markdown,
+  );
+  await page.goto("/product-workspace/artifacts");
+  await expectNoDocumentRecovery(page);
+});
+
+test("a later shared save does not recreate reverted document edits", async ({
+  page,
+}) => {
+  let latest = savedDocument;
+  const body = await leaveUnsavedDocument(page, () => latest);
+  await page
+    .getByRole("link", { name: /Restore unsaved edits: Refund limit/ })
+    .click();
+  await expect(page.getByText(/restored your unsaved edits/)).toBeVisible();
+  await body.fill(savedDocument.artifact.markdown);
+  await expect(page.getByText("Matches the saved draft.")).toBeVisible();
+  latest = {
+    ...savedDocument,
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    artifact: { ...savedDocument.artifact, markdown: "Another author's rule." },
+  };
+  await expect(body).toHaveValue(latest.artifact.markdown, { timeout: 10000 });
+  await expect(page.getByText("Unsaved edits", { exact: true })).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Continue as a separate proposal" }),
+  ).toBeHidden();
+  await page.getByRole("link", { name: "All documents" }).click();
+  await expectNoDocumentRecovery(page);
+});
+
+test("compares restored edits with a competing save and saves a separate proposal", async ({
+  page,
+}, testInfo) => {
+  let latest = savedDocument;
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (["PATCH", "POST"].includes(request.method()))
+      writes.push(new URL(request.url()).pathname);
+  });
+  const markdown = await leaveUnsavedDocument(page, () => latest);
   latest = {
     ...savedDocument,
     updatedAt: "2026-01-02T00:00:00.000Z",
@@ -2142,9 +3409,20 @@ test("compares restored edits with a competing save and saves a separate proposa
   await comparison.screenshot({
     path: testInfo.outputPath("competing-save.png"),
   });
+  if (testInfo.project.name === "narrow") {
+    const other = await page.context().newPage();
+    await other.goto("/product-workspace/artifacts");
+    await other.evaluate(() => {
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith("concord:context-edit:"))
+          localStorage.removeItem(key);
+    });
+    await other.close();
+  }
   await comparison
     .getByRole("button", { name: "Continue as a separate proposal" })
     .click();
+  await expect(comparison).toBeHidden();
   await page.reload();
   await expect(markdown).toHaveValue("My unsaved refund rule.");
   const [request] = await Promise.all([
@@ -2165,6 +3443,8 @@ test("compares restored edits with a competing save and saves a separate proposa
 
 for (const entry of [
   "new document",
+  "blocked recovery",
+  "published document",
   "publish resolved document",
   "shared review draft",
   "shared story",
@@ -2176,6 +3456,20 @@ for (const entry of [
     let newBase = "b".repeat(40);
     const oldTarget = { draftId: workspaceId, head: "c".repeat(40) };
     const newTarget = { ...oldTarget, head: "d".repeat(40) };
+    await page.route(`**${base}/drafts/${oldTarget.draftId}`, (route) =>
+      route.fulfill({
+        json: {
+          ...savedDocument,
+          id: oldTarget.draftId,
+          status: "reviewing",
+          review: {
+            ...review,
+            state: "open",
+            head: { ...review.head, revision: newTarget.head },
+          },
+        },
+      }),
+    );
     for (const id of [draftId, draftNumber])
       await page.route(`**${base}/drafts/${id}`, (route) =>
         route.fulfill({ json: { ...savedDocument, reviewUpdate: oldTarget } }),
@@ -2243,6 +3537,27 @@ for (const entry of [
         return route.fulfill({ json: story });
       });
       await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    } else if (entry === "published document") {
+      const { path, baseRevision, artifact } = savedDocument;
+      await page.route(`**${base}/artifact?*`, (route) => {
+        const revision = new URL(route.request().url()).searchParams.get(
+          "revision",
+        );
+        return route.fulfill({
+          json: {
+            artifact: {
+              ...artifact,
+              path,
+              properties: {},
+              title: revision === newBase ? "Resolved title" : artifact.title,
+            },
+            indexedRevision: revision,
+          },
+        });
+      });
+      await page.goto(
+        `/product-workspace/changes/${draftId}?path=${path}&revision=${baseRevision}`,
+      );
     } else if (entry === "local story") {
       await page.goto("/product-workspace/product");
       await page.locator("#start-story").click();
@@ -2273,6 +3588,19 @@ for (const entry of [
       ).toBeVisible();
     }
     await compareLatest();
+    if (entry === "blocked recovery") {
+      await blockLocalStorage(page);
+      await dialog.getByRole("button", { name: "Continue editing" }).click();
+      const discard = dialog.getByRole("button", {
+        name: "Discard resolution",
+      });
+      await expect(discard).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath("resolution.png") });
+      await discard.click();
+      await expect(dialog).toBeHidden();
+      await expect(title).toHaveValue("My proposed title");
+      return;
+    }
     if (entry === "publish resolved document") {
       await page.route(`**${base}/changes/submit`, (route) =>
         route.fulfill({ status: 202, json: { number: 17 } }),
@@ -2280,16 +3608,21 @@ for (const entry of [
       await dialog.getByRole("button", { name: label }).click();
       await expect(page).toHaveURL(/\/drafts\/17$/);
       await page.goto("/product-workspace/artifacts");
-      await expect(
-        page.getByRole("heading", { name: "Documents", exact: true }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("link", { name: /Restore unsaved edits:/ }),
-      ).toHaveCount(0);
+      await expectNoDocumentRecovery(page);
       return;
     }
     await dialog.getByRole("button", { name: "Continue editing" }).click();
     await expect(title).toHaveValue("Resolved title");
+    await expect(page.getByText(/restored .*edits/i)).toHaveCount(0);
+    if (entry === "published document") {
+      await expect(page.getByText(/Save a draft to share/)).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`revision=${newBase}`));
+      await page.reload();
+      await expect(title).toHaveValue("Resolved title");
+      await page.getByRole("link", { name: "All documents" }).click();
+      await expectNoDocumentRecovery(page);
+      return;
+    }
     if (entry === "shared story") {
       await expect(page.getByText("Saved", { exact: true })).toBeVisible();
       await title.fill("Edit after first rebase");
@@ -2302,6 +3635,12 @@ for (const entry of [
       await page.reload();
       await expect(title).toHaveValue("Resolved title");
       return;
+    }
+    if (entry === "shared review draft") {
+      await title.fill(savedDocument.artifact.title);
+      await page.reload();
+      await expect(title).toHaveValue(savedDocument.artifact.title);
+      await expect(page.getByText(/restored your unsaved edits/)).toBeVisible();
     }
     await title.fill("Edited after resolution");
     await page.reload();

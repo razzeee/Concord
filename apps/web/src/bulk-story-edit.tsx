@@ -21,6 +21,7 @@ import {
 } from "@/components/document-pickers";
 import { RichCombobox } from "@/components/rich-combobox";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -49,6 +50,10 @@ type StoryEdit = {
   artifact: DraftArtifactInput;
   draft?: ContextDraft;
 };
+
+function editKey({ draft, path }: StoryEdit) {
+  return draft?.id ?? path;
+}
 
 export function useBulkStoryEdit({
   workspaceId,
@@ -265,6 +270,7 @@ function BulkStoryDialog({
     return artifact === original ? [] : [{ ...edit, artifact }];
   });
   const saving = progress !== undefined || publish.isPending;
+  const changedKeys = new Set(changes.map(editKey));
   const retries = failures?.filter((failure) => failure.retryable);
   const reviewUrl = publish.data?.reviewUrl;
   const storyCount =
@@ -399,10 +405,23 @@ function BulkStoryDialog({
           </ul>
         ) : (
           <>
-            <ul className="max-h-28 overflow-y-auto rounded-md bg-muted px-3 py-2 text-sm">
+            <ul
+              aria-label="Selected stories"
+              tabIndex={0}
+              className="max-h-32 divide-y overflow-y-auto rounded-md bg-muted px-3 text-sm focus-visible:outline-ring"
+            >
               {edits.map((edit) => (
-                <li key={edit.draft?.id ?? edit.path} className="truncate">
-                  {edit.artifact.title || edit.path}
+                <li
+                  key={editKey(edit)}
+                  className="flex items-baseline justify-between gap-3 py-2"
+                >
+                  <span className="min-w-0 wrap-anywhere">
+                    {edit.artifact.title || edit.path}
+                  </span>
+                  {(status || feature || owners.length > 0) &&
+                    !changedKeys.has(editKey(edit)) && (
+                      <Badge variant="secondary">Unchanged</Badge>
+                    )}
                 </li>
               ))}
             </ul>
