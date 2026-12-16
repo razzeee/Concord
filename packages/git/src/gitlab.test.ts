@@ -171,6 +171,26 @@ describe("createGitLabProvider", () => {
     ]);
   });
 
+  it("does not grant push access for a fractional GitLab access level", async () => {
+    const provider = createGitLabProvider(
+      "https://gitlab.example",
+      "token",
+      vi.fn(async () =>
+        jsonResponse([
+          {
+            id: 501,
+            path_with_namespace: "org/app",
+            http_url_to_repo: "https://gitlab.example/org/app.git",
+            permissions: { project_access: { access_level: 30.5 } },
+          },
+        ]),
+      ),
+    );
+    expect(await provider.listRepositories()).toMatchObject([
+      { defaultBranch: "main", permissions: { push: false, admin: false } },
+    ]);
+  });
+
   it("maps 401, 403, 429, and local-network webhook 422 errors cleanly", async () => {
     const provider401 = createGitLabProvider(
       "https://gitlab.example",

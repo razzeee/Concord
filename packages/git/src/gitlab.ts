@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import { commitShaSchema, type CommitStatus } from "@concord/contracts";
 import {
   GitForgeError,
@@ -341,46 +342,47 @@ function parseRetryAt(response: Response): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
+const nonempty = z.string().trim().min(1);
+const accountSchema = z.object({ id: z.int().positive(), username: nonempty });
+const accessSchema = z
+  .object({ access_level: z.int().nonnegative() })
+  .nullish()
+  .catch(null);
+const projectSchema = z.object({
+  id: z.int().positive(),
+  path_with_namespace: nonempty,
+  http_url_to_repo: nonempty,
+  default_branch: nonempty.catch("main"),
+  visibility: z.string().nullish().catch(null),
+  permissions: z
+    .object({ project_access: accessSchema, group_access: accessSchema })
+    .nullish()
+    .catch(null),
+});
+
 function parseProject(
   value: unknown,
   normalizedBaseUrl: string,
 ): GitForgeRepository {
-  if (!isRecord(value)) throw new GitForgeError("git_forge_unavailable");
-  const id = readPositiveInt(value.id);
-  const fullName =
-    typeof value.path_with_namespace === "string"
-      ? value.path_with_namespace.trim()
-      : "";
-  const httpUrl =
-    typeof value.http_url_to_repo === "string"
-      ? value.http_url_to_repo.trim()
-      : "";
-  const defaultBranch =
-    typeof value.default_branch === "string" && value.default_branch.trim()
-      ? value.default_branch.trim()
-      : "main";
-  if (!id || !fullName || !httpUrl) {
-    throw new GitForgeError("git_forge_unavailable");
-  }
-  const permissions = isRecord(value.permissions) ? value.permissions : null;
-  const projectLevel =
-    permissions &&
-    isRecord(permissions.project_access) &&
-    typeof permissions.project_access.access_level === "number"
-      ? permissions.project_access.access_level
-      : 0;
-  const groupLevel =
-    permissions &&
-    isRecord(permissions.group_access) &&
-    typeof permissions.group_access.access_level === "number"
-      ? permissions.group_access.access_level
-      : 0;
-  const accessLevel = Math.max(projectLevel, groupLevel);
+  const parsed = projectSchema.safeParse(value);
+  if (!parsed.success) throw new GitForgeError("git_forge_unavailable");
+  const {
+    id,
+    path_with_namespace: fullName,
+    http_url_to_repo: httpUrl,
+    default_branch: defaultBranch,
+    visibility,
+    permissions,
+  } = parsed.data;
+  const accessLevel = Math.max(
+    permissions?.project_access?.access_level ?? 0,
+    permissions?.group_access?.access_level ?? 0,
+  );
   return {
     id,
     fullName,
     cloneUrl: alignCloneUrl(httpUrl, fullName, normalizedBaseUrl),
-    ...(value.visibility === "public" ? { public: true } : {}),
+    ...(visibility === "public" ? { public: true } : {}),
     defaultBranch,
     permissions: {
       ...(accessLevel >= 20 && accessLevel < 30 ? { pull: true } : {}),
@@ -645,13 +647,10 @@ export function createGitLabProvider(
     const response = await request("GET", "user");
     const body = await readJson(response);
     if (!isRecord(body)) throw new GitForgeError("git_forge_unavailable");
-    const id = readPositiveInt(body.id);
-    const username =
-      typeof body.username === "string" ? body.username.trim() : "";
-    if (!id || !username) {
+    const account = accountSchema.safeParse(body);
+    if (!account.success)
       throw new GitForgeError("git_forge_credential_revoked");
-    }
-    return { id, username };
+    return account.data;
   };
 
   const operationMarker = (operationId: string) =>
