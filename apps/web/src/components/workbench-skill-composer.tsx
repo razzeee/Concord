@@ -561,12 +561,12 @@ export function WorkbenchSkillComposer({
                 render={
                   <InputGroupButton
                     type="button"
-                    size="sm"
+                    size="xs"
                     variant="ghost"
                     disabled={isSending}
                     onClick={() => fileInputRef.current?.click()}
                     aria-label="Attach files"
-                    className="h-7 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground sm:px-2"
+                    className="text-xs text-muted-foreground hover:text-foreground"
                   />
                 }
               >
