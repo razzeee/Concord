@@ -2711,7 +2711,7 @@ function DeliveryPrDiffPanel({
 
   return (
     <div className="overflow-hidden rounded-lg border bg-background">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35 px-2 py-2 text-xs sm:px-3.5">
         <span className="font-medium text-foreground">
           PR #{prNumber} diff
           {diffQuery.data
@@ -2769,7 +2769,7 @@ function DeliveryPrDiffPanel({
             onClick={() => void diffQuery.refetch()}
           >
             <RefreshCwIcon data-icon="inline-start" />
-            Refresh
+            <span className="max-sm:sr-only">Refresh</span>
           </Button>
         </div>
       </div>
@@ -3280,7 +3280,7 @@ export function DeliveryHubView({
                       />
                     </div>
                   </div>
-                  <code className="font-mono text-2xs text-muted-foreground">
+                  <code className="font-mono text-compact wrap-anywhere text-foreground/80">
                     {finding.filePath}:{finding.startLine}
                     {finding.endLine !== finding.startLine
                       ? `-${finding.endLine}`
@@ -3315,8 +3315,11 @@ export function DeliveryHubView({
       (latestReview ? openFindings(latestReview).length : 0);
     const diffExpanded = isDiffExpanded(pr.number);
     return (
-      <div key={pr.number} className="flex min-w-0 flex-col gap-4 text-sm">
-        <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
+      <div
+        key={pr.number}
+        className="flex min-w-0 flex-col gap-3 text-sm sm:gap-4"
+      >
+        <div className="flex flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:justify-between sm:gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <Badge
@@ -3380,12 +3383,12 @@ export function DeliveryHubView({
                 href={browserForgeUrl(pr.url)}
                 target="_blank"
                 rel="noreferrer"
-                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                className="text-compact text-primary hover:underline"
               >
                 {openInForgeLabel(prsQuery.data?.provider)}
               </a>
             </div>
-            <p className="mt-1 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            <p className="mt-1 font-mono text-compact text-foreground/80 [overflow-wrap:anywhere]">
               {pr.headRef} into {pr.baseRef}
             </p>
             <DeliveryRevision pr={pr} delivery={prsQuery.data?.delivery} />
@@ -3623,20 +3626,20 @@ export function DeliveryHubView({
       )}
     >
       <section id={selectedPr ? `delivery-pr-${selectedPr.number}` : undefined}>
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
+        <header className="flex flex-wrap items-end justify-between gap-2 border-b pb-3 sm:gap-4 sm:pb-5">
           <div className="flex min-w-0 flex-col gap-1">
             {initialPrNumber ? (
               <Link
                 to="/$workspaceSlug/delivery"
                 params={{ workspaceSlug }}
                 search={repositorySearch}
-                className="mb-2 inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
+                className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline sm:mb-2"
               >
                 <ArrowLeftIcon className="size-4" /> Back to recent pull
                 requests
               </Link>
             ) : null}
-            <h1 className="text-3xl font-semibold tracking-tight [overflow-wrap:anywhere]">
+            <h1 className="text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl">
               {selectedPr ? (
                 <>
                   <span className="font-normal text-muted-foreground">
@@ -3686,10 +3689,18 @@ export function DeliveryHubView({
               />
             ) : null}
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div
+            className={cn(
+              "flex min-w-0 flex-wrap items-center gap-2",
+              initialPrNumber &&
+                canEdit &&
+                hasReviewModels &&
+                "max-sm:grid max-sm:w-full max-sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto] max-sm:gap-1.5",
+            )}
+          >
             <NativeSelect
               aria-label="Repository under review"
-              className="max-w-full"
+              className="min-w-0 max-w-full max-sm:max-w-32"
               value={
                 repositoryChanged
                   ? ""
@@ -3823,7 +3834,7 @@ export function DeliveryHubView({
             </p>
           </div>
         ) : null}
-        <div className="flex flex-col gap-6 pt-5">
+        <div className="flex flex-col gap-6 pt-3 sm:pt-5">
           {reviewsQuery.isError ||
           (queueSummary.isError && !initialPrNumber) ? (
             <ErrorAlert

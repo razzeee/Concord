@@ -78,7 +78,15 @@ function MessageScrollerItem({
   );
 }
 
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function watchMotion(update: () => void) {
+  reducedMotion.addEventListener("change", update);
+  return () => reducedMotion.removeEventListener("change", update);
+}
+
 function MessageScrollerButton({
+  behavior = "smooth",
   direction = "end",
   className,
   children,
@@ -88,8 +96,13 @@ function MessageScrollerButton({
   ...props
 }: React.ComponentProps<typeof MessageScrollerPrimitive.Button> &
   Pick<React.ComponentProps<typeof Button>, "variant" | "size">) {
+  const reduce = React.useSyncExternalStore(
+    watchMotion,
+    () => reducedMotion.matches,
+  );
   return (
     <MessageScrollerPrimitive.Button
+      behavior={reduce ? "instant" : behavior}
       data-slot="message-scroller-button"
       data-direction={direction}
       data-variant={variant}

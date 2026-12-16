@@ -1,4 +1,5 @@
 import type { CommitStatus, DeliveryPullRequests } from "@concord/contracts";
+import { Revision } from "@/components/revision";
 
 type Delivery = NonNullable<DeliveryPullRequests["delivery"]>;
 type PullRequest = DeliveryPullRequests["pullRequests"][number];
@@ -42,7 +43,7 @@ export function DeliveryRevision({
       {!compact && pr.headSha && (
         <>
           {" "}
-          · <code title={pr.headSha}>{pr.headSha.slice(0, 12)}</code>
+          · <Revision value={pr.headSha} />
         </>
       )}
     </p>
