@@ -12,6 +12,8 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { toUSVString } from "node:util";
+import { create as contentDisposition } from "content-disposition";
 import {
   readInteractiveSubmissionId,
   attachmentDataName,
@@ -590,14 +592,12 @@ export function safeDownloadContentType(rawMimeType: string): string {
 }
 
 export function formatContentDispositionAttachment(fileName: string): string {
-  const safeName = sanitizeWorkbenchAttachmentName(fileName);
+  const safeName = toUSVString(sanitizeWorkbenchAttachmentName(fileName));
   const asciiFallback = safeName
     .replace(/["\\]/g, "_")
     .replace(/[^\x20-\x7e]/g, "_")
     .trim();
-  const encoded = encodeURIComponent(safeName).replace(
-    /[!'()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-  return `attachment; filename="${asciiFallback || "attachment"}"; filename*=UTF-8''${encoded}`;
+  return contentDisposition(safeName, {
+    fallback: asciiFallback === safeName ? true : asciiFallback,
+  });
 }
