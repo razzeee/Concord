@@ -277,5 +277,8 @@ describe("workbench-attachments store", () => {
     expect(formatContentDispositionAttachment('résumé "2026".pdf')).toBe(
       `attachment; filename="r_sum_ _2026_.pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%222026%22.pdf`,
     );
+    expect(formatContentDispositionAttachment("draft\ud83d")).toContain(
+      "filename*=UTF-8''draft%EF%BF%BD",
+    );
   });
 });
