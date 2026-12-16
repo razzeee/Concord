@@ -58,6 +58,7 @@ import {
   redirect,
   RouterProvider,
   useNavigate,
+  useParams,
   useRouterState,
 } from "@tanstack/react-router";
 import {
@@ -555,7 +556,7 @@ const loginRoute = createRoute({
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     try {
       await queryClient.ensureQueryData(
         concord.getGetApiSessionQueryOptions({
@@ -570,7 +571,10 @@ const appRoute = createRoute({
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 401)) throw error;
       themeController.apply("system");
-      throw redirect({ to: "/login" });
+      throw redirect({
+        to: "/login",
+        state: { signInDestination: location.href },
+      });
     }
   },
   component: AppLayout,
@@ -580,6 +584,15 @@ const workspacesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
   beforeLoad: ({ location }) => {
+    const previous = router.state.resolvedLocation;
+    const destination = previous?.state.signInDestination;
+    if (
+      previous?.pathname === "/login" &&
+      destination &&
+      /^\/[a-z0-9][a-z0-9-]*(?:[/?#]|$)/.test(destination)
+    ) {
+      throw redirect({ href: destination, replace: true });
+    }
     const github = new URLSearchParams(location.searchStr).get("github");
     if (github === "linked" || github === "failed")
       throw redirect({
@@ -1266,6 +1279,7 @@ declare module "@tanstack/react-router" {
     router: typeof router;
   }
   interface HistoryState {
+    signInDestination?: string;
     productIdea?: concord.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["ideas"][number];
     browserCheckDraft?: string;
     openPublishedStory?: boolean;
@@ -1320,8 +1334,72 @@ function AdminSettingsPage() {
   );
 }
 
+function WorkspaceSwitcher() {
+  const { workspaceSlug } = useParams({ strict: false });
+  const { data: workspaces } = useQuery({
+    ...workspaceListOptions,
+    enabled: Boolean(workspaceSlug),
+    refetchInterval: false,
+  });
+  const current = workspaces?.find((item) => item.slug === workspaceSlug);
+  if (!current) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            className="min-w-0 shrink"
+            aria-label={`Switch workspace: ${current.name}`}
+            title={current.name}
+          />
+        }
+      >
+        <span className="truncate">{current.name}</span>
+        <ChevronDownIcon data-icon="inline-end" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-72 max-w-[calc(100vw-2rem)]">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Switch workspace</DropdownMenuLabel>
+          {workspaces?.map((item) => (
+            <DropdownMenuItem
+              key={item.id}
+              onSelect={() =>
+                void router.navigate({
+                  to: "/$workspaceSlug",
+                  params: { workspaceSlug: item.slug },
+                })
+              }
+            >
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                <span className="block font-medium">{item.name}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {item.organizationName} /{item.slug}
+                  {item.archivedAt ? " (archived)" : ""}
+                </span>
+              </span>
+              {item.id === current.id && (
+                <>
+                  <CheckIcon />
+                  <span className="sr-only">Current workspace</span>
+                </>
+              )}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void router.navigate({ to: "/" })}>
+          <LayoutGridIcon />
+          All workspaces
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function AppLayout() {
   const { data } = concord.useGetApiSession(sessionOptions);
+  const narrow = useNarrowWorkspace();
   function openSettings(section = "profile") {
     void router.navigate({ to: "/-/settings/$section", params: { section } });
   }
@@ -1383,7 +1461,7 @@ function AppLayout() {
     }
   }
   return (
-    <div className="min-h-dvh overflow-x-hidden">
+    <div className="min-h-dvh overflow-x-clip">
       <div className="sticky top-0 z-20">
         {data && impersonation ? (
           <div
@@ -1415,14 +1493,19 @@ function AppLayout() {
             </Button>
           </div>
         ) : null}
-        <header className="flex h-13 items-center gap-4 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
+        <header className="flex h-13 items-center gap-3 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
           <Link
             to="/"
-            className="me-auto flex items-center rounded-sm no-underline"
+            className="flex shrink-0 items-center rounded-sm no-underline"
           >
             <Wordmark />
           </Link>
-          <div className="flex items-center gap-2 text-sm">
+          {!narrow && (
+            <div className="flex min-w-0 border-s border-sidebar-border ps-3 empty:hidden">
+              <WorkspaceSwitcher />
+            </div>
+          )}
+          <div className="ms-auto flex shrink-0 items-center gap-2 text-sm">
             {data ? (
               <>
                 <CommandPalette
@@ -1449,7 +1532,7 @@ function AppLayout() {
                       />
                       <AvatarFallback>{initials}</AvatarFallback>
                     </Avatar>
-                    <span className="hidden max-w-40 truncate sm:block">
+                    <span className="hidden max-w-40 truncate md:block">
                       {data.user.name}
                     </span>
                     <ChevronDownIcon />
@@ -1594,7 +1677,11 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
         aria-hidden="true"
         className={`grid size-11 shrink-0 place-items-center rounded-md text-xl font-semibold uppercase ${archived ? "bg-muted text-muted-foreground" : "bg-primary/10 text-primary"}`}
       >
-        {Array.from(workspace.name)[0]}
+        {workspace.name
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((part) => Array.from(part)[0])
+          .join("")}
       </span>
       <div className="min-w-0 flex-1">
         <div className="text-base font-semibold wrap-anywhere group-hover:text-primary">
@@ -1605,7 +1692,10 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
           ) : null}
           {workspace.name}
         </div>
-        <p className="text-sm text-muted-foreground capitalize">
+        <p className="text-sm wrap-anywhere text-muted-foreground">
+          /{workspace.slug}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground capitalize">
           {workspace.capabilities.join(", ")}
         </p>
         {archived ? (
@@ -1666,6 +1756,12 @@ function WorkspaceList({
       },
     });
   const canCreate = organizations.data?.canCreate !== false;
+  const firstUse =
+    workspaces.isSuccess &&
+    owned.isSuccess &&
+    workspaces.data.length === 0 &&
+    deleted.length === 0 &&
+    invitations.data?.length === 0;
   const create = concord.usePostApiWorkspaces({
     mutation: {
       onSuccess: async (created) => {
@@ -1686,31 +1782,59 @@ function WorkspaceList({
   const archivedWorkspaces = (workspaces.data ?? []).filter((workspace) =>
     Boolean(workspace.archivedAt),
   );
+  const createTrigger = canCreate && (
+    <DialogTrigger aria-expanded={open} render={<Button />}>
+      <PlusIcon data-icon="inline-start" />
+      New workspace
+    </DialogTrigger>
+  );
   return (
     <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
-      <section className="flex flex-col items-start justify-between gap-4 pb-6 sm:flex-row sm:items-center">
-        <h1 className={displayTitle}>Workspaces</h1>
-        <div className="flex flex-wrap gap-2">
-          <OrganizationsDialog />
-          {canCreate ? (
-            <Dialog
-              open={open}
-              onOpenChange={(next) => {
-                if (!next && create.isError) create.reset();
-                setOpen(next);
-              }}
-            >
-              <DialogTrigger aria-expanded={open} render={<Button size="sm" />}>
-                <PlusIcon data-icon="inline-start" />
-                New workspace
-              </DialogTrigger>
-              <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card sm:max-w-md">
-                <WorkspaceForm key={open ? "open" : "closed"} create={create} />
-              </DialogContent>
-            </Dialog>
-          ) : null}
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next && create.isError) create.reset();
+          setOpen(next);
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-6">
+          <h1 className={displayTitle}>Workspaces</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <OrganizationsDialog />
+            {!firstUse && createTrigger}
+          </div>
         </div>
-      </section>
+        {firstUse && (
+          <Empty variant="outline">
+            <EmptyHeader>
+              <EmptyTitle>
+                {canCreate
+                  ? "Create your first workspace"
+                  : "No workspaces yet"}
+              </EmptyTitle>
+              <EmptyDescription>
+                {canCreate &&
+                  "Keep your team's documents and code in one workspace. "}
+                To join an existing workspace, ask its admin to invite{" "}
+                {session.data?.user.email ? (
+                  <span className="font-medium wrap-anywhere text-foreground">
+                    {session.data.user.email}
+                  </span>
+                ) : (
+                  "your account"
+                )}
+                .
+              </EmptyDescription>
+            </EmptyHeader>
+            {createTrigger}
+          </Empty>
+        )}
+        {canCreate && (
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-hidden bg-card sm:max-w-md">
+            <WorkspaceForm key={open ? "open" : "closed"} create={create} />
+          </DialogContent>
+        )}
+      </Dialog>
       {accept.error && <ErrorAlert message={accept.error.message} />}
       {invitations.error && (
         <div className="mb-6">
@@ -1775,37 +1899,6 @@ function WorkspaceList({
         {activeWorkspaces.map((workspace) => (
           <WorkspaceCard key={workspace.id} workspace={workspace} />
         ))}
-        {workspaces.isSuccess &&
-        owned.isSuccess &&
-        activeWorkspaces.length === 0 &&
-        deleted.length === 0 &&
-        archivedWorkspaces.length === 0 ? (
-          <Empty variant="outline" className="col-span-full">
-            <EmptyHeader>
-              <EmptyTitle>No workspaces yet</EmptyTitle>
-              <EmptyDescription>
-                {canCreate
-                  ? "Create a new workspace to connect repositories and start building, or ask"
-                  : "Ask"}{" "}
-                a workspace admin to add{" "}
-                {session.data?.user.email ? (
-                  <span className="font-mono text-foreground">
-                    {session.data.user.email}
-                  </span>
-                ) : (
-                  "your account"
-                )}{" "}
-                to an existing workspace.
-              </EmptyDescription>
-            </EmptyHeader>
-            {canCreate ? (
-              <Button size="sm" onClick={() => setOpen(true)}>
-                <PlusIcon data-icon="inline-start" />
-                New workspace
-              </Button>
-            ) : null}
-          </Empty>
-        ) : null}
       </section>
       {archivedWorkspaces.length > 0 ? (
         <section className="mt-10">
@@ -1903,6 +1996,7 @@ function WorkspaceForm({
   };
   return (
     <form
+      className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
         create.mutate({
@@ -1920,10 +2014,10 @@ function WorkspaceForm({
           New workspace
         </DialogTitle>
         <DialogDescription>
-          You can change capabilities in workspace settings.
+          You can change these tools in workspace settings.
         </DialogDescription>
       </DialogHeader>
-      <FieldGroup className="gap-4">
+      <FieldGroup className="-mx-1 min-h-0 gap-4 overflow-y-auto p-1">
         {managed.length ? (
           <Field>
             <FieldLabel htmlFor="workspace-owner">Workspace owner</FieldLabel>
@@ -1986,15 +2080,33 @@ function WorkspaceForm({
         </Field>
         <FieldSet className="gap-2">
           <FieldLegend>Capabilities</FieldLegend>
-          <FieldGroup className="grid grid-cols-2 gap-3">
+          <FieldGroup className="grid gap-3">
             <Field orientation="horizontal" data-disabled>
-              <Checkbox id="capability-core" checked disabled />
+              <Checkbox
+                id="capability-core"
+                aria-describedby="core-description"
+                checked
+                disabled
+              />
               <FieldLabel htmlFor="capability-core">Core</FieldLabel>
+              <span
+                id="core-description"
+                className="text-end text-sm text-muted-foreground"
+              >
+                Documents and Workbench
+              </span>
             </Field>
-            {(["product", "design", "delivery"] as const).map((capability) => (
+            {(
+              [
+                ["product", "Stories and gaps"],
+                ["design", "Penpot designs"],
+                ["delivery", "Pull requests"],
+              ] as const
+            ).map(([capability, description]) => (
               <Field key={capability} orientation="horizontal">
                 <Checkbox
                   id={`capability-${capability}`}
+                  aria-describedby={`${capability}-description`}
                   checked={capabilities.includes(capability)}
                   onCheckedChange={(checked) =>
                     toggleCapability(capability, checked === true)
@@ -2006,13 +2118,19 @@ function WorkspaceForm({
                 >
                   {capability}
                 </FieldLabel>
+                <span
+                  id={`${capability}-description`}
+                  className="text-end text-sm text-muted-foreground"
+                >
+                  {description}
+                </span>
               </Field>
             ))}
           </FieldGroup>
         </FieldSet>
         {create.isError ? <ErrorAlert message={create.error.message} /> : null}
       </FieldGroup>
-      <DialogFooter className="mt-5">
+      <DialogFooter className="mt-4 shrink-0 flex-row flex-wrap justify-end">
         <DialogClose
           render={<Button type="button" variant="outline" />}
           onClick={resetForm}
@@ -2191,7 +2309,7 @@ function OverviewCount({
         {label}
         <ChevronRightIcon className="size-3.5 shrink-0" />
       </span>
-      <CardTitle className="text-lg font-semibold tabular-nums">
+      <CardTitle className="text-lg font-semibold tabular-nums max-sm:shrink-0">
         {pending ? (
           <Skeleton className="h-6 w-8" />
         ) : unavailable ? (
@@ -2485,6 +2603,13 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const contextReady = repoList.some(
     (repo) => repo.kind === "context" && repo.revision,
   );
+  const storiesDisconnected =
+    storiesSummary.error?.status === 409 &&
+    repositoriesSummary.isSuccess &&
+    !repoList.some((repo) => repo.kind === "context");
+  const showPullRequestScope =
+    hasDeliveryCapability &&
+    (primaryRepositoryName || !noPullRequestRepository);
   const canImportCode = canImportWorkspaceCode(workspace);
   const canImportStories = canImportWorkspaceStories(workspace);
   const canImportAnything = canImportWorkspace(workspace);
@@ -2528,11 +2653,11 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const onboardingItems = [
     {
       id: "repositories",
-      label: "Connect and synchronize repositories",
+      label: "Set up repositories",
       description:
         repoList.length === 0
-          ? "Connect a context repository for documents and a primary application repository for Workbench."
-          : "Sync the context repository for documents and the primary application repository for Workbench.",
+          ? "Connect a context repository for documents and a primary application repository for code."
+          : "Check the context and primary application repositories in Sources. Sync any missing revisions.",
       done: repositoriesSynced,
       actionLabel: "Open Sources",
       to: "/$workspaceSlug/repositories" as const,
@@ -2575,7 +2700,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     (item) => !item.done && item.canAct,
   );
   const countLink =
-    "group flex flex-col justify-between rounded-md px-2 py-2 no-underline hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring";
+    "group flex justify-between gap-1 rounded-md p-2 no-underline hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring max-sm:items-center sm:flex-col";
   const checklistCoversWorkbench =
     showOnboardingChecklist &&
     (workbenchReadiness.missing === "agent"
@@ -2690,7 +2815,15 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               <CardTitle variant="section">
                 Finish setting up this workspace
               </CardTitle>
-              <span className="text-xs text-muted-foreground tabular-nums">
+              <span className="flex items-center gap-2 text-sm text-muted-foreground tabular-nums">
+                <span aria-hidden className="flex gap-1">
+                  {onboardingItems.map((item) => (
+                    <span
+                      key={item.id}
+                      className={`h-1.5 w-6 rounded-full ${item.done ? "bg-success" : "bg-muted-foreground/30"}`}
+                    />
+                  ))}
+                </span>
                 {completedOnboardingCount} of {onboardingItems.length} complete
               </span>
             </CardHeader>
@@ -2710,6 +2843,9 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                       <p
                         className={`text-sm font-medium ${item.done ? "text-muted-foreground line-through" : "text-foreground"}`}
                       >
+                        {item.done && (
+                          <span className="sr-only">Complete: </span>
+                        )}
                         {item.label}
                       </p>
                       {!item.done ? (
@@ -2779,7 +2915,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             </CardContent>
           </Card>
         ) : null}
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-1 border-y py-1 lg:flex lg:[&>a]:flex-1">
+        <div className="grid gap-1 border-y py-1 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] lg:flex lg:[&>a]:flex-1">
           {workspace?.capabilities.includes("product") && (
             <Link
               to="/$workspaceSlug/product"
@@ -2789,9 +2925,15 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             >
               <OverviewCount
                 label="Stories"
-                count={storyCount}
+                count={
+                  storiesDisconnected ? (
+                    <span className="text-sm">Not connected</span>
+                  ) : (
+                    storyCount
+                  )
+                }
                 pending={storiesSummary.isPending}
-                unavailable={storiesSummary.isError}
+                unavailable={storiesSummary.isError && !storiesDisconnected}
               />
             </Link>
           )}
@@ -2829,7 +2971,9 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               to="/$workspaceSlug/delivery"
               params={{ workspaceSlug }}
               className={countLink}
-              aria-describedby="pull-request-scope"
+              aria-describedby={
+                showPullRequestScope ? "pull-request-scope" : undefined
+              }
             >
               <OverviewCount
                 label="Recent open pull requests"
@@ -2846,7 +2990,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             </Link>
           )}
         </div>
-        {hasDeliveryCapability && (
+        {showPullRequestScope && (
           <p
             id="pull-request-scope"
             className="mt-2 text-xs wrap-anywhere text-muted-foreground"
@@ -3417,6 +3561,13 @@ function watchWorkspaceWidth(update: () => void) {
   return () => narrowWorkspace.removeEventListener("change", update);
 }
 
+function useNarrowWorkspace() {
+  return useSyncExternalStore(
+    watchWorkspaceWidth,
+    () => narrowWorkspace.matches,
+  );
+}
+
 function WorkspaceLayout() {
   const { workspaceSlug } = workspaceLayoutRoute.useParams();
   const workspacesQuery = useQuery(workspaceListOptions);
@@ -3450,10 +3601,7 @@ function WorkspaceLayout() {
   const [mobileNavigationPath, setMobileNavigationPath] = useState<string>();
   const mobileNavigationOpen = mobileNavigationPath === pathname;
   const navigationToggle = useRef<HTMLButtonElement>(null);
-  const narrow = useSyncExternalStore(
-    watchWorkspaceWidth,
-    () => narrowWorkspace.matches,
-  );
+  const narrow = useNarrowWorkspace();
   const activeLabel = (
     {
       activity: "Overview",
@@ -3525,7 +3673,7 @@ function WorkspaceLayout() {
       value={{ workspaceId: workspace.id, workspaceSlug: workspace.slug }}
     >
       <main
-        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 transition-[grid-template-columns] duration-150 ${workbenchHeight} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
+        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 motion-safe:transition-[grid-template-columns] motion-safe:duration-150 ${workbenchHeight} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
       >
         <aside
           onKeyDown={(event) => {
@@ -3534,18 +3682,13 @@ function WorkspaceLayout() {
               navigationToggle.current?.focus();
             }
           }}
-          className={`min-w-0 border-b bg-sidebar py-2 sm:border-b-0 sm:py-3 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
+          className={`min-w-0 border-b bg-sidebar py-2 max-sm:sticky max-sm:top-13 max-sm:z-10 sm:border-b-0 sm:py-3 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
         >
           <div
-            className={`sm:sticky ${isFullHeightView ? "sm:top-[4.5rem] lg:top-0" : "sm:top-[4.5rem]"}`}
+            className={`sm:sticky sm:max-h-[calc(100dvh-4.5rem)] sm:overflow-y-auto ${isFullHeightView ? "sm:top-[4.5rem] lg:top-0" : "sm:top-[4.5rem]"}`}
           >
-            <div className="flex items-center justify-between gap-3 px-2 sm:hidden">
-              <span
-                className="truncate text-sm font-semibold"
-                title={workspace.name}
-              >
-                {workspace.name}
-              </span>
+            <div className="flex items-center justify-between gap-1 sm:hidden">
+              {narrow && <WorkspaceSwitcher />}
               <Button
                 ref={navigationToggle}
                 variant="outline"
@@ -3574,6 +3717,7 @@ function WorkspaceLayout() {
                   event.target.closest("a")
                 ) {
                   setMobileNavigationPath(undefined);
+                  if (narrow) navigationToggle.current?.focus();
                 }
               }}
             >
@@ -3601,17 +3745,9 @@ function WorkspaceLayout() {
                   {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
                 </Button>
               </div>
-              {!collapsed ? (
-                <p
-                  className="mt-2 hidden truncate px-2.5 text-base font-semibold tracking-tight text-foreground sm:block"
-                  title={workspace.name}
-                >
-                  {workspace.name}
-                </p>
-              ) : null}
               <nav
                 aria-label="Workspace"
-                className="grid min-w-0 grid-cols-2 gap-0.5 p-0.5 sm:mt-3 sm:flex sm:flex-col sm:p-0"
+                className="grid min-w-0 grid-cols-2 gap-0.5 p-0.5 sm:mt-2 sm:flex sm:flex-col"
               >
                 {collapsed ? (
                   <Link
@@ -3875,7 +4011,7 @@ function WorkspaceLayout() {
             </div>
           </div>
         </aside>
-        <div className="flex min-h-0 min-w-0 flex-col sm:pr-1 sm:pb-1">
+        <div className="flex min-h-0 min-w-0 flex-col sm:pe-1 sm:pb-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:rounded-lg sm:border sm:border-border/70">
             {workspace.archivedAt ? (
               <div
