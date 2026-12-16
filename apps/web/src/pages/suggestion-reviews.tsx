@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import type { GetApiWorkspacesWorkspaceIdSuggestions200Item as ReviewSuggestion } from "@/api/generated/models";
 import * as concord from "@/api/generated/concord";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -21,7 +22,8 @@ export function SuggestedChangesPage({ workspaceId }: { workspaceId: string }) {
     >
       <h1 className={pageTitle}>Suggested changes</h1>
       <p className="text-sm text-muted-foreground">
-        Review contributions to public stories.
+        Review suggestions for public stories. Publish accepted edits
+        separately.
       </p>
       <SuggestionReviews workspaceId={workspaceId} expanded />
     </div>
@@ -94,7 +96,9 @@ function ReviewList({
               repository.
             </AlertDescription>
           </Alert>
-        ) : query.isFetchedAfterMount && query.data?.length === 0 ? (
+        ) : !query.isFetchedAfterMount ? (
+          <p role="status">Loading suggestions…</p>
+        ) : query.data?.length === 0 ? (
           <Empty>
             <EmptyHeader>
               <EmptyTitle>No suggestions to review.</EmptyTitle>
@@ -150,29 +154,49 @@ function Review({
   const { pin, change } = item;
   const check = preview.data;
   const busy = decide.isPending || submit.isPending || preview.isPending;
+  const needsReview = item.status === "submitted" || item.stale;
+  const markdownHint = !markdown.includes(item.text)
+    ? "Include the full suggested text in the reviewed Markdown."
+    : markdown === item.current
+      ? "The reviewed Markdown matches the current source. Make a change before accepting."
+      : null;
   if (unavailable) return null;
   return (
-    <section className="flex w-full min-w-0 flex-col gap-3 border-t pt-4 motion-safe:animate-in motion-safe:fade-in">
-      <h3 className="font-medium">
-        {item.title} · Version {item.version} by {item.contributor}
-      </h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          Original public revision
-          <p className="whitespace-pre-wrap text-muted-foreground">
-            {item.original}
+    <section className="@container flex w-full min-w-0 flex-col gap-4 border-t py-5 text-sm motion-safe:animate-in motion-safe:fade-in">
+      <header className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-lg font-semibold">{item.title}</h3>
+          <p className="text-muted-foreground">
+            Version {item.version} by {item.contributor}
           </p>
         </div>
-        {item.latest !== item.original ? (
-          <div>
-            Latest public revision
-            <p className="whitespace-pre-wrap text-muted-foreground">
-              {item.latest}
-            </p>
-          </div>
-        ) : null}
-        <div>
-          Suggested text<p className="whitespace-pre-wrap">{item.text}</p>
+        <div className="flex flex-wrap gap-2">
+          <Badge variant="outline">
+            {item.posted ? "Public suggestion" : "Not public"}
+          </Badge>
+          {needsReview && <Badge variant="secondary">Needs review</Badge>}
+        </div>
+      </header>
+      <div className="grid overflow-hidden rounded-md border @xl:grid-cols-2">
+        <div className="min-w-0 p-4">
+          <h4 className="font-semibold">
+            {item.latest !== item.original
+              ? "Latest public revision"
+              : "Original public revision"}
+          </h4>
+          <p className="mt-2 leading-6 whitespace-pre-wrap">{item.latest}</p>
+          {item.latest !== item.original ? (
+            <details open className="mt-3 text-muted-foreground">
+              <summary className="cursor-pointer">
+                Original public revision
+              </summary>
+              <p className="mt-1 whitespace-pre-wrap">{item.original}</p>
+            </details>
+          ) : null}
+        </div>
+        <div className="min-w-0 border-t bg-primary/5 p-4 @xl:border-s @xl:border-t-0">
+          <h4 className="font-semibold text-primary">Suggested text</h4>
+          <p className="mt-2 leading-6 whitespace-pre-wrap">{item.text}</p>
         </div>
       </div>
       {item.status === "changes_requested" ? (
@@ -194,7 +218,7 @@ function Review({
                 : `Publication status: ${item.publication}`}
         </p>
       ) : null}
-      {item.status === "submitted" || item.stale ? (
+      {needsReview ? (
         <>
           {item.stale ? (
             <p>The story changed. Review the suggestion again.</p>
@@ -204,8 +228,12 @@ function Review({
           ) : item.current !== null ? (
             <>
               <details>
-                <summary>Current source</summary>
-                <pre className="whitespace-pre-wrap">{item.current}</pre>
+                <summary className="cursor-pointer font-medium">
+                  Current source
+                </summary>
+                <pre className="mt-2 rounded-md bg-muted p-3 whitespace-pre-wrap">
+                  {item.current}
+                </pre>
               </details>
               <FieldGroup>
                 <Field>
@@ -215,22 +243,27 @@ function Review({
                   <Textarea
                     id={`${fieldId}-markdown`}
                     rows={6}
+                    className="font-mono"
+                    aria-describedby={`${fieldId}-hint`}
+                    disabled={busy}
                     value={markdown}
                     onChange={(e) => setMarkdown(e.target.value)}
                   />
+                  <p
+                    id={`${fieldId}-hint`}
+                    role="status"
+                    className="text-muted-foreground"
+                  >
+                    {markdownHint ??
+                      (item.posted
+                        ? "This suggestion is already public. Publish the story separately after acceptance."
+                        : "Accepting makes the suggestion public. Publish the story separately.")}
+                  </p>
                 </Field>
               </FieldGroup>
-              <p>
-                Include the suggested text in the current source. Acceptance
-                makes the suggestion public. Publish the story separately.
-              </p>
               <Button
                 className="self-start"
-                disabled={
-                  busy ||
-                  markdown === item.current ||
-                  !markdown.includes(item.text)
-                }
+                disabled={busy || !!markdownHint}
                 onClick={() =>
                   decide.mutate({
                     workspaceId,
@@ -244,7 +277,7 @@ function Review({
           ) : (
             <p>The story is no longer available.</p>
           )}
-          <FieldGroup>
+          <FieldGroup className="border-t pt-4">
             <Field>
               <FieldLabel htmlFor={`${fieldId}-feedback`}>
                 Feedback for the contributor
@@ -252,9 +285,20 @@ function Review({
               <Textarea
                 id={`${fieldId}-feedback`}
                 maxLength={1000}
+                disabled={busy}
+                aria-describedby={`${fieldId}-feedback-hint`}
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
               />
+              <p
+                id={`${fieldId}-feedback-hint`}
+                className="text-muted-foreground"
+              >
+                Request changes to send feedback. If you decline, the
+                contributor gets no message.
+                {item.posted &&
+                  " Both actions hide the suggestion from public view."}
+              </p>
             </Field>
           </FieldGroup>
           <div className="flex flex-wrap gap-2">
