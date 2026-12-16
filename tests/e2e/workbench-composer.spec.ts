@@ -1,3 +1,4 @@
+import { checkModelPicker, models } from "./model-picker";
 import { expect, test } from "@playwright/test";
 import { issueStream } from "./issue-stream";
 
@@ -72,8 +73,8 @@ for (const colorScheme of ["light", "dark"] as const) {
           agentId: "test-agent",
           name: "Test provider",
           provider: "openai",
-          defaultModel: "checkout-review",
-          models: [{ id: "checkout-review", name: "Checkout review" }],
+          defaultModel: "gpt-6.2-sol-us",
+          models,
         },
       ],
       [`${root}/${thread.id}/skills`]: [
@@ -108,7 +109,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (info.project.name === "narrow") {
       const original = page.viewportSize()!;
       const model = page.getByRole("button", {
-        name: "Model: Checkout review",
+        name: "Model: gpt-6.2-sol-us",
       });
       await expect(model).toBeVisible();
       await composer.fill(
@@ -143,6 +144,31 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(page.getByText("Which dates disagree?")).toBeInViewport({
         ratio: 1,
       });
+      await composer.fill("Check retries\n".repeat(36));
+      const send = page.getByRole("button", { name: "Send message" });
+      for (const height of [480, 740]) {
+        await page.setViewportSize({ width: 375, height });
+        for (const expanded of [true, false]) {
+          if (height === 480) await details.click();
+          else await details.press("Enter");
+          await expect(details).toHaveAttribute(
+            "aria-expanded",
+            String(expanded),
+          );
+          await expect(page.getByText(/The refund window/)).toBeInViewport({
+            ratio: 1,
+          });
+          await composer.focus();
+          for (const control of [model, permissions, attach, send]) {
+            await page.keyboard.press("Tab");
+            await expect(control).toBeFocused();
+            await expect(control).toBeInViewport({ ratio: 1 });
+            const box = (await control.boundingBox())!;
+            expect(box.y + box.height + 4).toBeLessThanOrEqual(height);
+          }
+          await expect(details).toBeInViewport({ ratio: 1 });
+        }
+      }
       await page.setViewportSize(original);
       await composer.fill("");
     }
@@ -208,5 +234,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       attach.click(),
     ]);
     expect(chooser.isMultiple()).toBe(true);
+    if (info.project.name === "narrow")
+      await page.setViewportSize({ width: 375, height: 480 });
+    await checkModelPicker(page);
   });
 }

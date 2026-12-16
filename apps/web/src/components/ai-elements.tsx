@@ -139,7 +139,7 @@ export function WorkspaceModelPicker({
         variant="ghost"
         disabled={disabled}
         aria-label={`Model: ${displayLabel}`}
-        className="h-7 max-w-[240px] gap-1.5 px-2 font-mono text-xs text-muted-foreground hover:text-foreground"
+        className="h-7 max-w-[240px] gap-1.5 px-2 font-mono text-xs text-muted-foreground hover:text-foreground max-sm:gap-0.5 max-sm:px-1"
       />
     ) : (
       <Button
@@ -155,7 +155,7 @@ export function WorkspaceModelPicker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={triggerElement}>
-        <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <SparklesIcon className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
         <span className="truncate">{displayLabel}</span>
         <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
       </DropdownMenuTrigger>
@@ -190,7 +190,7 @@ export function WorkspaceModelPicker({
                     closeOnSelect
                   >
                     <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                      <span className="truncate font-mono text-xs">
+                      <span className="wrap-anywhere font-mono text-xs">
                         {m.name || m.id}
                       </span>
                       {m.id === provider.defaultModel ? (
