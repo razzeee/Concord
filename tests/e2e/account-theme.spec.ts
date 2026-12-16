@@ -335,12 +335,9 @@ test("a pending theme save stays selected during refresh and failure restores th
 test("navigation does not replace a pending theme choice with the cached session preference", async ({
   page,
 }) => {
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const pending = Promise.withResolvers<void>();
   await page.route("**/api/account/theme", async (route) => {
-    if (route.request().method() === "PATCH") await pending;
+    if (route.request().method() === "PATCH") await pending.promise;
     await route.continue();
   });
   try {
@@ -349,31 +346,25 @@ test("navigation does not replace a pending theme choice with the cached session
     await expect(dark).toBeDisabled();
     await page.getByRole("link", { name: "Concord", exact: true }).click();
     await expect(page.locator("html")).toHaveClass(/dark/);
-    release();
+    pending.resolve();
     await openAppearance(page);
     await expect(dark).toBeEnabled();
     await expect(dark).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("html")).toHaveClass(/dark/);
   } finally {
-    release();
+    pending.resolve();
   }
 });
 
 test("a session refresh started before a successful save cannot restore the old theme", async ({
   page,
 }) => {
-  let release!: () => void;
-  let captured!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const snapshot = new Promise<void>((resolve) => {
-    captured = resolve;
-  });
+  const pending = Promise.withResolvers<void>();
+  const snapshot = Promise.withResolvers<void>();
   await page.route("**/api/session", async (route) => {
     const response = await route.fetch();
-    captured();
-    await pending;
+    snapshot.resolve();
+    await pending.promise;
     await route.fulfill({ response });
   });
   try {
@@ -382,7 +373,7 @@ test("a session refresh started before a successful save cannot restore the old 
     await page.evaluate(() =>
       window.dispatchEvent(new Event("visibilitychange")),
     );
-    await snapshot;
+    await snapshot.promise;
     const dark = page.getByRole("button", { name: "Use dark theme" });
     const refreshCancelled = page.waitForEvent("requestfailed", {
       predicate: (request) =>
@@ -390,14 +381,14 @@ test("a session refresh started before a successful save cannot restore the old 
     });
     await dark.click();
     await expect(dark).toBeEnabled();
-    release();
+    pending.resolve();
     await refreshCancelled;
     // Flush query notifications and browser frames after the delayed response.
     await page.clock.runFor(100);
     await expect(dark).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("html")).toHaveClass(/dark/);
   } finally {
-    release();
+    pending.resolve();
   }
 });
 
