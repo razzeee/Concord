@@ -1,3 +1,4 @@
+import { checkModelPicker, models } from "./model-picker";
 import { expect, test } from "@playwright/test";
 
 test("Delivery opens a pull request from the queue and shows CI for its current head", async ({
@@ -84,7 +85,7 @@ test("Delivery opens a pull request from the queue and shows CI for its current 
             name: "Test provider",
             provider: "openai",
             defaultModel: "gpt-6.2-sol-us",
-            models: [{ id: "gpt-6.2-sol-us", name: "gpt-6.2-sol-us" }],
+            models,
           },
         ],
         [`${base}/pull-requests`]: {
@@ -198,9 +199,7 @@ test("Delivery opens a pull request from the queue and shows CI for its current 
   await page.reload();
   await expect(fileSeen).toHaveAttribute("aria-pressed", "true");
   await expect(code).toHaveAttribute("data-diff-type", "split");
-  await expect(
-    page.getByRole("button", { name: "Model: gpt-6.2-sol-us" }),
-  ).toBeVisible();
+  await checkModelPicker(page);
   await page.getByRole("button", { name: "Repository actions" }).click();
   await expect(
     page.getByRole("menuitem", { name: "Open Workbench" }),
