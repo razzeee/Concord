@@ -1,3 +1,5 @@
+import Fuse from "fuse.js";
+
 export type WorkbenchStorySummary = {
   id?: string | null;
   path: string;
@@ -55,28 +57,29 @@ export function findLinkedStory(
   );
 }
 
-function matchesStoryQuery(
-  story: WorkbenchStorySummary | undefined,
-  query: string,
-): boolean {
-  if (!story) return false;
-  if (story.title && story.title.toLowerCase().includes(query)) return true;
-  return story.path.toLowerCase().includes(query);
-}
-
-export function matchesWorkbenchThreadSearch(
-  thread: WorkbenchSearchableThread,
-  rawQuery: string,
+export function createThreadSearch<T extends WorkbenchSearchableThread>(
+  threads: readonly T[],
   stories: readonly WorkbenchStorySummary[],
-): boolean {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return true;
-  if (thread.title.toLowerCase().includes(query)) return true;
-  if (thread.branch.toLowerCase().includes(query)) return true;
-  if (thread.storyPath && thread.storyPath.toLowerCase().includes(query)) {
-    return true;
-  }
-  return matchesStoryQuery(findLinkedStory(thread, stories), query);
+) {
+  const index = new Fuse(
+    threads.map((thread) => ({
+      thread,
+      story: findLinkedStory(thread, stories),
+    })),
+    {
+      keys: [
+        { name: "thread.title", weight: 2 },
+        "thread.branch",
+        "thread.storyPath",
+        "story.title",
+        "story.path",
+      ],
+      threshold: 0.25,
+      ignoreLocation: true,
+    },
+  );
+  return (query: string) =>
+    index.search(query.trim()).map(({ item }) => item.thread);
 }
 
 function parseIsoMs(iso: string): number {

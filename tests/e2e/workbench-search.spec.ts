@@ -288,7 +288,12 @@ test("searches Workbench messages from the rail and command palette", async ({
   });
   if (!(await filter.isVisible()))
     await page.getByRole("button", { name: /^Workbench/ }).click();
-  for (const query of ["maintenance", "fix-history", "stories/importer"]) {
+  for (const query of [
+    "maintenance",
+    "maintnance",
+    "fix-history",
+    "stories/importer",
+  ]) {
     await filter.fill(query);
     await expect(
       page.getByRole("button", { name: /Importer maintenance/ }),
@@ -298,6 +303,11 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(
     page.getByRole("button", { name: /Importer maintenance/ }),
   ).toHaveCount(0);
+  await filter.press("Escape");
+  await expect(filter).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: /Importer maintenance/ }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Search messages" }).click();
   const input = page.getByRole("searchbox", { name: "Search messages" });
   async function searchFor(query: string) {

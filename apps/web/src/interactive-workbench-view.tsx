@@ -248,7 +248,7 @@ import { ReviewMergeButton } from "./merge-receipt";
 import {
   getWorkbenchThreadUnreadState,
   markWorkbenchThreadSeen,
-  matchesWorkbenchThreadSearch,
+  createThreadSearch,
   readWorkbenchSeenState,
   writeWorkbenchSeenState,
   type ThreadSeenState,
@@ -2044,14 +2044,17 @@ export function InteractiveWorkbenchPanel({
   };
 
   const hasRailSearch = railSearch.trim().length > 0;
-  const scheduledThreads = scheduledOnly
-    ? railThreads.filter((t) => Boolean(t.scheduleId || t.scheduleRunId))
-    : railThreads;
-  const filteredThreads = hasRailSearch
-    ? scheduledThreads.filter((t) =>
-        matchesWorkbenchThreadSearch(t, railSearch, stories),
-      )
-    : scheduledThreads;
+  const searchThreads = useMemo(
+    () => (hasRailSearch ? createThreadSearch(railThreads, stories) : null),
+    [hasRailSearch, railThreads, stories],
+  );
+  const matches = useMemo(
+    () => searchThreads?.(railSearch) ?? railThreads,
+    [searchThreads, railSearch, railThreads],
+  );
+  const filteredThreads = scheduledOnly
+    ? matches.filter((t) => Boolean(t.scheduleId || t.scheduleRunId))
+    : matches;
   const workingThreads = filteredThreads.filter(isWorkingThread);
   const settledThreads = filteredThreads.filter((t) => !isWorkingThread(t));
   const workingBucket = bucketByStory(workingThreads);
