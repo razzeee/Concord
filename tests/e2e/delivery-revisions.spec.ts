@@ -138,7 +138,9 @@ test("Delivery opens a pull request from the queue and shows CI for its current 
   await page.goto("/delivery-test/delivery");
   const row = page.getByRole("link", { name: /Handle refunds/ });
   await expect(row).toContainText("CI: Passed");
-  await expect(page.getByRole("button", { name: "Review PR" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Review with AI" }),
+  ).toHaveCount(0);
   await row.press("Enter");
   await expect(page.locator("#delivery-pr-7")).toContainText("CI: Passed");
   const fileSeen = page.getByRole("button", { name: `Seen: ${file}` });
@@ -185,13 +187,15 @@ test("Delivery opens a pull request from the queue and shows CI for its current 
   ).toBeVisible();
   await page.getByRole("button", { name: "Repository actions" }).click();
   await expect(
-    page.getByRole("menuitem", { name: "Open workbench" }),
+    page.getByRole("menuitem", { name: "Open Workbench" }),
   ).toHaveAttribute("href", "/delivery-test/workbench");
   await expect(
     page.getByRole("menuitem", { name: "Open all pull requests in Forgejo" }),
   ).toHaveAttribute("href", /team\/app\/pulls/);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Review PR", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Review with AI", exact: true })
+    .click();
   const reviewFailure = page
     .getByRole("alert")
     .filter({ hasText: "Code review failed" });

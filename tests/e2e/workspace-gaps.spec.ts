@@ -238,6 +238,22 @@ async function workspaceGaps(page: Page) {
     }
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    const artifact = {
+      artifactId: "policy",
+      id: evidence.stableId,
+      path: evidence.path,
+      type: "requirement",
+      status: "approved",
+      capabilities: ["product"],
+      owners: [],
+      properties: {},
+      links: [],
+      relationships: [],
+      errors: [],
+      title: evidence.title,
+      authoritative: true,
+      markdown: evidence.quote,
+    };
     const responses: Record<string, unknown> = {
       "/api/session": {
         user: {
@@ -279,24 +295,20 @@ async function workspaceGaps(page: Page) {
         sourceRevision: revision,
         indexedRevision: revision,
         indexStatus: "current",
-        artifacts: [
-          {
-            artifactId: "policy",
-            id: evidence.stableId,
-            path: evidence.path,
-            type: "requirement",
-            status: "approved",
-            capabilities: ["product"],
-            owners: [],
-            properties: {},
-            links: [],
-            relationships: [],
-            errors: [],
-            title: evidence.title,
-            authoritative: true,
-            markdown: evidence.quote,
-          },
-        ],
+        artifacts: [artifact],
+      },
+      [`${base}/artifact`]: {
+        artifact,
+        historical: true,
+        indexedRevision: evidence.revision,
+        backlinks: [],
+        incomingRelationships: [],
+        outgoingRelationships: [],
+      },
+      [`${base}/artifacts/policy/neighborhood`]: {
+        indexedRevision: evidence.revision,
+        nodes: [],
+        edges: [],
       },
     };
     return route.fulfill({ json: responses[path] ?? [] });
@@ -454,6 +466,19 @@ test("review a correction before saving linked work", async ({
     const body = route.request().postDataJSON();
     expect(body.gap).toEqual({ id: gap.id, version: gap.version });
     expect(body.artifact.markdown).toBe(gap.relatedEvidence.quote);
+    await page.route("**/api/workspaces/*/drafts/7", (request) =>
+      request.fulfill({
+        json: {
+          ...body,
+          id: "3f6b8899-6c4c-4c31-9312-90754a8be101",
+          number: 7,
+          status: "draft",
+          baseRevision: gap.evidence.revision,
+          updatedAt: "2026-03-19T10:00:00Z",
+          conflicts: [],
+        },
+      }),
+    );
     Object.assign(gap, {
       status: "in_progress",
       proposal: {
@@ -467,7 +492,7 @@ test("review a correction before saving linked work", async ({
     return route.fulfill({ status: 201, json: { number: 7 } });
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/atlas/gaps?gap=refund");
+  await page.goto("/atlas/gaps?kind=inconsistent&gap=refund");
   const detail = isMobile
     ? page.getByRole("article")
     : page.getByRole("dialog");
@@ -488,7 +513,26 @@ test("review a correction before saving linked work", async ({
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect.poll(() => saved).toBe(true);
-  await expect(detail.getByRole("link", { name: "Draft #7" })).toBeVisible();
+  const linked = detail.getByRole("link", { name: "Open draft #7" });
+  await expect(linked).toBeVisible();
+  const evidence = detail.getByRole("link", { name: gap.evidence.title });
+  await expect(evidence).toHaveAttribute(
+    "href",
+    `/atlas/artifacts/${gap.evidence.path}?rev=${gap.evidence.revision}`,
+  );
+  await evidence.press("Enter");
+  await expect(
+    page.getByText(`Published revision ${gap.evidence.revision.slice(0, 7)}`),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Back to gap" }).press("Enter");
+  await linked.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: gap.evidence.title }),
+  ).toBeVisible();
+  await page.reload();
+  await page.getByRole("link", { name: "Back to gap" }).press("Enter");
+  await expect(linked).toBeVisible();
+  await expect(page).toHaveURL(/kind=inconsistent&gap=refund/);
 });
 
 test("search cited evidence and return to the same gap after reload", async ({
@@ -604,10 +648,9 @@ test("browse consolidated gaps and return to the selected finding", async ({
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(top);
   await filter("Status", "In progress");
   await download.click();
-  await expect(detail.getByRole("link", { name: "Draft #7" })).toHaveAttribute(
-    "href",
-    "/atlas/drafts/7",
-  );
+  await expect(
+    detail.getByRole("link", { name: "Open draft #7" }),
+  ).toHaveAttribute("href", "/atlas/drafts/7");
   await expect(detail).toContainText("Alex Bell created the linked draft.");
   await expect(detail.getByRole("heading", { name: "Activity" })).toHaveCount(
     1,

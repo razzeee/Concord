@@ -1146,7 +1146,7 @@ for (const theme of ["light", "dark"] as const) {
     });
     await expect(savedHistory.getByText(findings[0]!.title)).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Re-run review" }),
+      page.getByRole("button", { name: "Repeat AI review" }),
     ).toHaveCount(0);
     await page.goto(`/acme-billing/delivery?connectionId=${connectionId}`);
     await expect(

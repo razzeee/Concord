@@ -168,6 +168,7 @@ import {
 import { StoryList, StoryRow } from "@/components/story-list";
 import { FindGaps } from "@/components/find-gaps";
 import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
+import { ArtifactReturnLink } from "@/components/artifact-return-link";
 import { editableArtifactFields } from "@concord/context/editable";
 import { MarkdownSource } from "@/components/markdown-editor";
 import {
@@ -4360,6 +4361,12 @@ function ContextEvidencePage() {
 }
 
 function ArtifactPage() {
+  const hasReturnLink = useLocation({
+    select: ({ state }) =>
+      Boolean(
+        state.returnToGap || state.returnToReview || state.returnToThread,
+      ),
+  });
   const { data: session } = concord.useGetApiSession(sessionOptions);
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const hash = useRouterState({ select: (state) => state.location.hash });
@@ -4708,6 +4715,12 @@ function ArtifactPage() {
           aria-label="Breadcrumb"
           className="mb-5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
+          {hasReturnLink && (
+            <>
+              <ArtifactReturnLink />
+              <span className="mx-1 h-4 border-s" aria-hidden="true" />
+            </>
+          )}
           {inProduct ? (
             <Link
               to="/$workspaceSlug/product"
@@ -4715,7 +4728,7 @@ function ArtifactPage() {
               search={productSearch(router.state.location.search)}
               className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
             >
-              <ArrowLeftIcon className="size-3.5" />
+              {!hasReturnLink && <ArrowLeftIcon className="size-3.5" />}
               Product stories
             </Link>
           ) : (
@@ -4725,7 +4738,7 @@ function ArtifactPage() {
               search={navigation.documents ?? documentFilters()}
               className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
             >
-              <ArrowLeftIcon className="size-3.5" />
+              {!hasReturnLink && <ArrowLeftIcon className="size-3.5" />}
               All documents
             </Link>
           )}
@@ -4768,9 +4781,10 @@ function ArtifactPage() {
             to="/$workspaceSlug/artifacts/$"
             params={{ workspaceSlug, _splat: path }}
             search={navigation}
+            state
             className="mt-3 inline-block text-sm text-primary hover:underline"
           >
-            Open current artifact
+            Open current document
           </Link>
         ) : null}
 
@@ -4856,6 +4870,7 @@ function ArtifactPage() {
                       workspaceSlug,
                       threadNumber: String(activeStoryThread.number),
                     }}
+                    state={{ storyFilters: navigation }}
                     className={buttonVariants({
                       variant: showReviewPr ? "outline" : "default",
                     })}
@@ -4871,6 +4886,7 @@ function ArtifactPage() {
                         to="/$workspaceSlug/delivery"
                         params={{ workspaceSlug }}
                         search={deliveryPullRequestSearch(openStoryPr)}
+                        state={{ storyFilters: navigation }}
                         className={buttonVariants({ size: "default" })}
                       >
                         <GitPullRequestIcon data-icon="inline-start" />
@@ -4966,9 +4982,10 @@ function ArtifactPage() {
                     to="/$workspaceSlug/artifacts/$"
                     params={{ workspaceSlug, _splat: path }}
                     search={navigation}
+                    state
                     className="text-primary underline"
                   >
-                    Open current artifact
+                    {isStory ? "Open current story" : "Open current document"}
                   </Link>
                 </AlertDescription>
               </Alert>
@@ -5287,11 +5304,12 @@ function ArtifactPage() {
                               workspaceSlug,
                               threadNumber: String(activeStoryThread.number),
                             }}
+                            state={{ storyFilters: navigation }}
                             className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
                           >
                             <TerminalSquareIcon className="size-3.5 shrink-0" />
                             <span className="truncate">
-                              Active coding thread
+                              Workbench thread #{activeStoryThread.number}
                             </span>
                           </Link>
                         ) : null}
@@ -5305,6 +5323,7 @@ function ArtifactPage() {
                                   search={deliveryPullRequestSearch(
                                     openStoryPr,
                                   )}
+                                  state={{ storyFilters: navigation }}
                                   className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
                                 >
                                   <GitPullRequestIcon className="size-3.5 shrink-0" />
@@ -5941,6 +5960,9 @@ function StoryValidationReport({
           void router.navigate({
             to: "/$workspaceSlug/workbench/$threadNumber",
             params: { workspaceSlug, threadNumber: String(res.number) },
+            state: {
+              storyFilters: productNavigation(router.state.location.search),
+            },
           });
         },
         onError: (error) => setActionError(error.message),
@@ -8262,7 +8284,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   const receiptId = useLocation({
     select: (location) => location.state.storyMergeReceiptId,
   });
-  const { search: routeSearch } = useLocation();
+  const { search: routeSearch, state } = useLocation();
   const returnFilters = useMemo(
     () => productNavigation(routeSearch),
     [routeSearch],
@@ -8448,7 +8470,11 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     returnFilters,
     current?.artifact.type === "story",
   );
-  const backLink = (
+  const backLink = state.returnToGap ? (
+    <div className="mb-4">
+      <ArtifactReturnLink />
+    </div>
+  ) : (
     <AuthoringBackLink
       workspaceSlug={workspaceSlug}
       documents={returnFilters.documents}
@@ -8666,6 +8692,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
               You no longer have access. Reload once access is restored.
             </AlertDescription>
           </Alert>
+          <ArtifactReturnLink />
         </section>
       </WorkspaceShell>
     );
@@ -8676,6 +8703,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
           {draft.error ? (
             <>
               <ErrorAlert message={draft.error.message} />
+              <ArtifactReturnLink />
               <Button
                 variant="outline"
                 className="w-fit"
@@ -8705,6 +8733,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
             draftNumber: String(current.updatedReviewNumber),
           }}
           search={returnFilters}
+          state={{ returnToGap: state.returnToGap }}
         >
           Open review
         </Link>
@@ -9033,6 +9062,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
         title={current.artifact.title || "Discarded story"}
       >
         <section className={`${pagePad} max-w-5xl`}>
+          <ArtifactReturnLink />
           <PageHeading>
             {current.artifact.title || "Untitled story"}
           </PageHeading>
@@ -10900,6 +10930,7 @@ function ProductStories({
             void router.navigate({
               to: "/$workspaceSlug/workbench/$threadNumber",
               params: { workspaceSlug, threadNumber: String(thread.number) },
+              state: { storyFilters: filters },
             })
           }
         />
@@ -11222,6 +11253,7 @@ function ProductStories({
                             workspaceSlug,
                             threadNumber: String(activeThread.number),
                           }}
+                          state={{ storyFilters: filters }}
                           className={buttonVariants({
                             size: "sm",
                             variant: "outline",
@@ -11291,10 +11323,11 @@ function ProductStories({
                               workspaceSlug,
                               threadNumber: String(activeThread.number),
                             }}
+                            state={{ storyFilters: filters }}
                             className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
                           >
                             <TerminalSquareIcon className="size-3" />
-                            Active thread
+                            Thread #{activeThread.number}
                           </Link>
                         ) : null}
                         {openPr ? (
@@ -11304,6 +11337,7 @@ function ProductStories({
                                 to="/$workspaceSlug/delivery"
                                 params={{ workspaceSlug }}
                                 search={deliveryPullRequestSearch(openPr)}
+                                state={{ storyFilters: filters }}
                                 className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-2xs text-primary no-underline hover:border-primary/50"
                               >
                                 <GitPullRequestIcon className="size-3" />
