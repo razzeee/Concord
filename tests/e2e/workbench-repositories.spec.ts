@@ -264,7 +264,7 @@ for (const start of [
           });
         });
       await page.goto(`/atlas/artifacts/${story.path}`);
-      await page.getByRole("link", { name: "AI validation" }).click();
+      await page.getByRole("link", { name: "Story validation" }).click();
       const picker = page.getByLabel("Continue analysis in repository");
       const submit = page.getByRole("button", {
         name: "Continue in worktree",

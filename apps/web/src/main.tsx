@@ -4894,7 +4894,7 @@ function ArtifactPage() {
               className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
             >
               {!hasReturnLink && <ArrowLeftIcon className="size-3.5" />}
-              Product stories
+              Back to Stories
             </Link>
           ) : (
             <Link
@@ -5217,7 +5217,7 @@ function ArtifactPage() {
                   aria-current={showStoryValidation ? "page" : undefined}
                   className="border-b-2 border-transparent px-3 pb-2 text-sm text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:font-medium aria-[current=page]:text-foreground"
                 >
-                  AI validation
+                  Story validation
                 </Link>
               </nav>
             )}
@@ -6037,7 +6037,7 @@ function ValidationSummary({
 }: {
   workspaceId: string;
   artifactId: string;
-  session: Pick<AnalysisSession, "id" | "status" | "stale">;
+  session: Pick<AnalysisSession, "id" | "number" | "status" | "stale">;
 }) {
   const completed = session.status === "completed";
   const detail =
@@ -6053,21 +6053,21 @@ function ValidationSummary({
         },
       },
     );
-  let label = `Validation ${session.status.replaceAll("_", " ")}`;
+  let label = session.status.replaceAll("_", " ");
   if (completed && (session.stale || detail.data?.session.stale)) {
-    label = "Validation out of date";
+    label = "out of date";
   } else if (completed && detail.isError) {
-    label = "Validation results unavailable";
+    label = "results unavailable";
   } else if (completed && detail.data?.session.status === "completed") {
     const count = detail.data.findings.length;
     label = count
-      ? `Validation: ${count} ${count === 1 ? "finding" : "findings"}`
-      : "Validation: no findings";
+      ? `${count} ${count === 1 ? "finding" : "findings"}`
+      : "no findings";
   }
   return (
     <span role="status" className="inline-flex items-center gap-1.5">
       <SparklesIcon className="size-3.5" />
-      {label}
+      Latest validation #{session.number}: {label}
     </span>
   );
 }
@@ -6484,7 +6484,7 @@ function StoryValidationReport({
               )}
               {findings.length === 0 && session.status === "completed" && (
                 <p className="text-sm text-muted-foreground">
-                  This validation returned no structured findings.
+                  Validation #{session.number} reported no findings.
                 </p>
               )}
             </div>
