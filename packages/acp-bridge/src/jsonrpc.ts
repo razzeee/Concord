@@ -1,29 +1,19 @@
 import { createInterface, type Interface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { RequestError } from "@agentclientprotocol/sdk";
 
 export type JsonRpcId = string | number | null;
 
-export interface JsonRpcErrorObject {
-  code: number;
-  message: string;
-  data?: unknown;
-}
+export type JsonRpcErrorObject = ReturnType<RequestError["toErrorResponse"]>;
 
-export class JsonRpcError extends Error {
-  readonly code: number;
-  readonly data?: unknown;
-
+export class JsonRpcError extends RequestError {
   constructor(code: number, message: string, data?: unknown) {
-    super(message);
+    super(code, message, data);
     this.name = "JsonRpcError";
-    this.code = code;
-    this.data = data;
   }
 
   toErrorObject(): JsonRpcErrorObject {
-    return this.data !== undefined
-      ? { code: this.code, message: this.message, data: this.data }
-      : { code: this.code, message: this.message };
+    return this.toErrorResponse();
   }
 }
 
