@@ -1,5 +1,6 @@
-import { sign, type KeyObject } from "node:crypto";
+import type { KeyObject } from "node:crypto";
 import { commitShaSchema, repositoryFullNameSchema } from "@concord/contracts";
+import { CompactSign } from "jose";
 import { z } from "zod";
 import {
   GitForgeError,
@@ -241,10 +242,10 @@ export async function gitHubAppRepository(
   const access = write ? "write" : "read";
   const path = repo(fullName);
   const now = Math.floor(Date.now() / 1000);
-  const encode = (value: object) =>
-    Buffer.from(JSON.stringify(value)).toString("base64url");
-  const data = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: appId })}`;
-  const jwt = `${data}.${sign("sha256", Buffer.from(data), privateKey).toString("base64url")}`;
+  const claims = { iat: now - 60, exp: now + 540, iss: appId };
+  const jwt = await new CompactSign(Buffer.from(JSON.stringify(claims)))
+    .setProtectedHeader({ alg: "RS256", typ: "JWT" })
+    .sign(privateKey);
   async function read(route: string, credential: string, body?: object) {
     const { root, headers } = gitHubApi("https://github.com", credential);
     const response = await send(`${root}/${route}`, {
