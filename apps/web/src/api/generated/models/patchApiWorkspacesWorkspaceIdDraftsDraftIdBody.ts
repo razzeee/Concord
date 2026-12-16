@@ -4,8 +4,10 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyAssistance } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyAssistance';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyCapabilitiesItem } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyCapabilitiesItem';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyFindingSelection } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyFindingSelection';
+import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRebase } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRebase';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItem } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItem';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyStatus } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyStatus';
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyType } from './patchApiWorkspacesWorkspaceIdDraftsDraftIdBodyType';
@@ -21,6 +23,13 @@ export type PatchApiWorkspacesWorkspaceIdDraftsDraftIdBody = {
   relationships: PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRelationshipsItem[];
   /** @maxLength 524288 */
   markdown: string;
+  rebase?: PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyRebase;
+  assistance?: PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyAssistance;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  mergeReceiptId?: number;
   findingSelection?: PatchApiWorkspacesWorkspaceIdDraftsDraftIdBodyFindingSelection;
   /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$ */
   expectedUpdatedAt: string;

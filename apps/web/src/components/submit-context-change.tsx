@@ -26,6 +26,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
 import { markdownBody, useWorkspace } from "@/lib/page-primitives";
+import { createUuid } from "@/lib/uuid";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   localEdits,
@@ -64,6 +65,7 @@ export function SubmitContextChange({
   mode,
   onSubmitted,
   onResume,
+  onRebase,
   savedDraft,
   reviewUpdate,
   mergeReceiptId,
@@ -73,6 +75,7 @@ export function SubmitContextChange({
   mode: ContextPublicationMode | undefined;
   onSubmitted: (number: number) => void;
   onResume?: () => void;
+  onRebase?: (change: ReturnType<typeof contextChangeSchema.parse>) => void;
   overrides?: {
     customId: string;
     customPath: string;
@@ -169,7 +172,10 @@ export function SubmitContextChange({
     submit.reset();
     setStatusMessage("");
     rebase.reset();
-    preview.mutate({ workspaceId, data });
+    if (onRebase) {
+      setResolutions({});
+      rebase.mutate({ workspaceId, data });
+    } else preview.mutate({ workspaceId, data });
     setOpen(true);
   };
   const status =
@@ -184,26 +190,32 @@ export function SubmitContextChange({
       const previous = localEdits(workspaceId, user).find(
         ({ edit }) => edit.requestId === requestId,
       )?.edit;
+      const storageId = isStory ? createUuid() : requestId;
       if (
-        !rememberEdit(workspaceId, user, {
-          ...data,
-          ...omitUndefined({
-            customId: previous?.customId,
-            customPath: previous?.customPath,
-            customCapabilities:
-              JSON.stringify(previous?.artifact.capabilities) ===
-              JSON.stringify(data.artifact.capabilities)
-                ? previous?.customCapabilities
-                : data.artifact.capabilities.join(", "),
-          }),
-        })
+        !rememberEdit(
+          workspaceId,
+          user,
+          {
+            ...data,
+            ...omitUndefined({
+              customId: previous?.customId,
+              customPath: previous?.customPath,
+              customCapabilities:
+                JSON.stringify(previous?.artifact.capabilities) ===
+                JSON.stringify(data.artifact.capabilities)
+                  ? previous?.customCapabilities
+                  : data.artifact.capabilities.join(", "),
+            }),
+          },
+          storageId,
+        )
       )
         return;
-      if (onResume) onResume();
+      if (!isStory && onResume) onResume();
       else
         void navigate({
           to: "/$workspaceSlug/changes/$editId",
-          params: { workspaceSlug: workspace.slug, editId: requestId },
+          params: { workspaceSlug: workspace.slug, editId: storageId },
           search: { restore: true },
           ignoreBlocker: true,
         });
@@ -213,9 +225,10 @@ export function SubmitContextChange({
   return (
     <>
       <Button type="button" disabled={!baseRevision || !mode} onClick={check}>
-        {label}
+        {onRebase ? "Compare latest version" : label}
       </Button>
-      {canReview &&
+      {!onRebase &&
+        canReview &&
         (artifact.type === "story" || artifact.type === "feature") && (
           <>
             <Button
@@ -410,7 +423,9 @@ export function SubmitContextChange({
             tabIndex={0}
             className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           >
-            {preview.isPending && <p role="status">Checking changes...</p>}
+            {(preview.isPending || rebase.isPending) && (
+              <p role="status">Checking changes...</p>
+            )}
             {(submit.error || preview.error) && (
               <Alert variant="destructive">
                 <AlertDescription>
@@ -503,6 +518,10 @@ export function SubmitContextChange({
                       existing: result.existing,
                       artifact: merged,
                     };
+                    if (onRebase) {
+                      onRebase({ ...data, ...version });
+                      return;
+                    }
                     setRebased({ original, ...version });
                     submit.reset();
                     rebase.reset();
@@ -516,7 +535,9 @@ export function SubmitContextChange({
                     });
                   }}
                 >
-                  Check updated change
+                  {onRebase
+                    ? "Apply and resume editing"
+                    : "Check updated change"}
                 </Button>
               </section>
             )}
@@ -584,6 +605,7 @@ export function SubmitContextChange({
             )}
             <Button
               type="button"
+              hidden={Boolean(onRebase)}
               disabled={
                 !current?.diff ||
                 Boolean(current.errors.length) ||

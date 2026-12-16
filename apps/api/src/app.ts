@@ -10730,7 +10730,7 @@ export async function createApp(options: AppOptions) {
       const base = source.files.find((file) => file.path === input.path);
       if (
         input.mergeReceiptId &&
-        (!input.existing || !base || input.savedDraft || input.reviewUpdate)
+        (!input.existing || !base || input.reviewUpdate)
       )
         throw new HttpError(
           409,
@@ -10767,6 +10767,9 @@ export async function createApp(options: AppOptions) {
         const draft = await loadDraft(userId, workspaceId, input.savedDraft.id);
         if (
           draft.path !== input.path ||
+          (input.mergeReceiptId &&
+            draft.mergeReceiptId &&
+            draft.mergeReceiptId !== input.mergeReceiptId) ||
           draft.reviewUpdate?.draftId !== input.reviewUpdate?.draftId ||
           draft.updatedAt.toISOString() !== input.savedDraft.updatedAt ||
           draft.status !== "draft" ||
@@ -11008,6 +11011,13 @@ export async function createApp(options: AppOptions) {
         };
       },
     );
+
+    function assistanceMetadata(
+      requester: string,
+      { runId, sources, revision }: StoryAssistance,
+    ) {
+      return { assistance: { requester, runId, sources, revision } };
+    }
 
     function assistanceSignature(
       workspaceId: string,
@@ -11861,7 +11871,8 @@ export async function createApp(options: AppOptions) {
             : !input.path.startsWith(
                 `${documentDirectories[input.artifact.type].folder}/`,
               )) ||
-          assistance.revision !== input.baseRevision ||
+          ((linked || input.artifact.type !== "story") &&
+            assistance.revision !== input.baseRevision) ||
           (!linked &&
             assistance.signature !==
               assistanceSignature(
@@ -12246,6 +12257,39 @@ export async function createApp(options: AppOptions) {
               "Choose a document related to this gap.",
             );
         }
+        if (
+          artifact.type === "story" &&
+          (request.headers["x-concord-story-autosave"] === "1" ||
+            previous?.status === "abandoned" ||
+            input.findingSelection) &&
+          !input.reviewUpdate
+        ) {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`story:${workspaceId}:${input.path}`}))`,
+          );
+          const [shared] = await tx
+            .select({ id: contextDrafts.id })
+            .from(contextDrafts)
+            .where(
+              and(
+                eq(contextDrafts.workspaceId, workspaceId),
+                eq(contextDrafts.connectionId, source.connection.id),
+                eq(contextDrafts.path, input.path),
+                eq(contextDrafts.reviewInputOnly, false),
+                isNull(contextDrafts.submissionHash),
+                sql`not exists (select 1 from ${contextReviews} where ${contextReviews.draftId}=${contextDrafts.id})`,
+                isNull(contextDrafts.reviewUpdate),
+                inArray(contextDrafts.status, ["draft", "stale", "conflicted"]),
+              ),
+            )
+            .limit(1);
+          if (shared)
+            throw new HttpError(
+              409,
+              "story_edit_started",
+              "Another editor started editing this story. Compare the shared changes before continuing.",
+            );
+        }
         const created = await insertContextDraft(
           tx,
           {
@@ -12275,14 +12319,7 @@ export async function createApp(options: AppOptions) {
           },
           request.id,
           assistance
-            ? {
-                assistance: {
-                  requester: user.email,
-                  runId: assistance.runId,
-                  sources: assistance.sources,
-                  revision: assistance.revision,
-                },
-              }
+            ? assistanceMetadata(user.email, assistance)
             : previous
               ? {
                   sourceDraftId: previous.id,
@@ -12347,7 +12384,7 @@ export async function createApp(options: AppOptions) {
           withDraftStaleness(draft, connections),
         );
         if (!draft.independentlyAuthored) {
-          const [creation] = await db
+          const [assisted] = await db
             .select({ metadata: auditEvents.metadata })
             .from(auditEvents)
             .where(
@@ -12355,12 +12392,17 @@ export async function createApp(options: AppOptions) {
                 eq(auditEvents.workspaceId, workspaceId),
                 eq(auditEvents.targetType, "context_draft"),
                 eq(auditEvents.targetId, draft.id),
-                eq(auditEvents.action, "context_draft.created"),
+                inArray(auditEvents.action, [
+                  "context_draft.created",
+                  "context_draft.assisted",
+                ]),
+                sql`${auditEvents.metadata}->'assistance' is not null`,
               ),
             )
+            .orderBy(desc(auditEvents.id))
             .limit(1);
           const history = contextDraftSchema.shape.assistance.safeParse(
-            creation?.metadata.assistance,
+            assisted?.metadata.assistance,
           );
           if (history.success && history.data) result.assistance = history.data;
         }
@@ -12400,14 +12442,48 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           draftId: string;
         };
-        const { expectedUpdatedAt, findingSelection, ...artifact } =
-          updateContextDraftSchema.parse(request.body);
+        const {
+          expectedUpdatedAt,
+          findingSelection,
+          assistance,
+          mergeReceiptId,
+          rebase,
+          ...artifact
+        } = updateContextDraftSchema.parse(request.body);
+        let rebased:
+          | Awaited<ReturnType<typeof prepareUnsavedChange>>["change"]
+          | undefined;
+        if (rebase) {
+          const draft = await loadDraft(user.id, workspaceId, draftId);
+          if (
+            artifact.type !== "story" ||
+            draft.artifact.type !== "story" ||
+            draft.reviewUpdate ||
+            findingSelection
+          )
+            throw new HttpError(
+              409,
+              "draft_changed",
+              "Compare the latest shared changes before saving.",
+            );
+          const { change } = await prepareUnsavedChange(user.id, workspaceId, {
+            ...rebase,
+            requestId: draftId,
+            path: draft.path,
+            artifact,
+            savedDraft: { id: draftId, updatedAt: expectedUpdatedAt },
+          });
+          rebased = change;
+        }
         const current = await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
           );
           const independent =
+            !rebased &&
             !findingSelection &&
+            !assistance &&
+            !mergeReceiptId &&
             !(await verifyRepositoryAccess(tx, user.id, workspaceId));
           const draft = await loadDraft(user.id, workspaceId, draftId, tx, {
             lock: true,
@@ -12438,6 +12514,54 @@ export async function createApp(options: AppOptions) {
               "story_identity_immutable",
               "A story keeps its original identity and type",
             );
+          if (mergeReceiptId) {
+            if (
+              !draft.baseContent ||
+              draft.reviewUpdate ||
+              (draft.mergeReceiptId && draft.mergeReceiptId !== mergeReceiptId)
+            )
+              throw new HttpError(
+                409,
+                "invalid_merge_receipt",
+                "This change cannot be linked to that merge.",
+              );
+            await checkStoryMergeReceipt(
+              tx,
+              workspaceId,
+              mergeReceiptId,
+              draft.path,
+              artifact,
+            );
+          }
+          if (assistance) {
+            if (
+              artifact.type !== "story" ||
+              draft.path !== `context/product/stories/story-${draft.id}.md` ||
+              assistance.signature !==
+                assistanceSignature(
+                  workspaceId,
+                  user.id,
+                  draft.id,
+                  assistance,
+                  "story",
+                )
+            )
+              throw new HttpError(
+                400,
+                "invalid_assistance",
+                "The AI sources do not match this story.",
+              );
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "context_draft.assisted",
+              targetType: "context_draft",
+              targetId: draft.id,
+              requestId: request.id,
+              outcome: "succeeded",
+              metadata: assistanceMetadata(user.email, assistance),
+            });
+          }
           const findingSources = draft.findingSources;
           if (findingSelection) {
             if (
@@ -12477,20 +12601,41 @@ export async function createApp(options: AppOptions) {
               metadata: { findingSource: source },
             });
           }
-          const renderedMarkdown = renderContextArtifact(
-            draft.renderedMarkdown,
-            artifact,
-          );
+          if (rebased) {
+            const connection = await lockDraftSource(tx, draft.connectionId);
+            if (
+              !connection ||
+              connection.currentRevision !== rebased.baseRevision ||
+              connection.sourceGeneration !== rebased.baseSourceGeneration
+            )
+              throw new HttpError(
+                409,
+                "stale_base",
+                "The published source changed. Compare the latest version before saving.",
+              );
+          }
+          const renderedMarkdown =
+            rebased?.renderedMarkdown ??
+            renderContextArtifact(draft.renderedMarkdown, artifact);
           const [updated] = await tx
             .update(contextDrafts)
             .set({
+              ...(rebased && {
+                baseRevision: rebased.baseRevision,
+                baseGeneration: rebased.baseGeneration,
+                baseSourceGeneration: rebased.baseSourceGeneration,
+                baseContent: rebased.baseContent,
+              }),
               artifact,
               findingSources,
+              mergeReceiptId: mergeReceiptId ?? draft.mergeReceiptId,
               renderedMarkdown,
               lastSavedByUserId: user.id,
               independentlyAuthored:
                 draft.independentlyAuthored &&
                 draft.createdByUserId === user.id &&
+                !rebased &&
+                !assistance &&
                 !findingSelection,
               updatedAt: new Date(
                 Math.max(Date.now(), draft.updatedAt.getTime() + 1),
@@ -13209,7 +13354,19 @@ export async function createApp(options: AppOptions) {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
           );
-          const draft = await loadDraft(user.id, workspaceId, draftId, tx);
+          const draft = await loadDraft(user.id, workspaceId, draftId, tx, {
+            lock: true,
+          });
+          const expected = request.headers["if-match"];
+          if (
+            draft.artifact.type === "story" &&
+            expected !== `"${draft.updatedAt.toISOString()}"`
+          )
+            throw new HttpError(
+              412,
+              "draft_changed",
+              "Another editor saved changes. Review them before discarding.",
+            );
           if (draft.status === "publishing" || draft.status === "published")
             throw new HttpError(
               409,

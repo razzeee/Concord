@@ -151,9 +151,19 @@ const AnnotatedStoryPreview = lazy(() =>
 const ArtifactMarkdown = lazy(() =>
   import("@/artifact-markdown").then((m) => ({ default: m.ArtifactMarkdown })),
 );
-import { StoryForm } from "@/story-form";
+import {
+  StoryForm,
+  changedStoryFields,
+  discardStoryConfirmation,
+  mergeStorySections,
+} from "@/story-form";
 import { useBulkStoryEdit } from "@/bulk-story-edit";
-import { orderStories, storyOrder, StoryOrderSelect } from "@/story-order";
+import {
+  orderStories,
+  storyOrder,
+  StoryOrderSelect,
+  storyTitle,
+} from "@/story-order";
 import { StoryList, StoryRow } from "@/components/story-list";
 import { FindGaps } from "@/components/find-gaps";
 import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
@@ -163,15 +173,18 @@ import { ChangeComparison } from "@/components/change-comparison";
 import {
   ContextReviewList,
   isUnfinishedDraft,
+  isSharedStoryEdit,
 } from "@/components/context-review-list";
 import { LocalEditList } from "@/components/local-edit-list";
 import {
   localEdits,
+  reconcileStorySave,
   rememberEdit,
   discardEdit,
   keepEditsAfterSubmission,
   submissionPending,
   forgetEdit,
+  forgetRecoveredStory,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
 import {
@@ -971,9 +984,7 @@ function productSearch(search: Record<string, unknown>) {
   return {
     ...storyFilters(search),
     ...(sort && { sort }),
-    ...(search.tab === "drafts" || search.tab === "reviews"
-      ? { tab: search.tab as "drafts" | "reviews" }
-      : {}),
+    ...(search.tab === "reviews" ? { tab: "reviews" as const } : {}),
   };
 }
 function moduleSearch(search: Record<string, unknown>) {
@@ -1302,6 +1313,9 @@ declare module "@tanstack/react-router" {
     productIdea?: concord.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["ideas"][number];
     browserCheckDraft?: string;
     openPublishedStory?: boolean;
+    storySubmissionId?: string;
+    savedStoryNumber?: number;
+    storyMergeReceiptId?: number;
   }
 }
 
@@ -3012,7 +3026,9 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                         }
                         className="shrink-0 capitalize"
                       >
-                        {d.status}
+                        {d.artifact.type === "story" && d.status === "draft"
+                          ? "Unpublished changes"
+                          : d.status}
                       </Badge>
                     </Link>
                   ))}
@@ -4772,7 +4788,9 @@ function ArtifactPage() {
                     >
                       {d.review || d.submitted
                         ? "View submission"
-                        : "Resume draft"}
+                        : isStory
+                          ? "Unpublished changes"
+                          : "Resume draft"}
                     </Link>
                     <span className="ms-2 text-sm text-muted-foreground">
                       {d.savedBy} {formatExactTime(d.updatedAt)}
@@ -4880,7 +4898,7 @@ function ArtifactPage() {
                 {canEditDraft ? (
                   <Button
                     variant={hasPrimaryWorkflowAction ? "outline" : "default"}
-                    onClick={() =>
+                    onClick={() => {
                       void router.navigate({
                         to: "/$workspaceSlug/changes/$editId",
                         params: { workspaceSlug, editId: createUuid() },
@@ -4889,8 +4907,8 @@ function ArtifactPage() {
                           revision: detail.data!.indexedRevision,
                           ...omitUndefined({ mergeReceiptId }),
                         },
-                      })
-                    }
+                      });
+                    }}
                   >
                     {artifact.type === "story" ? "Edit story" : "Edit document"}
                   </Button>
@@ -6191,7 +6209,7 @@ function StoryValidationReport({
                   {canPropose && (
                     <label className="flex items-center gap-2 text-sm">
                       <Checkbox
-                        aria-label={`${stale ? "Stale finding" : "Include in draft"}: ${finding.title}`}
+                        aria-label={`${stale ? "Stale finding" : "Include in story"}: ${finding.title}`}
                         checked={selected.includes(finding.id)}
                         disabled={stale}
                         onCheckedChange={(checked) =>
@@ -6204,7 +6222,7 @@ function StoryValidationReport({
                       />
                       {stale
                         ? "Stale finding. Run validation again."
-                        : "Include in draft"}
+                        : "Include in story"}
                     </label>
                   )}
                 </div>
@@ -6493,21 +6511,130 @@ function NewDraftPage() {
   return <NewDocumentDraftPageView workspaceId={workspaceId} />;
 }
 
+function discardStoryRequest(updatedAt?: string) {
+  return updatedAt ? { headers: { "If-Match": `"${updatedAt}"` } } : {};
+}
+
 function NewStoryPage() {
   const { editId } = newStoryRoute.useParams();
   const { workspaceId } = useWorkspaceRoute();
+  return <StoryEditSession key={`${workspaceId}:${editId}`} />;
+}
+
+function StoryEditSession() {
   const [generation, setGeneration] = useState(0);
+  const [restoredNumber] = useState(
+    () => router.state.location.state.savedStoryNumber,
+  );
+  if (restoredNumber) return <DraftPage draftNumber={String(restoredNumber)} />;
   return (
     <LocalChangeEditor
-      key={`${workspaceId}:${editId}:${generation}`}
+      key={generation}
       onResume={() => setGeneration((value) => value + 1)}
     />
   );
 }
 
+function useInvalidateDraftLists(workspaceId: string) {
+  const client = useQueryClient();
+  return () =>
+    Promise.all([
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+      }),
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+            workspaceId,
+          ),
+      }),
+    ]);
+}
+
+function useStoryViews(
+  workspaceId: string,
+  enabled: boolean | undefined,
+  current: Pick<ContextDraft, "id" | "updatedAt" | "artifact"> | undefined,
+  preview?: ContextDraftPreview,
+) {
+  const [activeStoryFindingId, setActiveStoryFindingId] = useState<
+    string | null
+  >(null);
+  const [storyView, setStoryView] = useState("edit");
+  const storyViews: Pick<
+    ComponentProps<typeof StoryForm>,
+    "activeFindingId" | "onSelectFinding" | "onPreview" | "renderLayout"
+  > = {
+    activeFindingId: activeStoryFindingId,
+    onSelectFinding(id) {
+      setActiveStoryFindingId(id);
+      setStoryView("review");
+    },
+    onPreview: () => setStoryView("review"),
+    renderLayout: (editor, addFinding, dirty, focusPassage) => (
+      <Tabs
+        value={storyView}
+        onValueChange={(view) => setStoryView(view ?? "edit")}
+        className="gap-5"
+      >
+        {current && (
+          <div className="border-b">
+            <TabsList variant="line" aria-label="Story views">
+              <TabsTrigger value="edit" className="px-3">
+                Edit story
+              </TabsTrigger>
+              <TabsTrigger value="review" className="px-3">
+                AI story review
+              </TabsTrigger>
+            </TabsList>
+          </div>
+        )}
+        <TabsContent value="edit" keepMounted className="max-w-3xl">
+          {editor}
+        </TabsContent>
+        {current && (
+          <TabsContent value="review" keepMounted>
+            <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+              <DraftAiReviewCard
+                workspaceId={workspaceId}
+                draftId={current.id}
+                draftUpdatedAt={current.updatedAt}
+                dirty={dirty}
+                aiValidationEnabled={enabled === true}
+                renderStory={(report, sourcesChanged) => (
+                  <StoryPreview
+                    workspaceId={workspaceId}
+                    artifact={current.artifact}
+                    preview={preview}
+                    report={report}
+                    sourcesChanged={sourcesChanged}
+                    isStale={Boolean(
+                      report &&
+                      (dirty || report.draftUpdatedAt !== current.updatedAt),
+                    )}
+                    addFinding={addFinding}
+                    activeFindingId={activeStoryFindingId}
+                    onSelectFinding={setActiveStoryFindingId}
+                    onFocusInEditor={(section, quote) => {
+                      setStoryView("edit");
+                      focusPassage(section, quote);
+                    }}
+                  />
+                )}
+              />
+            </Suspense>
+          </TabsContent>
+        )}
+      </Tabs>
+    ),
+  };
+  return { storyView, storyViews };
+}
+
 function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
-  const { editId } = newStoryRoute.useParams();
+  const { editId: routeId } = newStoryRoute.useParams();
   const search = newStoryRoute.useSearch();
   const idea = useLocation({
     select: (location) => location.state.productIdea,
@@ -6515,15 +6642,24 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const { data: workspace } = useWorkspace(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
   const user = session.data?.user.email;
+  const [originalId] = useState(() => {
+    try {
+      return sessionStorage.getItem(`concord:story-copy:${routeId}`) ?? routeId;
+    } catch {
+      return routeId;
+    }
+  });
   const recovered = useMemo(
     () =>
       user
         ? localEdits(workspaceId, user).find(
-            ({ edit }) => edit.requestId === editId,
+            ({ storageId }) => storageId === originalId,
           )?.edit
         : undefined,
-    [workspaceId, user, editId],
+    [workspaceId, user, originalId],
   );
+  const editId = recovered?.requestId ?? routeId;
+  const [copyId] = useState(createUuid);
   const path =
     search.path ?? (recovered && recovered.existing ? recovered.path : "");
   const source = concord.useGetApiWorkspacesWorkspaceIdArtifact(
@@ -6533,8 +6669,24 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   );
   const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
   const repos = concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
-  const saveDocument = concord.usePostApiWorkspacesWorkspaceIdDrafts();
+  const saveDocument = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+    request: { headers: { "X-Concord-Story-Autosave": "1" } },
+  });
+  const checkShared = Boolean(
+    !recovered && path && source.data?.artifact?.type === "story",
+  );
+  const createConflict =
+    saveDocument.error?.code === "story_edit_started" ||
+    saveDocument.error?.code === "draft_changed";
+  const concurrent = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(
+    workspaceId,
+    {
+      query: { enabled: checkShared || createConflict, staleTime: 0 },
+    },
+  );
   const saveExisting = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+  const savedAssistance = useRef<string | undefined>(undefined);
+  const [submissionId] = useState(createUuid);
   const [saved, setSaved] = useState<{
     number: number;
     openPublishedStory: boolean;
@@ -6592,6 +6744,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     ...(recovered?.savedDraft && { savedDraft: recovered.savedDraft }),
   };
   const [change, setChange] = useState<typeof initialChange>(null);
+  const [editing, setEditing] = useState(Boolean(recovered || idea));
   if (!change && initialChange?.baseRevision && user) setChange(initialChange);
   const latest = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
     workspaceId,
@@ -6611,21 +6764,117 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     (latest.data.baseRevision !== change.baseRevision ||
       latest.data.reviewUpdate?.head !== change.reviewUpdate?.head ||
       (latest.data.existing ?? true) !== change.existing);
+  const story = change?.artifact.type === "story";
+  const { storyViews } = useStoryViews(
+    workspaceId,
+    workspace?.aiValidationEnabled,
+    change?.savedDraft
+      ? { ...change.savedDraft, artifact: change.artifact }
+      : undefined,
+  );
+  const storageId = story ? copyId : routeId;
+  function clearOriginal() {
+    if (story && recovered && user)
+      forgetRecoveredStory(workspaceId, user, originalId, recovered);
+  }
+  function discardLocalStory() {
+    if (!user) return;
+    const hasCopy = localEdits(workspaceId, user).some(
+      (entry) => entry.storageId === storageId,
+    );
+    if (hasCopy) clearOriginal();
+    discardEdit(workspaceId, user, hasCopy ? storageId : originalId);
+  }
+  const existingEdit = concurrent.data?.drafts?.find(
+    (item) => item.path === change?.path && isSharedStoryEdit(item),
+  );
+  const openingPublished = checkShared && !editing && !change?.savedDraft;
+  const checkingShared =
+    openingPublished && (concurrent.isFetching || !concurrent.isSuccess);
+  const resumeShared = openingPublished && !checkingShared && existingEdit;
+  const interrupted =
+    createConflict && existingEdit?.id === editId ? existingEdit : undefined;
+  const sharedNumber = resumeShared ? resumeShared.number : undefined;
+  useEffect(() => {
+    if (!sharedNumber) return;
+    void router.navigate({
+      to: "/$workspaceSlug/drafts/$draftNumber",
+      params: { workspaceSlug, draftNumber: String(sharedNumber) },
+      state: omitUndefined({ storyMergeReceiptId: search.mergeReceiptId }),
+      replace: true,
+    });
+  }, [sharedNumber, workspaceSlug, search.mergeReceiptId]);
+  const requestId = change?.savedDraft?.id === editId ? submissionId : editId;
+  const awaitingReceipt = Boolean(
+    story && user && submissionPending(workspaceId, user, requestId),
+  );
   const receipt =
     concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
       workspaceId,
-      editId,
+      requestId,
       {
-        query: { enabled: Boolean(competing), retry: false },
+        query: {
+          enabled: Boolean(competing && (!story || awaitingReceipt)),
+          retry: false,
+        },
       },
     );
+  const missingReceipt = !receipt.isFetching && receipt.error?.status === 404;
+  useEffect(() => {
+    if (!story || !competing || !latest.data) return;
+    if (awaitingReceipt) {
+      if (!missingReceipt || !user) return;
+      submissionPending(workspaceId, user, requestId, false);
+    }
+    if (editing) return;
+    void router.navigate({
+      to: "/$workspaceSlug/drafts/$draftNumber",
+      params: { workspaceSlug, draftNumber: String(latest.data.number) },
+      replace: true,
+    });
+  }, [
+    story,
+    competing,
+    editing,
+    awaitingReceipt,
+    missingReceipt,
+    user,
+    workspaceId,
+    requestId,
+    latest.data,
+    workspaceSlug,
+  ]);
   const saveLabel = separateSave ? "Save as separate draft" : "Save draft";
+  const staleStory =
+    story &&
+    (saveDocument.error?.code === "stale_base" ||
+      saveExisting.error?.code === "stale_base");
   const saveBlocked = Boolean(
-    competing || (change?.savedDraft && !latest.data),
+    staleStory ||
+    interrupted ||
+    competing ||
+    (change?.savedDraft && !latest.data),
   );
-  const story = change?.artifact.type === "story";
+  const invalidateDraftLists = useInvalidateDraftLists(workspaceId);
+  const discard = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
+    request: discardStoryRequest(change?.savedDraft?.updatedAt),
+    mutation: {
+      onError: () => void latest.refetch(),
+      onSuccess: (result) => {
+        queryClient.setQueryData(
+          concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+            workspaceId,
+            String(result.number),
+          ),
+          result,
+        );
+        done(result.number, false);
+      },
+    },
+  });
   const title = `${path ? "Edit" : "New"} ${story ? "story" : "document"}`;
   const error =
+    discard.error ??
     saveExisting.error ??
     (saveDocument.error?.code === "related_work_changed"
       ? null
@@ -6633,7 +6882,9 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     latest.error ??
     (!recovered ? source.error : null);
   const done = (number: number, submitted = true) => {
-    if (user) forgetEdit(workspaceId, user, editId);
+    void invalidateDraftLists();
+    clearOriginal();
+    if (user) forgetEdit(workspaceId, user, storageId);
     setSaved({
       number,
       openPublishedStory: Boolean(
@@ -6646,65 +6897,206 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   };
   async function save(
     artifact: DraftArtifactInput,
+    isCurrent: () => boolean = () => true,
     assistance?: LocalContextEdit["assistance"],
     confirmedRelated?: string,
   ) {
     if (!change || saveBlocked) return;
     const saved =
-      change.savedDraft && !separateSave
+      change.savedDraft && (!separateSave || (story && !change.reviewUpdate))
         ? await saveExisting.mutateAsync(
             {
               workspaceId,
               draftId: change.savedDraft.id,
               data: omitUndefined({
                 ...artifact,
+                ...(separateSave && {
+                  rebase: {
+                    baseRevision: change.baseRevision,
+                    existing: change.existing,
+                  },
+                }),
+                mergeReceiptId: latest.data?.mergeReceipt
+                  ? undefined
+                  : change.mergeReceiptId,
+                assistance:
+                  savedAssistance.current === assistance?.signature
+                    ? undefined
+                    : assistance,
                 expectedUpdatedAt: change.savedDraft.updatedAt,
               }),
             },
             { onError: () => void latest.refetch() },
           )
-        : await saveDocument.mutateAsync({
-            workspaceId,
-            data: {
-              path: change.path,
-              requestId: editId,
-              ...(assistance && { assistance }),
-              ...(confirmedRelated && { confirmedRelated }),
-              baseRevision: change.baseRevision,
-              ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
-              ...omitUndefined({ reviewUpdate: change.reviewUpdate }),
-              ...(change.existing ? { existing: true as const } : {}),
-              artifact: omitUndefined(artifact),
+        : await saveDocument.mutateAsync(
+            {
+              workspaceId,
+              data: {
+                path: change.path,
+                requestId: editId,
+                ...(assistance && { assistance }),
+                ...(confirmedRelated && { confirmedRelated }),
+                baseRevision: change.baseRevision,
+                ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
+                ...omitUndefined({ reviewUpdate: change.reviewUpdate }),
+                ...(change.existing ? { existing: true as const } : {}),
+                artifact: omitUndefined(artifact),
+              },
             },
-          });
-    done(saved.number, false);
-    void queryClient.invalidateQueries({
-      queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+            { onError: () => void concurrent.refetch() },
+          );
+    if (!story) {
+      done(saved.number, false);
+    } else {
+      const savedDraft = { id: saved.id, updatedAt: saved.updatedAt };
+      await Promise.all(
+        [saved.id, String(saved.number)].map(async (id) => {
+          const queryKey =
+            concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+              workspaceId,
+              id,
+            );
+          await queryClient.cancelQueries({ queryKey });
+          queryClient.setQueryData(queryKey, saved);
+        }),
+      );
+      const { mergeReceiptId: _receipt, ...savedChange } = change;
+      savedAssistance.current = assistance?.signature;
+      setChange({ ...savedChange, artifact, savedDraft });
+      setEditing(!isCurrent());
+      clearOriginal();
+      if (user)
+        reconcileStorySave(
           workspaceId,
-        ),
-    });
-    void queryClient.invalidateQueries({
-      queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
-    });
+          user,
+          storageId,
+          savedDraft,
+          isCurrent(),
+          savedAssistance.current,
+        );
+      if (
+        (!change.savedDraft ||
+          search.restore ||
+          !router.state.location.state.savedStoryNumber) &&
+        router.state.location.pathname.endsWith(`/${routeId}`)
+      ) {
+        void router.navigate({
+          to: "/$workspaceSlug/changes/$editId",
+          params: { workspaceSlug, editId: routeId },
+          search,
+          state: {
+            storySubmissionId: saved.id === editId ? submissionId : editId,
+            savedStoryNumber: saved.number,
+          },
+          mask: {
+            to: "/$workspaceSlug/drafts/$draftNumber",
+            params: { workspaceSlug, draftNumber: String(saved.number) },
+            state: {
+              storySubmissionId: saved.id === editId ? submissionId : editId,
+            },
+            unmaskOnReload: true,
+          },
+          replace: true,
+          resetScroll: false,
+        });
+      }
+    }
+    if (story) void invalidateDraftLists();
   }
   const cache = (
     artifact: DraftArtifactInput,
     assistance?: LocalContextEdit["assistance"],
   ) => {
-    if (user && change)
-      rememberEdit(workspaceId, user, { ...change, artifact, assistance });
+    if (
+      user &&
+      change &&
+      rememberEdit(
+        workspaceId,
+        user,
+        {
+          ...change,
+          artifact,
+          assistance:
+            assistance?.signature === savedAssistance.current
+              ? undefined
+              : assistance,
+          requestId: submissionPending(workspaceId, user, requestId)
+            ? requestId
+            : editId,
+        },
+        storageId,
+      )
+    ) {
+      clearOriginal();
+      if (story) {
+        try {
+          sessionStorage.setItem(`concord:story-copy:${routeId}`, storageId);
+        } catch {
+          return;
+        }
+      }
+    }
   };
-  const submitAction = (artifact: DraftArtifactInput) =>
-    competing && receipt.error?.status !== 404 ? (
+  function resumeStory(next: Omit<LocalContextEdit, "requestId">) {
+    const id = createUuid();
+    if (
+      !user ||
+      !rememberEdit(
+        workspaceId,
+        user,
+        { ...next, requestId: next.existing ? id : editId },
+        id,
+      )
+    )
+      return;
+    clearOriginal();
+    forgetEdit(workspaceId, user, storageId);
+    void router.navigate({
+      to: "/$workspaceSlug/changes/$editId",
+      params: { workspaceSlug, editId: id },
+      search: { restore: true },
+      replace: true,
+      ignoreBlocker: true,
+    });
+  }
+  function acceptSharedBaseline(shared: ContextDraft) {
+    if (!change) return;
+    setChange({
+      ...change,
+      artifact: shared.artifact,
+      savedDraft: { id: shared.id, updatedAt: shared.updatedAt },
+    });
+    saveDocument.reset();
+    saveExisting.reset();
+  }
+  const submitAction = (
+    artifact: DraftArtifactInput,
+    assistance?: LocalContextEdit["assistance"],
+  ) =>
+    interrupted && change ? (
+      <section aria-label="Compare shared changes">
+        <ChangeComparison
+          before={interrupted.artifact}
+          after={artifact}
+          previousLabel="Latest shared changes"
+        />
+        <Button type="button" onClick={() => acceptSharedBaseline(interrupted)}>
+          Use my version on retry
+        </Button>
+      </section>
+    ) : competing && (!story || awaitingReceipt) && !missingReceipt ? (
       <div role="status">
         {receipt.data ? (
           <Button
             type="button"
             onClick={() => {
-              if (user && keepEditsAfterSubmission(workspaceId, user, editId))
+              if (
+                user &&
+                keepEditsAfterSubmission(workspaceId, user, requestId)
+              ) {
+                submissionPending(workspaceId, user, requestId, false);
                 done(receipt.data.number);
+              }
             }}
           >
             View submission
@@ -6722,36 +7114,96 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         className="w-full flex flex-col gap-3"
         aria-label="Compare shared draft"
       >
-        <h2 className="font-semibold">The shared draft changed</h2>
+        <h2 className="font-semibold">
+          {story ? "Another editor saved changes" : "The shared draft changed"}
+        </h2>
         <ChangeComparison
           before={latest.data.artifact}
           after={artifact}
-          previousLabel="Latest shared draft"
+          previousLabel={
+            story ? "Latest shared changes" : "Latest shared draft"
+          }
         />
-        <Button
-          type="button"
-          onClick={() => {
-            const {
-              savedDraft: _savedDraft,
-              reviewUpdate: _reviewUpdate,
-              ...separate
-            } = change;
-            if (rememberEdit(workspaceId, user, { ...separate, artifact }))
-              onResume();
-          }}
-        >
-          Continue as a separate proposal
-        </Button>
+        {story &&
+          editing &&
+          latest.data.status === "draft" &&
+          !separateSave && (
+            <Button
+              type="button"
+              disabled={saveExisting.isPending}
+              onClick={() => acceptSharedBaseline(latest.data!)}
+            >
+              Replace shared changes with my version
+            </Button>
+          )}
+        {story &&
+          latest.data.status === "published" &&
+          latest.data.publishedRevision && (
+            <Button
+              type="button"
+              onClick={() => {
+                const published = latest.data;
+                if (!published?.publishedRevision) return;
+                resumeStory({
+                  existing: true,
+                  path: published.path,
+                  baseRevision: published.publishedRevision,
+                  artifact,
+                });
+              }}
+            >
+              Continue editing the published story
+            </Button>
+          )}
+        {story ? (
+          <Button
+            type="button"
+            onClick={() => {
+              discardLocalStory();
+              void router.navigate({
+                to: "/$workspaceSlug/drafts/$draftNumber",
+                params: {
+                  workspaceSlug,
+                  draftNumber: String(latest.data!.number),
+                },
+                replace: true,
+                ignoreBlocker: true,
+              });
+            }}
+          >
+            Discard my edits and open shared changes
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            onClick={() => {
+              const {
+                savedDraft: _savedDraft,
+                reviewUpdate: _reviewUpdate,
+                ...separate
+              } = change;
+              if (rememberEdit(workspaceId, user, { ...separate, artifact }))
+                onResume();
+            }}
+          >
+            Continue as a separate proposal
+          </Button>
+        )}
       </section>
     ) : (
       change && (
         <SubmitContextChange
           workspaceId={workspaceId}
           {...change}
+          requestId={requestId}
           artifact={artifact}
           mode={workspace?.contextPublicationMode}
           onSubmitted={done}
-          onResume={onResume}
+          {...(staleStory && {
+            onRebase: (next) =>
+              resumeStory({ ...next, ...omitUndefined({ assistance }) }),
+          })}
+          {...(requestId === editId && { onResume })}
         />
       )
     );
@@ -6778,6 +7230,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         key={editId}
       />
     );
+  if (resumeShared) return null;
   return (
     <WorkspaceShell
       workspace={workspace}
@@ -6785,6 +7238,28 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       title={title}
     >
       {error && <ErrorAlert message={error.message} />}
+      {(checkingShared || createConflict) && concurrent.error && (
+        <ErrorAlert
+          title="Could not load shared changes"
+          message={concurrent.error.message}
+          onRetry={() => void concurrent.refetch()}
+        />
+      )}
+      {createConflict &&
+        concurrent.data?.drafts
+          ?.filter(
+            (item) => item.path === change?.path && isSharedStoryEdit(item),
+          )
+          .map((item) => (
+            <Link
+              key={item.id}
+              to="/$workspaceSlug/drafts/$draftNumber"
+              params={{ workspaceSlug, draftNumber: String(item.number) }}
+              target="_blank"
+            >
+              Open shared changes in a new tab
+            </Link>
+          ))}
       {workspace && change && !allowed && (
         <p>You do not have permission to edit this document.</p>
       )}
@@ -6792,26 +7267,51 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
         <p>These unsaved edits are no longer available on this device.</p>
       )}
       {allowed &&
+        !checkingShared &&
         change &&
         user &&
         !saved &&
         (!search.restore || recovered) && (
           <section className={`${pagePad} mx-auto w-full max-w-4xl`}>
+            {story && (
+              <Link
+                to="/$workspaceSlug/product"
+                params={{ workspaceSlug }}
+                className="mb-5 inline-flex items-center gap-1 text-xs text-muted-foreground"
+              >
+                <ArrowLeftIcon className="size-3.5" />
+                All stories
+              </Link>
+            )}
             <h1 className={pageTitle}>{title}</h1>
+            {story && latest.data?.mergeReceipt && (
+              <DraftMergeReceipt receipt={latest.data.mergeReceipt} />
+            )}
             <fieldset
-              disabled={saveDocument.isPending || saveExisting.isPending}
+              disabled={
+                !story && (saveDocument.isPending || saveExisting.isPending)
+              }
             >
               {story ? (
                 <StoryForm
                   key={editId}
+                  {...storyViews}
                   workspaceId={workspaceId}
-                  draft={change}
+                  draft={{
+                    ...change,
+                    ...omitUndefined({
+                      id: change.savedDraft?.id,
+                      number: latest.data?.number,
+                    }),
+                  }}
+                  initialDirty={Boolean(recovered || idea)}
                   suggestId={
                     workspace?.aiValidationEnabled ? editId : undefined
                   }
                   authoring={
                     !change.existing &&
-                    !change.savedDraft &&
+                    (!recovered?.savedDraft ||
+                      recovered.savedDraft.id === editId) &&
                     !change.reviewUpdate
                       ? {
                           requestId: editId,
@@ -6822,13 +7322,37 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
                   }
                   features={features.data}
                   featureError={features.error}
-                  pending={saveExisting.isPending || saveDocument.isPending}
+                  pending={discard.isPending}
+                  {...(!saveBlocked &&
+                    !awaitingReceipt &&
+                    (editing || change.savedDraft) && {
+                      onDelete: () => {
+                        if (change.savedDraft) {
+                          discard.mutate({
+                            workspaceId,
+                            draftId: change.savedDraft.id,
+                          });
+                        } else {
+                          discardLocalStory();
+                          void router.navigate({
+                            to: "/$workspaceSlug/product",
+                            params: { workspaceSlug },
+                            replace: true,
+                            ignoreBlocker: true,
+                          });
+                        }
+                      },
+                    })}
                   publicationMode={workspace?.contextPublicationMode}
                   renderSubmission={submitAction}
                   onDraftChange={cache}
+                  onChange={(fields) => {
+                    setEditing(Boolean(fields));
+                    if (!fields && user)
+                      forgetEdit(workspaceId, user, storageId);
+                  }}
                   onSave={save}
-                  saveLabel={saveLabel}
-                  saveDisabled={saveBlocked}
+                  saveDisabled={saveBlocked || awaitingReceipt}
                 />
               ) : (
                 <LocalDocumentForm
@@ -7136,13 +7660,24 @@ function ArtifactFields({
 function DraftRoutePage() {
   const { workspaceId } = useWorkspaceRoute();
   const { draftNumber } = draftRoute.useParams();
-  return <DraftPage key={`${workspaceId}:${draftNumber}`} />;
+  return (
+    <DraftPage
+      key={`${workspaceId}:${draftNumber}`}
+      draftNumber={draftNumber}
+    />
+  );
 }
 
-function DraftPage() {
+function DraftPage({ draftNumber }: { draftNumber: string }) {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
-  const { draftNumber } = draftRoute.useParams();
-  const returnFilters = draftRoute.useSearch();
+  const receiptId = useLocation({
+    select: (location) => location.state.storyMergeReceiptId,
+  });
+  const { search: routeSearch } = useLocation();
+  const returnFilters = useMemo(
+    () => productNavigation(routeSearch),
+    [routeSearch],
+  );
   const [openPublishedStory, setOpenPublishedStory] = useState(
     () => router.state.location.state.openPublishedStory === true,
   );
@@ -7153,6 +7688,7 @@ function DraftPage() {
     draftNumber,
     {
       query: {
+        staleTime: 0,
         refetchInterval: (query) =>
           query.state.data?.status === "publishing" ||
           query.state.data?.publicationError === "checking_branch" ||
@@ -7168,32 +7704,27 @@ function DraftPage() {
   );
   const draftId = draft.data?.id ?? draftNumber;
   const [preview, setPreview] = useState<ContextDraftPreview>();
-  const [submissionId, setSubmissionId] = useState(createUuid);
   const session = concord.useGetApiSession(sessionOptions);
   const localUser = session.data?.user.email;
+  const [submissionId, setSubmissionId] = useState(
+    () => router.state.location.state.storySubmissionId ?? createUuid(),
+  );
+  const [storyRecoveryId] = useState(createUuid);
+  const recoveryId =
+    draft.data?.artifact.type === "story" ? storyRecoveryId : submissionId;
   const [liveArtifact, setLiveArtifact] = useState<DraftArtifactInput>();
   const [editedDraft, setEditedDraft] = useState<{
     base: ContextDraft;
     fields: Record<string, unknown>;
+    artifact?: DraftArtifactInput;
     resolution?: DraftArtifactInput;
+    attemptedSections?: Set<string>;
   }>();
   const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
     workspaceId,
     draftNumber,
   );
-  const invalidateDraftLists = () =>
-    Promise.all([
-      client.invalidateQueries({
-        queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
-      }),
-      client.invalidateQueries({
-        queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
-            workspaceId,
-          ),
-      }),
-    ]);
+  const invalidateDraftLists = useInvalidateDraftLists(workspaceId);
   const previewStory =
     concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPreview({
       mutation: {
@@ -7277,8 +7808,14 @@ function DraftPage() {
     }
   }
   const abandon = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
+    request: discardStoryRequest(
+      draft.data?.artifact.type === "story" ? draft.data.updatedAt : undefined,
+    ),
     mutation: {
+      onError: () => client.invalidateQueries({ queryKey: draftKey }),
       onSuccess: (result) => {
+        if (localUser && result.artifact.type === "story")
+          forgetEdit(workspaceId, localUser, recoveryId);
         setEditedDraft(undefined);
         setLiveArtifact(undefined);
         client.setQueryData(draftKey, result);
@@ -7293,27 +7830,46 @@ function DraftPage() {
     (draft.data.status !== editedDraft.base.status ||
       draft.data.updatedAt !== editedDraft.base.updatedAt);
   const current = savedDraftChanged ? editedDraft.base : draft.data;
-  function markDraftEdited(fields?: Record<string, unknown>) {
+  const mergeReceiptId = current?.mergeReceipt ? undefined : receiptId;
+  function markDraftEdited(
+    fields?: Record<string, unknown>,
+    artifact?: DraftArtifactInput,
+    attemptedSections?: Set<string>,
+  ) {
     setPreview(undefined);
     setEditedDraft(
-      current && fields ? { ...editedDraft, base: current, fields } : undefined,
+      current && fields
+        ? {
+            ...editedDraft,
+            base: current,
+            fields,
+            ...omitUndefined({ artifact, attemptedSections }),
+          }
+        : undefined,
     );
     if (!fields) {
       setLiveArtifact(undefined);
-      if (localUser) forgetEdit(workspaceId, localUser, submissionId);
+      if (localUser) forgetEdit(workspaceId, localUser, recoveryId);
     }
   }
   function rememberDraft(artifact: DraftArtifactInput, base = current) {
     if (base && localUser)
-      rememberEdit(workspaceId, localUser, {
-        requestId: submissionId,
-        path: base.path,
-        baseRevision: base.baseRevision,
-        existing: base.existing ?? true,
-        artifact,
-        savedDraft: { id: base.id, updatedAt: base.updatedAt },
-        ...omitUndefined({ reviewUpdate: base.reviewUpdate }),
-      });
+      rememberEdit(
+        workspaceId,
+        localUser,
+        {
+          requestId: submissionPending(workspaceId, localUser, submissionId)
+            ? submissionId
+            : recoveryId,
+          path: base.path,
+          baseRevision: base.baseRevision,
+          existing: base.existing ?? true,
+          artifact,
+          savedDraft: { id: base.id, updatedAt: base.updatedAt },
+          ...omitUndefined({ reviewUpdate: base.reviewUpdate, mergeReceiptId }),
+        },
+        recoveryId,
+      );
   }
   const checkSource =
     concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource({
@@ -7358,18 +7914,15 @@ function DraftPage() {
       },
     },
   );
+  const [ownSave, setOwnSave] = useState<{ updatedAt: string; key: string }>();
+  const editorKey =
+    ownSave && ownSave.updatedAt === current?.updatedAt
+      ? ownSave.key
+      : current?.updatedAt;
   const saveStory = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({
     mutation: {
       onMutate: () => setPreview(undefined),
       onError: () => client.invalidateQueries({ queryKey: draftKey }),
-      onSuccess: (result) => {
-        toast({ title: "Draft saved" });
-        if (localUser) forgetEdit(workspaceId, localUser, submissionId);
-        setEditedDraft(undefined);
-        setLiveArtifact(undefined);
-        client.setQueryData(draftKey, result);
-        void invalidateDraftLists();
-      },
     },
   });
   const error =
@@ -7390,10 +7943,12 @@ function DraftPage() {
       Boolean(workspace && !workspace.actions.includes("product.use")));
   const [accessRevoked, setAccessRevoked] = useState(false);
   const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
-  const [activeStoryFindingId, setActiveStoryFindingId] = useState<
-    string | null
-  >(null);
-  const [storyView, setStoryView] = useState("edit");
+  const { storyView, storyViews } = useStoryViews(
+    workspaceId,
+    workspace?.aiValidationEnabled,
+    current,
+    preview,
+  );
   const fallbackActive =
     Object.keys(returnFilters).length > 0 &&
     workspace?.capabilities.includes("product")
@@ -7515,11 +8070,21 @@ function DraftPage() {
         baseRevision={current.baseRevision}
         path={current.path}
         savedDraft={{ id: current.id, updatedAt: current.updatedAt }}
-        {...omitUndefined({ reviewUpdate: current.reviewUpdate })}
+        {...omitUndefined({
+          reviewUpdate: current.reviewUpdate,
+          mergeReceiptId,
+        })}
         existing={current.existing ?? true}
         artifact={artifact}
         mode={workspace?.contextPublicationMode}
-        onSubmitted={() => {
+        onSubmitted={(number) => {
+          if (number !== current.number) {
+            void router.navigate({
+              to: "/$workspaceSlug/drafts/$draftNumber",
+              params: { workspaceSlug, draftNumber: String(number) },
+              replace: true,
+            });
+          }
           setOpenPublishedStory(
             current.existing === true &&
               workspace?.contextPublicationMode === "direct",
@@ -7565,6 +8130,19 @@ function DraftPage() {
     draft.data.baseRevision === current.baseRevision
       ? draft.data
       : undefined;
+  const localBody = editedDraft?.fields.markdown;
+  const competingBody =
+    competingStory &&
+    typeof localBody === "string" &&
+    competingStory.artifact.markdown !== current.artifact.markdown;
+  const mergedBody = competingBody
+    ? mergeStorySections(
+        current.artifact.markdown,
+        localBody,
+        competingStory.artifact.markdown,
+        editedDraft?.attemptedSections,
+      )
+    : undefined;
   const publicationNotice = savedDraftChanged ? (
     <Alert className="mb-4">
       <AlertTitle>
@@ -7577,8 +8155,11 @@ function DraftPage() {
           submissionPending(workspaceId, localUser, submissionId) && (
             <Link
               to="/$workspaceSlug/changes/$editId"
-              params={{ workspaceSlug, editId: submissionId }}
+              params={{ workspaceSlug, editId: recoveryId }}
               search={{ restore: true }}
+              ignoreBlocker={localEdits(workspaceId, localUser).some(
+                (entry) => entry.storageId === recoveryId,
+              )}
             >
               Check submission status
             </Link>
@@ -7608,20 +8189,26 @@ function DraftPage() {
                 ))}
             </dl>
             <p>
-              Keep your version of fields you edited and take the other saved
-              changes. Review the result before saving.
+              {competingBody && mergedBody === undefined
+                ? "Your Markdown will replace the entire saved story body, including the description and acceptance criteria."
+                : "Keep your version of fields you edited and take the other saved changes."}{" "}
+              Concord saves the result automatically.
             </p>
             <Button
               className="mb-2 me-2"
-              disabled={"description" in editedDraft.fields}
+              disabled={
+                saveStory.isPending || "description" in editedDraft.fields
+              }
               onClick={() => {
                 const artifact = {
                   ...competingStory.artifact,
                   ...editedDraft.fields,
+                  ...omitUndefined({ markdown: mergedBody }),
                 };
                 setEditedDraft({
                   base: competingStory,
-                  fields: editedDraft.fields,
+                  fields: changedStoryFields(competingStory.artifact, artifact),
+                  artifact,
                   resolution: artifact,
                 });
                 setLiveArtifact(artifact);
@@ -7661,7 +8248,7 @@ function DraftPage() {
           className="h-auto min-h-8 whitespace-normal"
           variant="outline"
           onClick={() => {
-            if (localUser) discardEdit(workspaceId, localUser, submissionId);
+            if (localUser) discardEdit(workspaceId, localUser, recoveryId);
             setEditedDraft(undefined);
             setLiveArtifact(undefined);
           }}
@@ -7718,7 +8305,7 @@ function DraftPage() {
       <WorkspaceShell
         workspace={workspace}
         active="product"
-        title={current.artifact.title || "Abandoned story draft"}
+        title={current.artifact.title || "Discarded story"}
       >
         <section className={`${pagePad} max-w-5xl`}>
           <PageHeading>
@@ -7740,7 +8327,7 @@ function DraftPage() {
       <WorkspaceShell
         workspace={workspace}
         active="product"
-        title={current.artifact.title || "Story draft"}
+        title={current.artifact.title || "Untitled story"}
       >
         <section className={`${pagePad} max-w-6xl`}>
           <Link
@@ -7766,6 +8353,14 @@ function DraftPage() {
           {publicationNotice}
           {!competingStory && savedAttribution}
           {assistanceHistory}
+          {receiptId &&
+            current.mergeReceipt &&
+            current.mergeReceipt.receiptId !== receiptId && (
+              <p>
+                These changes are already linked to the merge below. Saving
+                keeps that link.
+              </p>
+            )}
           {draft.data?.findingSources?.length ? (
             <DraftFindings draft={draft.data} />
           ) : null}
@@ -7787,7 +8382,7 @@ function DraftPage() {
               className="mt-4 min-w-0"
             >
               <StoryForm
-                key={`${current.id}:${current.baseRevision}:${current.updatedAt}`}
+                key={`${current.id}:${current.baseRevision}:${editorKey}`}
                 {...(editedDraft?.resolution
                   ? {
                       initialArtifact: editedDraft.resolution,
@@ -7805,7 +8400,6 @@ function DraftPage() {
                 features={features.data}
                 featureError={features.error}
                 pending={
-                  saveStory.isPending ||
                   previewStory.isPending ||
                   publish.isPending ||
                   abandon.isPending
@@ -7819,16 +8413,51 @@ function DraftPage() {
                 renderSubmission={(artifact) =>
                   savedDraftChanged ? null : submitSaved(artifact)
                 }
-                onSave={async (artifact) => {
-                  setLiveArtifact(artifact);
-                  await saveStory.mutateAsync({
+                onSave={async (artifact, isCurrent) => {
+                  const result = await saveStory.mutateAsync({
                     workspaceId,
                     draftId,
                     data: omitUndefined({
                       ...artifact,
+                      mergeReceiptId,
                       expectedUpdatedAt: current.updatedAt,
                     }),
                   });
+                  await client.cancelQueries({ queryKey: draftKey });
+                  setOwnSave({
+                    updatedAt: result.updatedAt,
+                    key: editorKey ?? current.updatedAt,
+                  });
+                  if (localUser)
+                    reconcileStorySave(
+                      workspaceId,
+                      localUser,
+                      recoveryId,
+                      { id: result.id, updatedAt: result.updatedAt },
+                      isCurrent(),
+                    );
+                  if (isCurrent()) {
+                    setEditedDraft(undefined);
+                    setLiveArtifact(undefined);
+                  } else {
+                    setEditedDraft(
+                      (edit) =>
+                        edit && {
+                          ...edit,
+                          attemptedSections: new Set<string>(),
+                          base: result,
+                          fields:
+                            edit.artifact && !("description" in edit.fields)
+                              ? changedStoryFields(
+                                  result.artifact,
+                                  edit.artifact,
+                                )
+                              : edit.fields,
+                        },
+                    );
+                  }
+                  client.setQueryData(draftKey, result);
+                  void invalidateDraftLists();
                 }}
                 {...(!savedDraftChanged && {
                   onDelete: () => {
@@ -7836,67 +8465,7 @@ function DraftPage() {
                     abandon.mutate({ workspaceId, draftId });
                   },
                 })}
-                activeFindingId={activeStoryFindingId}
-                onSelectFinding={(id) => {
-                  setActiveStoryFindingId(id);
-                  setStoryView("review");
-                }}
-                onPreview={() => setStoryView("review")}
-                renderLayout={(editor, addFinding, dirty, focusPassage) => (
-                  <Tabs
-                    value={storyView}
-                    onValueChange={(view) => setStoryView(view ?? "edit")}
-                    className="gap-5"
-                  >
-                    <div className="border-b">
-                      <TabsList variant="line" aria-label="Story views">
-                        <TabsTrigger value="edit" className="px-3">
-                          Edit story
-                        </TabsTrigger>
-                        <TabsTrigger value="review" className="px-3">
-                          AI story review
-                        </TabsTrigger>
-                      </TabsList>
-                    </div>
-                    <TabsContent value="edit" keepMounted className="max-w-3xl">
-                      {editor}
-                    </TabsContent>
-                    <TabsContent value="review" keepMounted>
-                      <Suspense fallback={<Skeleton className="h-48 w-full" />}>
-                        <DraftAiReviewCard
-                          workspaceId={workspaceId}
-                          draftId={current.id}
-                          draftUpdatedAt={current.updatedAt}
-                          dirty={dirty}
-                          aiValidationEnabled={
-                            workspace?.aiValidationEnabled === true
-                          }
-                          renderStory={(report, sourcesChanged) => (
-                            <StoryPreview
-                              workspaceId={workspaceId}
-                              artifact={current.artifact}
-                              preview={preview}
-                              report={report}
-                              sourcesChanged={sourcesChanged}
-                              isStale={Boolean(
-                                report &&
-                                (dirty ||
-                                  report.draftUpdatedAt !== current.updatedAt),
-                              )}
-                              addFinding={addFinding}
-                              activeFindingId={activeStoryFindingId}
-                              onSelectFinding={setActiveStoryFindingId}
-                              onFocusInEditor={(section, quote) => {
-                                setStoryView("edit");
-                                focusPassage(section, quote);
-                              }}
-                            />
-                          )}
-                        />
-                      </Suspense>
-                    </TabsContent>
-                  </Tabs>
-                )}
+                {...storyViews}
               />
             </fieldset>
           ) : current.status === "published" ? (
@@ -7973,7 +8542,7 @@ function DraftPage() {
                         disabled={rebase.isPending || abandon.isPending}
                         onClick={() => setConfirmAbandonOpen(true)}
                       >
-                        Abandon draft
+                        Discard changes
                       </Button>
                     </div>
                   ) : null}
@@ -7989,9 +8558,7 @@ function DraftPage() {
           <ConfirmDialog
             open={confirmAbandonOpen}
             onOpenChange={setConfirmAbandonOpen}
-            title="Abandon story draft?"
-            description="This draft will be closed without publishing. Your saved content stays in history and can be reopened in a new draft later."
-            confirmLabel="Abandon draft"
+            {...discardStoryConfirmation}
             pending={abandon.isPending}
             onConfirm={() => {
               setConfirmAbandonOpen(false);
@@ -8724,24 +9291,29 @@ function AbandonedDraftView({
   const noun = isStory ? "story" : "document";
   const reopen = useCloneDraftFromSource(draft, {
     returnFilters,
-    successToast: `Reopened ${noun} in a new draft`,
+    successToast: isStory
+      ? "Changes restored"
+      : `Reopened ${noun} in a new draft`,
   });
 
   return (
     <div className="mt-6 flex min-w-0 flex-col gap-6">
       <Alert>
         <AlertTitle>
-          {isStory ? "Draft closed without publishing" : "Draft abandoned"}
+          {isStory ? "Changes discarded" : "Draft abandoned"}
         </AlertTitle>
         <AlertDescription>
-          Nothing was published to Git. Your saved draft content is preserved
-          below and can be reopened in a new draft.
+          Nothing was published to Git. You can reopen the saved changes below.
         </AlertDescription>
       </Alert>
 
       <div className="flex flex-wrap items-center gap-3">
         <Button disabled={reopen.isPending} onClick={() => reopen.clone(false)}>
-          {reopen.isPending ? "Reopening..." : "Reopen in new draft"}
+          {reopen.isPending
+            ? "Reopening..."
+            : isStory
+              ? "Restore changes"
+              : "Reopen in new draft"}
         </Button>
         {reopen.needsRestoreConfirmation ? (
           <Button
@@ -8749,7 +9321,9 @@ function AbandonedDraftView({
             disabled={reopen.isPending}
             onClick={() => reopen.clone(true)}
           >
-            Restore deleted {noun} in a new draft
+            {isStory
+              ? "Restore deleted story"
+              : "Restore deleted document in a new draft"}
           </Button>
         ) : null}
         {isStory ? (
@@ -8778,7 +9352,7 @@ function AbandonedDraftView({
       <Card className="min-w-0">
         <CardHeader className="border-b border-border/70 pb-4">
           <CardTitle className="text-base font-semibold">
-            Saved draft content
+            {isStory ? "Discarded changes" : "Saved draft content"}
           </CardTitle>
           <CardDescription className="font-mono text-xs">
             {draft.path}
@@ -9209,6 +9783,7 @@ function ProductStories({
     {
       query: {
         enabled: canEdit,
+        refetchInterval: 5000,
       },
     },
   );
@@ -9238,8 +9813,36 @@ function ProductStories({
     },
   );
   const searching = tab === "stories" && Boolean(filters.q);
+  const allDrafts = canEdit ? (drafts.data?.drafts ?? []) : [];
+  const unfinished = allDrafts.filter(isUnfinishedDraft);
+  const query = filters.q?.toLowerCase();
+  function matchesText({ artifact }: ContextDraft) {
+    return (
+      !query ||
+      `${artifact.title} ${artifact.markdown}`.toLowerCase().includes(query)
+    );
+  }
+  const matchingPaths = new Set(
+    unfinished
+      .filter((draft) => searching && draft.existing && matchesText(draft))
+      .map((draft) => draft.path),
+  );
+  const matchingStories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId,
+    {
+      type: "story",
+      capability: "product",
+      ...storyFilters({ ...filters, q: "" }),
+    },
+    {
+      query: {
+        enabled: searching && matchingPaths.size > 0,
+        refetchInterval: 5000,
+      },
+    },
+  );
   const hasDates =
-    tab === "drafts" ||
+    unfinished.length > 0 ||
     !stories.data?.artifacts.length ||
     stories.data.artifacts.some((story) => story.storyDates);
   const order =
@@ -9248,9 +9851,20 @@ function ProductStories({
       : !hasDates && filters.sort !== "za"
         ? "az"
         : (filters.sort ?? "updated");
-  const storyList = useMemo(
-    () => orderStories(stories.data?.artifacts ?? [], order),
-    [stories.data, order],
+  const published = stories.data?.artifacts ?? [];
+  const results = new Set(published.map((story) => story.path));
+  const storyList = orderStories(
+    [
+      ...published,
+      ...(matchingStories.data?.indexedRevision ===
+      stories.data?.indexedRevision
+        ? (matchingStories.data?.artifacts.filter(
+            (story) =>
+              matchingPaths.has(story.path) && !results.has(story.path),
+          ) ?? [])
+        : []),
+    ],
+    order,
   );
   const storyThreadQueries = useQueries({
     queries: storyList.map((story) =>
@@ -9308,18 +9922,61 @@ function ProductStories({
     });
   }
 
-  const allDrafts = drafts.data?.drafts ?? [];
-  const activeDrafts = orderStories(
-    allDrafts.filter(isUnfinishedDraft),
-    filters.sort ?? "updated",
+  const publishedPaths = new Set(storyList.map((story) => story.path));
+  const activeDrafts = unfinished.filter((draft) => {
+    if (publishedPaths.has(draft.path)) return true;
+    if (draft.existing && (filters.status || filters.owner || filters.feature))
+      return false;
+    const { artifact } = draft;
+    const parent = artifact.relationships.find((r) => r.type === "part-of");
+    return (
+      (!filters.status || filters.status === artifact.status) &&
+      (!filters.owner || artifact.owners.includes(filters.owner)) &&
+      (!filters.feature ||
+        (filters.feature === "@unlinked"
+          ? !parent
+          : parent?.target === filters.feature)) &&
+      matchesText(draft)
+    );
+  });
+  const byPath = new Map<string, ContextDraft[]>();
+  for (const draft of orderStories(activeDrafts, "updated")) {
+    const matches = byPath.get(draft.path) ?? [];
+    matches.push(draft);
+    byPath.set(draft.path, matches);
+  }
+  const rows = orderStories(
+    [
+      ...storyList.map((story) => {
+        const latest = byPath.get(story.path)?.find(isSharedStoryEdit);
+        return {
+          ...story,
+          latest,
+          title: latest?.artifact.title.trim() || storyTitle(story),
+          ...(latest &&
+            story.storyDates &&
+            latest.updatedAt > story.storyDates.updatedAt && {
+              storyDates: { ...story.storyDates, updatedAt: latest.updatedAt },
+            }),
+        };
+      }),
+      ...activeDrafts.filter((draft) => !publishedPaths.has(draft.path)),
+    ],
+    order,
+  );
+  const threadIndex = new Map(
+    storyList.map((story, index) => [story.path, index]),
   );
   const bulk = useBulkStoryEdit({
     workspaceId,
     publicationMode: workspace?.contextPublicationMode,
     enabled: canEdit && !workspace?.archivedAt,
     scope: JSON.stringify([tab, storyFilters(filters)]),
-    stories: tab === "stories" ? stories.data : undefined,
-    drafts: tab === "drafts" ? activeDrafts : undefined,
+    stories:
+      tab === "stories" && stories.data
+        ? { ...stories.data, artifacts: storyList }
+        : undefined,
+    drafts: tab === "stories" ? activeDrafts : undefined,
     features: features.data,
   });
   const abandonedDrafts = allDrafts.filter((d) => d.status === "abandoned");
@@ -9346,17 +10003,29 @@ function ProductStories({
     <StoryOrderSelect
       order={order}
       search={searching}
-      drafts={tab === "drafts"}
       hasDates={hasDates}
       onChange={(sort) => updateFilter({ sort })}
     />
   );
   const showCreated = order === "newest" || order === "oldest";
-  const dateLabel = showCreated
-    ? "Created"
-    : tab === "drafts"
-      ? "Last saved"
-      : "Updated";
+  const dateLabel = showCreated ? "Created" : "Updated";
+  function mergeLink(draft: ContextDraft) {
+    const receipt = draft.mergeReceipt;
+    return (
+      receipt && (
+        <Link
+          to="/$workspaceSlug/drafts/$draftNumber"
+          params={{ workspaceSlug, draftNumber: String(draft.number) }}
+          search={filters}
+          hash={`merge-receipt-${receipt.receiptId}`}
+          className="text-xs text-primary hover:underline"
+        >
+          Merge receipt: {receipt.repositoryFullName} #
+          {receipt.pullRequestNumber}
+        </Link>
+      )
+    );
+  }
   return (
     <div className="flex max-w-6xl flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -9419,23 +10088,15 @@ function ProductStories({
           value={canEdit ? tab : "stories"}
           onValueChange={(v) =>
             updateFilter({
-              tab: v === "drafts" || v === "reviews" ? v : undefined,
+              tab: v === "reviews" ? v : undefined,
             })
           }
         >
           <TabsList variant="line" aria-label="Story views">
             <TabsTrigger value="stories">
-              Published
-              <Badge variant="secondary">{storyList.length}</Badge>
+              Stories
+              <Badge variant="secondary">{rows.length}</Badge>
             </TabsTrigger>
-            {canEdit ? (
-              <TabsTrigger value="drafts">
-                Drafts{" "}
-                {activeDrafts.length > 0 ? (
-                  <Badge variant="secondary">{activeDrafts.length}</Badge>
-                ) : null}
-              </TabsTrigger>
-            ) : null}
             {canEdit && <TabsTrigger value="reviews">In review</TabsTrigger>}
           </TabsList>
         </Tabs>
@@ -9480,7 +10141,7 @@ function ProductStories({
       {bulk.dialog}
       {canEdit && tab === "reviews" ? (
         <ContextReviewList workspaceSlug={workspaceSlug} drafts={allDrafts} />
-      ) : tab === "stories" ? (
+      ) : (
         <div className="flex flex-col gap-3">
           <form
             className="flex flex-wrap items-center gap-2"
@@ -9570,6 +10231,20 @@ function ProductStories({
             </div>
           </form>
           {bulk.selecting && bulk.toolbar}
+          {canEdit && drafts.error && (
+            <ErrorAlert
+              title="Could not load unpublished changes"
+              message={drafts.error.message}
+              onRetry={() => void drafts.refetch()}
+            />
+          )}
+          {matchingPaths.size > 0 && matchingStories.error && (
+            <ErrorAlert
+              title="Could not check published stories for matching changes"
+              message={matchingStories.error.message}
+              onRetry={() => void matchingStories.refetch()}
+            />
+          )}
 
           {stories.data && stories.data.indexStatus !== "current" ? (
             <Alert>
@@ -9580,9 +10255,9 @@ function ProductStories({
             </Alert>
           ) : null}
 
-          {stories.isPending ? (
+          {stories.isPending && !rows.length ? (
             <ListSkeleton label="Loading stories" rowClassName="h-14" />
-          ) : isNotIndexedError(stories.error) ? (
+          ) : isNotIndexedError(stories.error) && !rows.length ? (
             <SourcesRequiredEmpty
               title="No stories yet"
               description="Stories are read from the context repository. They appear here once it is connected and indexed."
@@ -9593,9 +10268,61 @@ function ProductStories({
               message={stories.error.message}
               onRetry={() => void stories.refetch()}
             />
-          ) : storyList.length > 0 ? (
+          ) : null}
+          {rows.length > 0 ? (
             <StoryList dateLabel={dateLabel}>
-              {storyList.map((story, index) => {
+              {rows.map((story) => {
+                if ("artifact" in story) {
+                  return (
+                    <StoryRow
+                      key={story.id}
+                      selected={bulk.selected.has(story.id)}
+                      checkbox={bulk.checkbox(story.id)}
+                      dateLabel={dateLabel}
+                      date={showCreated ? story.createdAt : story.updatedAt}
+                      status={story.existing ? null : story.artifact.status}
+                      owner={story.artifact.owners.join(", ") || "Unassigned"}
+                      title={
+                        <Link
+                          to="/$workspaceSlug/drafts/$draftNumber"
+                          params={{
+                            workspaceSlug,
+                            draftNumber: String(story.number),
+                          }}
+                          search={filters}
+                          className="no-underline hover:text-primary"
+                        >
+                          {storyTitle(story)}
+                        </Link>
+                      }
+                    >
+                      <span className="text-xs text-muted-foreground">
+                        {story.status === "draft"
+                          ? "Unpublished changes"
+                          : draftGuidance(story)}
+                      </span>
+                      {mergeLink(story)}
+                      {story.existing && (
+                        <Link
+                          to="/$workspaceSlug/artifacts/$"
+                          params={{ workspaceSlug, _splat: story.path }}
+                          search={artifactNavigationSearch(undefined, {
+                            ...filters,
+                            product: true,
+                          })}
+                          className="text-xs text-primary hover:underline"
+                        >
+                          Open published story
+                        </Link>
+                      )}
+                    </StoryRow>
+                  );
+                }
+                const index = threadIndex.get(story.path)!;
+                const changes = byPath.get(story.path) ?? [];
+                const { latest } = story;
+                const selectionKey =
+                  bulk.unpublished && latest ? latest.id : story.path;
                 const storyThreads = storyThreadQueries[index]?.data ?? [];
                 const activeThread = storyThreads.find(
                   (t) =>
@@ -9628,8 +10355,8 @@ function ProductStories({
                 return (
                   <StoryRow
                     key={story.path}
-                    selected={bulk.selected.has(story.path)}
-                    checkbox={bulk.checkbox(story.path)}
+                    selected={bulk.selected.has(selectionKey)}
+                    checkbox={bulk.checkbox(selectionKey)}
                     status={story.status ?? "proposed"}
                     dateLabel={dateLabel}
                     date={
@@ -9638,17 +10365,31 @@ function ProductStories({
                         : story.storyDates?.updatedAt
                     }
                     title={
-                      <Link
-                        to="/$workspaceSlug/artifacts/$"
-                        params={{ workspaceSlug, _splat: story.path }}
-                        search={artifactNavigationSearch(undefined, {
-                          ...filters,
-                          product: true,
-                        })}
-                        className="no-underline hover:text-primary"
-                      >
-                        {story.title || story.id || story.path}
-                      </Link>
+                      latest ? (
+                        <Link
+                          to="/$workspaceSlug/drafts/$draftNumber"
+                          params={{
+                            workspaceSlug,
+                            draftNumber: String(latest.number),
+                          }}
+                          search={filters}
+                          className="no-underline hover:text-primary"
+                        >
+                          {story.title}
+                        </Link>
+                      ) : (
+                        <Link
+                          to="/$workspaceSlug/artifacts/$"
+                          params={{ workspaceSlug, _splat: story.path }}
+                          search={artifactNavigationSearch(undefined, {
+                            ...filters,
+                            product: true,
+                          })}
+                          className="no-underline hover:text-primary"
+                        >
+                          {story.title}
+                        </Link>
+                      )
                     }
                     owner={
                       <>
@@ -9681,8 +10422,10 @@ function ProductStories({
                           ...filters,
                           product: true,
                         })}
-                        aria-label="Open story"
-                        title="Open story"
+                        aria-label={
+                          latest ? "Open published story" : "Open story"
+                        }
+                        title={latest ? "Open published story" : "Open story"}
                         className={buttonVariants({
                           size: "icon-sm",
                           variant: "ghost",
@@ -9711,7 +10454,7 @@ function ProductStories({
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => submitStartCoding(story)}
+                          onClick={() => submitStartCoding(storyList[index]!)}
                         >
                           <PlayIcon data-icon="inline-start" />
                           Start coding
@@ -9719,6 +10462,26 @@ function ProductStories({
                       ) : null
                     }
                   >
+                    {changes.map((draft) => (
+                      <div key={draft.id} className="flex items-center gap-2">
+                        {draft !== latest && bulk.checkbox(draft.id)}
+                        <Link
+                          to="/$workspaceSlug/drafts/$draftNumber"
+                          params={{
+                            workspaceSlug,
+                            draftNumber: String(draft.number),
+                          }}
+                          search={filters}
+                          className="text-xs text-primary hover:underline"
+                        >
+                          {draft.status === "draft"
+                            ? "Unpublished changes"
+                            : draftGuidance(draft)}
+                          {draft.savedBy && ` by ${draft.savedBy}`}
+                        </Link>
+                        {mergeLink(draft)}
+                      </div>
+                    ))}
                     {parents.map((parent, index) => (
                       <span
                         key={index}
@@ -9795,7 +10558,8 @@ function ProductStories({
                 );
               })}
             </StoryList>
-          ) : (
+          ) : stories.isSuccess &&
+            (!matchingPaths.size || matchingStories.isSuccess) ? (
             <Empty variant="outline">
               <EmptyHeader>
                 <EmptyTitle>
@@ -9832,157 +10596,34 @@ function ProductStories({
                 </div>
               ) : null}
             </Empty>
-          )}
-        </div>
-      ) : (
-        <div id="drafts" className="flex flex-col gap-3">
-          {drafts.isPending ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              Loading drafts...
-            </p>
-          ) : drafts.error ? (
-            <div className="flex flex-col gap-3">
-              <ErrorAlert message={drafts.error.message} />
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-fit"
-                onClick={() => void drafts.refetch()}
-              >
-                Retry
-              </Button>
-            </div>
-          ) : (
-            <>
-              {activeDrafts.length > 0 ? (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-                    {sortControl}
-                    {!bulk.selecting && bulk.toolbar}
-                  </div>
-                  {bulk.selecting && bulk.toolbar}
-                  <StoryList dateLabel={dateLabel} drafts>
-                    {activeDrafts.map((draft) => (
-                      <StoryRow
-                        key={draft.id}
-                        selected={bulk.selected.has(draft.id)}
-                        checkbox={bulk.checkbox(draft.id)}
-                        dateLabel={dateLabel}
-                        date={showCreated ? draft.createdAt : draft.updatedAt}
-                        owner={
-                          <span
-                            className="truncate"
-                            title={draft.savedBy ?? undefined}
-                          >
-                            <span className="sr-only">Saved by: </span>
-                            {draft.savedBy ?? "Unknown"}
-                          </span>
-                        }
-                        status={
-                          draft.status === "conflicted" ||
-                          draft.status === "stale"
-                            ? draft.status
-                            : "draft"
-                        }
-                        title={
-                          <Link
-                            to="/$workspaceSlug/drafts/$draftNumber"
-                            params={{
-                              workspaceSlug,
-                              draftNumber: String(draft.number),
-                            }}
-                            search={filters}
-                            className="no-underline hover:text-primary"
-                          >
-                            {draft.artifact.title || "Untitled story"}
-                          </Link>
-                        }
-                        actions={
-                          <Link
-                            to="/$workspaceSlug/drafts/$draftNumber"
-                            params={{
-                              workspaceSlug,
-                              draftNumber: String(draft.number),
-                            }}
-                            search={filters}
-                            className={buttonVariants({
-                              size: "sm",
-                              variant: "outline",
-                            })}
-                          >
-                            Resume draft
-                          </Link>
-                        }
-                      >
-                        {draft.status !== "draft" && (
-                          <span className="text-xs text-muted-foreground">
-                            {draftGuidance(draft)}
-                          </span>
-                        )}
-                        {draft.mergeReceipt && (
-                          <Link
-                            to="/$workspaceSlug/drafts/$draftNumber"
-                            params={{
-                              workspaceSlug,
-                              draftNumber: String(draft.number),
-                            }}
-                            search={filters}
-                            hash={`merge-receipt-${draft.mergeReceipt.receiptId}`}
-                            className="block text-primary hover:underline"
-                          >
-                            Merge receipt:{" "}
-                            {draft.mergeReceipt.repositoryFullName} #
-                            {draft.mergeReceipt.pullRequestNumber}
-                          </Link>
-                        )}
-                      </StoryRow>
-                    ))}
-                  </StoryList>
-                </>
-              ) : (
-                <Empty variant="outline">
-                  <EmptyHeader>
-                    <EmptyTitle>No active drafts</EmptyTitle>
-                    <EmptyDescription>
-                      Start a new story or open a published story to draft an
-                      update.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              )}
-
-              {abandonedDrafts.length > 0 ? (
-                <details className="rounded-md border bg-card/40 px-4 py-3 text-sm">
-                  <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
-                    Abandoned drafts ({abandonedDrafts.length})
-                  </summary>
-                  <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
-                    {abandonedDrafts.map((draft) => (
-                      <li
-                        key={draft.id}
-                        className="flex items-center justify-between gap-3 text-xs"
-                      >
-                        <Link
-                          className="font-medium text-primary hover:underline"
-                          to="/$workspaceSlug/drafts/$draftNumber"
-                          params={{
-                            workspaceSlug,
-                            draftNumber: String(draft.number),
-                          }}
-                          search={filters}
-                        >
-                          {draft.artifact.title || "Untitled story"}
-                        </Link>
-                        <Badge variant="outline" className="capitalize">
-                          {draft.status}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-            </>
-          )}
+          ) : null}
+          {abandonedDrafts.length > 0 ? (
+            <details className="rounded-md border bg-card/40 px-4 py-3 text-sm">
+              <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                Discarded changes ({abandonedDrafts.length})
+              </summary>
+              <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
+                {abandonedDrafts.map((draft) => (
+                  <li
+                    key={draft.id}
+                    className="flex items-center justify-between gap-3 text-xs"
+                  >
+                    <Link
+                      className="font-medium text-primary hover:underline"
+                      to="/$workspaceSlug/drafts/$draftNumber"
+                      params={{
+                        workspaceSlug,
+                        draftNumber: String(draft.number),
+                      }}
+                      search={filters}
+                    >
+                      {storyTitle(draft)}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </div>
       )}
     </div>

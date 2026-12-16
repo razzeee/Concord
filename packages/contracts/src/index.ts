@@ -2036,6 +2036,14 @@ export const impactReportDraftSchema = draftArtifactInputSchema
   .pick({ title: true, owners: true, capabilities: true, markdown: true })
   .extend({ target: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) });
 export const updateContextDraftSchema = draftArtifactInputSchema.extend({
+  rebase: z
+    .object({
+      baseRevision: runnerCheckoutSchema.shape.revision,
+      existing: z.boolean(),
+    })
+    .optional(),
+  assistance: storyAssistanceSchema.optional(),
+  mergeReceiptId: z.number().int().positive().optional(),
   findingSelection: findingSelectionSchema.optional(),
   expectedUpdatedAt: z.string().datetime(),
 });

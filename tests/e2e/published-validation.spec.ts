@@ -70,7 +70,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     id: "dddddddd-2222-4333-8444-555555555555",
     number: 3,
     path,
-    status: "draft",
+    status: "stale",
     existing: true,
     baseRevision: revision,
     artifact: story,
@@ -225,8 +225,16 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     path: testInfo.outputPath("validation-history.png"),
     animations: "disabled",
   });
-  await page.getByRole("checkbox", { name: "Include in draft" }).click();
-  await page.getByRole("button", { name: "Preview draft" }).click();
+  await page.getByRole("checkbox", { name: "Include in story" }).click();
+  await expect(
+    page.getByRole("link", { name: "Open shared changes #3" }),
+  ).toHaveAttribute("href", /\/drafts\/3$/);
+  await expect(
+    page.getByRole("button", { name: "Preview changes" }),
+  ).toHaveCount(0);
+  draft.status = "draft";
+  await page.clock.fastForward(6000);
+  await page.getByRole("button", { name: "Preview changes" }).click();
   const preview = page.getByLabel("Proposed Markdown");
   await expect(preview).toContainText(
     "Specify whether saved preferences apply to email notifications.",
@@ -237,7 +245,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await expect(
     page.getByText("Another editor saved changes.", { exact: false }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Preview newer draft" }).click();
+  await page.getByRole("button", { name: "Preview latest changes" }).click();
   await expect(preview).toContainText("Another editor's note");
   await preview.evaluate((element) =>
     element.scrollIntoView({ block: "center" }),
@@ -246,11 +254,13 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
     path: testInfo.outputPath("proposal.png"),
     animations: "disabled",
   });
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Add findings to story", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/drafts\/3/);
   await page.reload();
   const evidence = page.getByRole("region", {
-    name: "Findings behind this draft",
+    name: "Findings behind these changes",
   });
   await expect(evidence).toContainText("Missing email acceptance criterion");
   await expect(evidence).toContainText(revision);
@@ -288,7 +298,7 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await history.selectOption(previous.id);
   await expect(finding).toBeVisible();
   await expect(
-    page.getByRole("checkbox", { name: "Include in draft" }),
+    page.getByRole("checkbox", { name: "Include in story" }),
   ).toHaveCount(0);
   await page.screenshot({
     path: testInfo.outputPath("historical-findings.png"),

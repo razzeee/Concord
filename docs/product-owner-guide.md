@@ -2,14 +2,16 @@
 
 Open **Stories** in a workspace with the Product capability. You need a product owner or admin role to edit. The story's **Owner** records who answers for its product intent. It grants no permissions.
 
-## Write and save a story
+## Write a story
 
 1. Choose **New story**. Concord assigns a stable ID and repository path.
 2. Enter a title and description. Write acceptance criteria that someone can check, such as "The receipt remains available after reload." The description and acceptance criteria accept Markdown.
-3. Set the owner and artifact status. Select a parent feature from the draft's context revision, or leave the story **Unlinked**.
-4. Choose **Save draft** if you want another workspace editor to resume your work. You can save an unfinished story. Without a save, use **Restore unsaved edits** on the same device to continue. Discarding those edits leaves the shared draft intact.
+3. Set the owner and artifact status. Select a parent feature or leave the story **Unlinked**.
+4. Wait for **Saved** before leaving. Concord saves changes automatically, even if the story is incomplete. Other workspace editors can open the story from **Stories** and continue editing. If another editor changes the same story, compare the two versions before choosing what to keep.
 
-A story describes a user outcome. A feature groups related stories. A requirement records a constraint that can apply to several features or stories. Artifact status describes the content: for example, a draft can propose the status `approved` before anyone publishes it.
+If a save fails, choose **Retry** or use **Restore unsaved edits** on the same device after leaving the editor. **Discard changes** removes unpublished changes for everyone and permanently deletes your unsaved edits. To restore the last saved version, open **Discarded changes** in the story list, select the story and choose **Restore changes**.
+
+A story describes a user outcome. A feature groups related stories. A requirement records a constraint that can apply to several features or stories. New stories start as `proposed`. The story list shows the published status for existing stories. If Concord can't find the published version in the results, it shows **Unavailable**.
 
 ## Preview and publish
 
@@ -27,11 +29,11 @@ Choose the publication action to run checks. Read the proposal and expand **Exac
 
 Choose **Publish story** or **Request review**, according to workspace policy. For review, follow the link to the pull request or merge request on your Git host. Someone with merge permission must merge it. Approval alone leaves the authoritative revision unchanged.
 
-Wait for **Changes published**. The receipt identifies the published revision. After indexing finishes, find the story on the **Published** tab.
+Wait for **Changes published**. The receipt identifies the published revision. After indexing finishes, find the story in **Stories**.
 
 ## Find and revise a published story
 
-On the **Published** tab, enter a search term and press Enter. Selecting a status or feature applies the filter immediately. When the feature filter is available, choose **No feature** to find stories without a parent. The URL keeps your filters across reloads.
+In **Stories**, enter a search term and press Enter. Selecting a status or feature applies the filter immediately. When the feature filter is available, choose **No feature** to find stories without a parent. The URL keeps your filters across reloads.
 
 Open the published story and choose its edit action to revise it under the same ID and path. The form preserves content outside the description and acceptance criteria. Use **Edit full Markdown** to change notes, reference definitions, or ambiguous headings. Keep one `## Description` and one `## Acceptance criteria` heading. Check the diff before publishing.
 

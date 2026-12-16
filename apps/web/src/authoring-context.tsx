@@ -118,11 +118,19 @@ export function useAuthoringContext(
   workspaceId: string,
   type: ArtifactType,
   baseRevision: string,
+  draftNumber?: number,
 ) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [choices, setChoices] = useState<Context["references"]>();
   const [references, setReferences] = useState<string[]>([]);
-  const [related, setRelated] = useState<RelatedWork>();
+  const [work, setRelated] = useState<RelatedWork>();
+  const related =
+    work && draftNumber
+      ? {
+          ...work,
+          matches: work.matches.filter((match) => match.number !== draftNumber),
+        }
+      : work;
   const [confirmed, setConfirmed] = useState(false);
   const [refreshed, setRefreshed] = useState(false);
   const [error, setError] = useState("");
@@ -153,7 +161,7 @@ export function useAuthoringContext(
         },
         { signal: controller.signal },
       );
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       if (outcome) {
         showMatches(context.related);
         setRefreshed(true);
@@ -165,9 +173,11 @@ export function useAuthoringContext(
           ),
         );
       }
+      return true;
     } catch {
       if (!controller.signal.aborted)
         setError("Could not check sources and related work. Try again.");
+      return false;
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
@@ -179,14 +189,15 @@ export function useAuthoringContext(
       showMatches();
       setReferences([]);
     },
-    onSaveError(
+    async onSaveError(
       error: unknown,
       { title, markdown }: { title: string; markdown: string },
     ) {
       if (error instanceof ApiError && error.code === "related_work_changed") {
         showMatches();
-        void load({ title, markdown });
+        return load({ title, markdown });
       }
+      return false;
     },
     blocked: loading || Boolean(related?.matches.length && !confirmed),
     confirmedRelated: confirmed ? related?.version : undefined,
@@ -261,7 +272,7 @@ export function useAuthoringContext(
                   {
                     {
                       published: "Published",
-                      draft: "Draft",
+                      draft: type === "story" ? "Unpublished changes" : "Draft",
                       review: "Pending review",
                     }[kind]
                   }
@@ -315,7 +326,9 @@ export function useAuthoringContext(
                 checked={confirmed}
                 onCheckedChange={(value) => setConfirmed(value === true)}
               />
-              Save as a separate draft
+              {type === "story"
+                ? "Keep as a separate story"
+                : "Save as a separate draft"}
             </label>
           </div>
         )}

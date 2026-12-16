@@ -192,18 +192,13 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
   expect(batches).toHaveLength(2);
   expect(batches[1]).toMatchObject({ publicationMode: "forge_review", paths });
   await button("Done").click();
-  await page.getByRole("tab", { name: /Drafts/ }).click();
-  await expect(sort).toHaveValue("updated");
-  await sort.selectOption("newest");
-  await expect(titles.first()).toHaveText("Download invoices");
-  await sort.selectOption("updated");
-  await expect(titles.first()).toHaveText("Email receipts");
   await button("Select stories").click();
+  await page.getByLabel("Bulk edit target").selectOption("changes");
   await button("Select all").click();
   await button("Edit selected (2)").click();
   await dialog.getByLabel("Artifact status").selectOption("approved");
-  await button("Save 2 drafts").click();
-  await expect(dialog).toContainText("Saved 1 of 2 drafts");
+  await button("Update 2 stories").click();
+  await expect(dialog).toContainText("Updated 1 of 2 stories");
   await expect(dialog.getByRole("alert")).toContainText("Download invoices");
   await expect(button("Retry failed saves")).toHaveCount(0);
   expect(updated).toHaveLength(2);
@@ -213,4 +208,15 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
     status: "approved",
   });
   await button("Done").click();
+  await page.route(`**${base}/artifacts*`, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: { code: "unavailable", message: "Index unavailable" } },
+    }),
+  );
+  await page.reload();
+  await expect(page.getByText("Could not load stories")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Email receipts" }),
+  ).toHaveAttribute("href", /\/drafts\/1$/);
 });

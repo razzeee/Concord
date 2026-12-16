@@ -32,14 +32,11 @@ export function LocalEditList({
     <section aria-label="Unsaved edits on this device">
       <h2 className="font-semibold">Unsaved edits on this device</h2>
       <ul>
-        {entries.map(({ edit, savedAt }) => (
-          <li
-            key={edit.requestId}
-            className="flex flex-wrap items-center gap-3"
-          >
+        {entries.map(({ edit, savedAt, storageId }) => (
+          <li key={storageId} className="flex flex-wrap items-center gap-3">
             <Link
               to="/$workspaceSlug/changes/$editId"
-              params={{ workspaceSlug, editId: edit.requestId }}
+              params={{ workspaceSlug, editId: storageId }}
               search={{ restore: true }}
             >
               Restore unsaved edits:{" "}
@@ -52,7 +49,7 @@ export function LocalEditList({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => discardEdit(workspaceId, user, edit.requestId)}
+              onClick={() => discardEdit(workspaceId, user, storageId)}
             >
               Discard unsaved edits
             </Button>
