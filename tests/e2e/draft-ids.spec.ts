@@ -1110,6 +1110,7 @@ test("recovers local edits, autosaves them and waits for publication confirmatio
   await page
     .getByRole("link", { name: "Restore unsaved edits: Find a refund receipt" })
     .click();
+  await expect(page.getByText(/Restored edits from this device/)).toBeVisible();
   await expect(
     page.getByLabel("Acceptance criteria", { exact: true }),
   ).toHaveValue("The receipt is still available after signing back in.");
@@ -1216,8 +1217,12 @@ test("publishing a status change ignores relationship order and returns to the s
   await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
     route.fulfill({ json: published }),
   );
-  await page.goto(`/product-workspace/artifacts/${path}`);
+  await page.goto(`/product-workspace/artifacts/${path}?q=refund&sort=az`);
   await page.getByRole("button", { name: "Edit story", exact: true }).click();
+  await expect(page.getByRole("link", { name: "All stories" })).toHaveAttribute(
+    "href",
+    /product\?q=refund&sort=az/,
+  );
   await page
     .getByLabel("Artifact status", { exact: true })
     .selectOption("approved");
@@ -1235,6 +1240,9 @@ test("publishing a status change ignores relationship order and returns to the s
   await expect(
     page.getByRole("button", { name: "Edit story", exact: true }),
   ).toBeVisible();
+  await page.getByRole("link", { name: "Product stories" }).click();
+  await expect(page.getByLabel("Search stories")).toHaveValue("refund");
+  await expect(page.getByLabel("Sort stories")).toHaveValue("az");
 });
 
 test("shows the patch when a published story has no field-level changes", async ({
@@ -1813,6 +1821,12 @@ test("shows the requester and consulted revision on a saved document", async ({
   );
   await page.goto(`/product-workspace/drafts/${draftNumber}`);
   await expect(page.getByText(/Last saved by/)).toBeVisible();
+  const body = page.getByLabel("Markdown body", { exact: true });
+  await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+  await body.fill("Refunds cannot exceed the amount paid.");
+  await expect(page.getByText("Unsaved edits", { exact: true })).toBeVisible();
+  await body.fill(savedDocument.artifact.markdown);
+  await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
   await page.getByText("AI draft requested by author@example.com").click();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });

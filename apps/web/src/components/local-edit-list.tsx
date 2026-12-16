@@ -29,22 +29,35 @@ export function LocalEditList({
   );
   if (!entries.length) return null;
   return (
-    <section aria-label="Unsaved edits on this device">
+    <section
+      aria-label="Unsaved edits on this device"
+      className="min-w-0 border-s-2 border-warning bg-muted/40 px-4 py-3 text-sm"
+    >
       <h2 className="font-semibold">Unsaved edits on this device</h2>
-      <ul>
+      <ul className="mt-1 divide-y">
         {entries.map(({ edit, savedAt, storageId }) => (
-          <li key={storageId} className="flex flex-wrap items-center gap-3">
+          <li
+            key={storageId}
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1"
+          >
             <Link
               to="/$workspaceSlug/changes/$editId"
               params={{ workspaceSlug, editId: storageId }}
               search={{ restore: true }}
+              className="min-w-0 basis-full font-medium wrap-anywhere text-primary underline-offset-4 hover:underline sm:flex-1"
             >
               Restore unsaved edits:{" "}
               {edit.artifact.title ||
                 (stories ? "Untitled story" : "Untitled document")}
             </Link>
-            <time dateTime={new Date(savedAt).toISOString()}>
-              {new Date(savedAt).toLocaleString()}
+            <time
+              className="me-auto text-xs text-muted-foreground"
+              dateTime={new Date(savedAt).toISOString()}
+            >
+              {new Date(savedAt).toLocaleString(undefined, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              })}
             </time>
             <Button
               variant="ghost"

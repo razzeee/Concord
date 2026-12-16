@@ -265,6 +265,9 @@ function BulkStoryDialog({
     return artifact === original ? [] : [{ ...edit, artifact }];
   });
   const saving = progress !== undefined || publish.isPending;
+  const changedKeys = new Set(
+    changes.map(({ draft, path }) => draft?.id ?? path),
+  );
   const retries = failures?.filter((failure) => failure.retryable);
   const reviewUrl = publish.data?.reviewUrl;
   const storyCount =
@@ -399,10 +402,25 @@ function BulkStoryDialog({
           </ul>
         ) : (
           <>
-            <ul className="max-h-28 overflow-y-auto rounded-md bg-muted px-3 py-2 text-sm">
+            <ul
+              aria-label="Selected stories"
+              tabIndex={0}
+              className="max-h-32 divide-y overflow-y-auto rounded-md bg-muted px-3 text-sm focus-visible:outline-ring"
+            >
               {edits.map((edit) => (
-                <li key={edit.draft?.id ?? edit.path} className="truncate">
-                  {edit.artifact.title || edit.path}
+                <li
+                  key={edit.draft?.id ?? edit.path}
+                  className="flex items-baseline justify-between gap-3 py-2"
+                >
+                  <span className="min-w-0 wrap-anywhere">
+                    {edit.artifact.title || edit.path}
+                  </span>
+                  {(status || feature || owners.length > 0) &&
+                    !changedKeys.has(edit.draft?.id ?? edit.path) && (
+                      <span className="text-xs text-muted-foreground">
+                        Unchanged
+                      </span>
+                    )}
                 </li>
               ))}
             </ul>
