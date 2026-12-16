@@ -1,7 +1,7 @@
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { omitUndefined, type PatchWorkbenchThread } from "@concord/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
@@ -252,6 +252,7 @@ import {
   readWorkbenchSeenState,
   writeWorkbenchSeenState,
   type ThreadSeenState,
+  type ThreadUnreadStatus,
 } from "@/lib/workbench-rail";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { cn } from "@/lib/utils";
@@ -1045,6 +1046,172 @@ export type SelectWorkbenchThread = (
   selection: { id: string; number?: number | undefined } | null,
   opts?: { replace?: boolean },
 ) => void;
+
+type RailThread = Awaited<
+  ReturnType<typeof concord.getApiWorkspacesWorkspaceIdWorkbenchThreads>
+>[number];
+
+function revealSelectedThread(row: HTMLButtonElement | null) {
+  row?.scrollIntoView({ block: "nearest" });
+}
+
+const ThreadRow = memo(function ThreadRow({
+  thread: t,
+  selected,
+  isBusy,
+  pendingQuestions,
+  pendingApprovals,
+  unreadReason,
+  age,
+  onSelect,
+}: {
+  thread: RailThread;
+  selected: boolean;
+  isBusy: boolean;
+  pendingQuestions: number;
+  pendingApprovals: number;
+  unreadReason: ThreadUnreadStatus["reason"];
+  age: string;
+  onSelect: (thread: RailThread) => void;
+}) {
+  const formatBranchLabel = (branch: string) =>
+    branch.replace(/^concord\/(?:impl-)?/, "");
+  const statusHints = [
+    unreadReason
+      ? unreadReason === "blocked"
+        ? "Needs attention"
+        : "New activity"
+      : null,
+    isBusy ? "Running" : null,
+    pendingApprovals > 0
+      ? `${pendingApprovals} pending ${pendingApprovals === 1 ? "approval" : "approvals"}`
+      : null,
+    pendingQuestions > 0
+      ? `${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`
+      : null,
+  ].filter(Boolean);
+  return (
+    <button
+      ref={selected ? revealSelectedThread : undefined}
+      aria-current={selected ? "page" : undefined}
+      type="button"
+      onClick={() => onSelect(t)}
+      title={`${t.title} (${t.branch})${statusHints.length ? ` · ${statusHints.join(", ")}` : ""}`}
+      className={cn(
+        "flex w-full items-center gap-2 rounded-md px-2 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+        selected
+          ? "bg-accent font-medium text-accent-foreground"
+          : unreadReason
+            ? "font-medium text-foreground hover:bg-muted/70"
+            : "text-foreground/85 hover:bg-muted/70",
+      )}
+    >
+      {isBusy ? (
+        <Spinner
+          className="size-3 shrink-0 text-primary"
+          aria-label="Running"
+        />
+      ) : t.status === "merged" ? (
+        <GitMergeIcon className="size-3 shrink-0 text-muted-foreground" />
+      ) : t.status === "settled" ? (
+        <CircleCheckIcon className="size-3 shrink-0 text-muted-foreground" />
+      ) : (
+        <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="line-clamp-2 wrap-anywhere">{t.title}</span>
+        <span className="flex items-baseline justify-between gap-2 text-2xs font-normal text-muted-foreground">
+          <span className="truncate font-mono">
+            {formatBranchLabel(t.branch)}
+          </span>
+          <time
+            dateTime={t.updatedAt}
+            title={formatExactTime(t.updatedAt)}
+            className="shrink-0 tabular-nums"
+          >
+            {age}
+          </time>
+        </span>
+      </span>
+      {unreadReason ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full ring-2",
+                  unreadReason === "blocked"
+                    ? "bg-warning ring-warning/25"
+                    : "bg-primary ring-primary/20",
+                )}
+                aria-label={
+                  unreadReason === "blocked"
+                    ? "Needs attention"
+                    : "Unread activity"
+                }
+              />
+            }
+          />
+          <TooltipContent>
+            {unreadReason === "blocked"
+              ? "New question or approval"
+              : "New activity"}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
+      {t.scheduleId || t.scheduleRunId ? (
+        <Badge variant="outline" className="h-4 shrink-0 px-1 text-3xs">
+          Scheduled
+        </Badge>
+      ) : null}
+      {pendingApprovals > 0 ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Badge
+                variant="outline"
+                className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-3xs font-medium text-warning tabular-nums"
+                aria-label={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
+              />
+            }
+          >
+            <ShieldIcon className="size-2.5" aria-hidden="true" />
+            {pendingApprovals}
+          </TooltipTrigger>
+          <TooltipContent>
+            {pendingApprovals} pending command{" "}
+            {pendingApprovals === 1 ? "approval" : "approvals"}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
+      {pendingQuestions > 0 ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Badge
+                variant="outline"
+                className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-3xs font-medium text-primary tabular-nums"
+                aria-label={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
+              />
+            }
+          >
+            <HelpCircleIcon className="size-2.5" aria-hidden="true" />
+            {pendingQuestions}
+          </TooltipTrigger>
+          <TooltipContent>
+            {pendingQuestions} pending{" "}
+            {pendingQuestions === 1 ? "question" : "questions"}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
+      {t.pullRequestNumber ? (
+        <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+          #{t.pullRequestNumber}
+        </span>
+      ) : null}
+    </button>
+  );
+});
 
 export function InteractiveWorkbenchPanel({
   workspaceId,
@@ -2020,8 +2187,6 @@ export function InteractiveWorkbenchPanel({
   const stories = storiesQuery.data?.artifacts ?? [];
   const isWorkingThread = (t: (typeof threads)[number]) =>
     t.status === "active";
-  const formatBranchLabel = (branch: string) =>
-    branch.replace(/^concord\/(?:impl-)?/, "");
 
   const bucketByStory = (bucketThreads: typeof threads) => {
     const groups = stories
@@ -2061,9 +2226,14 @@ export function InteractiveWorkbenchPanel({
   const settledSectionOpen =
     hasRailSearch ||
     (settledOpen ?? settledThreads.some((t) => t.id === activeId));
-  const revealSelectedThread = useCallback((row: HTMLButtonElement | null) => {
-    row?.scrollIntoView({ block: "nearest" });
-  }, []);
+  const selectThread = useCallback(
+    (thread: RailThread) => {
+      markThreadSeenNow(thread);
+      onSelect({ id: thread.id, number: thread.number });
+      setMobileRailOpen(false);
+    },
+    [markThreadSeenNow, onSelect],
+  );
   const unreadThreadCount = useMemo(
     () =>
       railThreads.reduce(
@@ -2540,151 +2710,20 @@ export function InteractiveWorkbenchPanel({
         ? activePendingApprovalCount
         : t.pendingApprovalCount
       : t.pendingApprovalCount;
-    const unreadStatus = getWorkbenchThreadUnreadState(t, seenState, selected);
-    const statusHints = [
-      unreadStatus.unread
-        ? unreadStatus.reason === "blocked"
-          ? "Needs attention"
-          : "New activity"
-        : null,
-      isBusy ? "Running" : null,
-      pendingApprovals > 0
-        ? `${pendingApprovals} pending ${pendingApprovals === 1 ? "approval" : "approvals"}`
-        : null,
-      pendingQuestions > 0
-        ? `${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`
-        : null,
-    ].filter(Boolean);
     return (
-      <button
+      <ThreadRow
         key={t.id}
-        ref={selected ? revealSelectedThread : undefined}
-        aria-current={selected ? "page" : undefined}
-        type="button"
-        onClick={() => {
-          markThreadSeenNow({
-            id: t.id,
-            updatedAt: t.updatedAt,
-            pendingQuestionCount: t.pendingQuestionCount,
-            pendingApprovalCount: t.pendingApprovalCount,
-          });
-          onSelect({ id: t.id, number: t.number });
-          setMobileRailOpen(false);
-        }}
-        title={`${t.title} (${t.branch})${statusHints.length ? ` · ${statusHints.join(", ")}` : ""}`}
-        className={cn(
-          "flex w-full items-center gap-2 rounded-md px-2 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-          selected
-            ? "bg-accent font-medium text-accent-foreground"
-            : unreadStatus.unread
-              ? "font-medium text-foreground hover:bg-muted/70"
-              : "text-foreground/85 hover:bg-muted/70",
-        )}
-      >
-        {isBusy ? (
-          <Spinner
-            className="size-3 shrink-0 text-primary"
-            aria-label="Running"
-          />
-        ) : t.status === "merged" ? (
-          <GitMergeIcon className="size-3 shrink-0 text-muted-foreground" />
-        ) : t.status === "settled" ? (
-          <CircleCheckIcon className="size-3 shrink-0 text-muted-foreground" />
-        ) : (
-          <span className="size-1.5 shrink-0 rounded-full bg-primary" />
-        )}
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="line-clamp-2 wrap-anywhere">{t.title}</span>
-          <span className="flex items-baseline justify-between gap-2 text-2xs font-normal text-muted-foreground">
-            <span className="truncate font-mono">
-              {formatBranchLabel(t.branch)}
-            </span>
-            <time
-              dateTime={t.updatedAt}
-              title={formatExactTime(t.updatedAt)}
-              className="shrink-0 tabular-nums"
-            >
-              {formatThreadAge(t.updatedAt)}
-            </time>
-          </span>
-        </span>
-        {unreadStatus.unread ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full ring-2",
-                    unreadStatus.reason === "blocked"
-                      ? "bg-warning ring-warning/25"
-                      : "bg-primary ring-primary/20",
-                  )}
-                  aria-label={
-                    unreadStatus.reason === "blocked"
-                      ? "Needs attention"
-                      : "Unread activity"
-                  }
-                />
-              }
-            />
-            <TooltipContent>
-              {unreadStatus.reason === "blocked"
-                ? "New question or approval"
-                : "New activity"}
-            </TooltipContent>
-          </Tooltip>
-        ) : null}
-        {t.scheduleId || t.scheduleRunId ? (
-          <Badge variant="outline" className="h-4 shrink-0 px-1 text-3xs">
-            Scheduled
-          </Badge>
-        ) : null}
-        {pendingApprovals > 0 ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Badge
-                  variant="outline"
-                  className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-3xs font-medium text-warning tabular-nums"
-                  aria-label={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
-                />
-              }
-            >
-              <ShieldIcon className="size-2.5" aria-hidden="true" />
-              {pendingApprovals}
-            </TooltipTrigger>
-            <TooltipContent>
-              {pendingApprovals} pending command{" "}
-              {pendingApprovals === 1 ? "approval" : "approvals"}
-            </TooltipContent>
-          </Tooltip>
-        ) : null}
-        {pendingQuestions > 0 ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Badge
-                  variant="outline"
-                  className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-3xs font-medium text-primary tabular-nums"
-                  aria-label={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
-                />
-              }
-            >
-              <HelpCircleIcon className="size-2.5" aria-hidden="true" />
-              {pendingQuestions}
-            </TooltipTrigger>
-            <TooltipContent>
-              {pendingQuestions} pending{" "}
-              {pendingQuestions === 1 ? "question" : "questions"}
-            </TooltipContent>
-          </Tooltip>
-        ) : null}
-        {t.pullRequestNumber ? (
-          <span className="shrink-0 font-mono text-3xs text-muted-foreground">
-            #{t.pullRequestNumber}
-          </span>
-        ) : null}
-      </button>
+        thread={t}
+        selected={selected}
+        isBusy={isBusy}
+        pendingQuestions={pendingQuestions}
+        pendingApprovals={pendingApprovals}
+        unreadReason={
+          getWorkbenchThreadUnreadState(t, seenState, selected).reason
+        }
+        age={formatThreadAge(t.updatedAt)}
+        onSelect={selectThread}
+      />
     );
   };
 
@@ -3202,7 +3241,15 @@ export function InteractiveWorkbenchPanel({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                className={cn(
+                  "flex flex-wrap items-center gap-1.5",
+                  canEdit &&
+                    thread.status === "active" &&
+                    detailQuery.isPending &&
+                    "max-sm:basis-68",
+                )}
+              >
                 <CoViewerPresenceStack
                   workspaceId={workspaceId}
                   viewers={threadViewers}

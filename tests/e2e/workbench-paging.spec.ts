@@ -28,6 +28,7 @@ test("pages and refreshes Workbench history without mixing live updates across t
     title: "Another debugging thread",
   };
   const requestedCursors: string[] = [];
+  const firstDetail = Promise.withResolvers<void>();
   let secondThreadRequests = 0;
   const refreshedPage = Promise.withResolvers<void>();
   const refreshRequested = Promise.withResolvers<void>();
@@ -74,6 +75,7 @@ test("pages and refreshes Workbench history without mixing live updates across t
   await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (path === `${root}/${thread.id}`) await firstDetail.promise;
     if (path === `${root}/${secondThread.id}`) secondThreadRequests += 1;
     if (path.endsWith("/stream")) {
       return route.fulfill({ status: 204 });
@@ -212,7 +214,15 @@ test("pages and refreshes Workbench history without mixing live updates across t
 
   await page.goto(`/platform/workbench/${thread.number}`);
 
+  const diff = page.getByRole("button", { name: "Diff", exact: true });
+  const actionTop = () =>
+    diff.evaluate((button) => button.getBoundingClientRect().top);
+  await expect(diff).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const pendingTop = await actionTop();
+  firstDetail.resolve();
   await expect(page.getByText("Latest assistant reply")).toBeVisible();
+  expect(Math.abs((await actionTop()) - pendingTop)).toBeLessThan(4);
   const loadEarlier = page.getByRole("button", { name: "Load earlier" });
   await expect(loadEarlier).toBeVisible();
 
