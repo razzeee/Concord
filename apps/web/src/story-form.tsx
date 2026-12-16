@@ -626,6 +626,47 @@ export function StoryForm({
     );
   }
 
+  function sectionField(field: "description" | "acceptanceCriteria") {
+    const description = field === "description";
+    const id = description ? "story-description" : "story-criteria";
+    const fieldErrors = errors(field);
+    return (
+      <Field data-invalid={fieldErrors.length > 0}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <FieldLabel htmlFor={id}>
+            {description ? "Description" : "Acceptance criteria"}
+          </FieldLabel>
+          <SectionFindingPills
+            findings={description ? descriptionFindings : criteriaFindings}
+            ordinalById={ordinalById}
+            activeFindingId={activeFindingId}
+            onSelectFinding={onSelectFinding}
+          />
+        </div>
+        <Textarea
+          ref={description ? descriptionRef : criteriaRef}
+          id={id}
+          className="min-h-32"
+          placeholder={
+            description
+              ? "Describe the user problem, context, and intended outcome..."
+              : "- Given ... when ... then ..."
+          }
+          disabled={projection.errors.length > 0}
+          value={bodyFields[field]}
+          onChange={(event) => markdownChange(field, event.target.value)}
+          aria-invalid={fieldErrors.length > 0}
+        />
+        {!description && (
+          <FieldDescription>
+            List the outcomes a reviewer can verify.
+          </FieldDescription>
+        )}
+        <FieldError errors={fieldErrors} />
+      </Field>
+    );
+  }
+
   const editor = (
     <>
       <form
@@ -854,7 +895,7 @@ export function StoryForm({
             <div className="flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
                 <span className="text-xs font-medium text-muted-foreground">
-                  Markdown supported
+                  Markdown is supported.
                 </span>
                 <Button
                   type="button"
@@ -914,61 +955,8 @@ export function StoryForm({
                 </Field>
               ) : (
                 <>
-                  <Field data-invalid={errors("description").length > 0}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FieldLabel htmlFor="story-description">
-                        Description
-                      </FieldLabel>
-                      <SectionFindingPills
-                        findings={descriptionFindings}
-                        ordinalById={ordinalById}
-                        activeFindingId={activeFindingId}
-                        onSelectFinding={onSelectFinding}
-                      />
-                    </div>
-                    <Textarea
-                      ref={descriptionRef}
-                      id="story-description"
-                      className="min-h-32 leading-relaxed"
-                      placeholder="Describe the user problem, context, and intended outcome..."
-                      disabled={projection.errors.length > 0}
-                      value={bodyFields.description}
-                      onChange={(event) =>
-                        markdownChange("description", event.target.value)
-                      }
-                      aria-invalid={errors("description").length > 0}
-                    />
-                    <FieldError errors={errors("description")} />
-                  </Field>
-                  <Field data-invalid={errors("acceptanceCriteria").length > 0}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FieldLabel htmlFor="story-criteria">
-                        Acceptance criteria
-                      </FieldLabel>
-                      <SectionFindingPills
-                        findings={criteriaFindings}
-                        ordinalById={ordinalById}
-                        activeFindingId={activeFindingId}
-                        onSelectFinding={onSelectFinding}
-                      />
-                    </div>
-                    <Textarea
-                      ref={criteriaRef}
-                      id="story-criteria"
-                      className="min-h-32 leading-relaxed"
-                      placeholder="- Given ... when ... then ..."
-                      disabled={projection.errors.length > 0}
-                      value={bodyFields.acceptanceCriteria}
-                      onChange={(event) =>
-                        markdownChange("acceptanceCriteria", event.target.value)
-                      }
-                      aria-invalid={errors("acceptanceCriteria").length > 0}
-                    />
-                    <FieldDescription>
-                      List the outcomes a reviewer can verify.
-                    </FieldDescription>
-                    <FieldError errors={errors("acceptanceCriteria")} />
-                  </Field>
+                  {sectionField("description")}
+                  {sectionField("acceptanceCriteria")}
                 </>
               )}
             </div>

@@ -772,6 +772,9 @@ async function staleFirstSave(page: Page, baseRevision: string) {
 }
 async function resumeAutosave(page: Page) {
   await page.getByRole("button", { name: "Compare latest version" }).click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "This does not publish them.",
+  );
   const resumed = page.waitForRequest(
     (request) =>
       request.method() === "POST" && request.url().endsWith(`${base}/drafts`),
@@ -815,7 +818,7 @@ test("keeps the original AI sources when the first story save needs a rebase", a
   });
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await page.getByLabel("Title", { exact: true }).fill("Updated receipt");
-  await page.goto("/product-workspace/product");
+  await page.goto("/product-workspace/product?q=receipt&sort=az");
   const patch = page.waitForRequest((request) => request.method() === "PATCH");
   await page
     .getByRole("link", { name: "Restore unsaved edits: Updated receipt" })
@@ -824,6 +827,9 @@ test("keeps the original AI sources when the first story save needs a rebase", a
   expect(update.title).toBe("Updated receipt");
   expect(update).not.toHaveProperty("assistance");
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "All stories" }).click();
+  await expect(page.getByLabel("Search stories")).toHaveValue("receipt");
+  await expect(page.getByLabel("Sort stories")).toHaveValue("az");
 });
 
 test("drafts a story without losing notes or intervening edits", async ({
@@ -1800,6 +1806,91 @@ const savedDocument = {
     relationships: [],
   },
 };
+
+test("reverting all local document edits clears the recovery entry", async ({
+  page,
+}) => {
+  const { artifact, path, baseRevision } = savedDocument;
+  await page.route(`**${base}/artifact?*`, (route) =>
+    route.fulfill({
+      json: {
+        artifact: { ...artifact, path, properties: {} },
+        indexedRevision: baseRevision,
+      },
+    }),
+  );
+  await page.goto(
+    `/product-workspace/changes/${draftId}?path=${path}&revision=${baseRevision}`,
+  );
+  const title = page.getByLabel("Title", { exact: true });
+  const body = page.getByLabel("Markdown body", { exact: true });
+  const unsaved = page.getByText("Unsaved edits", { exact: true });
+  await title.fill("Refund policy");
+  await body.fill("Refund only settled payments.");
+  await title.fill(artifact.title);
+  await expect(unsaved).toBeVisible();
+  await body.fill(artifact.markdown);
+  await expect(unsaved).toBeHidden();
+  await page.getByRole("link", { name: "All documents" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Documents", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Restore unsaved edits/ }),
+  ).toHaveCount(0);
+});
+
+const review = {
+  head: { branch: "refunds", revision: "b".repeat(40) },
+  target: { branch: "main", revision: savedDocument.baseRevision },
+  pullRequest: { number: 17, url: "https://git.example.test/context/pulls/17" },
+};
+
+test("shows a closed document review without an active review label", async ({
+  page,
+}) => {
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({
+      json: {
+        ...savedDocument,
+        status: "reviewing",
+        review: { ...review, state: "closed" },
+      },
+    }),
+  );
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  await expect(page.getByText("Review closed", { exact: true })).toBeVisible();
+  await expect(page.getByText("In review", { exact: true })).toHaveCount(0);
+});
+
+test("returns to the filtered review list after editing a story review", async ({
+  page,
+}) => {
+  const story = await mockReceiptStory(page);
+  const draft = {
+    ...story,
+    status: "reviewing",
+    review: { ...review, state: "open" },
+  };
+  await page.route(`**${base}/stories/drafts`, (route) =>
+    route.fulfill({ json: { drafts: [draft] } }),
+  );
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({ json: draft }),
+  );
+  await page.goto("/product-workspace/product?tab=reviews&q=receipt&sort=az");
+  await page.getByRole("link", { name: "Receipts", exact: true }).click();
+  await page.getByRole("button", { name: "Edit review" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "All stories" }).click();
+  await expect(page.getByRole("tab", { name: "In review" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("tab", { name: /^Stories/ }).click();
+  await expect(page.getByLabel("Search stories")).toHaveValue("receipt");
+  await expect(page.getByLabel("Sort stories")).toHaveValue("az");
+});
 
 test("shows the requester and consulted revision on a saved document", async ({
   page,

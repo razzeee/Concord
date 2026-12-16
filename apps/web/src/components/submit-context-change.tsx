@@ -27,6 +27,7 @@ import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
 import { markdownBody, useWorkspace } from "@/lib/page-primitives";
 import { createUuid } from "@/lib/uuid";
+import { restoreStorySearch } from "@/story-order";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   localEdits,
@@ -63,7 +64,7 @@ export function SubmitContextChange({
   baseRevision,
   artifact,
   mode,
-  unsaved = artifact.type !== "story",
+  prioritizeSave = artifact.type !== "story",
   onSubmitted,
   onResume,
   onRebase,
@@ -74,7 +75,7 @@ export function SubmitContextChange({
 }: ReturnType<typeof contextChangeSchema.parse> & {
   workspaceId: string;
   mode: ContextPublicationMode | undefined;
-  unsaved?: boolean;
+  prioritizeSave?: boolean;
   onSubmitted: (number: number) => void;
   onResume?: () => void;
   onRebase?: (change: ReturnType<typeof contextChangeSchema.parse>) => void;
@@ -163,13 +164,25 @@ export function SubmitContextChange({
       : undefined;
   const canReview =
     workspace?.aiValidationEnabled && workspace.actions.includes("product.use");
-  const label = reviewUpdate
-    ? "Update review"
+  const action = reviewUpdate
+    ? {
+        label: "Update review",
+        pending: "Updating review…",
+        description:
+          "This updates the open review. Concord publishes your changes after the review is merged.",
+      }
     : mode === "forge_review"
-      ? "Request review"
-      : artifact.type === "story"
-        ? "Publish story"
-        : "Publish document";
+      ? {
+          label: "Request review",
+          pending: "Requesting review…",
+          description:
+            "This opens a review. Concord publishes your changes after the review is merged.",
+        }
+      : {
+          label: isStory ? "Publish story" : "Publish document",
+          pending: "Publishing…",
+          description: `Confirm to publish this ${isStory ? "story" : "document"} directly to the context repository.`,
+        };
   const check = () => {
     submit.reset();
     setStatusMessage("");
@@ -218,7 +231,7 @@ export function SubmitContextChange({
         void navigate({
           to: "/$workspaceSlug/changes/$editId",
           params: { workspaceSlug: workspace.slug, editId: storageId },
-          search: { restore: true },
+          search: isStory ? restoreStorySearch : { restore: true },
           ignoreBlocker: true,
         });
     }
@@ -228,11 +241,11 @@ export function SubmitContextChange({
     <>
       <Button
         type="button"
-        variant={unsaved ? "outline" : "default"}
+        variant={prioritizeSave ? "outline" : "default"}
         disabled={!baseRevision || !mode}
         onClick={check}
       >
-        {onRebase ? "Compare latest version" : label}
+        {onRebase ? "Compare latest version" : action.label}
       </Button>
       {!onRebase &&
         canReview &&
@@ -420,11 +433,9 @@ export function SubmitContextChange({
           <DialogHeader className="shrink-0 border-b px-5 py-4 pe-12">
             <DialogTitle>Check changes</DialogTitle>
             <DialogDescription>
-              {reviewUpdate
-                ? "This updates the open review. The published version stays the same until merge."
-                : mode === "forge_review"
-                  ? "This opens a review. Your changes go live only after merge."
-                  : `Confirm to publish this ${isStory ? "story" : "document"} directly to the context repository.`}
+              {onRebase
+                ? "Apply your changes to the latest version and resume editing. This does not publish them."
+                : action.description}
             </DialogDescription>
           </DialogHeader>
           <div
@@ -680,13 +691,7 @@ export function SubmitContextChange({
                 );
               }}
             >
-              {submit.isPending
-                ? reviewUpdate
-                  ? "Updating review…"
-                  : mode === "forge_review"
-                    ? "Requesting review…"
-                    : "Publishing…"
-                : label}
+              {submit.isPending ? action.pending : action.label}
             </Button>
           </DialogFooter>
         </DialogContent>
