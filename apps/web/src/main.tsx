@@ -7032,6 +7032,16 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       ignoreBlocker: true,
     });
   }
+  function acceptSharedBaseline(shared: ContextDraft) {
+    if (!change) return;
+    setChange({
+      ...change,
+      artifact: shared.artifact,
+      savedDraft: { id: shared.id, updatedAt: shared.updatedAt },
+    });
+    saveDocument.reset();
+    saveExisting.reset();
+  }
   const submitAction = (
     artifact: DraftArtifactInput,
     assistance?: LocalContextEdit["assistance"],
@@ -7043,20 +7053,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           after={artifact}
           previousLabel="Latest shared changes"
         />
-        <Button
-          type="button"
-          onClick={() => {
-            setChange({
-              ...change,
-              artifact: interrupted.artifact,
-              savedDraft: {
-                id: interrupted.id,
-                updatedAt: interrupted.updatedAt,
-              },
-            });
-            saveDocument.reset();
-          }}
-        >
+        <Button type="button" onClick={() => acceptSharedBaseline(interrupted)}>
           Use my version on retry
         </Button>
       </section>
@@ -7102,6 +7099,18 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
             story ? "Latest shared changes" : "Latest shared draft"
           }
         />
+        {story &&
+          latest.data.status === "draft" &&
+          !separateSave &&
+          !awaitingReceipt && (
+            <Button
+              type="button"
+              disabled={saveExisting.isPending}
+              onClick={() => acceptSharedBaseline(latest.data!)}
+            >
+              Replace shared changes with my version
+            </Button>
+          )}
         {story &&
           latest.data.status === "published" &&
           latest.data.publishedRevision && (
