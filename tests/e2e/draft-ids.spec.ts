@@ -1323,8 +1323,13 @@ test("shows the patch when a published story has no field-level changes", async 
   ).toBeDisabled();
 });
 
-for (const entry of ["reload", "conflict notice", "first autosave"])
-  test(`recovers the accepted submission when the confirmation response is lost: ${entry}`, async ({
+for (const entry of [
+  "reload",
+  "conflict notice",
+  "first autosave",
+  "missing receipt",
+])
+  test(`recovers after losing the submission response: ${entry}`, async ({
     page,
   }) => {
     let submissions = 0;
@@ -1343,6 +1348,40 @@ for (const entry of ["reload", "conflict notice", "first autosave"])
       const { requestId, artifact, savedDraft, path } = route
         .request()
         .postDataJSON();
+      if (entry === "missing receipt") {
+        await page.route(
+          `**${base}/changes/submissions/${requestId}`,
+          (lookup) =>
+            lookup.fulfill({
+              status: 404,
+              json: {
+                error: {
+                  code: "submission_not_found",
+                  message: "Not submitted",
+                },
+              },
+            }),
+        );
+        await page.route(`**${base}/drafts/${savedDraft.id}`, (update) => {
+          const shared = {
+            ...savedDocument,
+            id: savedDraft.id,
+            path,
+            artifact: { ...artifact, title: "Another title" },
+            existing: false,
+            updatedAt: "2026-01-02T00:00:00.000Z",
+          };
+          if (update.request().method() === "PATCH") {
+            const { expectedUpdatedAt, ...fields } = update
+              .request()
+              .postDataJSON();
+            expect(expectedUpdatedAt).toBe(shared.updatedAt);
+            shared.artifact = fields;
+          }
+          return update.fulfill({ json: shared });
+        });
+        return route.abort();
+      }
       if (entry === "first autosave")
         await page.route(`**${base}/drafts/${savedDraft.id}`, (route) =>
           route.fulfill({
@@ -1402,6 +1441,18 @@ for (const entry of ["reload", "conflict notice", "first autosave"])
       );
     }
     await page.getByLabel("Title", { exact: true }).fill("My follow-up edits");
+    if (entry === "missing receipt") {
+      const patch = page.waitForRequest(
+        (request) => request.method() === "PATCH",
+      );
+      await page
+        .getByRole("button", { name: "Replace shared changes with my version" })
+        .click();
+      expect((await patch).postDataJSON().title).toBe("My follow-up edits");
+      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+      expect(submissions).toBe(1);
+      return;
+    }
     if (entry !== "reload") {
       if (story)
         await page
