@@ -6829,8 +6829,12 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       },
     );
   const saveLabel = separateSave ? "Save as separate draft" : "Save draft";
+  const staleStory = story && saveDocument.error?.code === "stale_base";
   const saveBlocked = Boolean(
-    interrupted || competing || (change?.savedDraft && !latest.data),
+    staleStory ||
+    interrupted ||
+    competing ||
+    (change?.savedDraft && !latest.data),
   );
   const invalidateDraftLists = useInvalidateDraftLists(workspaceId);
   const discard = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
@@ -6981,7 +6985,14 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       rememberEdit(
         workspaceId,
         user,
-        { ...change, artifact, assistance },
+        {
+          ...change,
+          artifact,
+          assistance,
+          requestId: submissionPending(workspaceId, user, requestId)
+            ? requestId
+            : editId,
+        },
         storageId,
       )
     ) {
@@ -6995,6 +7006,28 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       }
     }
   };
+  function resumeStory(next: Omit<LocalContextEdit, "requestId">) {
+    const id = createUuid();
+    if (
+      !user ||
+      !rememberEdit(
+        workspaceId,
+        user,
+        { ...next, requestId: next.existing ? id : editId },
+        id,
+      )
+    )
+      return;
+    clearOriginal();
+    forgetEdit(workspaceId, user, storageId);
+    void router.navigate({
+      to: "/$workspaceSlug/changes/$editId",
+      params: { workspaceSlug, editId: id },
+      search: { restore: true },
+      replace: true,
+      ignoreBlocker: true,
+    });
+  }
   const submitAction = (artifact: DraftArtifactInput) =>
     interrupted && change ? (
       <section aria-label="Compare shared changes">
@@ -7062,6 +7095,25 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
             story ? "Latest shared changes" : "Latest shared draft"
           }
         />
+        {story &&
+          latest.data.status === "published" &&
+          latest.data.publishedRevision && (
+            <Button
+              type="button"
+              onClick={() => {
+                const published = latest.data;
+                if (!published?.publishedRevision) return;
+                resumeStory({
+                  existing: true,
+                  path: published.path,
+                  baseRevision: published.publishedRevision,
+                  artifact,
+                });
+              }}
+            >
+              Continue editing the published story
+            </Button>
+          )}
         {story ? (
           <Button
             type="button"
@@ -7106,6 +7158,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           artifact={artifact}
           mode={workspace?.contextPublicationMode}
           onSubmitted={done}
+          {...(staleStory && { onRebase: resumeStory })}
           {...(requestId === editId && { onResume })}
         />
       )
