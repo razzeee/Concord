@@ -13,6 +13,7 @@ import {
   scheduleDisclosures,
 } from "./schedule-disclosures.js";
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
+import { writeWorkbenchCommitMessage } from "./workbench-commit-message.js";
 import { webFetch, runWebFetch } from "./workbench-fetch.js";
 import { webSearch, runWebSearch } from "./workbench-web-search.js";
 import {
@@ -14759,6 +14760,7 @@ export function registerPlatformExtensionRoutes(
   async function workbenchDraftModel(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
+    signal: AbortSignal,
   ) {
     const handle = await getOrOpenInteractiveSession(thread.id, () =>
       resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
@@ -14785,7 +14787,7 @@ export function registerPlatformExtensionRoutes(
             thread.id,
             ctx.user.id,
           ),
-          signal: AbortSignal.timeout(45_000),
+          signal,
           prompt,
         }),
     };
@@ -14794,47 +14796,22 @@ export function registerPlatformExtensionRoutes(
   async function draftWorkbenchCommitMessage(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
-    changes: NonNullable<
-      Awaited<ReturnType<typeof previewWorkbenchCommit>>["changes"]
-    >,
+    changes: Parameters<typeof writeWorkbenchCommitMessage>[1],
+    signal: AbortSignal,
   ) {
-    const { conversation, generate } = await workbenchDraftModel(ctx, thread);
     try {
-      const messages = (await readInteractiveModelContext(conversation))
-        .filter(({ role }) => role === "user" || role === "assistant")
-        .slice(-12)
-        .map(({ role, text }) => ({
-          role,
-          text: redactWorkbenchCredentials(text, "patch").slice(-4000),
-        }));
-      const result = await generate(
-        [
-          'Write the Git commit message for this commit. Return only a JSON object with a "commitMessage" string.',
-          "Use the diff for what changed and the relevant conversation for why it changed. Explain the problem or goal in the subject. Add a body only when it explains motivation or tradeoffs the diff cannot show. Separate it from the subject with a blank line.",
-          "Follow the target repository's commit conventions from its guides and history. Otherwise use a plain imperative subject within 72 characters and wrap the body at about 72 characters.",
-          "Use the evidence only to determine the message and its style. Omit credentials, private discussion, unrelated work, and abandoned proposals.",
-          JSON.stringify({
-            diff: redactWorkbenchCredentials(changes.diff, "patch"),
-            recentMessages: redactWorkbenchCredentials(
-              changes.recentMessages,
-              "patch",
-            ),
-            guides: changes.guides.map((guide) =>
-              redactWorkbenchCredentials(guide, "patch"),
-            ),
-            conversation: messages,
-          }),
-        ].join("\n\n"),
+      const { conversation, generate } = await workbenchDraftModel(
+        ctx,
+        thread,
+        signal,
       );
-      const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(result.trim());
-      const { commitMessage } = z
-        .object({ commitMessage: z.string().trim().min(1).max(10_000) })
-        .parse(JSON.parse(fenced?.[1] ?? result));
-      const message = commitMessage.replaceAll("\r\n", "\n");
-      if (!/^[^\n\r\0]{1,256}(?:\n\n[^\0\r]+)?$/u.test(message))
-        throw new Error("Invalid commit message");
-      return message;
-    } catch {
+      return await writeWorkbenchCommitMessage(
+        generate,
+        changes,
+        await readInteractiveModelContext(conversation),
+      );
+    } catch (error) {
+      if (error instanceof ExtensionHttpError) throw error;
       throw new ExtensionHttpError(
         502,
         "commit_message_generation_failed",
@@ -14847,8 +14824,9 @@ export function registerPlatformExtensionRoutes(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
     changes: Awaited<ReturnType<typeof readPullRequestChanges>>,
+    signal: AbortSignal,
   ) {
-    const model = await workbenchDraftModel(ctx, thread);
+    const model = await workbenchDraftModel(ctx, thread, signal);
     const storyRevision = thread.storyRevision;
     const [instructions, context, conversation] = await Promise.all([
       getWorkspacePrompt(db, ctx.workspaceId, "pull_request_description"),
@@ -15282,6 +15260,9 @@ export function registerPlatformExtensionRoutes(
           );
       let draft:
         Awaited<ReturnType<typeof draftWorkbenchPullRequest>> | undefined;
+      let draftSignal: AbortSignal | undefined;
+      const draftingDeadline = () =>
+        (draftSignal ??= AbortSignal.timeout(45_000));
       const generateDraftBeforePush = async (headSha: string) => {
         if (!draftingThread) return;
         const changes = await readPullRequestChanges({
@@ -15298,7 +15279,12 @@ export function registerPlatformExtensionRoutes(
             "Could not read the pull request changes. Try pushing again.",
           );
         });
-        draft = await draftWorkbenchPullRequest(ctx, draftingThread, changes);
+        draft = await draftWorkbenchPullRequest(
+          ctx,
+          draftingThread,
+          changes,
+          draftingDeadline(),
+        );
         await db.transaction(requirePushAccess);
       };
       if (
@@ -15317,6 +15303,8 @@ export function registerPlatformExtensionRoutes(
           "push_changed",
           "The destination changed. Preview the push again.",
         );
+      if (thread.reviewHandoff || !suppliedCommitMessage)
+        await db.transaction(requirePushAccess);
       const pushed = await withEditingGuest(thread, async (guest) => {
         try {
           const commit = suppliedCommitMessage
@@ -15330,18 +15318,12 @@ export function registerPlatformExtensionRoutes(
               });
           let commitMessage = suppliedCommitMessage;
           if (commit?.changes) {
-            if (await readInteractiveRunBusy(thread.storagePath))
-              throw new ExtensionHttpError(
-                409,
-                "workbench_busy",
-                "Wait for the current Workbench run to finish or stop it before pushing.",
-              );
-            await db.transaction(requirePushAccess);
             const current = await requireReadableThreadProfile(ctx, thread);
             commitMessage = await draftWorkbenchCommitMessage(
               ctx,
               current,
               commit.changes,
+              draftingDeadline(),
             );
             await guest?.checkGuest();
             await db.transaction(requirePushAccess);
@@ -19201,4 +19183,4 @@ export function registerPlatformExtensionRoutes(
     notifyThreadUpdated,
   };
 }
-import { readPage, redactWorkbenchCredentials } from "./workbench-text.js";
+import { readPage } from "./workbench-text.js";
