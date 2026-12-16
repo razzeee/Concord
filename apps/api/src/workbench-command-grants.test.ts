@@ -51,6 +51,7 @@ import {
   createDatabase,
   gitForgeConnections,
   interactiveThreads,
+  workbenchQuestionHistory,
   jobOutbox,
   migrateDatabase,
   repositoryConnections,
@@ -1314,11 +1315,20 @@ describe.skipIf(!url)(
         { childNumber: 4 },
       ]);
       expect(await read(ownerCookie)).toHaveLength(3);
-      expect(JSON.stringify(await tasks(engineerCookie))).not.toContain(
-        cancelled.childId,
+      expect(await tasks(engineerCookie)).toContainEqual(
+        expect.objectContaining({ id: cancelled.childId, kind: "child" }),
       );
       expect(JSON.stringify(await tasks(engineerCookie))).not.toContain(
         cancelled.id,
+      );
+      await database.db.insert(workbenchQuestionHistory).values({
+        threadId: cancelled.childId,
+        entryId: 1,
+        journalIdentity: "different-journal",
+        items: [],
+      });
+      expect(await tasks(engineerCookie)).not.toContainEqual(
+        expect.objectContaining({ id: cancelled.childId }),
       );
     });
 

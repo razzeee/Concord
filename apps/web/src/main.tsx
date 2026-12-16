@@ -9,6 +9,7 @@ import * as concord from "@/api/generated/concord";
 import { OrganizationsDialog } from "@/components/organizations-dialog";
 import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
 import { WorkbenchSearchView } from "@/workbench-search-view";
+import { canReadTranscript } from "@/lib/workbench-transcript";
 import { reactErrorOptions } from "@/lib/reporting";
 import {
   StrictMode,
@@ -2518,7 +2519,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   );
   const blockedThreadIds = new Set(blockedThreads.map((t) => t.id));
   const unblockedActiveThreads = activeThreads.filter(
-    (t) => !t.profileRestriction && !blockedThreadIds.has(t.id),
+    (t) => canReadTranscript(t) && !blockedThreadIds.has(t.id),
   );
   const visiblePendingApprovalSessions = pendingApprovalSessions.flatMap(
     (s) => {

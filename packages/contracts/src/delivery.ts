@@ -163,6 +163,10 @@ export const patchWorkbenchThreadSchema = z
     status: workbenchThreadStatusSchema.exclude(["merged"]).optional(),
     permissionMode: workbenchPermissionModeSchema.optional(),
     agentProfileId: z.string().uuid().optional(),
+    expectedAgentProfileId: z.string().uuid().optional(),
+  })
+  .refine((value) => !value.expectedAgentProfileId || !!value.agentProfileId, {
+    message: "Choose an agent profile to switch to.",
   })
   .refine(
     (value) =>

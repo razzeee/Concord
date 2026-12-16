@@ -61,10 +61,12 @@ export function useWorkbenchTranscript({
   >("connecting");
   const [streamError, setStreamError] = useState<string | null>(null);
   const [streamNonce, setStreamNonce] = useState(0);
+  const streamEnabled =
+    !profileUnavailable && !!detail && !detail.thread.profileRestriction;
 
   const isCurrentSubscription = useEffectEvent(
     (key: QueryKey, nonce: number) => {
-      return key === detailKey && nonce === streamNonce && !profileUnavailable;
+      return key === detailKey && nonce === streamNonce && streamEnabled;
     },
   );
   const invalidateThreadList = useEffectEvent(() =>
@@ -84,8 +86,8 @@ export function useWorkbenchTranscript({
     setLiveView(null);
     setLivePresence(null);
     setStreamError(null);
-    setStreamState(threadId ? "connecting" : "connected");
-    if (!threadId || profileUnavailable) return;
+    setStreamState(threadId && streamEnabled ? "connecting" : "connected");
+    if (!threadId || !streamEnabled) return;
     let disconnected = false;
     let closedForError = false;
     const isCurrent = () => isCurrentSubscription(detailKey, streamNonce);
@@ -248,7 +250,7 @@ export function useWorkbenchTranscript({
     client,
     detailKey,
     streamNonce,
-    profileUnavailable,
+    streamEnabled,
     showingLinkedMessage,
   ]);
 

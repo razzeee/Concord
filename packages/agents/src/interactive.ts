@@ -146,6 +146,7 @@ import {
   type WorkbenchSkillSummary,
   type WorkbenchSnapshotCursor,
   type WorkbenchThreadEntriesPage,
+  type WorkbenchThreadEntriesQuery,
   type WorkbenchTranscriptAttachment,
   type WorkbenchTranscriptImage,
   type WorkbenchUploadedAttachment,
@@ -2060,6 +2061,100 @@ export async function readInteractiveSearchBatch(
   );
 }
 
+function userEntryImage(
+  entry: EntryRecord | ReturnType<typeof decodeJournalEntry> | undefined,
+  imageIndex: number,
+) {
+  if (entry?.kind !== "pi.user" && entry?.kind !== "concord.user") return null;
+  const image = extractEntryImages(entry)[imageIndex];
+  if (!image) return null;
+  const mime = workbenchImageMimeTypeSchema.safeParse(image.mimeType);
+  return mime.success
+    ? { data: Buffer.from(image.data, "base64"), mimeType: mime.data }
+    : null;
+}
+
+export async function readInteractiveEntryImage(
+  storageDir: string,
+  entryId: string,
+  imageIndex: number,
+) {
+  const id = workbenchNonNegativeIntParamSchema.safeParse(entryId);
+  if (!id.success) return null;
+  return withReadableInteractiveJournal(storageDir, async (db) => {
+    const row = await db.get<JournalRow>(
+      "SELECT id, record FROM entries WHERE conversation_id = ? AND id = ?",
+      ROOT_CONVERSATION_ID,
+      id.data,
+    );
+    if (!row?.record) return null;
+    return userEntryImage(decodeJournalEntry(row.record, row.id), imageIndex);
+  });
+}
+
+async function transcriptPage(
+  options: WorkbenchThreadEntriesQuery,
+  read: (
+    cursor: EntryId | undefined,
+    limit: number,
+  ) => Promise<{
+    items: NormalizedTranscriptItem[];
+    oldest: number | undefined;
+    more: boolean;
+  }>,
+): Promise<WorkbenchThreadEntriesPage> {
+  const limit = options.limit ?? 50;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200)
+    throw new RangeError(
+      `entries limit must be an integer between 1 and 200, got ${limit}`,
+    );
+  let cursor: EntryId | undefined;
+  if (options.before !== undefined) {
+    const before = workbenchNonNegativeIntParamSchema.safeParse(options.before);
+    if (!before.success)
+      throw new RangeError(`Invalid before entry cursor: ${options.before}`);
+    cursor = before.data as EntryId;
+  }
+  while (true) {
+    const { items, oldest, more } = await read(cursor, limit);
+    if (!more || !oldest)
+      return { items, beforeEntryId: null, hasEarlier: false };
+    cursor = (oldest - 1) as EntryId;
+    if (items.length)
+      return { items, beforeEntryId: String(cursor), hasEarlier: true };
+  }
+}
+
+export async function readInteractiveTranscriptPage(
+  storageDir: string,
+  attributeQuestion: LegacyQuestionAttribution,
+  options: WorkbenchThreadEntriesQuery = {},
+): Promise<WorkbenchThreadEntriesPage> {
+  const page = await withReadableInteractiveJournal(storageDir, (db) =>
+    db.transaction((tx) =>
+      transcriptPage(options, async (cursor, limit) => {
+        const rows = await tx.all<JournalRow>(
+          `SELECT id, record FROM entries WHERE conversation_id = ? AND id <= ?
+           ORDER BY id DESC LIMIT ?`,
+          ROOT_CONVERSATION_ID,
+          cursor ?? Number.MAX_SAFE_INTEGER,
+          limit + 1,
+        );
+        const hasEarlier = rows.length > limit;
+        if (hasEarlier) rows.pop();
+        const items = await readJournalTranscript(
+          tx,
+          rows.reverse(),
+          false,
+          attributeQuestion,
+        );
+        return { items, oldest: rows[0]?.id, more: hasEarlier };
+      }),
+    ),
+  );
+  return page ?? { items: [], hasEarlier: false, beforeEntryId: null };
+}
+
 export async function readInteractiveEntryContext(
   storageDir: string,
   entryId: number,
@@ -2531,10 +2626,9 @@ export interface InteractiveSessionHandle {
   getModel(): { provider: string; model: string; agentProfileId?: string };
   abort(actorUserId?: string): Promise<void>;
   compact(instructions?: string): Promise<{ taskId: string }>;
-  entries(options?: {
-    before?: string;
-    limit?: number;
-  }): Promise<WorkbenchThreadEntriesPage>;
+  entries(
+    options?: WorkbenchThreadEntriesQuery,
+  ): Promise<WorkbenchThreadEntriesPage>;
   reset(handoff?: string): Promise<void>;
   snapshot(): Promise<InteractiveThreadView>;
   subscribe(
@@ -4101,21 +4195,7 @@ export async function openInteractivePiSession(
         parsedEntryId.data as EntryId,
         BACKGROUND_CONTEXT,
       );
-      if (
-        !found ||
-        (found.entry.kind !== "pi.user" && found.entry.kind !== "concord.user")
-      ) {
-        return null;
-      }
-      const entryImages = extractEntryImages(found.entry);
-      const target = entryImages[imageIndex];
-      if (!target) return null;
-      const safeMime = workbenchImageMimeTypeSchema.safeParse(target.mimeType);
-      if (!safeMime.success) return null;
-      return {
-        data: Buffer.from(target.data, "base64"),
-        mimeType: safeMime.data,
-      };
+      return userEntryImage(found?.entry, imageIndex);
     },
     continue: continueTurn,
     async compactAndContinue(instructions, actorId) {
@@ -4192,27 +4272,8 @@ export async function openInteractivePiSession(
       );
       return { taskId: String(taskId) };
     },
-    async entries(options?: { before?: string; limit?: number }) {
-      const rawLimit = options?.limit ?? 50;
-      if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 200) {
-        throw new RangeError(
-          `entries limit must be an integer between 1 and 200, got ${rawLimit}`,
-        );
-      }
-      let maxEntryId: EntryId | undefined;
-      if (options?.before !== undefined) {
-        const parsedBefore = workbenchNonNegativeIntParamSchema.safeParse(
-          options.before,
-        );
-        if (!parsedBefore.success) {
-          throw new RangeError(
-            `Invalid before entry cursor: ${options.before}`,
-          );
-        }
-        maxEntryId = parsedBefore.data as EntryId;
-      }
-
-      while (true) {
+    async entries(options?: WorkbenchThreadEntriesQuery) {
+      return transcriptPage(options ?? {}, async (maxEntryId, rawLimit) => {
         const query: Omit<EntryQuery, "conversationId"> = {
           order: "descending",
           ...(maxEntryId !== undefined ? { maxEntryId } : {}),
@@ -4225,20 +4286,12 @@ export async function openInteractivePiSession(
         );
         const chronological = [...page.items].reverse();
         const { items } = normalizeTranscriptEntries(chronological);
-        const oldest = chronological[0];
-        const nextBefore =
-          page.next !== undefined && oldest !== undefined && oldest.id > 0
-            ? String(oldest.id - 1)
-            : null;
-        if (items.length > 0 || nextBefore === null) {
-          return {
-            items,
-            beforeEntryId: nextBefore,
-            hasEarlier: nextBefore !== null,
-          };
-        }
-        maxEntryId = Number(nextBefore) as EntryId;
-      }
+        return {
+          items,
+          oldest: chronological[0]?.id,
+          more: page.next !== undefined,
+        };
+      });
     },
     async reset(handoff?: string) {
       const normalized =

@@ -9,6 +9,7 @@ test("resets workbench context via thread menu and command palette", async ({
     id: "04fbd4a1-9fd9-46e1-a763-9199692081d7",
     number: 7,
     title: "Fix invoice rounding",
+    agentProfileId: "original",
     status: "active",
     branch: "concord/rounding",
     baseBranch: "main",
@@ -44,8 +45,11 @@ test("resets workbench context via thread menu and command palette", async ({
       request.method() === "PATCH" &&
       path.endsWith(`/threads/${thread.id}`)
     ) {
-      expect(profileRestriction).toBe("disabled");
-      expect(request.postDataJSON()).toEqual({ agentProfileId: "replacement" });
+      expect(request.postDataJSON()).toEqual({
+        expectedAgentProfileId: thread.agentProfileId,
+        agentProfileId:
+          profileRestriction === "private" ? "personal" : "replacement",
+      });
       profileRestriction = undefined;
       return route.fulfill({ json: thread });
     }
@@ -67,7 +71,10 @@ test("resets workbench context via thread menu and command palette", async ({
       return route.fulfill({ status: 200, json: { reset: true } });
     }
     if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
-    if (profileRestriction && /\/workbench\/threads\/[^/]+$/.test(path)) {
+    if (
+      profileRestriction === "disabled" &&
+      /\/workbench\/threads\/[^/]+$/.test(path)
+    ) {
       return route.fulfill({
         status: 400,
         json: {
@@ -79,7 +86,8 @@ test("resets workbench context via thread menu and command palette", async ({
       });
     }
     const threadDetail = {
-      thread,
+      thread: { ...thread, profileRestriction },
+      canSwitchPersonalAgent: profileRestriction === "private",
       view: {
         busy: false,
         compacting: false,
@@ -97,7 +105,10 @@ test("resets workbench context via thread menu and command palette", async ({
           : null,
         compactionFailure: null,
       },
-      diff: { changedFiles: [], diff: "" },
+      diff: {
+        changedFiles: [{ path: "invoice.ts", status: "M" }],
+        diff: "diff --git a/invoice.ts b/invoice.ts\n--- a/invoice.ts\n+++ b/invoice.ts\n@@ -1 +1 @@\n-const precision = 1;\n+const precision = 2;\n",
+      },
     };
     const responses: Record<string, unknown> = {
       "/api/account/theme": { themePreference: "system" },
@@ -124,10 +135,25 @@ test("resets workbench context via thread menu and command palette", async ({
       [`/api/workspaces/${workspaceId}/agents/models`]: [],
       [`/api/workspaces/${workspaceId}/code-reviews`]: [],
       [`/api/workspaces/${workspaceId}/agents`]: [
-        { id: "replacement", name: "Team bot", enabled: true },
+        {
+          id: "replacement",
+          name: "Team bot",
+          enabled: true,
+          scope: "workspace_bot",
+        },
+        {
+          id: "personal",
+          name: "My agent",
+          enabled: true,
+          scope: "user_agent",
+        },
       ],
       [`/api/workspaces/${workspaceId}/workbench/threads`]: [
-        { ...thread, profileRestriction },
+        {
+          ...thread,
+          profileRestriction,
+          canReadTranscript: profileRestriction !== "disabled",
+        },
       ],
       [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]:
         threadDetail,
@@ -187,14 +213,16 @@ test("resets workbench context via thread menu and command palette", async ({
   profileRestriction = "private";
   await page.reload();
   await expect(
-    page.getByText("The agent profile for this thread is unavailable."),
+    page.getByText("Choose your personal agent to continue this thread."),
   ).toBeVisible();
-  await expect(page.getByText("Earlier investigation message")).toHaveCount(0);
-  await page.getByRole("button", { name: "Diff", exact: true }).click();
+  await expect(page.getByText("Earlier investigation message")).toBeVisible();
+  await page.getByRole("button", { name: "Diff (1)", exact: true }).click();
   await expect(
-    page.getByText("The diff is unavailable for this agent profile."),
+    page.getByText("invoice.ts", { exact: true }).first(),
   ).toBeVisible();
-  await expect(page.getByText("No file edits yet.")).toHaveCount(0);
+  await expect(page.locator("diffs-container")).toContainText(
+    "const precision",
+  );
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Attach files" })).toHaveCount(
     0,
@@ -217,6 +245,13 @@ test("resets workbench context via thread menu and command palette", async ({
     window.dispatchEvent(new CustomEvent("concord:workbench-reset-context")),
   );
   await expect(resetDialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch agent profile" }).click();
+  await expect(page.getByRole("menuitem", { name: "Team bot" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "My agent" }).click();
+  await expect(
+    page.getByRole("button", { name: "Attach files" }),
+  ).toBeVisible();
+  await expect(page.getByText("Earlier investigation message")).toBeVisible();
   profileRestriction = "disabled";
   await page.reload();
   await expect(
