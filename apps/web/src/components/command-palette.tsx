@@ -97,6 +97,7 @@ export function CommandPalette({
   });
   const workspace = workspaces.data?.find((w) => w.slug === workspaceSlug);
   const workspaceId = workspace?.id;
+  const canBrowse = Boolean(workspace && !workspace.inheritedOnly);
   const base = workspace ? `/${workspace.slug}` : "";
   const canListStories =
     !workspace?.inheritedOnly && !!workspace?.capabilities.includes("product");
@@ -130,7 +131,7 @@ export function CommandPalette({
     undefined,
     {
       query: {
-        enabled: open && Boolean(workspaceId),
+        enabled: open && canBrowse,
       },
     },
   );
@@ -148,7 +149,7 @@ export function CommandPalette({
     undefined,
     {
       query: {
-        enabled: open && !!workspace,
+        enabled: open && canBrowse,
       },
     },
   );
@@ -230,7 +231,11 @@ export function CommandPalette({
         </span>
         <Kbd className="hidden sm:inline-flex">{shortcutLabel}</Kbd>
       </Button>
-      <CommandDialog open={open} onOpenChange={setOpen}>
+      <CommandDialog
+        open={open}
+        onOpenChange={setOpen}
+        className="top-[10dvh] sm:max-w-lg"
+      >
         <Command
           onKeyDownCapture={(event) => {
             if (event.key === "Escape" && !event.nativeEvent.isComposing) {
@@ -240,11 +245,29 @@ export function CommandPalette({
             }
           }}
         >
-          <CommandInput placeholder="Search pages, documents, stories, drafts and threads…" />
-          <CommandList>
-            <CommandEmpty>No matches.</CommandEmpty>
+          <CommandInput placeholder="Search pages, documents, commands…" />
+          <CommandList className="max-h-[min(26rem,calc(80dvh-3rem))] wrap-anywhere">
+            <CommandEmpty>No matches. Try a shorter search.</CommandEmpty>
+            {workspace && (
+              <CommandGroup heading={workspace.name}>
+                {destinations
+                  .filter(
+                    ({ capability, actions, path }) =>
+                      (canBrowse ||
+                        ["", "/members", "/settings"].includes(path)) &&
+                      (path !== "/suggestions" || !workspace.archivedAt) &&
+                      (!capability ||
+                        workspace.capabilities.includes(capability)) &&
+                      (!actions ||
+                        actions.some((a) => workspace.actions.includes(a))),
+                  )
+                  .map(({ label, path, keywords }) =>
+                    item(label, base + path, keywords),
+                  )}
+              </CommandGroup>
+            )}
             <CommandGroup heading="Actions">
-              {workspace
+              {canBrowse
                 ? item(
                     "Search messages",
                     `${base}/workbench/search`,
@@ -300,6 +323,19 @@ export function CommandPalette({
                 </CommandItem>
               ) : null}
             </CommandGroup>
+            {workspaces.data?.some((w) => w.id !== workspaceId) && (
+              <CommandGroup heading="Other workspaces">
+                {workspaces.data
+                  .filter((w) => w.id !== workspaceId)
+                  .map((w) =>
+                    item(
+                      `${w.organizationName ? `${w.organizationName} / ` : ""}${w.name}${w.archivedAt ? " (archived)" : ""}`,
+                      `/${w.slug}`,
+                      "switch workspace",
+                    ),
+                  )}
+              </CommandGroup>
+            )}
             {user ? (
               <CommandGroup heading="Themes">
                 {BUILTIN_THEMES.map((preset) => (
@@ -375,21 +411,7 @@ export function CommandPalette({
               </CommandGroup>
             ) : null}
             {workspace && (
-              <CommandGroup heading={workspace.name}>
-                {destinations
-                  .filter(
-                    ({ capability, actions, path }) =>
-                      (!workspace.inheritedOnly ||
-                        ["", "/members", "/settings"].includes(path)) &&
-                      (path !== "/suggestions" || !workspace.archivedAt) &&
-                      (!capability ||
-                        workspace.capabilities.includes(capability)) &&
-                      (!actions ||
-                        actions.some((a) => workspace.actions.includes(a))),
-                  )
-                  .map(({ label, path, keywords }) =>
-                    item(label, base + path, keywords),
-                  )}
+              <CommandGroup heading="Create">
                 {canCreateStory && (
                   <CommandItem
                     value="New story create draft"

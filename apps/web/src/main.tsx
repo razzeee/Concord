@@ -19,6 +19,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useSyncExternalStore,
   useLayoutEffect,
   useRef,
   useMemo,
@@ -360,6 +361,7 @@ import {
   Wordmark,
   useWorkspace,
   WorkspaceShell,
+  WorkspaceTabContext,
 } from "@/lib/page-primitives";
 import "./styles.css";
 
@@ -1446,7 +1448,7 @@ function AppLayout() {
         <header className="flex h-13 items-center gap-4 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
           <Link
             to="/"
-            className="mr-auto flex items-center rounded-sm no-underline"
+            className="me-auto flex items-center rounded-sm no-underline"
           >
             <Wordmark />
           </Link>
@@ -1477,7 +1479,9 @@ function AppLayout() {
                       />
                       <AvatarFallback>{initials}</AvatarFallback>
                     </Avatar>
-                    <span className="hidden sm:inline">{data.user.name}</span>
+                    <span className="hidden max-w-40 truncate sm:block">
+                      {data.user.name}
+                    </span>
                     <ChevronDownIcon />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -1625,8 +1629,8 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
       <div className="min-w-0 flex-1">
         <div className="text-base font-semibold wrap-anywhere group-hover:text-primary">
           {workspace.organizationName ? (
-            <span className="font-normal text-muted-foreground">
-              {workspace.organizationName} /{" "}
+            <span className="block text-xs font-medium text-muted-foreground">
+              {workspace.organizationName}
             </span>
           ) : null}
           {workspace.name}
@@ -1719,12 +1723,18 @@ function WorkspaceList({
         <div className="flex flex-wrap gap-2">
           <OrganizationsDialog />
           {canCreate ? (
-            <Dialog open={open} onOpenChange={setOpen}>
+            <Dialog
+              open={open}
+              onOpenChange={(next) => {
+                if (!next && create.isError) create.reset();
+                setOpen(next);
+              }}
+            >
               <DialogTrigger aria-expanded={open} render={<Button size="sm" />}>
                 <PlusIcon data-icon="inline-start" />
                 New workspace
               </DialogTrigger>
-              <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
+              <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card sm:max-w-md">
                 <WorkspaceForm key={open ? "open" : "closed"} create={create} />
               </DialogContent>
             </Dialog>
@@ -1782,6 +1792,7 @@ function WorkspaceList({
         <ErrorAlert
           title="Could not load workspaces"
           message="Try again in a moment."
+          onRetry={() => void workspaces.refetch()}
         />
       ) : null}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1934,15 +1945,15 @@ function WorkspaceForm({
         });
       }}
     >
-      <DialogHeader className="mb-6">
-        <DialogTitle className="font-heading text-4xl font-medium tracking-[-.02em]">
+      <DialogHeader className="mb-5">
+        <DialogTitle className="text-xl font-semibold tracking-tight">
           New workspace
         </DialogTitle>
         <DialogDescription>
-          Name it and choose what your team will use it for.
+          You can change capabilities in workspace settings.
         </DialogDescription>
       </DialogHeader>
-      <FieldGroup>
+      <FieldGroup className="gap-4">
         {managed.length ? (
           <Field>
             <FieldLabel htmlFor="workspace-owner">Workspace owner</FieldLabel>
@@ -1985,6 +1996,7 @@ function WorkspaceForm({
           <FieldLabel htmlFor="workspace-slug">Slug</FieldLabel>
           <Input
             id="workspace-slug"
+            aria-describedby="workspace-slug-help"
             name="slug"
             value={slug}
             onChange={(event) => {
@@ -1993,18 +2005,18 @@ function WorkspaceForm({
               setSlugManuallyEdited(nextSlug.length > 0);
             }}
             placeholder="acme-product"
-            className="font-mono text-xs"
+            className="font-mono text-sm"
             required
             pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
           />
-          <p className="text-xs text-muted-foreground">
-            Lowercase letters, numbers, and hyphens only (for example,{" "}
-            <code className="font-mono">acme-product</code>).
+          <p id="workspace-slug-help" className="text-xs text-muted-foreground">
+            The slug appears in the workspace URL. Use lowercase letters,
+            numbers and hyphens.
           </p>
         </Field>
-        <FieldSet className="border p-4">
+        <FieldSet className="gap-2">
           <FieldLegend>Capabilities</FieldLegend>
-          <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <FieldGroup className="grid grid-cols-2 gap-3">
             <Field orientation="horizontal" data-disabled>
               <Checkbox id="capability-core" checked disabled />
               <FieldLabel htmlFor="capability-core">Core</FieldLabel>
@@ -2030,7 +2042,7 @@ function WorkspaceForm({
         </FieldSet>
         {create.isError ? <ErrorAlert message={create.error.message} /> : null}
       </FieldGroup>
-      <DialogFooter className="mt-6 rounded-none bg-transparent">
+      <DialogFooter className="mt-5">
         <DialogClose
           render={<Button type="button" variant="outline" />}
           onClick={resetForm}
@@ -2038,7 +2050,7 @@ function WorkspaceForm({
           Cancel
         </DialogClose>
         <Button type="submit" disabled={create.isPending}>
-          Create workspace
+          {create.isPending ? "Creating workspace..." : "Create workspace"}
         </Button>
       </DialogFooter>
     </form>
@@ -2189,6 +2201,36 @@ function PendingApprovalLink({
     </Link>
   ) : (
     <div className={className}>{content}</div>
+  );
+}
+
+function OverviewCount({
+  label,
+  count,
+  pending,
+  unavailable,
+}: {
+  label: string;
+  count: React.ReactNode;
+  pending: boolean;
+  unavailable: boolean;
+}) {
+  return (
+    <>
+      <span className="flex items-center gap-1 text-sm text-muted-foreground group-hover:text-primary">
+        {label}
+        <ChevronRightIcon className="size-3.5 shrink-0" />
+      </span>
+      <CardTitle className="text-lg font-semibold tabular-nums">
+        {pending ? (
+          <Skeleton className="h-6 w-8" />
+        ) : unavailable ? (
+          <span className="text-sm">Unavailable</span>
+        ) : (
+          count
+        )}
+      </CardTitle>
+    </>
   );
 }
 
@@ -2496,7 +2538,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     canImportAnything &&
     !workspace?.archivedAt &&
     !importCalloutDismissed &&
-    ((canImportStories && !storiesSummary.isPending && storyCount === 0) ||
+    ((canImportStories && storiesSummary.isSuccess && storyCount === 0) ||
       (canImportCode && codePreflight.data?.state === "seed_only"));
   const repositoriesSynced =
     repoList.some(
@@ -2519,8 +2561,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       label: "Connect and synchronize repositories",
       description:
         repoList.length === 0
-          ? "Link your context and application repositories so stories, code search, and worktrees have a source of truth."
-          : "Synchronize context to write stories. For Workbench, connect and synchronize the primary application through a Git host.",
+          ? "Connect a context repository for documents and a primary application repository for Workbench."
+          : "Sync the context repository for documents and the primary application repository for Workbench.",
       done: repositoriesSynced,
       actionLabel: "Open Sources",
       to: "/$workspaceSlug/repositories" as const,
@@ -2531,7 +2573,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       id: "agents",
       label: "Configure an AI agent",
       description:
-        "Enable at least one workspace bot or personal agent to run workbench threads and reviews.",
+        "Enable a workspace bot or personal agent for Workbench and reviews.",
       done: hasEnabledAgent,
       actionLabel: "Configure agents",
       to: "/$workspaceSlug/agents" as const,
@@ -2544,7 +2586,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             id: "penpot",
             label: "Connect Penpot",
             description:
-              "Design capability is enabled. Connect your Penpot workspace to import boards and design tokens.",
+              "Import boards and design tokens from your Penpot workspace.",
             done: penpotConnected,
             actionLabel: "Connect Penpot",
             to: "/$workspaceSlug/repositories" as const,
@@ -2559,25 +2601,34 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   ).length;
   const showOnboardingChecklist =
     onboardingReady && completedOnboardingCount < onboardingItems.length;
+  const firstSetupAction = onboardingItems.find(
+    (item) => !item.done && item.canAct,
+  );
+  const countLink =
+    "group flex flex-col justify-between rounded-md px-2 py-2 no-underline hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring";
+  const checklistCoversWorkbench =
+    showOnboardingChecklist &&
+    (workbenchReadiness.missing === "agent"
+      ? !hasEnabledAgent
+      : (workbenchReadiness.missing === "application" ||
+          workbenchReadiness.missing === "application-sync") &&
+        !repositoriesSynced);
 
   return (
     <WorkspaceShell workspace={workspace} active="activity">
       <section className={`${pagePad} max-w-6xl`}>
-        <div className="flex flex-col gap-4 pb-6 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0">
-            <h1 className={`${pageTitle} truncate`}>
-              {workspace?.name ?? "Workspace"}
-            </h1>
-            <p className="mt-1.5 text-sm text-muted-foreground">
-              Overview of stories, designs, coding threads, and pull requests.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
+          <h1 className={`${pageTitle} min-w-0 wrap-anywhere`}>
+            {workspace?.name ?? "Workspace"}
+          </h1>
           <div className="flex flex-wrap items-center gap-2">
             {canEditDrafts && repositoriesSummary.isSuccess && !contextReady ? (
-              <WorkspaceSetupHint
-                workspaceId={workspaceId}
-                missing={canProduct ? "context" : "document-context"}
-              />
+              (!showOnboardingChecklist || repositoriesSynced) && (
+                <WorkspaceSetupHint
+                  workspaceId={workspaceId}
+                  missing={canProduct ? "context" : "document-context"}
+                />
+              )
             ) : canEditDrafts && repositoriesSummary.isError ? (
               <WorkspaceSetupHint
                 workspaceId={workspaceId}
@@ -2609,7 +2660,10 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 <Link
                   to="/$workspaceSlug/drafts/new"
                   params={{ workspaceSlug }}
-                  className={buttonVariants({ size: "sm" })}
+                  className={buttonVariants({
+                    size: "sm",
+                    variant: canProduct ? "outline" : "default",
+                  })}
                 >
                   <PlusIcon data-icon="inline-start" />
                   New document
@@ -2625,13 +2679,6 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 Triage gaps
               </Link>
             )}
-            {canEngineer && workbenchReadiness.missing ? (
-              <WorkspaceSetupHint
-                workspaceId={workspaceId}
-                missing={workbenchReadiness.missing}
-                onRetry={workbenchReadiness.retry}
-              />
-            ) : null}
             {canEngineer ? (
               <Link
                 to="/$workspaceSlug/workbench"
@@ -2639,7 +2686,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 className={buttonVariants({ size: "sm", variant: "outline" })}
               >
                 <TerminalSquareIcon data-icon="inline-start" />
-                Open workbench
+                Open Workbench
               </Link>
             ) : null}
             {canDeliver && !canEngineer ? (
@@ -2654,7 +2701,75 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             ) : null}
           </div>
         </div>
+        {canEngineer &&
+        workbenchReadiness.missing &&
+        !checklistCoversWorkbench &&
+        !(canEditDrafts && repositoriesSummary.isError) ? (
+          <div className="mb-4">
+            <WorkspaceSetupHint
+              workspaceId={workspaceId}
+              missing={workbenchReadiness.missing}
+              onRetry={workbenchReadiness.retry}
+            />
+          </div>
+        ) : null}
 
+        {showOnboardingChecklist && (
+          <Card className="mb-5">
+            <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b">
+              <CardTitle variant="section">
+                Finish setting up this workspace
+              </CardTitle>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {completedOnboardingCount} of {onboardingItems.length} complete
+              </span>
+            </CardHeader>
+            <CardContent className="divide-y divide-border/70">
+              {onboardingItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    {item.done ? (
+                      <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success" />
+                    ) : (
+                      <CircleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <div className="min-w-0">
+                      <p
+                        className={`text-sm font-medium ${item.done ? "text-muted-foreground line-through" : "text-foreground"}`}
+                      >
+                        {item.label}
+                      </p>
+                      {!item.done ? (
+                        <p className="mt-0.5 text-sm text-muted-foreground">
+                          {item.canAct ? item.description : item.fallbackHint}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  {!item.done && item.canAct ? (
+                    <Link
+                      to={item.to}
+                      params={{ workspaceSlug }}
+                      className={buttonVariants({
+                        size: "sm",
+                        variant:
+                          item === firstSetupAction && !contextReady
+                            ? "default"
+                            : "outline",
+                      })}
+                    >
+                      {item.actionLabel}
+                      <ArrowRightIcon data-icon="inline-end" />
+                    </Link>
+                  ) : null}
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
         {showImportCallout ? (
           <Card data-testid="import-onboarding-callout" className="mb-6">
             <CardContent className="flex flex-wrap items-center justify-between gap-3 py-1">
@@ -2663,15 +2778,18 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   Import existing code or stories
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Bring an existing HTTPS Git repository or Jira/GitHub/GitLab
-                  backlog into this workspace with a one-time import.
+                  Run a one-time import from an HTTPS Git repository, Jira,
+                  GitHub or GitLab.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <Link
                   to="/$workspaceSlug/repositories/import"
                   params={{ workspaceSlug }}
-                  className={buttonVariants({ size: "sm" })}
+                  className={buttonVariants({
+                    size: "sm",
+                    variant: showOnboardingChecklist ? "outline" : "default",
+                  })}
                 >
                   Open import
                 </Link>
@@ -2691,32 +2809,20 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             </CardContent>
           </Card>
         ) : null}
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-1 border-y py-1 lg:flex lg:[&>a]:flex-1">
           {workspace?.capabilities.includes("product") && (
             <Link
               to="/$workspaceSlug/product"
               params={{ workspaceSlug }}
               search={{}}
-              className="group block no-underline"
+              className={countLink}
             >
-              <Card className="h-full transition-colors group-hover:border-primary/50">
-                <CardHeader className="pb-2">
-                  <CardDescription className="flex items-center gap-1.5">
-                    <BookOpenIcon className="size-3.5" />
-                    Stories
-                  </CardDescription>
-                  <CardTitle className="text-3xl font-semibold tabular-nums">
-                    {storiesSummary.isPending ? (
-                      <Skeleton className="h-9 w-12" />
-                    ) : (
-                      storyCount
-                    )}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="hidden text-xs text-muted-foreground sm:block">
-                  Write requirements and link designs
-                </CardContent>
-              </Card>
+              <OverviewCount
+                label="Stories"
+                count={storyCount}
+                pending={storiesSummary.isPending}
+                unavailable={storiesSummary.isError}
+              />
             </Link>
           )}
 
@@ -2724,191 +2830,89 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             <Link
               to="/$workspaceSlug/design"
               params={{ workspaceSlug }}
-              className="group block no-underline"
+              className={countLink}
             >
-              <Card className="h-full transition-colors group-hover:border-primary/50">
-                <CardHeader className="pb-2">
-                  <CardDescription className="flex items-center gap-1.5">
-                    <PenToolIcon className="size-3.5" />
-                    Design files
-                  </CardDescription>
-                  <CardTitle className="text-3xl font-semibold tabular-nums">
-                    {penpotSummary.isPending ? (
-                      <Skeleton className="h-9 w-12" />
-                    ) : (
-                      designCount
-                    )}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="hidden text-xs text-muted-foreground sm:block">
-                  Synced Penpot boards and tokens
-                </CardContent>
-              </Card>
+              <OverviewCount
+                label="Design files"
+                count={designCount}
+                pending={penpotSummary.isPending}
+                unavailable={penpotSummary.isError}
+              />
             </Link>
           )}
 
           <Link
             to="/$workspaceSlug/workbench"
             params={{ workspaceSlug }}
-            className="group block no-underline"
+            className={countLink}
           >
-            <Card className="h-full transition-colors group-hover:border-primary/50">
-              <CardHeader className="pb-2">
-                <CardDescription className="flex items-center gap-1.5">
-                  <TerminalSquareIcon className="size-3.5" />
-                  Active threads
-                </CardDescription>
-                <CardTitle className="text-3xl font-semibold tabular-nums">
-                  {threadsSummary.isPending ? (
-                    <Skeleton className="h-9 w-12" />
-                  ) : (
-                    activeThreads.length
-                  )}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="hidden text-xs text-muted-foreground sm:block">
-                Coding sessions in Git worktrees
-              </CardContent>
-            </Card>
+            <OverviewCount
+              label="Active threads"
+              count={activeThreads.length}
+              pending={threadsSummary.isPending}
+              unavailable={threadsSummary.isError}
+            />
           </Link>
 
           {workspace?.capabilities.includes("delivery") && (
             <Link
               to="/$workspaceSlug/delivery"
               params={{ workspaceSlug }}
-              className="group block no-underline"
+              className={countLink}
+              aria-describedby="pull-request-scope"
             >
-              <Card className="h-full transition-colors group-hover:border-primary/50">
-                <CardHeader className="pb-2">
-                  <CardDescription className="flex items-center gap-1.5">
-                    <GitPullRequestIcon className="size-3.5" />
-                    Recent open pull requests
-                  </CardDescription>
-                  <CardTitle className="text-3xl font-semibold tabular-nums">
-                    {prsSummary.isPending ? (
-                      <Skeleton className="h-9 w-12" />
-                    ) : prsUnavailable ? (
-                      <span className="text-lg">Unavailable</span>
-                    ) : noPullRequestRepository ? (
-                      <span className="text-lg">Not connected</span>
-                    ) : (
-                      openPrs.length
-                    )}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <CardDescription>
-                    This count covers the latest 30 pull requests in the primary
-                    application repository
-                    {primaryRepositoryName && (
-                      <>
-                        {" "}
-                        <span className="break-all">
-                          {primaryRepositoryName}
-                        </span>
-                      </>
-                    )}
-                    .
-                  </CardDescription>
-                </CardContent>
-              </Card>
+              <OverviewCount
+                label="Recent open pull requests"
+                pending={prsSummary.isPending}
+                unavailable={Boolean(prsUnavailable)}
+                count={
+                  noPullRequestRepository ? (
+                    <span className="text-sm">Not connected</span>
+                  ) : (
+                    openPrs.length
+                  )
+                }
+              />
             </Link>
           )}
         </div>
+        {hasDeliveryCapability && (
+          <p
+            id="pull-request-scope"
+            className="mt-2 text-xs wrap-anywhere text-muted-foreground"
+          >
+            The count includes open pull requests among the latest 30 pull
+            requests in the primary application repository
+            {primaryRepositoryName ? ` ${primaryRepositoryName}` : ""}.
+          </p>
+        )}
 
-        {showOnboardingChecklist ? (
-          <Card className="mt-6 border-primary/30 bg-card">
-            <CardHeader className="flex flex-col gap-2 border-b pb-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <CardTitle variant="section">
-                  Finish setting up this workspace
-                </CardTitle>
-                <CardDescription>
-                  Complete these prerequisites so your team can write stories,
-                  sync designs, and run agents.
-                </CardDescription>
-              </div>
-              <Badge variant="outline" className="w-fit shrink-0 tabular-nums">
-                {completedOnboardingCount} of {onboardingItems.length} complete
-              </Badge>
-            </CardHeader>
-            <CardContent className="divide-y divide-border/70 pt-2">
-              {onboardingItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex min-w-0 items-start gap-3">
-                    {item.done ? (
-                      <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success" />
-                    ) : (
-                      <CircleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <div className="min-w-0">
-                      <p
-                        className={`text-sm font-medium ${item.done ? "text-muted-foreground line-through" : "text-foreground"}`}
-                      >
-                        {item.label}
-                      </p>
-                      {!item.done ? (
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {item.canAct ? item.description : item.fallbackHint}
-                        </p>
-                      ) : null}
-                    </div>
-                  </div>
-                  {!item.done && item.canAct ? (
-                    <Link
-                      to={item.to}
-                      params={{ workspaceSlug }}
-                      className={`${buttonVariants({ size: "sm", variant: "outline" })} shrink-0`}
-                    >
-                      {item.actionLabel}
-                      <ArrowRightIcon data-icon="inline-end" />
-                    </Link>
-                  ) : null}
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        ) : null}
-
-        <div className="mt-8 grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="mt-5 grid min-w-0 grid-cols-1 items-start gap-5 xl:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-6">
             <Card>
               <CardHeader className="border-b pb-4">
                 <CardTitle variant="section">Needs your attention</CardTitle>
-                <CardDescription>
-                  Actionable items scoped to your role in this workspace.
-                </CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-col gap-3 pt-4">
+              <CardContent className="flex flex-col gap-3">
                 {blockedThreads.map((t) => {
                   const waitingOnDecision =
                     canEngineer && t.pendingQuestionCount > 0;
                   const waitingOnApproval =
                     (canReview || canEngineer) && t.pendingApprovalCount > 0;
-                  const detailText =
-                    waitingOnDecision && waitingOnApproval
-                      ? "Waiting on your decision and command approval"
-                      : waitingOnDecision
-                        ? "Waiting on your decision"
-                        : "Command awaiting human approval";
                   return (
                     <Link
                       key={t.id}
                       to="/$workspaceSlug/workbench/$threadNumber"
                       params={{ workspaceSlug, threadNumber: String(t.number) }}
-                      className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+                      className="flex flex-col gap-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
                     >
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{t.title}</p>
-                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                          {detailText} &middot;{" "}
-                          <span className="font-mono">{t.branch}</span>
+                        <p className="font-medium wrap-anywhere">{t.title}</p>
+                        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                          {t.branch}
                         </p>
                       </div>
-                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {waitingOnDecision ? (
                           <Badge>Decision needed</Badge>
                         ) : null}
@@ -3239,12 +3243,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           <Card>
             <CardHeader className="border-b pb-4">
               <CardTitle variant="section">Team activity</CardTitle>
-              <CardDescription>
-                Recent actions across stories, designs, coding threads, and pull
-                requests.
-              </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-col gap-3 pt-4">
+            <CardContent className="flex flex-col gap-3 wrap-anywhere">
               {activityFeed.isPending ? (
                 <div className="flex flex-col gap-3">
                   <Skeleton className="h-11 w-full rounded-md" />
@@ -3372,7 +3372,14 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   Loading activity...
                 </p>
               ) : null}
-              {!activityFeed.isPending &&
+              {activityFeed.isError && (
+                <ErrorAlert
+                  title="Could not load team activity"
+                  message="Try again to see recent actions."
+                  onRetry={() => void activityFeed.refetch()}
+                />
+              )}
+              {activityFeed.isSuccess &&
               (activityFeed.data?.length ?? 0) === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   No workspace actions recorded yet.
@@ -3407,7 +3414,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
 function activeWorkspaceTab(
   pathname: string,
   search: Record<string, unknown>,
-): string {
+): string | undefined {
   const segments = pathname.split("/").filter(Boolean);
   const section = segments[1] ?? "";
   if (!section) return "activity";
@@ -3419,8 +3426,7 @@ function activeWorkspaceTab(
       ? "product"
       : "artifacts";
   if (section === "context-evidence") return "artifacts";
-  if (section === "drafts")
-    return segments[2] === "new" ? "artifacts" : "product";
+  if (section === "changes" || section === "drafts") return undefined;
   if (section === "design-evidence") return "design";
   if (section === "code") return "code";
   if (section === "workbench") return "workbench";
@@ -3430,6 +3436,13 @@ function activeWorkspaceTab(
   if (section === "members") return "members";
   if (section === "settings" || section === "suggestions") return section;
   return "activity";
+}
+
+const narrowWorkspace = window.matchMedia("(width < 40rem)");
+
+function watchWorkspaceWidth(update: () => void) {
+  narrowWorkspace.addEventListener("change", update);
+  return () => narrowWorkspace.removeEventListener("change", update);
 }
 
 function WorkspaceLayout() {
@@ -3459,9 +3472,16 @@ function WorkspaceLayout() {
       search: state.location.search as Record<string, unknown>,
     }),
   });
-  const active = activeWorkspaceTab(pathname, search);
+  const routeTab = activeWorkspaceTab(pathname, search);
+  const [editorTab, setEditorTab] = useState("artifacts");
+  const active = routeTab ?? editorTab;
   const [mobileNavigationPath, setMobileNavigationPath] = useState<string>();
   const mobileNavigationOpen = mobileNavigationPath === pathname;
+  const navigationToggle = useRef<HTMLButtonElement>(null);
+  const narrow = useSyncExternalStore(
+    watchWorkspaceWidth,
+    () => narrowWorkspace.matches,
+  );
   const activeLabel = (
     {
       activity: "Overview",
@@ -3480,7 +3500,7 @@ function WorkspaceLayout() {
       suggestions: "Suggested changes",
     } as Record<string, string>
   )[active];
-  const [collapsed, setCollapsed] = useState<boolean>(() => {
+  const [sidebarCollapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return (
         window.localStorage.getItem("concord.sidebar.collapsed") === "true"
@@ -3489,6 +3509,7 @@ function WorkspaceLayout() {
       return false;
     }
   });
+  const collapsed = !narrow && sidebarCollapsed;
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
       const next = !prev;
@@ -3501,8 +3522,10 @@ function WorkspaceLayout() {
     });
   };
   const navLink = (name: string) =>
-    `flex shrink-0 items-center whitespace-nowrap rounded-md text-sm no-underline transition-colors ${
-      collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5"
+    `flex shrink-0 items-center rounded-md text-sm no-underline transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+      collapsed
+        ? "justify-center px-2 py-2"
+        : "gap-2 px-2 py-2.5 sm:gap-2.5 sm:px-2.5 sm:py-1.5"
     } ${
       active === name
         ? "bg-primary/10 font-medium text-primary"
@@ -3510,7 +3533,7 @@ function WorkspaceLayout() {
     }`;
   const groupLabel = collapsed
     ? "hidden sm:block my-2 border-t border-sidebar-border"
-    : "hidden sm:block mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
+    : "col-span-full mt-2 mb-1 px-2 text-xs font-medium text-muted-foreground sm:mt-4 sm:px-2.5";
   const isFullHeightView = active === "workbench";
   const workbenchHeight = pathname
     .replace(/\/$/, "")
@@ -3533,7 +3556,13 @@ function WorkspaceLayout() {
         className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 transition-[grid-template-columns] duration-150 ${workbenchHeight} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
       >
         <aside
-          className={`min-w-0 border-b bg-sidebar py-3 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
+          onKeyDown={(event) => {
+            if (narrow && mobileNavigationOpen && event.key === "Escape") {
+              setMobileNavigationPath(undefined);
+              navigationToggle.current?.focus();
+            }
+          }}
+          className={`min-w-0 border-b bg-sidebar py-2 sm:border-b-0 sm:py-3 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
         >
           <div
             className={`sm:sticky ${isFullHeightView ? "sm:top-[4.5rem] lg:top-0" : "sm:top-[4.5rem]"}`}
@@ -3546,8 +3575,8 @@ function WorkspaceLayout() {
                 {workspace.name}
               </span>
               <Button
+                ref={navigationToggle}
                 variant="outline"
-                size="sm"
                 aria-label={`Workspace navigation: ${activeLabel}`}
                 aria-expanded={mobileNavigationOpen}
                 aria-controls="workspace-navigation"
@@ -3558,12 +3587,23 @@ function WorkspaceLayout() {
                 }
               >
                 {activeLabel}
-                <ChevronDownIcon data-icon="inline-end" />
+                <ChevronDownIcon
+                  data-icon="inline-end"
+                  className="motion-safe:transition-transform group-aria-expanded/button:rotate-180"
+                />
               </Button>
             </div>
             <div
-              className={`${mobileNavigationOpen ? "block" : "hidden"} sm:block`}
+              className={`${mobileNavigationOpen ? "block" : "hidden"} max-sm:max-h-[calc(100dvh-7rem)] max-sm:overflow-y-auto sm:block`}
               id="workspace-navigation"
+              onClick={(event) => {
+                if (
+                  event.target instanceof Element &&
+                  event.target.closest("a")
+                ) {
+                  setMobileNavigationPath(undefined);
+                }
+              }}
             >
               <div
                 className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-2.5"}`}
@@ -3571,7 +3611,7 @@ function WorkspaceLayout() {
                 {!collapsed ? (
                   <Link
                     to="/"
-                    className="flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
+                    className="flex items-center gap-1.5 py-2 text-sm text-muted-foreground no-underline hover:text-foreground sm:text-xs"
                   >
                     <ArrowLeftIcon className="size-3.5" />
                     All workspaces
@@ -3591,7 +3631,7 @@ function WorkspaceLayout() {
               </div>
               {!collapsed ? (
                 <p
-                  className="mt-2.5 truncate px-2.5 text-base font-semibold tracking-tight text-foreground"
+                  className="mt-2 hidden truncate px-2.5 text-base font-semibold tracking-tight text-foreground sm:block"
                   title={workspace.name}
                 >
                   {workspace.name}
@@ -3599,7 +3639,7 @@ function WorkspaceLayout() {
               ) : null}
               <nav
                 aria-label="Workspace"
-                className="mt-4 flex min-w-0 flex-col gap-0.5"
+                className="grid min-w-0 grid-cols-2 gap-0.5 p-0.5 sm:mt-3 sm:flex sm:flex-col sm:p-0"
               >
                 {collapsed ? (
                   <Link
@@ -3615,6 +3655,7 @@ function WorkspaceLayout() {
                   to="/$workspaceSlug"
                   params={{ workspaceSlug }}
                   title="Overview"
+                  activeOptions={{ exact: true, includeSearch: false }}
                   className={navLink("activity")}
                 >
                   <LayoutGridIcon className="size-4 shrink-0" />
@@ -3669,6 +3710,9 @@ function WorkspaceLayout() {
                                   : {}
                               }
                               title="Stories"
+                              aria-current={
+                                active === "product" ? "location" : undefined
+                              }
                               className={navLink("product")}
                             >
                               <BookOpenIcon className="size-4 shrink-0" />
@@ -3710,6 +3754,9 @@ function WorkspaceLayout() {
                               capability: [],
                             }}
                             title="Documents"
+                            aria-current={
+                              active === "artifacts" ? "location" : undefined
+                            }
                             className={navLink("artifacts")}
                           >
                             <FileTextIcon className="size-4 shrink-0" />
@@ -3880,7 +3927,11 @@ function WorkspaceLayout() {
               </div>
             ) : null}
             <Suspense fallback={<PageSkeleton />}>
-              <Outlet />
+              <WorkspaceTabContext.Provider
+                value={routeTab ? null : setEditorTab}
+              >
+                <Outlet />
+              </WorkspaceTabContext.Provider>
             </Suspense>
           </div>
         </div>

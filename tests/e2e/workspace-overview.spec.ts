@@ -1,6 +1,103 @@
 import { expect, test } from "@playwright/test";
 import { workspaceNavigation } from "./workspace-navigation";
 
+for (const tab of ["Stories", "Documents"]) {
+  test(`workspace navigation selects ${tab} for ${tab === "Stories" ? "a restored Story" : "a saved Requirement"}`, async ({
+    page,
+  }) => {
+    const workspaceId = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
+    const id = "2ec2e12b-826b-4eb8-a51b-49912c035be2";
+    const email = "author@example.com";
+    const story = tab === "Stories";
+    const edit = {
+      requestId: id,
+      existing: true,
+      baseRevision: "a".repeat(40),
+      path: `context/product/${story ? "stories" : "requirements"}/refund-limit.md`,
+      artifact: {
+        id: "refund-limit",
+        type: story ? "story" : "requirement",
+        title: "Refund limit",
+        status: "proposed",
+        owners: [email],
+        capabilities: ["product"],
+        relationships: [],
+        markdown:
+          "## Description\n\nLimit refunds to the amount paid.\n\n## Acceptance criteria\n\nShow the limit.",
+      },
+    };
+    if (story)
+      await page.addInitScript(
+        ({ key, edit }) => {
+          localStorage.setItem(
+            key,
+            JSON.stringify({ edit, savedAt: Date.now() }),
+          );
+        },
+        {
+          key: `concord:context-edit:1:${workspaceId}:${encodeURIComponent(email)}:${id}`,
+          edit,
+        },
+      );
+    const base = `/api/workspaces/${workspaceId}`;
+    const responses: Record<string, unknown> = {
+      "/api/session": { user: { name: "Author", email } },
+      "/api/workspaces": [
+        {
+          id: workspaceId,
+          slug: "shop",
+          name: "Shop",
+          roles: ["admin"],
+          capabilities: ["core", "product"],
+          actions: ["workspace.view", "product.use"],
+          contextPublicationMode: "direct",
+        },
+      ],
+      [`${base}/repositories`]: [
+        {
+          kind: "context",
+          status: "current",
+          url: "https://git.example/context",
+          revision: edit.baseRevision,
+        },
+      ],
+      [`${base}/artifacts`]: { artifacts: [] },
+      [`${base}/artifact`]: {
+        artifact: { ...edit.artifact, path: edit.path },
+        indexedRevision: edit.baseRevision,
+      },
+      [`${base}/drafts/2`]: {
+        ...edit,
+        id,
+        workspaceId,
+        number: 2,
+        status: "draft",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        savedBy: email,
+      },
+    };
+    await page.route("/api/**", (route) =>
+      route.fulfill({
+        json: responses[new URL(route.request().url()).pathname] ?? [],
+      }),
+    );
+    await page.goto(
+      story ? `/shop/changes/${id}?restore=true` : "/shop/drafts/2",
+    );
+    if (story)
+      await expect(page.getByLabel("Description", { exact: true })).toHaveValue(
+        /Limit refunds/,
+      );
+    else await expect(page.getByText(/Last saved by/)).toBeVisible();
+    const navigation = await workspaceNavigation(page);
+    await expect(navigation.locator("[aria-current]")).toHaveAccessibleName(
+      tab,
+    );
+    const toggle = page.getByRole("button", { name: /^Workspace navigation:/ });
+    if (await toggle.isVisible()) await expect(toggle).toHaveText(tab);
+  });
+}
+
 test("the overview retries missing decisions and shows a scheduled question only once", async ({
   page,
 }) => {
@@ -83,6 +180,9 @@ test("the overview retries missing decisions and shows a scheduled question only
     page.getByRole("button", { name: "Retry threads" }),
   ).toBeVisible();
   await expect(page.getByText(/all caught up/)).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /Active threads/ }),
+  ).toContainText("Unavailable");
   outage = false;
   await page.getByRole("button", { name: "Retry threads" }).click();
   await expect(
@@ -90,6 +190,58 @@ test("the overview retries missing decisions and shows a scheduled question only
   ).toHaveAttribute("href", "/billing/workbench/8");
   await expect(page.getByText("Invoice run")).toHaveCount(0);
   await expect(page.getByText("Recent threads")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Active threads/ }),
+  ).toContainText("2");
+});
+
+test("narrow navigation keeps labels after collapsing the sidebar and closes on Escape or selection", async ({
+  page,
+}) => {
+  await page.route("/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/session")
+      return route.fulfill({
+        json: { user: { name: "Reader", email: "reader@example.com" } },
+      });
+    if (path === "/api/workspaces")
+      return route.fulfill({
+        json: ["Billing", "Orders"].map((name) => ({
+          name,
+          slug: name.toLowerCase(),
+          id: name,
+          roles: ["viewer"],
+          capabilities: ["core"],
+          actions: ["workspace.view"],
+        })),
+      });
+    if (path.endsWith("/artifacts"))
+      return route.fulfill({ json: { artifacts: [] } });
+    return route.fulfill({ json: [] });
+  });
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await page.goto("/billing/artifacts");
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await page.setViewportSize({ width: 360, height: 640 });
+  const toggle = page.getByRole("button", {
+    name: "Workspace navigation: Documents",
+  });
+  const nav = await workspaceNavigation(page);
+  await expect(nav.getByText("Documents")).toBeVisible();
+  await nav.getByText("Code").focus();
+  await page.keyboard.press("Escape");
+  await expect(toggle).toBeFocused();
+  await expect(nav).toBeHidden();
+  await page.keyboard.press("Enter");
+  await nav.getByText("Documents").click();
+  await expect(nav).toBeHidden();
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  await expect(nav.getByText("Documents")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("dialog").getByRole("combobox").fill("Orders");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/orders");
 });
 
 test("replayed setup failures can be retried after an earlier recovery", async ({
