@@ -474,7 +474,7 @@ export async function previewWorkbenchCommit(worktreePath: string) {
     const git = { cwd: worktreePath };
     const head = (await runGit(["rev-parse", "HEAD"], git)).trim();
     const status = await runGit(["status", "--porcelain"], git);
-    if (!status.trim()) return { head, changes: null };
+    if (!status.trim()) return { head, tree: undefined, changes: null };
 
     return withStagedWorkbenchTree(git, true, async (tree, staged) => {
       const [diff, recentMessages, ...guides] = await Promise.all([
