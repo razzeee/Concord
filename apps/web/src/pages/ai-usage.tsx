@@ -799,18 +799,13 @@ export function AgentsViewSection({
     enabled: authorized,
     queryKey: ["agentsview", "availability", workspaceId],
     queryFn: async ({ signal }) => {
-      const controller = new AbortController();
-      const onAbort = () => controller.abort();
-      signal.addEventListener("abort", onAbort, { once: true });
-      const timeout = window.setTimeout(() => controller.abort(), 5_000);
       try {
-        const res = await fetch(AGENTSVIEW_URL, { signal: controller.signal });
+        const res = await fetch(AGENTSVIEW_URL, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+        });
         return res.ok;
       } catch {
         return false;
-      } finally {
-        window.clearTimeout(timeout);
-        signal.removeEventListener("abort", onAbort);
       }
     },
     retry: false,
