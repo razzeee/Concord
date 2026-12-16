@@ -780,6 +780,42 @@ async function resumeAutosave(page: Page) {
   return (await resumed).postDataJSON();
 }
 
+test("keeps the original AI sources when the first story save needs a rebase", async ({
+  page,
+}) => {
+  const assistance = {
+    runId: draftId,
+    sources: ["context/product/features/refunds.md"],
+    revision: "a".repeat(40),
+    signature: "b".repeat(64),
+  };
+  await staleFirstSave(page, "b".repeat(40));
+  await page.route(`**${base}/changes/draft-story`, (route) =>
+    route.fulfill({
+      json: {
+        title: "Refund receipt",
+        description: "Find the receipt.",
+        acceptanceCriteria: "Show the amount.",
+        questions: [],
+        citations: assistance.sources,
+        assistance,
+      },
+    }),
+  );
+  await page.goto("/product-workspace/product");
+  await page.locator("#start-story").click();
+  await page.getByLabel("Description", { exact: true }).fill("Find refunds");
+  await page.getByRole("button", { name: "Draft with AI" }).click();
+  await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+    "Refund receipt",
+  );
+  expect(await resumeAutosave(page)).toMatchObject({
+    baseRevision: "b".repeat(40),
+    assistance,
+  });
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+});
+
 test("drafts a story without losing notes or intervening edits", async ({
   page,
 }, info) => {

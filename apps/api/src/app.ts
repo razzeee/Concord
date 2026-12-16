@@ -11867,7 +11867,8 @@ export async function createApp(options: AppOptions) {
             : !input.path.startsWith(
                 `${documentDirectories[input.artifact.type].folder}/`,
               )) ||
-          assistance.revision !== input.baseRevision ||
+          ((linked || input.artifact.type !== "story") &&
+            assistance.revision !== input.baseRevision) ||
           (!linked &&
             assistance.signature !==
               assistanceSignature(

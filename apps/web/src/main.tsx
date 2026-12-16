@@ -7028,7 +7028,10 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       ignoreBlocker: true,
     });
   }
-  const submitAction = (artifact: DraftArtifactInput) =>
+  const submitAction = (
+    artifact: DraftArtifactInput,
+    assistance?: LocalContextEdit["assistance"],
+  ) =>
     interrupted && change ? (
       <section aria-label="Compare shared changes">
         <ChangeComparison
@@ -7158,7 +7161,10 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           artifact={artifact}
           mode={workspace?.contextPublicationMode}
           onSubmitted={done}
-          {...(staleStory && { onRebase: resumeStory })}
+          {...(staleStory && {
+            onRebase: (next) =>
+              resumeStory({ ...next, ...omitUndefined({ assistance }) }),
+          })}
           {...(requestId === editId && { onResume })}
         />
       )

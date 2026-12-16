@@ -202,7 +202,10 @@ export function StoryForm({
         enabled: boolean;
       }
     | undefined;
-  renderSubmission?: (artifact: DraftArtifactInput) => React.ReactNode;
+  renderSubmission?: (
+    artifact: DraftArtifactInput,
+    assistance?: StoryAssistance,
+  ) => React.ReactNode;
   renderLayout?: (
     editor: React.ReactNode,
     addFinding: ((area: string, text: string) => void) | undefined,
@@ -1184,7 +1187,7 @@ export function StoryForm({
             <>
               {!localError &&
                 ((!dirty && !saving) || saveDisabled) &&
-                renderSubmission?.(artifact)}
+                renderSubmission?.(artifact, assistance.current)}
               {preview && onPreview ? (
                 <Button type="button" variant="link" onClick={onPreview}>
                   View publication checks
