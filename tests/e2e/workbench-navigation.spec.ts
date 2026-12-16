@@ -454,6 +454,39 @@ for (const theme of ["light", "dark"] as const)
     ).toBeVisible();
     await page.getByRole("button", { name: "Diff (2)" }).click();
     await expect(page.locator("diffs-container")).toHaveCount(2);
+    const resize = page.getByRole("separator", { name: "Resize diff panel" });
+    if (page.viewportSize()!.width >= 640) {
+      const width = () =>
+        page
+          .getByRole("dialog", { name: "Changes (2)" })
+          .locator('[data-slot="sheet-header"]')
+          .evaluate((el) => el.clientWidth);
+      const initial = await width();
+      await resize.press("ArrowRight");
+      await expect.poll(width).toBeLessThan(initial);
+      await resize.press("ArrowLeft");
+      await expect.poll(width).toBe(initial);
+      await resize.hover();
+      const box = (await resize.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + 100);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 100, box.y + 100, {
+        steps: 10,
+      });
+      await page.mouse.up();
+      await expect.poll(width).toBe(initial - 100);
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("concord.diffSheetWidth")),
+        )
+        .toBe("880");
+      await page.mouse.click(100, 200);
+      await expect(resize).toBeHidden();
+      await page.getByRole("button", { name: "Diff (2)" }).click();
+      await expect.poll(width).toBe(initial - 100);
+    } else {
+      await expect(resize).toHaveCount(0);
+    }
     for (const [index, keyword] of ["const", "defvar"].entries()) {
       const tokens = page
         .locator("diffs-container")
@@ -482,6 +515,10 @@ for (const theme of ["light", "dark"] as const)
       .getByRole("menuitemradio", { name: "Unified", exact: true })
       .click();
     await expect(layout).toHaveAttribute("data-diff-type", "single");
+    await page.keyboard.press("Escape");
+    const changes = page.getByRole("dialog", { name: "Changes (2)" });
+    await changes.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(changes).toBeHidden();
   });
 
 test("workbench rail groups finished threads in Settled and reopens threads", async ({

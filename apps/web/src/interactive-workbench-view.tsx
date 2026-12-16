@@ -46,6 +46,7 @@ import {
 import { RelativeTime } from "@/components/relative-time";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { ForgeIssueLinks } from "./forge-issue-links";
+import { ResizableSheetContent } from "@/components/ui/resizable-sheet";
 import { WorkbenchPrStack } from "./workbench-pr-stack";
 import {
   formatFindingFixPrompt,
@@ -2079,58 +2080,6 @@ export function InteractiveWorkbenchPanel({
       }),
     });
   }
-
-  const [diffSheetWidth, setDiffSheetWidth] = useState<number>(() => {
-    try {
-      const saved = Number(
-        window.localStorage.getItem("concord.diffSheetWidth"),
-      );
-      return Number.isFinite(saved) && saved >= 520 ? saved : 980;
-    } catch {
-      return 980;
-    }
-  });
-  const [resizingDiff, setResizingDiff] = useState(false);
-
-  const startResizeDiff = (event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setResizingDiff(true);
-    const onMove = (e: PointerEvent) => {
-      const maxWidth = Math.max(600, Math.floor(window.innerWidth * 0.96));
-      const next = Math.min(
-        maxWidth,
-        Math.max(520, Math.round(window.innerWidth - e.clientX)),
-      );
-      setDiffSheetWidth(next);
-    };
-    const onUp = () => {
-      setResizingDiff(false);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      try {
-        window.localStorage.setItem(
-          "concord.diffSheetWidth",
-          String(diffSheetWidth),
-        );
-      } catch {
-        /* ignore */
-      }
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
-  useEffect(() => {
-    if (resizingDiff) return;
-    try {
-      window.localStorage.setItem(
-        "concord.diffSheetWidth",
-        String(diffSheetWidth),
-      );
-    } catch {
-      /* ignore */
-    }
-  }, [diffSheetWidth, resizingDiff]);
 
   useEffect(() => {
     if (thread?.agentProfileId && thread?.activeModel) {
@@ -5050,27 +4999,13 @@ export function InteractiveWorkbenchPanel({
         )}
       </div>
 
-      {/* Slide-over Resizable Diff Sheet: file tree + shadcn CodeBlock diff viewer */}
       {thread ? (
         <Sheet open={diffOpen} onOpenChange={setDiffOpen}>
-          <SheetContent
-            style={{ width: `min(${diffSheetWidth}px, 96vw)` }}
-            className={cn(
-              "flex flex-col gap-0 p-0 data-[side=right]:w-auto data-[side=right]:sm:max-w-none",
-              resizingDiff && "select-none transition-none",
-            )}
+          <ResizableSheetContent
+            widthKey="concord.diffSheetWidth"
+            resizeLabel="Resize diff panel"
           >
-            {/* Left-edge drag handle for resizing */}
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize diff panel"
-              onPointerDown={startResizeDiff}
-              className="group absolute inset-y-0 left-0 z-20 hidden w-2 -translate-x-1 cursor-col-resize items-center justify-center sm:flex"
-            >
-              <div className="h-full w-0.5 bg-transparent transition-colors group-hover:bg-primary/60 group-active:bg-primary" />
-            </div>
-            <SheetHeader className="flex shrink-0 flex-col items-start gap-2.5 border-b px-4 py-3 pr-12 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-3.5">
+            <SheetHeader className="flex shrink-0 flex-col items-start gap-2.5 border-b ps-4 pe-12 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:ps-5 sm:py-3.5">
               <div className="flex min-w-0 flex-col gap-0.5">
                 <SheetTitle className="text-sm font-semibold">
                   {profileUnavailable
@@ -5307,7 +5242,7 @@ export function InteractiveWorkbenchPanel({
                 </div>
               </div>
             )}
-          </SheetContent>
+          </ResizableSheetContent>
         </Sheet>
       ) : null}
 
