@@ -37,7 +37,7 @@ In **Stories**, enter a search term and press Enter. Selecting a status or featu
 
 Open the published story and choose its edit action to revise it under the same ID and path. The form preserves content outside the description and acceptance criteria. Use **Edit full Markdown** to change notes, reference definitions, or ambiguous headings. Keep one `## Description` and one `## Acceptance criteria` heading. Check the diff before publishing.
 
-On a published story, open **AI validation** to start a validation or read past findings. **Pinned sources** lists the revisions used. Expand **Used sources** on a finding to see its evidence references. Use **Validation history** to inspect an earlier run when one is available.
+On a published story, open **Story validation** to start a validation or read past findings. **Pinned sources** lists the revisions used. Expand **Used sources** on a finding to see its evidence references. Use **Validation history** to inspect an earlier run. The story header shows the latest validation for this revision.
 
 ## Resolve a stale draft or review
 

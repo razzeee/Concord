@@ -830,7 +830,7 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
       .locator("header")
       .getByText("Pull requests: 1 merged", { exact: true }),
   ).toBeVisible();
-  const validation = page.getByRole("link", { name: "AI validation" });
+  const validation = page.getByRole("link", { name: "Story validation" });
   await expect(validation).toHaveCount(0);
   await page.getByRole("link", { name: "Back to PR #1" }).press("Enter");
   await expect(page.locator("#delivery-pr-1")).toBeVisible();
@@ -858,7 +858,7 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
   await page.goto("/rubix/product?status=approved&sort=za");
   await page.getByRole("link", { name: "Resume thread" }).press("Enter");
   await page.getByRole("link", { name: "Published story" }).press("Enter");
-  await page.getByRole("link", { name: "Product stories" }).press("Enter");
+  await page.getByRole("link", { name: "Back to Stories" }).press("Enter");
   await expect(page).toHaveURL(/product\?status=approved&sort=za$/);
   currentRevision = "c".repeat(40);
   await page.goto(`/rubix/artifacts/${activeThread.storyPath}`);
