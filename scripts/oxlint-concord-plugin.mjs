@@ -184,12 +184,32 @@ const uiComposition = {
   },
 };
 
+const requireCompilerLint = {
+  meta: {
+    type: "problem",
+    messages: {
+      missing:
+        'Add this file to the React Compiler override in .oxlintrc.json before using "use memo".',
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      ExpressionStatement(node) {
+        if (node.directive === "use memo")
+          context.report({ node, messageId: "missing" });
+      },
+    };
+  },
+};
+
 export default {
   meta: {
     name: "concord",
   },
   rules: {
     "no-double-type-assertion": noDoubleTypeAssertion,
+    "require-compiler-lint": requireCompilerLint,
     "ui-composition": uiComposition,
   },
 };

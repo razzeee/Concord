@@ -57,6 +57,8 @@ export function AssistantMarkdown({
   children: string;
   streaming?: boolean;
 }) {
+  "use memo";
+
   return (
     <Streamdown
       mode={streaming ? "streaming" : "static"}

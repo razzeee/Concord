@@ -319,7 +319,11 @@ test("pages and refreshes Workbench history without mixing live updates across t
           beforeEntryId: "52",
           hasEarlier: true,
           items: [
-            { id: "live-prompt", kind: "user", text: "Another question" },
+            {
+              id: "live-prompt",
+              kind: "user",
+              text: "See https://example.com/details",
+            },
             { id: "53", kind: "assistant", text: "Updated reply" },
           ],
         }),
@@ -327,6 +331,11 @@ test("pages and refreshes Workbench history without mixing live updates across t
     );
   });
   await expect(page.getByText("Updated reply")).toBeVisible();
+  await expect(page.getByText("Streaming paragraph 66.")).toHaveCount(0);
+  await expect(page.getByText("Another question")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "https://example.com/details" }),
+  ).toHaveAttribute("href", "https://example.com/details");
   await expect(page.getByText("Latest user question")).toBeVisible();
   await loadEarlier.click();
   await expect(page.getByText("Page 1 assistant reply")).toBeVisible();
