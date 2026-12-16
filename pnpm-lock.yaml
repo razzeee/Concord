@@ -570,6 +570,9 @@ importers:
       '@concord/contracts':
         specifier: workspace:*
         version: link:../contracts
+      ipaddr.js:
+        specifier: ^2.5.0
+        version: 2.5.0
       undici:
         specifier: ^7.30.5
         version: 7.30.5
