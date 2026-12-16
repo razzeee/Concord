@@ -1105,7 +1105,10 @@ test("recovers local edits, autosaves them and waits for publication confirmatio
     }),
   );
   await page.goto("/product-workspace/product");
-  await page.locator("#start-story").click();
+  const empty = page.getByText("No stories yet");
+  const create = page.getByRole("button", { name: "New story", exact: true });
+  await expect(empty).toBeVisible();
+  await create.press("Enter");
   await page.getByLabel("Title", { exact: true }).fill("Find a refund receipt");
   await page
     .getByLabel("Description", { exact: true })
@@ -1115,15 +1118,24 @@ test("recovers local edits, autosaves them and waits for publication confirmatio
     .fill("The receipt is still available after signing back in.");
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/product-workspace/product");
+  await expect(
+    page.getByRole("link", {
+      name: "Restore unsaved edits: Find a refund receipt",
+    }),
+  ).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await expect(create).toHaveCount(1);
   await page
     .getByRole("button", { name: "Discard unsaved edits", exact: true })
     .click();
+  await expect(empty).toBeVisible();
   await expect(
     page.getByRole("link", {
       name: "Restore unsaved edits: Find a refund receipt",
     }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(empty).toHaveCount(0);
   await page
     .getByRole("link", { name: "Restore unsaved edits: Find a refund receipt" })
     .click();

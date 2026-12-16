@@ -91,8 +91,8 @@ test.describe("Workspace Import", () => {
         name: "New story",
         exact: true,
       });
-      await expect(createStory).toHaveCount(2);
-      await createStory.first().focus();
+      await expect(createStory).toHaveCount(1);
+      await createStory.focus();
       await page.keyboard.press("Tab");
       await expect(
         page.getByRole("button", { name: "More story actions" }),
@@ -134,8 +134,10 @@ test.describe("Workspace Import", () => {
         await action.click();
         await expect(editor).toBeEditable();
         await page.goto(list);
-        for (const entry of [action.first(), action.last()]) {
-          await expect(action).toHaveCount(2);
+        const entries =
+          name === "New story" ? [action] : [action.first(), action.last()];
+        for (const entry of entries) {
+          await expect(action).toHaveCount(entries.length);
           await entry.click();
           await expect(editor).toBeEditable();
           await page.goBack();

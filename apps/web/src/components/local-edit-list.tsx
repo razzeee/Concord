@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   recoverableEdits,
@@ -10,7 +10,11 @@ import { Button } from "@/components/ui/button";
 import { documentFilters, restoreEditSearch } from "@/lib/artifact-navigation";
 import type { ProductNavigationContext } from "@/lib/artifact-navigation";
 
-export function LocalEditList({
+export function LocalEditList(props: Parameters<typeof useLocalEditList>[0]) {
+  return useLocalEditList(props);
+}
+
+export function useLocalEditList({
   actions,
   workspaceId,
   workspaceSlug,
@@ -21,11 +25,11 @@ export function LocalEditList({
   actions: readonly string[];
   workspaceId: string;
   workspaceSlug: string;
-  user: string;
+  user: string | undefined;
   stories: boolean;
   documents?: ProductNavigationContext["documents"];
 }) {
-  const [, refresh] = useState(0);
+  const [revision, refresh] = useState(0);
   useEffect(() => {
     const changed = () => refresh((value) => value + 1);
     window.addEventListener("context-edits-changed", changed);
@@ -37,7 +41,12 @@ export function LocalEditList({
       window.removeEventListener("context-receipt-changed", changed);
     };
   }, []);
-  const entries = recoverableEdits(workspaceId, user).filter(
+  const edits = useMemo(
+    () => (user ? recoverableEdits(workspaceId, user) : []),
+    [workspaceId, user, revision],
+  );
+  if (!user) return null;
+  const entries = edits.filter(
     ({ edit, origin }) =>
       actions.includes(`${editDomain(edit)}.use`) &&
       ((edit.artifact.type === "story") === stories ||
