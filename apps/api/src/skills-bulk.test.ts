@@ -102,6 +102,19 @@ describe("parseSkillRepoReference", () => {
 });
 
 describe("discoverUpstreamSkills", () => {
+  it("rejects malformed entries instead of reporting a partial skill list", async () => {
+    await expect(
+      discoverUpstreamSkills("owner/repo", undefined, async () =>
+        Response.json({
+          tree: [
+            { type: "blob", path: "SKILL.md" },
+            { type: "blob", path: 42 },
+          ],
+        }),
+      ),
+    ).rejects.toThrow("skill_discovery_failed");
+  });
+
   it("finds SKILL.md entries from GitHub tree API and filters by subpath", async () => {
     const fakeFetch = (async () =>
       new Response(
