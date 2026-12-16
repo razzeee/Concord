@@ -126,12 +126,15 @@ export function localEdits(workspaceId: string, user: string) {
   return entries.sort((a, b) => b.savedAt - a.savedAt);
 }
 
-type SnapshotRef = { current: string | undefined };
+export type SnapshotRef = { current: string | undefined };
 
 function snapshotChanged(current: string | null, expected: string | undefined) {
-  if (current === null || current === expected) return false;
+  if (current === (expected ?? null)) return false;
   toast({
-    title: "Another tab changed these edits. Concord kept the newer copy.",
+    title:
+      current === null
+        ? "Another tab removed the local copy. Your edits are still open here."
+        : "Another tab changed these edits. Concord kept the newer copy.",
   });
   return true;
 }
@@ -180,7 +183,7 @@ export function reconcileStorySave(
   savedSignature?: string,
 ) {
   if (current) {
-    forgetEdit(workspaceId, user, id, lastSnapshot.current);
+    forgetEdit(workspaceId, user, id, lastSnapshot);
     return;
   }
   const pending = localEdits(workspaceId, user).find(
@@ -221,32 +224,54 @@ export function forgetEdit(
   workspaceId: string,
   user: string,
   id: string,
-  expected?: string,
+  snapshot: string | SnapshotRef,
+  retry?: () => void,
 ) {
+  const expected = typeof snapshot === "string" ? snapshot : snapshot.current;
   try {
     const key = prefix(workspaceId, user) + id;
-    if (expected !== undefined) {
-      const current = localStorage.getItem(key);
-      if (current === null) return true;
-      if (snapshotChanged(current, expected)) return false;
-    }
-    localStorage.removeItem(key);
+    const current = localStorage.getItem(key);
+    if (current !== null && snapshotChanged(current, expected)) return false;
+    if (current !== null) localStorage.removeItem(key);
+    if (typeof snapshot !== "string") snapshot.current = undefined;
     submissionPending(workspaceId, user, id, false);
     return true;
   } catch {
-    toast({ title: "Concord could not remove the local copy of your edits." });
+    toast({
+      title: "Concord could not remove the local copy of your edits.",
+      ...(retry && { action: { label: "Retry", onAction: retry } }),
+    });
     return false;
   }
 }
 
 export function forgetRevertedEdit(
-  workspaceId: string,
-  user: string,
-  id: string,
-  snapshot: string | undefined,
+  {
+    workspaceId,
+    user,
+    id,
+    lastSnapshot,
+  }: {
+    workspaceId: string;
+    user: string;
+    id: string;
+    lastSnapshot: SnapshotRef;
+  },
+  onCleared?: () => void,
 ) {
-  if (snapshot && !submissionPending(workspaceId, user, id))
-    forgetEdit(workspaceId, user, id, snapshot);
+  const expected = lastSnapshot.current;
+  const location = window.location.href;
+  function clear() {
+    if (
+      expected !== lastSnapshot.current ||
+      submissionPending(workspaceId, user, id)
+    )
+      return;
+    if (expected && !forgetEdit(workspaceId, user, id, lastSnapshot, clear))
+      return;
+    if (window.location.href === location) onCleared?.();
+  }
+  clear();
 }
 
 export function submissionPending(
@@ -295,8 +320,7 @@ export function keepEditsAfterSubmission(
     undefined,
     { fromDocuments: entry.fromDocuments },
   );
-  if (kept && entry.storageId !== requestId)
-    forgetRecoveredStory(workspaceId, user, entry.storageId, entry.edit);
+  if (kept) forgetEdit(workspaceId, user, entry.storageId, entry.snapshot);
   return kept;
 }
 

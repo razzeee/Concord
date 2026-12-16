@@ -6735,6 +6735,7 @@ function LocalChangeEditor({
     recovered?.artifact.type === "story" ? undefined : recoveredEntry?.snapshot,
   );
   const editId = recovered?.requestId ?? routeId;
+  const [separateRequestId, setSeparateRequestId] = useState<string>();
   const [copyId] = useState(createUuid);
   const recoveredDocument =
     recovered?.existing && recovered.artifact.type !== "story"
@@ -6849,12 +6850,16 @@ function LocalChangeEditor({
     latest.data &&
     (latest.data.updatedAt !== change.savedDraft.updatedAt ||
       !["draft", "stale"].includes(latest.data.status));
+  const baseChanged =
+    change &&
+    latest.data &&
+    (latest.data.baseRevision !== change.baseRevision ||
+      (latest.data.existing ?? true) !== change.existing);
   const separateSave =
     change?.savedDraft &&
     latest.data &&
-    (latest.data.baseRevision !== change.baseRevision ||
-      latest.data.reviewUpdate?.head !== change.reviewUpdate?.head ||
-      (latest.data.existing ?? true) !== change.existing);
+    (baseChanged ||
+      latest.data.reviewUpdate?.head !== change.reviewUpdate?.head);
   const story = change?.artifact.type === "story";
   const { storyViews } = useStoryViews(
     workspaceId,
@@ -6937,7 +6942,8 @@ function LocalChangeEditor({
     latest.data,
     draftDestination,
   ]);
-  const saveLabel = separateSave ? "Save as separate draft" : "Save draft";
+  const saveLabel =
+    separateSave || separateRequestId ? "Save as separate draft" : "Save draft";
   const staleStory =
     story &&
     (saveDocument.error?.code === "stale_base" ||
@@ -6977,7 +6983,7 @@ function LocalChangeEditor({
   const done = (number: number, submitted = true) => {
     void invalidateDraftLists();
     clearOriginal();
-    if (user) forgetEdit(workspaceId, user, storageId);
+    if (user) forgetEdit(workspaceId, user, storageId, lastSnapshot);
     setSaved({
       number,
       openPublishedStory: Boolean(
@@ -7026,7 +7032,7 @@ function LocalChangeEditor({
               workspaceId,
               data: {
                 path: change.path,
-                requestId: editId,
+                requestId: separateRequestId ?? editId,
                 ...(assistance && { assistance }),
                 ...(confirmedRelated && { confirmedRelated }),
                 baseRevision: change.baseRevision,
@@ -7036,7 +7042,13 @@ function LocalChangeEditor({
                 artifact: omitUndefined(artifact),
               },
             },
-            { onError: () => void concurrent.refetch() },
+            {
+              onError: (error) => {
+                if (!story && error.code === "draft_changed")
+                  setSeparateRequestId(createUuid());
+                if (story) void concurrent.refetch();
+              },
+            },
           );
     if (!story) {
       done(saved.number, false);
@@ -7143,7 +7155,7 @@ function LocalChangeEditor({
     )
       return;
     clearOriginal();
-    forgetEdit(workspaceId, user, storageId);
+    forgetEdit(workspaceId, user, storageId, lastSnapshot);
     void router.navigate({
       to: "/$workspaceSlug/changes/$editId",
       params: { workspaceSlug, editId: id },
@@ -7272,7 +7284,15 @@ function LocalChangeEditor({
                 reviewUpdate: _reviewUpdate,
                 ...separate
               } = change;
-              if (rememberEdit(workspaceId, user, { ...separate, artifact }))
+              if (
+                rememberEdit(
+                  workspaceId,
+                  user,
+                  { ...separate, artifact },
+                  storageId,
+                  { lastSnapshot },
+                )
+              )
                 onResume();
             }}
           >
@@ -7283,6 +7303,7 @@ function LocalChangeEditor({
     ) : (
       change && (
         <SubmitContextChange
+          lastSnapshot={lastSnapshot}
           workspaceId={workspaceId}
           {...change}
           requestId={requestId}
@@ -7332,7 +7353,8 @@ function LocalChangeEditor({
         ? latest.data.artifact
         : null;
     if (change.reviewUpdate)
-      return latest.data?.review?.head.revision === change.reviewUpdate.head
+      return !baseChanged &&
+        latest.data?.review?.head.revision === change.reviewUpdate.head
         ? latest.data.artifact
         : null;
     return source.data?.indexedRevision === change.baseRevision
@@ -7344,31 +7366,30 @@ function LocalChangeEditor({
     if (!user || !change) return;
     if (dirty) return cache(artifact);
     forgetRevertedEdit(
-      workspaceId,
-      user,
-      storageId,
-      lastSnapshot.current ?? recoveredEntry?.snapshot,
+      { workspaceId, user, id: storageId, lastSnapshot },
+      () => {
+        if (!recovered) return;
+        const target = baselineId
+          ? latest.data &&
+            !search.draftNumber && {
+              restore: true,
+              draftNumber: latest.data.number,
+            }
+          : recoveredDocument &&
+            (search.restore || search.revision !== change.baseRevision) && {
+              path: change.path,
+              revision: change.baseRevision,
+            };
+        if (target)
+          void router.navigate({
+            to: "/$workspaceSlug/changes/$editId",
+            params: { workspaceSlug, editId: routeId },
+            search: { ...documentNavigation(returnSearch), ...target },
+            replace: true,
+            resetScroll: false,
+          });
+      },
     );
-    if (!recovered) return;
-    const target = baselineId
-      ? latest.data &&
-        !search.draftNumber && {
-          restore: true,
-          draftNumber: latest.data.number,
-        }
-      : recoveredDocument &&
-        (search.restore || search.revision !== change.baseRevision) && {
-          path: change.path,
-          revision: change.baseRevision,
-        };
-    if (target)
-      void router.navigate({
-        to: "/$workspaceSlug/changes/$editId",
-        params: { workspaceSlug, editId: routeId },
-        search: { ...documentNavigation(returnSearch), ...target },
-        replace: true,
-        resetScroll: false,
-      });
   }
   if (resumeShared) return null;
   const inStories = story && !returnSearch.documents;
@@ -7499,7 +7520,7 @@ function LocalChangeEditor({
                   onChange={(fields) => {
                     setEditing(Boolean(fields));
                     if (!fields && user)
-                      forgetEdit(workspaceId, user, storageId);
+                      forgetEdit(workspaceId, user, storageId, lastSnapshot);
                   }}
                   onSave={save}
                   saveDisabled={saveBlocked || awaitingReceipt}
@@ -7935,7 +7956,8 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     },
     onSuccess: async (result) => {
       toast({ title: "Draft saved" });
-      if (localUser) forgetEdit(workspaceId, localUser, submissionId);
+      if (localUser)
+        forgetEdit(workspaceId, localUser, submissionId, draftSnapshot);
       setEditedDraft(undefined);
       setPreview(undefined);
       client.setQueryData(draftKey, result);
@@ -8003,7 +8025,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
       onError: () => client.invalidateQueries({ queryKey: draftKey }),
       onSuccess: (result) => {
         if (localUser && result.artifact.type === "story")
-          forgetEdit(workspaceId, localUser, recoveryId);
+          forgetEdit(workspaceId, localUser, recoveryId, draftSnapshot);
         setEditedDraft(undefined);
         setLiveArtifact(undefined);
         client.setQueryData(draftKey, result);
@@ -8038,12 +8060,12 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     if (!fields) {
       setLiveArtifact(undefined);
       if (localUser)
-        forgetRevertedEdit(
+        forgetRevertedEdit({
           workspaceId,
-          localUser,
-          recoveryId,
-          draftSnapshot.current,
-        );
+          user: localUser,
+          id: recoveryId,
+          lastSnapshot: draftSnapshot,
+        });
     }
   }
   function rememberDraft(artifact: DraftArtifactInput, base = current) {
@@ -8269,6 +8291,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     if (!current) return null;
     return (
       <SubmitContextChange
+        lastSnapshot={draftSnapshot}
         workspaceId={workspaceId}
         requestId={submissionId}
         baseRevision={current.baseRevision}
@@ -8297,7 +8320,8 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
             current.existing === true &&
               workspace?.contextPublicationMode === "direct",
           );
-          if (localUser) forgetEdit(workspaceId, localUser, submissionId);
+          if (localUser)
+            forgetEdit(workspaceId, localUser, submissionId, draftSnapshot);
           setSubmissionId(createUuid());
           setEditedDraft(undefined);
           setLiveArtifact(undefined);
@@ -8466,6 +8490,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
               )
             )
               return;
+            draftSnapshot.current = undefined;
             setEditedDraft(undefined);
             setLiveArtifact(undefined);
           }}
@@ -9053,7 +9078,10 @@ function ArtifactDraftEditor({
     markEdited(owners, next);
   }
   return (
-    <div className="mt-5 grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
+    <div
+      inert={saving}
+      className="mt-5 grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]"
+    >
       <form
         className="min-w-0 max-w-3xl"
         noValidate

@@ -824,6 +824,7 @@ export function NewDocumentDraftPage({
   onResume?: () => void;
 }) {
   const [requestId] = useState(() => initial?.requestId ?? createUuid());
+  const [saveRequestId, setSaveRequestId] = useState(requestId);
   const repositories =
     concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const navigate = useNavigate();
@@ -1040,19 +1041,18 @@ export function NewDocumentDraftPage({
     if (!currentUserEmail || !baseRevision || !touched) return;
     if (!dirty) {
       forgetRevertedEdit(
-        workspaceId,
-        currentUserEmail,
-        requestId,
-        lastSnapshot.current,
+        { workspaceId, user: currentUserEmail, id: requestId, lastSnapshot },
+        () => {
+          if (initial)
+            void navigate({
+              to: "/$workspaceSlug/changes/$editId",
+              params: { workspaceSlug, editId: requestId },
+              search: { ...navigation, restore: true, newDocument: true },
+              replace: true,
+              resetScroll: false,
+            });
+        },
       );
-      if (initial)
-        void navigate({
-          to: "/$workspaceSlug/changes/$editId",
-          params: { workspaceSlug, editId: requestId },
-          search: { ...navigation, restore: true, newDocument: true },
-          replace: true,
-          resetScroll: false,
-        });
       return;
     }
     rememberEdit(
@@ -1099,6 +1099,7 @@ export function NewDocumentDraftPage({
   const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       onError: (error) => {
+        if (error.code === "draft_changed") setSaveRequestId(createUuid());
         context.onSaveError(error, artifact);
         if (isAuthoringReadinessError(error)) {
           toast({ title: error.message });
@@ -1107,7 +1108,7 @@ export function NewDocumentDraftPage({
       },
       onSuccess: async (draft) => {
         if (currentUserEmail)
-          forgetEdit(workspaceId, currentUserEmail, requestId);
+          forgetEdit(workspaceId, currentUserEmail, requestId, lastSnapshot);
         await queryClient.invalidateQueries({
           queryKey:
             concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
@@ -1193,7 +1194,7 @@ export function NewDocumentDraftPage({
           />
         ) : (
           <>
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3" inert={create.isPending}>
               {templates.length > 0 && (
                 <>
                   <p className="text-xs font-medium text-muted-foreground">
@@ -1258,6 +1259,7 @@ export function NewDocumentDraftPage({
             </div>
 
             <form
+              inert={create.isPending}
               noValidate
               onChange={markEdited}
               className={`flex flex-col gap-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
@@ -1276,8 +1278,9 @@ export function NewDocumentDraftPage({
                   data: {
                     path: effectivePath,
                     baseRevision,
-                    requestId,
-                    ...(assistance && { assistance }),
+                    requestId: saveRequestId,
+                    ...(saveRequestId === requestId &&
+                      assistance && { assistance }),
                     ...(context.confirmedRelated && {
                       confirmedRelated: context.confirmedRelated,
                     }),
@@ -1548,6 +1551,12 @@ export function NewDocumentDraftPage({
               !isAuthoringReadinessError(create.error) ? (
                 <ErrorAlert message={create.error.message} />
               ) : null}
+              {saveRequestId !== requestId && assistance && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  The separate draft will not include the AI sources linked to
+                  the original draft.
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2 border-t pt-4">
                 <Button
                   type="submit"
@@ -1558,9 +1567,14 @@ export function NewDocumentDraftPage({
                     context.blocked
                   }
                 >
-                  {create.isPending ? "Saving..." : "Save draft"}
+                  {create.isPending
+                    ? "Saving..."
+                    : saveRequestId !== requestId
+                      ? "Save as separate draft"
+                      : "Save draft"}
                 </Button>
                 <SubmitContextChange
+                  lastSnapshot={lastSnapshot}
                   workspaceId={workspaceId}
                   {...(onResume && { onResume })}
                   overrides={{ customId, customPath, customCapabilities }}
@@ -1572,7 +1586,12 @@ export function NewDocumentDraftPage({
                   artifact={artifact}
                   onSubmitted={(number) => {
                     if (currentUserEmail)
-                      forgetEdit(workspaceId, currentUserEmail, requestId);
+                      forgetEdit(
+                        workspaceId,
+                        currentUserEmail,
+                        requestId,
+                        lastSnapshot,
+                      );
                     void navigate({
                       to: "/$workspaceSlug/drafts/$draftNumber",
                       search: navigation,

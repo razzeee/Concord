@@ -30,6 +30,7 @@ import { createUuid } from "@/lib/uuid";
 import { restoreEditSearch } from "@/lib/artifact-navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  type SnapshotRef,
   localEdits,
   keepEditsAfterSubmission,
   submissionPending,
@@ -57,6 +58,7 @@ function snapshotStory(input: string) {
 }
 
 export function SubmitContextChange({
+  lastSnapshot,
   workspaceId,
   requestId,
   path,
@@ -73,6 +75,7 @@ export function SubmitContextChange({
   mergeReceiptId,
   overrides,
 }: ReturnType<typeof contextChangeSchema.parse> & {
+  lastSnapshot: SnapshotRef;
   workspaceId: string;
   mode: ContextPublicationMode | undefined;
   prioritizeSave?: boolean;
@@ -86,6 +89,7 @@ export function SubmitContextChange({
   };
 }) {
   const [open, setOpen] = useState(false);
+  const [resumeFailed, setResumeFailed] = useState(false);
   const [storyReviewOpen, setStoryReviewOpen] = useState(false);
   const navigate = useNavigate();
   const fromDocuments = useLocation({
@@ -203,8 +207,12 @@ export function SubmitContextChange({
       { query: { enabled: false, retry: false } },
     );
   function changeOpen(next: boolean) {
+    if (!next && submit.isPending) return;
     if (!next && rebased?.original === original) {
-      if (!user || !workspace) return;
+      if (!user || !workspace) {
+        setResumeFailed(true);
+        return;
+      }
       const previous = localEdits(workspaceId, user).find(
         ({ edit }) => edit.requestId === requestId,
       )?.edit;
@@ -226,10 +234,12 @@ export function SubmitContextChange({
             }),
           },
           storageId,
-          { fromDocuments },
+          { fromDocuments, ...(!isStory && { lastSnapshot }) },
         )
-      )
+      ) {
+        setResumeFailed(true);
         return;
+      }
       if (!isStory && onResume) onResume();
       else
         void navigate({
@@ -240,6 +250,7 @@ export function SubmitContextChange({
           ignoreBlocker: true,
         });
     }
+    setResumeFailed(false);
     setOpen(next);
   }
   return (
@@ -588,6 +599,26 @@ export function SubmitContextChange({
             )}
           </div>
           <DialogFooter className="m-0 shrink-0 flex-col sm:flex-wrap">
+            {resumeFailed && (
+              <>
+                <p role="alert" className="basis-full">
+                  Concord could not keep the resolution. Retry or return to your
+                  original edits.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={submit.isPending}
+                  onClick={() => {
+                    setRebased(undefined);
+                    setResumeFailed(false);
+                    setOpen(false);
+                  }}
+                >
+                  Discard resolution
+                </Button>
+              </>
+            )}
             {statusMessage && (
               <p className="basis-full" role="status">
                 {statusMessage}
