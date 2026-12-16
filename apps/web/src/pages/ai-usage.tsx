@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -353,6 +353,7 @@ function UsageSkeleton() {
 }
 
 type UsageRun = AiUsageResponse["runs"][number];
+const RunCallsChart = lazy(() => import("./run-calls-chart"));
 const emptyRuns: UsageRun[] = [];
 const runColumns: ColumnDef<UsageRun>[] = [
   { accessorKey: "kind", header: "Run", filterFn: "equals" },
@@ -615,6 +616,13 @@ export function AiUsagePanel({
             ) : null}
           </div>
 
+          {filteredRuns.length >= 5 ? (
+            <Suspense fallback={<div className="h-28" />}>
+              <RunCallsChart
+                calls={filteredRuns.map((row) => row.original.calls)}
+              />
+            </Suspense>
+          ) : null}
           <div className="overflow-hidden rounded-lg border border-border/80 bg-card/70">
             <div className="hidden border-b border-border/70 bg-muted/35 px-4 py-2 text-2xs font-medium text-muted-foreground md:grid md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.1fr)_4.5rem_6rem_6rem_7.5rem] md:items-center md:gap-3">
               {table.getFlatHeaders().map((header) => (
