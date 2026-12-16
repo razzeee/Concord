@@ -174,6 +174,9 @@ describe("VS Code and Concord JSON theme importer", () => {
     expect(result.theme.appearance).toBe("dark");
     expect(result.theme.colors.background).toBe("#24283b");
     expect(result.theme.colors.sidebar).toBe("#1f2335");
+    expect(parseImportedTheme(`${vscodeJsonc} /* unfinished`, []).ok).toBe(
+      false,
+    );
     expect(themeColorsSchema.safeParse(result.theme.colors).success).toBe(true);
     expect(
       contrastRatio(
