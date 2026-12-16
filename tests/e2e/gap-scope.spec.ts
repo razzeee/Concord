@@ -303,7 +303,6 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   await expect(title).toHaveValue(idea.title);
   expect(saved).toEqual([]);
   await title.fill("Remind me before an eclipse");
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect
     .poll(() => saved)
     .toMatchObject([

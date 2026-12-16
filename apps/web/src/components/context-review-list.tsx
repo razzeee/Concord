@@ -10,6 +10,14 @@ export function isUnfinishedDraft(draft: ContextDraft) {
   );
 }
 
+export function isSharedStoryEdit(draft: ContextDraft) {
+  return (
+    draft.artifact.type === "story" &&
+    !draft.reviewUpdate &&
+    isUnfinishedDraft(draft)
+  );
+}
+
 export function ContextReviewList({
   drafts,
   workspaceSlug,

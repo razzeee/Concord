@@ -68,17 +68,7 @@ test.describe("retained Product story authoring", () => {
         ),
       ).toBe(true);
     async function saveReload() {
-      const saved = page.waitForResponse(
-        (response) =>
-          (response.request().method() === "PATCH" &&
-            response.url().includes(`${root}/drafts/`)) ||
-          (response.request().method() === "POST" &&
-            response.url().endsWith(`${root}/drafts`)),
-      );
-      await page
-        .getByRole("button", { name: "Save draft", exact: true })
-        .click();
-      expect((await saved).ok()).toBe(true);
+      await expect(page.getByText("Saved", { exact: true })).toBeVisible();
       await expect(page).toHaveURL(/\/drafts\/\d+$/);
       await page.reload();
       await expect(page.getByLabel("Title", { exact: true })).toBeVisible();
@@ -214,6 +204,9 @@ test.describe("retained Product story authoring", () => {
         await create.focus();
         await page.keyboard.press("Enter");
         await expect(page.getByLabel("Title", { exact: true })).toBeVisible();
+        await page
+          .getByLabel("Description", { exact: true })
+          .fill("Check this incomplete story.");
         await saveReload();
         const draftURL = page.url();
         const id = new URL(draftURL).pathname.split("/").at(-1)!;
@@ -283,7 +276,10 @@ test.describe("retained Product story authoring", () => {
         await page
           .getByRole("link", { name: "All stories", exact: true })
           .click();
-        const savedSection = page.locator("#drafts");
+        const savedSection = page.getByRole("list", {
+          name: "Stories",
+          exact: true,
+        });
         await savedSection
           .getByRole("link", { name: title, exact: true })
           .click();

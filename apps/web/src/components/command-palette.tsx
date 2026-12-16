@@ -20,6 +20,8 @@ import { Kbd } from "@/components/ui/kbd";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 import { encodeRepoPath } from "@/lib/workspace-route";
 import { hasDocumentSource } from "@/components/workspace-readiness";
+import { isSharedStoryEdit } from "@/components/context-review-list";
+import { orderStories, storyTitle } from "@/story-order";
 
 const destinations: Array<{
   label: string;
@@ -181,10 +183,22 @@ export function CommandPalette({
   const publishedDocuments = (artifacts.data?.artifacts ?? []).filter(
     (item) => item.type !== "story",
   );
-  const activeDrafts = (drafts.data?.drafts ?? []).filter((draft) =>
-    ["draft", "stale", "conflicted", "reviewing", "publishing"].includes(
-      draft.status,
+  const sharedStories = orderStories(
+    (drafts.data?.drafts ?? []).filter(
+      (draft) => canCreateStory && isSharedStoryEdit(draft),
     ),
+    "updated",
+  );
+  const sharedPaths = new Set(sharedStories.map((draft) => draft.path));
+  const publishedTitles = new Map(
+    publishedStories.map((story) => [story.path, story.title]),
+  );
+  const activeDrafts = (drafts.data?.drafts ?? []).filter(
+    (draft) =>
+      !isSharedStoryEdit(draft) &&
+      ["draft", "stale", "conflicted", "reviewing", "publishing"].includes(
+        draft.status,
+      ),
   );
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
@@ -452,7 +466,7 @@ export function CommandPalette({
               </CommandGroup>
             )}
             {canEditDrafts && activeDrafts.length > 0 && (
-              <CommandGroup heading="Active drafts">
+              <CommandGroup heading="Work in progress">
                 {activeDrafts.map((draft) => {
                   const href = `${base}/drafts/${draft.number}`;
                   const label = draft.artifact.title || draft.path;
@@ -467,23 +481,37 @@ export function CommandPalette({
                     >
                       <span className="truncate">{label}</span>
                       <span className="ml-auto text-xs capitalize text-muted-foreground">
-                        {draft.artifact.type} · {draft.status}
+                        {draft.artifact.type} ·{" "}
+                        {draft.artifact.type === "story" &&
+                        draft.status === "draft"
+                          ? "Unpublished changes"
+                          : draft.status}
                       </span>
                     </CommandItem>
                   );
                 })}
               </CommandGroup>
             )}
-            {canListStories && publishedStories.length > 0 && (
-              <CommandGroup heading="Published stories">
-                {publishedStories.map((story) =>
-                  item(
-                    story.title ?? story.path,
-                    `${base}/artifacts/${encodeRepoPath(story.path)}`,
-                  ),
-                )}
-              </CommandGroup>
-            )}
+            {canListStories &&
+              (publishedStories.length > 0 || sharedStories.length > 0) && (
+                <CommandGroup heading="Stories">
+                  {sharedStories.map((draft) =>
+                    item(
+                      `${storyTitle(draft)} · Unpublished changes`,
+                      `${base}/drafts/${draft.number}`,
+                      publishedTitles.get(draft.path) ?? draft.path,
+                    ),
+                  )}
+                  {publishedStories.map(
+                    (story) =>
+                      !sharedPaths.has(story.path) &&
+                      item(
+                        story.title ?? story.path,
+                        `${base}/artifacts/${encodeRepoPath(story.path)}`,
+                      ),
+                  )}
+                </CommandGroup>
+              )}
             {publishedDocuments.length > 0 && (
               <CommandGroup heading="Documents">
                 {publishedDocuments.map((doc) => {

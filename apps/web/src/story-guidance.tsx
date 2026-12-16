@@ -45,6 +45,6 @@ export function draftGuidance(draft: ContextDraft, provider?: string | null) {
     }
   }
   return isStory
-    ? "Edit your story below, save when ready, and check changes before publishing."
+    ? "Workspace editors can see your changes before publication."
     : "Edit your draft, save when ready, and check changes before publishing.";
 }

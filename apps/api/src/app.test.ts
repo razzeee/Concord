@@ -11394,11 +11394,16 @@ integration("walking-skeleton API", () => {
         }),
       );
     const before = await sources();
-    const start = (cookie: string, payload = {}, path = "gap-scans") =>
+    const start = (
+      cookie: string,
+      payload = {},
+      path = "gap-scans",
+      headers = {},
+    ) =>
       app.inject({
         method: "POST",
         url: `${url}/${path}`,
-        headers: { cookie, origin },
+        headers: { cookie, origin, ...headers },
         payload,
       });
     const preview = (payload = {}) =>
@@ -12820,7 +12825,11 @@ export const requestRefundsAfterDays = 7;`,
       [fix, "open"],
     ] as const) {
       expect(
-        (await start(owner, {}, `drafts/${work.json().id}/abandon`)).statusCode,
+        (
+          await start(owner, {}, `drafts/${work.json().id}/abandon`, {
+            "if-match": `"${work.json().updatedAt}"`,
+          })
+        ).statusCode,
       ).toBe(200);
       expect((await current()).status).toBe(status);
       if (status === "in_progress") {

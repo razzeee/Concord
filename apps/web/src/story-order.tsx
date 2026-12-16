@@ -26,13 +26,17 @@ const titles = new Intl.Collator(undefined, {
   sensitivity: "base",
 });
 
+export function storyTitle(item: Story) {
+  return "artifact" in item
+    ? item.artifact.title.trim() || "Untitled story"
+    : item.title?.trim() || item.id || item.path;
+}
+
 export function orderStories<T extends Story>(stories: T[], order: Order) {
   if (order === "relevance") return stories;
   const date = order === "updated" ? "updatedAt" : "createdAt";
   const time = (item: Story) =>
     ("artifact" in item ? item : item.storyDates)?.[date];
-  const title = (item: Story) =>
-    ("artifact" in item ? item.artifact.title : item.title) || item.path;
   return stories.toSorted((a, b) => {
     if (order !== "az" && order !== "za") {
       const left = time(a);
@@ -46,8 +50,8 @@ export function orderStories<T extends Story>(stories: T[], order: Order) {
       }
     }
     return (
-      titles.compare(title(a), title(b)) * (order === "za" ? -1 : 1) ||
-      a.path.localeCompare(b.path)
+      titles.compare(storyTitle(a), storyTitle(b)) *
+        (order === "za" ? -1 : 1) || a.path.localeCompare(b.path)
     );
   });
 }
@@ -55,13 +59,11 @@ export function orderStories<T extends Story>(stories: T[], order: Order) {
 export function StoryOrderSelect({
   order,
   search,
-  drafts,
   hasDates,
   onChange,
 }: {
   order: Order;
   search: boolean;
-  drafts: boolean;
   hasDates: boolean;
   onChange: (value: ReturnType<typeof storyOrder>) => void;
 }) {
@@ -80,7 +82,7 @@ export function StoryOrderSelect({
           value={key}
           disabled={!hasDates && key !== "az" && key !== "za"}
         >
-          {drafts && key === "updated" ? "Last saved" : label}
+          {label}
         </NativeSelectOption>
       ))}
     </NativeSelect>

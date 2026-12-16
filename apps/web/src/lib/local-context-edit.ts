@@ -90,7 +90,11 @@ function prefix(workspaceId: string, user: string) {
 }
 
 export function localEdits(workspaceId: string, user: string) {
-  const entries: { edit: LocalContextEdit; savedAt: number }[] = [];
+  const entries: {
+    edit: LocalContextEdit;
+    savedAt: number;
+    storageId: string;
+  }[] = [];
   const start = prefix(workspaceId, user);
   let keys: string[];
   try {
@@ -104,7 +108,11 @@ export function localEdits(workspaceId: string, user: string) {
       const { edit, savedAt } = JSON.parse(localStorage.getItem(key) ?? "null");
       const parsed = storedEditSchema.safeParse(edit);
       if (parsed.success && typeof savedAt === "number")
-        entries.push({ edit: parsed.data, savedAt });
+        entries.push({
+          edit: parsed.data,
+          savedAt,
+          storageId: key.slice(start.length),
+        });
     } catch {
       continue;
     }
@@ -116,20 +124,62 @@ export function rememberEdit(
   workspaceId: string,
   user: string,
   edit: LocalContextEdit,
+  storageId = edit.requestId,
 ) {
   try {
     localStorage.setItem(
-      prefix(workspaceId, user) + edit.requestId,
+      prefix(workspaceId, user) + storageId,
       JSON.stringify({ edit, savedAt: Date.now() }),
     );
     return true;
   } catch {
     toast({
       title:
-        "This device could not keep your edits. Save a draft before leaving.",
+        "This device could not keep your edits. Wait for a successful save before leaving.",
     });
     return false;
   }
+}
+
+export function reconcileStorySave(
+  workspaceId: string,
+  user: string,
+  id: string,
+  savedDraft: NonNullable<LocalContextEdit["savedDraft"]>,
+  current: boolean,
+  savedSignature?: string,
+) {
+  if (current) return forgetEdit(workspaceId, user, id);
+  const pending = localEdits(workspaceId, user).find(
+    ({ storageId }) => storageId === id,
+  );
+  if (pending) {
+    const { assistance, mergeReceiptId: _receipt, ...edit } = pending.edit;
+    rememberEdit(
+      workspaceId,
+      user,
+      {
+        ...edit,
+        savedDraft,
+        assistance:
+          assistance?.signature === savedSignature ? undefined : assistance,
+      },
+      id,
+    );
+  }
+}
+
+export function forgetRecoveredStory(
+  workspaceId: string,
+  user: string,
+  storageId: string,
+  recovered: LocalContextEdit,
+) {
+  const entry = localEdits(workspaceId, user).find(
+    (item) => item.storageId === storageId,
+  );
+  if (entry && JSON.stringify(entry.edit) === JSON.stringify(recovered))
+    forgetEdit(workspaceId, user, storageId);
 }
 
 export function forgetEdit(workspaceId: string, user: string, id: string) {
@@ -173,15 +223,18 @@ export function keepEditsAfterSubmission(
       JSON.stringify(entry.edit)
   )
     return true;
-  return rememberEdit(workspaceId, user, {
+  const kept = rememberEdit(workspaceId, user, {
     ...entry.edit,
     requestId: createUuid(),
   });
+  if (kept && entry.storageId !== requestId)
+    forgetRecoveredStory(workspaceId, user, entry.storageId, entry.edit);
+  return kept;
 }
 
 export function discardEdit(workspaceId: string, user: string, id: string) {
   const entry = localEdits(workspaceId, user).find(
-    ({ edit }) => edit.requestId === id,
+    ({ storageId }) => storageId === id,
   );
   if (!entry) return;
   const pending = submissionPending(workspaceId, user, id);
@@ -194,12 +247,12 @@ export function discardEdit(workspaceId: string, user: string, id: string) {
       onAction: () => {
         if (
           !localEdits(workspaceId, user).some(
-            ({ edit }) => edit.requestId === id,
+            ({ storageId }) => storageId === id,
           )
         ) {
           if (pending && !submissionPending(workspaceId, user, id, pending))
             return;
-          if (!rememberEdit(workspaceId, user, entry.edit))
+          if (!rememberEdit(workspaceId, user, entry.edit, id))
             submissionPending(workspaceId, user, id, false);
         }
         window.dispatchEvent(new Event("context-edits-changed"));
