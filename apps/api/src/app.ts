@@ -95,6 +95,7 @@ import Fastify, {
 } from "fastify";
 import { apiLogger } from "./logging.js";
 import { workspaceStorage } from "./workspace-storage.js";
+import { streamWorkspaceEvents } from "./workspace-events.js";
 import {
   cancelOidcLogin,
   registerOidcRoutes,
@@ -15111,13 +15112,6 @@ export async function createApp(options: AppOptions) {
         Connection: "keep-alive",
       });
       let cursor = lastEventId;
-      let interval: NodeJS.Timeout | undefined;
-      let heartbeat: NodeJS.Timeout | undefined;
-      const stopStream = () => {
-        if (interval) clearInterval(interval);
-        if (heartbeat) clearInterval(heartbeat);
-        if (!reply.raw.writableEnded) reply.raw.end();
-      };
       const writeEvents = async () => {
         return db.transaction(async (tx) => {
           await tx.execute(
@@ -15144,6 +15138,7 @@ export async function createApp(options: AppOptions) {
             )
             .orderBy(asc(sessionEvents.id))
             .limit(100);
+          if (reply.raw.destroyed || reply.raw.writableEnded) return false;
           for (const event of events) {
             cursor = event.id;
             reply.raw.write(
@@ -15153,22 +15148,9 @@ export async function createApp(options: AppOptions) {
           return true;
         });
       };
-      if (!(await writeEvents())) return stopStream();
-      let writing = false;
-      interval = setInterval(() => {
-        if (writing) return;
-        writing = true;
-        void writeEvents()
-          .then((allowed) => {
-            if (!allowed) stopStream();
-          })
-          .catch((error) => request.log.error(error))
-          .finally(() => {
-            writing = false;
-          });
-      }, 1000);
-      heartbeat = setInterval(() => reply.raw.write(": keepalive\n\n"), 15_000);
-      request.raw.on("close", stopStream);
+      await streamWorkspaceEvents(reply.raw, writeEvents, (error) =>
+        request.log.error(error),
+      );
     });
 
     app.addHook("onClose", async () => pool.end());
