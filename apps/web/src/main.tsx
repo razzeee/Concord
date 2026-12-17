@@ -168,7 +168,6 @@ import {
   storyTitle,
 } from "@/story-order";
 import { StoryList, StoryRow } from "@/components/story-list";
-import { FindGaps } from "@/components/find-gaps";
 import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
 import { ArtifactReturnLink } from "@/components/artifact-return-link";
 import { editableArtifactFields } from "@concord/context/editable";
@@ -2762,7 +2761,6 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   New document
                 </Link>
               )}
-            {contextReady && <FindGaps workspaceId={workspaceId} />}
             {contextReady && canProduct && !workspace?.archivedAt && (
               <Link
                 to="/$workspaceSlug/gaps"
@@ -4920,13 +4918,6 @@ function ArtifactPage() {
               <span className="capitalize text-foreground/80">
                 {artifact.type?.replaceAll("-", " ") ?? "Document"}
               </span>
-              {artifact.authoritative && !detail.data?.historical && (
-                <FindGaps
-                  workspaceId={workspaceId}
-                  documents={[artifact]}
-                  title={artifact.title ?? artifact.path}
-                />
-              )}
             </>
           ) : null}
         </nav>
@@ -11125,9 +11116,6 @@ function ProductStories({
               )}
               New story
             </Button>
-            {tab === "stories" && stories.data && (
-              <FindGaps workspaceId={workspaceId} documents={storyList} />
-            )}
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
