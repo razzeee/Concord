@@ -891,6 +891,27 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     },
   );
 
+  test("Story import access does not expose or allow changes to Code imports", async () => {
+    const [code] = await database.db
+      .insert(workspaceImports)
+      .values({ workspaceId, kind: "code", provider: "git" })
+      .returning();
+    const url = `/api/workspaces/${workspaceId}/imports`;
+    const headers = { cookie: poCookie };
+    const history = await app.inject({ url, headers });
+    expect(history.statusCode).toBe(200);
+    expect(history.json().imports).toEqual([]);
+    for (const action of ["cancel", "recover-review"]) {
+      const result = await app.inject({
+        method: "POST",
+        url: `${url}/${code!.id}/${action}`,
+        headers,
+      });
+      expect(result.statusCode).toBe(403);
+      expect(result.json().error.code).toBe("role_forbidden");
+    }
+  });
+
   test("enforces RBAC and capability gating across Code and Story import endpoints", async () => {
     await seedReadyWorkspaceRepos();
 
