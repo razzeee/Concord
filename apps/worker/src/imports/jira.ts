@@ -142,10 +142,7 @@ export async function fetchJiraIssues(
 ): Promise<ExternalIssueRecord[]> {
   const baseUrl = input.baseUrl.replace(/\/+$/, "");
   const maxIssues = options.maxIssues ?? DEFAULT_MAX_ISSUES;
-  const { fetchJson, checkCancelled } = createRateLimitedFetcher(
-    baseUrl,
-    options,
-  );
+  const { fetchJson } = createRateLimitedFetcher(baseUrl, options);
   const jql = `project = "${input.projectKey.replace(/"/g, "")}" ORDER BY created ASC`;
 
   const headers: Record<string, string> = {
@@ -174,7 +171,6 @@ export async function fetchJiraIssues(
       "updated",
     ];
     while (true) {
-      await checkCancelled();
       const res = await fetchJson(`${baseUrl}/rest/api/3/search/jql`, {
         method: "POST",
         headers,
@@ -254,7 +250,6 @@ export async function fetchJiraIssues(
   ];
 
   while (true) {
-    await checkCancelled();
     const res = await fetchJson(`${baseUrl}/rest/api/2/search`, {
       method: "POST",
       headers,

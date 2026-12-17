@@ -49,10 +49,7 @@ export async function fetchGitLabIssues(
   const { apiBase, webBase } = normalizeGitLabApiBase(input.baseUrl);
   const projectRef = encodeURIComponent(input.project.trim());
   const maxIssues = options.maxIssues ?? DEFAULT_MAX_ISSUES;
-  const { fetchJson, checkCancelled } = createRateLimitedFetcher(
-    apiBase,
-    options,
-  );
+  const { fetchJson } = createRateLimitedFetcher(apiBase, options);
   const headers: Record<string, string> = {
     "PRIVATE-TOKEN": input.token,
     Accept: "application/json",
@@ -150,7 +147,6 @@ export async function fetchGitLabIssues(
     if (options.onProgress) await options.onProgress(issues.length);
     let nextUrl = parseNextLink(firstRes.headers.get("link"));
     while (nextUrl) {
-      await checkCancelled();
       const res = await fetchJson(nextUrl, { method: "GET", headers });
       if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body)) {
         throw new StoryImportProviderError(
@@ -171,7 +167,6 @@ export async function fetchGitLabIssues(
     let nextUrl: string | null =
       `${apiBase}/projects/${projectRef}/issues?per_page=100&page=1`;
     while (nextUrl) {
-      await checkCancelled();
       const res = await fetchJson(nextUrl, { method: "GET", headers });
       if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body)) {
         throw new StoryImportProviderError(

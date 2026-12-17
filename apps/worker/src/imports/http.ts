@@ -13,7 +13,8 @@ import {
 } from "./types.js";
 
 export const DEFAULT_MAX_ISSUES = 5_000;
-const MAX_SINGLE_PAUSE_MS = 60_000;
+const MAX_BACKOFF_MS = 60_000;
+const CANCEL_POLL_MS = 5_000;
 const DEFAULT_BUDGET_MS = 10 * 60 * 1_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_ISSUE_PAGE_BYTES = 32 * 1024 * 1024;
@@ -27,7 +28,6 @@ export interface RateLimitedFetcher {
     url: string,
     init?: RequestInit,
   ) => Promise<{ status: number; headers: Headers; body: unknown }>;
-  checkCancelled: () => Promise<void>;
 }
 
 export function createRateLimitedFetcher(
@@ -50,7 +50,6 @@ export function createRateLimitedFetcher(
   };
 
   const fetchJson = async (url: string, init: RequestInit = {}) => {
-    await checkCancelled();
     try {
       if (new URL(url).origin !== origin) {
         throw new ImportSecurityError(
@@ -110,19 +109,26 @@ export function createRateLimitedFetcher(
         attempt += 1;
         const now = Date.now();
         const retryAt = parseRetryAt(response.headers, now);
-        const delayMs = Math.min(
-          MAX_SINGLE_PAUSE_MS,
-          retryAt
-            ? Math.max(0, retryAt.getTime() - now)
-            : 2_000 * Math.pow(2, attempt - 1),
-        );
-        if (Date.now() - startedAt + delayMs > budgetMs || attempt > 10) {
+        const delayMs = retryAt
+          ? Math.max(0, retryAt.getTime() - now)
+          : Math.min(MAX_BACKOFF_MS, 2_000 * Math.pow(2, attempt - 1));
+        if (now - startedAt + delayMs > budgetMs || attempt > 10) {
           throw new StoryImportProviderError(
             "rate_limited",
             "External issue tracker rate limit exceeded",
           );
         }
-        await sleep(delayMs);
+        const resumeAt = now + delayMs;
+        let remaining = delayMs;
+        while (options.isCancelled && remaining > CANCEL_POLL_MS) {
+          await sleep(CANCEL_POLL_MS);
+          await checkCancelled();
+          remaining = Math.min(
+            remaining - CANCEL_POLL_MS,
+            resumeAt - Date.now(),
+          );
+        }
+        if (remaining > 0) await sleep(remaining);
         continue;
       }
 
@@ -164,7 +170,7 @@ export function createRateLimitedFetcher(
     }
   };
 
-  return { fetchJson, checkCancelled };
+  return { fetchJson };
 }
 
 export { parseNextLink } from "@concord/git";

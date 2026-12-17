@@ -73,10 +73,7 @@ export async function fetchGitHubIssues(
     );
   }
   const maxIssues = options.maxIssues ?? DEFAULT_MAX_ISSUES;
-  const { fetchJson, checkCancelled } = createRateLimitedFetcher(
-    apiBase,
-    options,
-  );
+  const { fetchJson } = createRateLimitedFetcher(apiBase, options);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${input.token}`,
     Accept: "application/vnd.github+json",
@@ -89,7 +86,6 @@ export async function fetchGitHubIssues(
   const records: ExternalIssueRecord[] = [];
 
   while (nextUrl) {
-    await checkCancelled();
     const res = await fetchJson(nextUrl, { method: "GET", headers });
     if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body)) {
       throw new StoryImportProviderError(
