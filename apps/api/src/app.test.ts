@@ -3,6 +3,8 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:http";
 import sharp from "sharp";
+import { differs, oracleProperty, pass } from "@tanstack/oracles";
+import fc from "fast-check";
 import type { RepositorySnapshotReader } from "@concord/git";
 import {
   afterAll,
@@ -27,6 +29,7 @@ import {
   DEFAULT_THEME_CONFIG,
   commandLimits,
   commandRequestSchema,
+  type ContextDraft,
   type DraftArtifactInput,
 } from "@concord/contracts";
 import { recordCommandRequest } from "@concord/commands";
@@ -2858,6 +2861,167 @@ integration("walking-skeleton API", () => {
         outcome: "succeeded",
       },
     ]);
+  });
+
+  describe("shared story drafts", () => {
+    let workspaceId: string;
+    let editors: string[];
+    beforeEach(async () => {
+      editors = [await signIn(), await signIn("peer@example.com")];
+      const workspace = await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { origin, cookie: editors[0] },
+        payload: {
+          name: "Checkout",
+          slug: "checkout",
+          capabilities: ["core", "product"],
+        },
+      });
+      workspaceId = workspace.json().id;
+      const [peer] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "peer@example.com"));
+      await database.db.insert(workspaceMemberships).values({
+        workspaceId,
+        userId: peer!.id,
+        roles: ["product_owner"],
+      });
+      await database.db.insert(repositoryConnections).values({
+        workspaceId,
+        kind: "context",
+        url: "https://forge.example.test/team/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      });
+    });
+
+    oracleProperty({
+      id: "shared-draft-edits",
+      law: {
+        statement:
+          "Only an editor holding the latest draft version can save. Neither successful nor conflicting saves publish a revision.",
+        authority: "Shared draft PATCH and draft_changed in app.test.ts",
+        limits: "Two editors saving a new story between explicit reloads.",
+      },
+      histories: {
+        arbitrary: fc.array(
+          fc.record({
+            editor: fc.integer({ min: 0, max: 1 }),
+            reload: fc.boolean(),
+          }),
+          { minLength: 2, maxLength: 8 },
+        ),
+        fixed: [
+          {
+            name: "reject stale save then reload",
+            history: [
+              { editor: 0, reload: false },
+              { editor: 1, reload: false },
+              { editor: 1, reload: true },
+              { editor: 0, reload: false },
+            ],
+          },
+        ],
+        runs: 5,
+        fixedSeeds: [42],
+      },
+      async driver(steps, observe) {
+        const base = `/api/workspaces/${workspaceId}`;
+        const id = `story-${crypto.randomUUID()}`;
+        const artifact = {
+          id,
+          type: "story",
+          title: "Checkout",
+          status: "proposed",
+          owners: [],
+          capabilities: ["product"],
+          relationships: [],
+          markdown: "Initial",
+        };
+        const created = await app.inject({
+          method: "POST",
+          url: `${base}/drafts`,
+          headers: { origin, cookie: editors[0] },
+          payload: {
+            path: `context/product/stories/${id}.md`,
+            baseRevision: pinnedRevision,
+            artifact,
+          },
+        });
+        expect(created.statusCode, created.body).toBe(201);
+        const initial = created.json<ContextDraft>();
+        const url = `${base}/drafts/${initial.id}`;
+        const versions = editors.map(() => initial.updatedAt);
+        for (const [i, { editor, reload }] of steps.entries()) {
+          const headers = { origin, cookie: editors[editor] };
+          const read = async () =>
+            (await app.inject({ url, headers })).json<ContextDraft>();
+          if (reload) versions[editor] = (await read()).updatedAt;
+          const saved = await app.inject({
+            method: "PATCH",
+            url,
+            headers,
+            payload: {
+              ...artifact,
+              markdown: `Edit ${i}`,
+              expectedUpdatedAt: versions[editor],
+            },
+          });
+          if (saved.statusCode === 200)
+            versions[editor] = saved.json<ContextDraft>().updatedAt;
+          const draft = await read();
+          observe("save", {
+            status: saved.statusCode,
+            error: saved.json().error?.code,
+            markdown: draft.artifact.markdown,
+            published: draft.publishedRevision,
+          });
+        }
+        const [repository] = await database.db
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.workspaceId, workspaceId));
+        observe("revision", repository?.currentRevision);
+      },
+      model(steps) {
+        let lastEditor: number | undefined;
+        let markdown = "Initial";
+        return steps.map(({ editor, reload }, i) => {
+          const stale =
+            lastEditor !== undefined && lastEditor !== editor && !reload;
+          if (!stale) {
+            lastEditor = editor;
+            markdown = `Edit ${i}`;
+          }
+          return {
+            status: stale ? 409 : 200,
+            error: stale ? "draft_changed" : undefined,
+            markdown,
+            published: null,
+          };
+        });
+      },
+      check(_, trace, expected) {
+        return (
+          differs(
+            "save",
+            "optimistic concurrency",
+            trace.slice(0, -1).map((entry) => entry.value),
+            expected,
+          ) ??
+          differs(
+            "revision",
+            "publication",
+            trace.at(-1)?.value,
+            pinnedRevision,
+          ) ??
+          pass
+        );
+      },
+    });
   });
 
   test("editors can propose selected findings without publishing the story", async () => {

@@ -16,6 +16,8 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test, vi } from "vitest";
+import { differs, oracleProperty, pass } from "@tanstack/oracles";
+import fc from "fast-check";
 import {
   commandExecutionRequestSchema,
   commandLimits,
@@ -850,6 +852,33 @@ test("a permanent denial wins against a concurrent late verification grant on an
   }
 });
 
+function signedCancellation(
+  fixture: Awaited<ReturnType<typeof signedExecutionFixture>>,
+) {
+  const cancellation = {
+    version: "command-cancellation-v1",
+    requestOperationId: crypto.randomUUID(),
+    executionOperationId: fixture.input.executionOperationId,
+    policyDecisionId: fixture.input.policyDecisionId,
+    commandDigest: fixture.input.commandDigest,
+  };
+  const body = JSON.stringify(cancellation);
+  const route = `/commands/executions/${cancellation.executionOperationId}/cancel`;
+  return () => ({
+    method: "POST" as const,
+    url: route,
+    payload: body,
+    headers: {
+      authorization: `Bearer ${fixture.token}`,
+      "content-type": "application/json",
+      ...signCommandRequest(
+        { ...cancellation, body, method: "POST", route },
+        { keyId: "v1", key: fixture.key },
+      ),
+    },
+  });
+}
+
 test("cancellation after the grant-before-launch crash gap requires authoritative runtime proof, not recover null", async () => {
   const fixture = await signedExecutionFixture();
   const root = await mkdtemp(join(tmpdir(), "command-cancel-gap-"));
@@ -874,29 +903,8 @@ test("cancellation after the grant-before-launch crash gap requires authoritativ
     commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision },
   };
   let app = await createRunnerAppWithRuntimeStub(options);
-  const cancellation = {
-    version: "command-cancellation-v1",
-    requestOperationId: crypto.randomUUID(),
-    executionOperationId: fixture.input.executionOperationId,
-    policyDecisionId: fixture.input.policyDecisionId,
-    commandDigest: fixture.input.commandDigest,
-  };
-  const body = JSON.stringify(cancellation),
-    route = `/commands/executions/${cancellation.executionOperationId}/cancel`;
-  const cancel = () =>
-    app.inject({
-      method: "POST",
-      url: route,
-      payload: body,
-      headers: {
-        authorization: `Bearer ${fixture.token}`,
-        "content-type": "application/json",
-        ...signCommandRequest(
-          { ...cancellation, body, method: "POST", route },
-          { keyId: "v1", key: fixture.key },
-        ),
-      },
-    });
+  const cancellation = signedCancellation(fixture);
+  const cancel = () => app.inject(cancellation());
   try {
     expect((await app.inject(fixture.post())).statusCode).toBe(503);
     await app.close();
@@ -1004,52 +1012,194 @@ test.each([false, true])(
   },
 );
 
+function completedReceipt(
+  fixture: Awaited<ReturnType<typeof signedExecutionFixture>>,
+): CommandResult {
+  const artifact = (name: string) => ({
+    bucket: "concord-results",
+    key: `${fixture.input.objectPrefix}/${name}`,
+    bytes: 0,
+    mediaType: "application/octet-stream" as const,
+    checksum:
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  });
+  return {
+    version: "command-result-v1",
+    executionOperationId: fixture.input.executionOperationId,
+    commandDigest: fixture.input.commandDigest,
+    verificationDigest: "b".repeat(64),
+    state: "completed",
+    reason: "process_exited",
+    exitCode: 17,
+    signal: null,
+    limits: commandLimits,
+    runtime: {
+      kind: "rootless-podman",
+      imageDigest: `sha256:${"a".repeat(64)}`,
+    },
+    stdout: {
+      head: "",
+      tail: "",
+      omittedBytes: 0,
+      artifact: artifact("stdout"),
+    },
+    stderr: {
+      head: "",
+      tail: "",
+      omittedBytes: 0,
+      artifact: artifact("stderr"),
+    },
+    diff: artifact("diff"),
+    changedFiles: { complete: true, files: [] },
+    cleanup: "completed",
+    startedAt: "2026-09-06T00:00:00.000Z",
+    completedAt: "2026-09-06T00:00:01.000Z",
+    sourceCleanup: "completed",
+  };
+}
+
+oracleProperty({
+  id: "command-retry",
+  owns: ["src/commands.ts#registerCommandRoutes"],
+  law: {
+    statement:
+      "One operation launches at most once. Retries preserve the first terminal outcome even after a lost response, cancellation or runner restart.",
+    authority: "Signed retries and cancellation in commands.test.ts",
+    limits:
+      "One signed execution with simulated verification and a recoverable runtime receipt.",
+  },
+  histories: {
+    arbitrary: fc.array(
+      fc.constantFrom(
+        "approve" as const,
+        "deny" as const,
+        "interrupt" as const,
+        "cancel" as const,
+        "restart" as const,
+      ),
+      { minLength: 1, maxLength: 7 },
+    ),
+    fixed: [
+      {
+        name: "lost reply before restart",
+        history: ["interrupt", "restart", "cancel", "approve", "approve"],
+      },
+      {
+        name: "cancel before delivery",
+        history: ["cancel", "restart", "approve", "cancel"],
+      },
+      {
+        name: "denial survives approval",
+        history: ["deny", "restart", "approve"],
+      },
+    ],
+    runs: 10,
+    fixedSeeds: [42],
+  },
+  async driver(history, observe) {
+    const fixture = await signedExecutionFixture();
+    const cancel = signedCancellation(fixture);
+    const root = await mkdtemp(join(tmpdir(), "command-retry-"));
+    let launches = 0;
+    let receipt: CommandResult | null = null;
+    let approved = true;
+    let interrupt = false;
+    const runtime: CommandRuntime = {
+      available: async () => true,
+      reconcile: async () => ({
+        state: receipt ? "existing" : "safe_to_create",
+      }),
+      recover: async () => receipt,
+      fenceStart: async () => ({ state: receipt ? "started" : "not_started" }),
+      cancel: async () => ({ state: receipt ? "started" : "not_started" }),
+      execute: async (_request, _digest, _sources, launch) => {
+        const result = await launch(async () => {
+          launches++;
+          receipt = completedReceipt(fixture);
+          return receipt;
+        });
+        if (interrupt) throw new Error("Lost runtime reply");
+        return result;
+      },
+    };
+    const open = () =>
+      createRunnerAppWithRuntimeStub({
+        checkoutRoot: root,
+        token: fixture.token,
+        logger: false,
+        commands: {
+          signingKeys: { v1: fixture.key },
+          runtime,
+          verifyDecision: async () =>
+            approved
+              ? { verified: true, verificationDigest: "b".repeat(64) }
+              : { verified: false },
+        },
+      });
+    let app = await open();
+    try {
+      for (const step of [...history, "approve", "restart", "approve"]) {
+        if (step === "restart") {
+          await app.close();
+          app = await open();
+          continue;
+        }
+        approved = step !== "deny";
+        interrupt = step === "interrupt";
+        const response = await app.inject(
+          step === "cancel" ? cancel() : fixture.post(),
+        );
+        const body = response.json();
+        observe(step, {
+          launches,
+          status: response.statusCode,
+          outcome:
+            step === "cancel" ? body.started : (body.state ?? body.reason),
+        });
+      }
+    } finally {
+      await app.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  model(history) {
+    const requests = [...history, "approve", "approve"].filter(
+      (step) => step !== "restart",
+    );
+    const first = requests[0];
+    const outcome =
+      first === "cancel"
+        ? "cancelled"
+        : first === "deny"
+          ? "verification_denied"
+          : "completed";
+    const started = outcome === "completed";
+    return requests.map((step, i) => {
+      const lost = i === 0 && first === "interrupt";
+      return {
+        checkpoint: step,
+        value: {
+          launches: Number(started),
+          status: lost ? 503 : 200,
+          outcome: step === "cancel" ? started : lost ? undefined : outcome,
+        },
+      };
+    });
+  },
+  check(_, trace, expected) {
+    return (
+      differs("retry", "stable receipt and launch count", trace, expected) ??
+      pass
+    );
+  },
+});
+
 test.each([false, true])(
   "denied re-verification preserves an existing sandbox receipt, immediately collectable=%s",
   async (immediate) => {
     const fixture = await signedExecutionFixture();
     const root = await mkdtemp(join(tmpdir(), "command-revoked-existing-"));
-    const artifact = (name: string) => ({
-      bucket: "concord-results",
-      key: `${fixture.input.objectPrefix}/${name}`,
-      bytes: 0,
-      mediaType: "application/octet-stream" as const,
-      checksum:
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    });
-    const receipt: CommandResult = {
-      version: "command-result-v1",
-      executionOperationId: fixture.input.executionOperationId,
-      commandDigest: fixture.input.commandDigest,
-      verificationDigest: "b".repeat(64),
-      state: "completed",
-      reason: "process_exited",
-      exitCode: 17,
-      signal: null,
-      limits: commandLimits,
-      runtime: {
-        kind: "rootless-podman",
-        imageDigest: `sha256:${"a".repeat(64)}`,
-      },
-      stdout: {
-        head: "",
-        tail: "",
-        omittedBytes: 0,
-        artifact: artifact("stdout"),
-      },
-      stderr: {
-        head: "",
-        tail: "",
-        omittedBytes: 0,
-        artifact: artifact("stderr"),
-      },
-      diff: artifact("diff"),
-      changedFiles: { complete: true, files: [] },
-      cleanup: "completed",
-      startedAt: "2026-09-06T00:00:00.000Z",
-      completedAt: "2026-09-06T00:00:01.000Z",
-    };
-    receipt.sourceCleanup = "completed";
+    const receipt = completedReceipt(fixture);
     let collected: CommandResult | null = null;
     const runtime = {
       available: vi.fn(async () => true),
