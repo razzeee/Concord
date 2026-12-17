@@ -818,10 +818,8 @@ export function InteractiveWorkbenchPanel({
     {
       query: {
         refetchInterval: 10_000,
-        ...(threadFilter && {
-          queryFn: ({ signal }) =>
-            loadWorkbenchThreads(workspaceId, threadFilter, signal),
-        }),
+        queryFn: ({ signal }) =>
+          loadWorkbenchThreads(workspaceId, threadFilter ?? {}, signal),
       },
     },
   );
@@ -1396,7 +1394,11 @@ export function InteractiveWorkbenchPanel({
       ?.kind;
   const repositoryKind = knownRepositoryKind ?? "primary_application";
   const canOpenEvidence =
-    canEditRun && thread?.status === "active" && repositoryKind !== "context";
+    canEdit &&
+    canAccessProfile &&
+    !historyOnly &&
+    thread?.status === "active" &&
+    repositoryKind !== "context";
   const evidence =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence(
       workspaceId,
@@ -2853,11 +2855,13 @@ export function InteractiveWorkbenchPanel({
                 </Button>
                 {canOpenEvidence && (
                   <>
-                    <PreviewDialog
-                      key={`preview-${thread.id}`}
-                      workspaceId={workspaceId}
-                      threadId={thread.id}
-                    />
+                    {canEditRun && (
+                      <PreviewDialog
+                        key={`preview-${thread.id}`}
+                        workspaceId={workspaceId}
+                        threadId={thread.id}
+                      />
+                    )}
                     <EvidenceDialog
                       key={`evidence-${thread.id}`}
                       workspaceId={workspaceId}
@@ -3052,7 +3056,7 @@ export function InteractiveWorkbenchPanel({
                       sourceGeneration={remotePrs.data?.sourceGeneration}
                     />
                   )}
-                {canManageRun && thread.status === "settled" ? (
+                {canManageThread && thread.status === "settled" ? (
                   <Button
                     type="button"
                     size="compact"
@@ -3129,7 +3133,7 @@ export function InteractiveWorkbenchPanel({
                           Reset context
                         </DropdownMenuItem>
                       ) : null}
-                      {canManageRun && thread.status === "active" ? (
+                      {canManageThread && thread.status === "active" ? (
                         <DropdownMenuItem
                           disabled={
                             updateThread.isPending ||
@@ -3142,7 +3146,7 @@ export function InteractiveWorkbenchPanel({
                           <CircleCheckIcon className="size-3.5" />
                           Mark as settled
                         </DropdownMenuItem>
-                      ) : canManageRun && thread.status === "settled" ? (
+                      ) : canManageThread && thread.status === "settled" ? (
                         <DropdownMenuItem
                           disabled={updateThread.isPending}
                           onSelect={() => setThreadStatus(thread.id, "active")}

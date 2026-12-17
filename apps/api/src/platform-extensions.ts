@@ -355,9 +355,7 @@ import {
 } from "./workspace-access-token-auth.js";
 import {
   type ScheduleRouteDependencies,
-  parkedOnAgentQuestion,
   syncScheduledRunStatusForThread,
-  waitingForCommandApproval,
 } from "./schedules.js";
 import { workbenchSignals } from "./workbench-signals.js";
 import {
@@ -9674,91 +9672,119 @@ export function registerPlatformExtensionRoutes(
         isNotNull(interactiveThreads.scheduleId),
         isNotNull(interactiveThreads.scheduleRunId),
       )!;
-      const scheduledFilter =
-        query.scheduled === "true"
-          ? scheduledThread
-          : query.scheduled === "false"
-            ? not(scheduledThread)
-            : query.active || query.storyArtifactId || query.storyPath
-              ? undefined
-              : or(
-                  not(scheduledThread),
-                  and(
-                    eq(workspaceScheduleRuns.status, "waiting_for_attention"),
-                    inArray(workspaceScheduleRuns.statusReason, [
-                      parkedOnAgentQuestion,
-                      waitingForCommandApproval,
-                    ]),
-                  ),
-                );
-      const [candidates, pendingApprovalsByThread, workspaceSlug] =
-        await Promise.all([
-          db
-            .select({
-              thread: interactiveThreads,
-              cursorTime: sql<string>`to_char(${interactiveThreads.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
-              creatorName: users.name,
-              creatorEmail: users.email,
-              creatorDeleted: users.deletedAt,
-              profileProvider: workspaceAgentProfiles.provider,
-              profileModel: workspaceAgentProfiles.model,
-              profile: {
-                scope: workspaceAgentProfiles.scope,
-                ownerUserId: workspaceAgentProfiles.ownerUserId,
-                enabled: workspaceAgentProfiles.enabled,
-              },
-              scheduleName: workspaceSchedules.name,
-            })
-            .from(interactiveThreads)
-            .leftJoin(
-              workspaceScheduleRuns,
-              eq(interactiveThreads.scheduleRunId, workspaceScheduleRuns.id),
-            )
-            .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
-            .leftJoin(
-              workspaceAgentProfiles,
-              eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
-            )
-            .leftJoin(
-              workspaceSchedules,
-              eq(interactiveThreads.scheduleId, workspaceSchedules.id),
-            )
-            .where(
-              and(
-                eq(interactiveThreads.workspaceId, ctx.workspaceId),
-                query.active
-                  ? eq(interactiveThreads.status, "active")
+      const pendingApprovalsByThread = await countPendingWorkbenchApprovals(
+        ctx.workspaceId,
+      );
+      const liveStatusByThread = new Map<
+        string,
+        Awaited<ReturnType<typeof readThreadLiveStatus>>
+      >();
+      async function loadLiveStatus({
+        id,
+        storagePath,
+      }: Pick<typeof interactiveThreads.$inferSelect, "id" | "storagePath">) {
+        if (!liveStatusByThread.has(id))
+          liveStatusByThread.set(
+            id,
+            await readThreadLiveStatus(id, storagePath),
+          );
+      }
+      let scheduledFilter;
+      if (query.scheduled !== undefined) {
+        scheduledFilter =
+          query.scheduled === "true" ? scheduledThread : not(scheduledThread);
+      } else if (!query.active && !query.storyArtifactId && !query.storyPath) {
+        const waiting = await db
+          .select({
+            id: interactiveThreads.id,
+            storagePath: interactiveThreads.storagePath,
+          })
+          .from(interactiveThreads)
+          .innerJoin(
+            workspaceScheduleRuns,
+            eq(interactiveThreads.scheduleRunId, workspaceScheduleRuns.id),
+          )
+          .where(
+            and(
+              eq(interactiveThreads.workspaceId, ctx.workspaceId),
+              eq(workspaceScheduleRuns.status, "waiting_for_attention"),
+            ),
+          );
+        await Promise.all(waiting.map(loadLiveStatus));
+        const actionable = waiting
+          .filter(
+            ({ id }) =>
+              pendingApprovalsByThread.has(id) ||
+              liveStatusByThread.get(id)?.pendingQuestionCount,
+          )
+          .map(({ id }) => id);
+        scheduledFilter = or(
+          not(scheduledThread),
+          inArray(interactiveThreads.id, actionable),
+        );
+      }
+      const [candidates, workspaceSlug] = await Promise.all([
+        db
+          .select({
+            thread: interactiveThreads,
+            cursorTime: sql<string>`to_char(${interactiveThreads.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+            creatorName: users.name,
+            creatorEmail: users.email,
+            creatorDeleted: users.deletedAt,
+            profileProvider: workspaceAgentProfiles.provider,
+            profileModel: workspaceAgentProfiles.model,
+            profile: {
+              scope: workspaceAgentProfiles.scope,
+              ownerUserId: workspaceAgentProfiles.ownerUserId,
+              enabled: workspaceAgentProfiles.enabled,
+            },
+            scheduleName: workspaceSchedules.name,
+          })
+          .from(interactiveThreads)
+          .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
+          .leftJoin(
+            workspaceAgentProfiles,
+            eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
+          )
+          .leftJoin(
+            workspaceSchedules,
+            eq(interactiveThreads.scheduleId, workspaceSchedules.id),
+          )
+          .where(
+            and(
+              eq(interactiveThreads.workspaceId, ctx.workspaceId),
+              query.active
+                ? eq(interactiveThreads.status, "active")
+                : undefined,
+              cursorUpdatedAt
+                ? sql`(${interactiveThreads.updatedAt}, ${interactiveThreads.id}) < (${cursorUpdatedAt}::timestamptz, ${cursorThreadId}::uuid)`
+                : undefined,
+              scheduledFilter ?? undefined,
+              or(
+                query.storyArtifactId
+                  ? eq(
+                      interactiveThreads.storyArtifactId,
+                      query.storyArtifactId,
+                    )
                   : undefined,
-                cursorUpdatedAt
-                  ? sql`(${interactiveThreads.updatedAt}, ${interactiveThreads.id}) < (${cursorUpdatedAt}::timestamptz, ${cursorThreadId}::uuid)`
+                query.storyPath
+                  ? and(
+                      query.storyArtifactId
+                        ? isNull(interactiveThreads.storyArtifactId)
+                        : undefined,
+                      eq(interactiveThreads.storyPath, query.storyPath),
+                    )
                   : undefined,
-                scheduledFilter ?? undefined,
-                or(
-                  query.storyArtifactId
-                    ? eq(
-                        interactiveThreads.storyArtifactId,
-                        query.storyArtifactId,
-                      )
-                    : undefined,
-                  query.storyPath
-                    ? and(
-                        query.storyArtifactId
-                          ? isNull(interactiveThreads.storyArtifactId)
-                          : undefined,
-                        eq(interactiveThreads.storyPath, query.storyPath),
-                      )
-                    : undefined,
-                ),
               ),
-            )
-            .orderBy(
-              desc(interactiveThreads.updatedAt),
-              desc(interactiveThreads.id),
-            )
-            .limit(pageSize + 1),
-          countPendingWorkbenchApprovals(ctx.workspaceId),
-          loadWorkspaceSlug(ctx.workspaceId),
-        ]);
+            ),
+          )
+          .orderBy(
+            desc(interactiveThreads.updatedAt),
+            desc(interactiveThreads.id),
+          )
+          .limit(pageSize + 1),
+        loadWorkspaceSlug(ctx.workspaceId),
+      ]);
       const rows = candidates.slice(0, pageSize);
       const last = rows.at(-1);
       if (candidates.length > pageSize && last) {
@@ -9767,18 +9793,10 @@ export function registerPlatformExtensionRoutes(
           `${last.cursorTime}~${last.thread.id}`,
         );
       }
-      const liveStatusByThread = new Map(
-        await Promise.all(
-          rows
-            .filter(({ thread: r }) => r.status === "active")
-            .map(
-              async ({ thread: r }) =>
-                [
-                  r.id,
-                  await readThreadLiveStatus(r.id, r.storagePath),
-                ] as const,
-            ),
-        ),
+      await Promise.all(
+        rows
+          .filter(({ thread }) => thread.status === "active")
+          .map(({ thread }) => loadLiveStatus(thread)),
       );
       const currentStories = await findThreadsWithUnchangedStories(
         ctx.workspaceId,
@@ -10948,7 +10966,7 @@ export function registerPlatformExtensionRoutes(
   }
   for (const path of [previewPath, `${previewPath}/step`, evidencePath]) {
     app.post(path, async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Engineering access is required.",
@@ -10966,7 +10984,7 @@ export function registerPlatformExtensionRoutes(
       const owner = { actorId: ctx.user.id, threadId: thread.id };
       const authorize = () =>
         db.transaction(async (tx) => {
-          await requireCurrentThreadAccess(
+          await requireCurrentThreadWithWorktree(
             tx,
             ctx,
             thread,
@@ -11066,7 +11084,7 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/private-requests/:commandId",
     async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Engineering access is required.",
@@ -11167,10 +11185,10 @@ export function registerPlatformExtensionRoutes(
       if (parsed.data.permissionMode === "full_access") {
         requireFullAccessApprovalPermission(ctx);
       }
-      const titleOnly = Object.keys(parsed.data).every(
-        (key) => key === "title",
-      );
-      if (!titleOnly) await requireThreadWorktree(access.thread);
+      const fields = Object.keys(parsed.data);
+      const titleOnly = fields.every((key) => key === "title");
+      if (fields.some((key) => key !== "title" && key !== "status"))
+        await requireThreadWorktree(access.thread);
       const selection = titleOnly
         ? null
         : await resolveMutationProfile(
@@ -12337,7 +12355,7 @@ export function registerPlatformExtensionRoutes(
     return { ctx, thread };
   }
 
-  async function requireEngineeringThread(
+  async function requireEngineeringThreadWithWorktree(
     ...args: Parameters<typeof requireEngineeringThreadAccess>
   ) {
     const access = await requireEngineeringThreadAccess(...args);
@@ -12506,7 +12524,7 @@ export function registerPlatformExtensionRoutes(
       "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments",
       { bodyLimit: WORKBENCH_MAX_FILE_BYTES + 1024 },
       async (request, reply) => {
-        const access = await requireEngineeringThread(
+        const access = await requireEngineeringThreadWithWorktree(
           request,
           reply,
           "Your workspace role cannot upload files to interactive threads",
@@ -12549,7 +12567,7 @@ export function registerPlatformExtensionRoutes(
   app.delete(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments/:attachmentId",
     async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Your workspace role cannot remove uploaded files from interactive threads",
@@ -12859,7 +12877,7 @@ export function registerPlatformExtensionRoutes(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/messages",
     { bodyLimit: WORKBENCH_MESSAGE_BODY_LIMIT_BYTES },
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Your workspace role cannot message interactive threads",
@@ -13009,6 +13027,14 @@ export function registerPlatformExtensionRoutes(
     return current;
   }
 
+  async function requireCurrentThreadWithWorktree(
+    ...args: Parameters<typeof requireCurrentThreadAccess>
+  ) {
+    const { access, current } = await requireCurrentThreadAccess(...args);
+    await requireThreadWorktree(current);
+    return access;
+  }
+
   async function requireCurrentThreadAccess(
     tx: ReviewTransaction,
     ctx: WorkspaceActorContext,
@@ -13018,7 +13044,6 @@ export function registerPlatformExtensionRoutes(
   ) {
     const access = await requireCurrentEngineeringAccess(tx, ctx, sessionToken);
     const current = await findWorkspaceThread(ctx.workspaceId, thread.id, tx);
-    await requireThreadWorktree(current);
     assertThreadActive(current);
     if (
       current.agentProfileId !== thread.agentProfileId ||
@@ -13054,7 +13079,7 @@ export function registerPlatformExtensionRoutes(
         true,
         tx,
       );
-    return access;
+    return { access, current };
   }
 
   async function submitWorkbenchMessage(
@@ -13329,7 +13354,7 @@ export function registerPlatformExtensionRoutes(
           confirmation || (target && finding)
             ? ({ prepareModel, submit }) =>
                 db.transaction(async (tx) => {
-                  const access = await requireCurrentThreadAccess(
+                  const access = await requireCurrentThreadWithWorktree(
                     tx,
                     ctx,
                     thread,
@@ -13904,7 +13929,7 @@ export function registerPlatformExtensionRoutes(
     );
   });
   app.post(stackPath, async (request, reply) => {
-    const access = await requireEngineeringThread(
+    const access = await requireEngineeringThreadWithWorktree(
       request,
       reply,
       "Engineering permission required.",
@@ -13923,7 +13948,7 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/commands/:commandId/cancel-wait",
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Your workspace role cannot cancel a wait",
@@ -14006,7 +14031,7 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/waits/:watchId/cancel",
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Your workspace role cannot cancel a wait",
@@ -14043,7 +14068,7 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/abort",
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Your workspace role cannot abort interactive threads",
@@ -14074,7 +14099,7 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/compact",
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Your workspace role cannot compact interactive threads",
@@ -14100,7 +14125,7 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/reset",
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Your workspace role cannot reset interactive threads",
@@ -14154,7 +14179,7 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/retry",
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadWithWorktree(
         request,
         reply,
         "Your workspace role cannot retry interactive threads",
@@ -14959,7 +14984,7 @@ export function registerPlatformExtensionRoutes(
         (request.params as { threadId: string }).threadId,
       );
       await db.transaction((tx) =>
-        requireCurrentThreadAccess(
+        requireCurrentThreadWithWorktree(
           tx,
           ctx,
           thread,
@@ -15150,7 +15175,7 @@ export function registerPlatformExtensionRoutes(
         sourceGeneration: codeRepo.sourceGeneration,
       };
       const requirePushAccess = async (tx: ReviewTransaction) => {
-        await requireCurrentThreadAccess(
+        await requireCurrentThreadWithWorktree(
           tx,
           ctx,
           thread,
@@ -15387,7 +15412,7 @@ export function registerPlatformExtensionRoutes(
             });
           if (!thread.reviewHandoff) return await push();
           return await db.transaction(async (tx) => {
-            await requireCurrentThreadAccess(
+            await requireCurrentThreadWithWorktree(
               tx,
               ctx,
               thread,

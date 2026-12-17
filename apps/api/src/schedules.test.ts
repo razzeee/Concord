@@ -6,6 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locks } from "node:worker_threads";
+import { commandLimits } from "@concord/contracts";
 import { workbenchActions } from "./workbench-actions.js";
 import {
   scheduleDispatchToken,
@@ -17,6 +18,7 @@ import {
   analysisSessionAttempts,
   analysisSessions,
   auditEvents,
+  commandPolicyDecisions,
   commandRequests,
   createDatabase,
   gitForgeConnections,
@@ -1586,6 +1588,13 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
 
   test("manual Run now, branch naming, parked question split RBAC, cancel, no-op cleanup, and thread-preserving delete", async () => {
     const fakeSession = makeFakeSessionHandle();
+    vi.spyOn(workbench, "readThreadLiveStatus").mockImplementation(async () => {
+      const snapshot = await fakeSession.snapshot();
+      return {
+        busy: snapshot.busy,
+        pendingQuestionCount: snapshot.pendingQuestions.length,
+      };
+    });
     const removeWorktreeSpy = vi
       .spyOn(workbench, "removeSessionWorktree")
       .mockResolvedValue(undefined);
@@ -1800,7 +1809,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       origin: { kind: "task", taskId: `workbench:${threadId}` },
       instruction: "Workbench command: pnpm test",
       capabilities: ["core"],
-      status: "running",
+      status: "waiting_for_approval",
       attemptCount: 1,
       executionProvenance: {
         agent: "pi-durable",
@@ -1854,6 +1863,18 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       },
     });
 
+    const createdAt = new Date();
+    await database.db.insert(commandPolicyDecisions).values({
+      commandId: cmdId,
+      commandDigest: "b".repeat(64),
+      policyVersion: "v1",
+      ruleId: "test",
+      outcome: "approval_required",
+      reason: "Review required",
+      limits: commandLimits,
+      createdAt,
+      expiresAt: new Date(createdAt.getTime() + 900_000),
+    });
     await syncScheduledRunStatusForThread(
       database.db,
       threadId,
@@ -1872,6 +1893,15 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       approvalDetail.json().runs.find((r: { id: string }) => r.id === run.id)
         .status,
     ).toBe("waiting_for_attention");
+
+    await database.db
+      .update(commandPolicyDecisions)
+      .set({ createdAt: new Date(0), expiresAt: new Date(900_000) })
+      .where(eq(commandPolicyDecisions.commandId, cmdId));
+    expect(await listedThread()).toBeUndefined();
+    expect(await listedThread("?scheduled=true")).toMatchObject({
+      pendingApprovalCount: 0,
+    });
 
     const poApproveCommand = await app.inject({
       method: "POST",

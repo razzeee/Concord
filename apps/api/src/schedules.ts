@@ -67,8 +67,8 @@ import { withThreadMutation } from "./workbench-thread-lock.js";
 import { scheduleDispatchToken } from "@concord/commands/protocol";
 
 type Db = ReturnType<typeof createDatabase>["db"];
-export const waitingForCommandApproval = "Waiting for command approval";
-export const parkedOnAgentQuestion = "Parked on agent question";
+const waitingForCommandApproval = "Waiting for command approval";
+const parkedOnAgentQuestion = "Parked on agent question";
 const unconfirmedLaunch =
   "Launch unconfirmed. Check the original Workbench journal before continuing.";
 

@@ -3903,6 +3903,44 @@ describe.skipIf(!url)(
             ]),
           },
         });
+        await completeApplicationIndex();
+        const threadUrl = `/api/workspaces/${workspaceId}/workbench/threads/${id}`;
+        const screenshot = {
+          id: randomUUID(),
+          kind: "screenshot",
+          author: "Sam",
+          createdAt: new Date().toISOString(),
+          capture: "a".repeat(64),
+          revision: baseRevision,
+          viewport: { width: 800, height: 600 },
+          theme: "light",
+        };
+        await database.db.insert(auditEvents).values({
+          workspaceId,
+          actorId: teammateId,
+          action: "workbench.exploratory_evidence",
+          targetType: "thread",
+          targetId: id!,
+          requestId: randomUUID(),
+          outcome: "succeeded",
+          metadata: screenshot,
+        });
+        const evidence = await app.inject({
+          url: `${threadUrl}/preview/evidence`,
+          headers,
+        });
+        expect(evidence.statusCode, evidence.body).toBe(200);
+        expect(evidence.json()).toEqual([screenshot]);
+        for (const status of ["settled", "active"]) {
+          const change = await app.inject({
+            method: "PATCH",
+            url: threadUrl,
+            headers,
+            payload: { status },
+          });
+          expect(change.statusCode, change.body).toBe(200);
+          expect(change.json().status).toBe(status);
+        }
         expect(await workbench.getCachedInteractiveSession(id!)).toBeFalsy();
         expect((await submit({ action: "clear", version: 1 })).statusCode).toBe(
           200,
