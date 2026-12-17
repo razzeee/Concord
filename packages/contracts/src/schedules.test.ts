@@ -1,14 +1,31 @@
 import { expect, test } from "vitest";
-import { scheduleInstant } from "./schedules.js";
+import {
+  previewScheduleTimingInputSchema,
+  scheduleInstant,
+} from "./schedules.js";
+
+test("one-off previews require a UTC instant rather than a server-local date", () => {
+  const preview = { triggerKind: "once", timezone: "America/New_York" };
+  expect(
+    previewScheduleTimingInputSchema.safeParse({
+      ...preview,
+      runAt: "2030-03-10T02:30",
+    }).success,
+  ).toBe(false);
+  expect(
+    previewScheduleTimingInputSchema.safeParse({
+      ...preview,
+      runAt: "2030-03-10T07:30:00Z",
+    }).success,
+  ).toBe(true);
+});
 
 test("one-off local times reject gaps and choose the first instant during an overlap", () => {
-  expect(
-    scheduleInstant(Date.UTC(2026, 2, 8, 2, 30), "America/New_York"),
-  ).toBeNull();
-  expect(
-    scheduleInstant(Date.UTC(2026, 9, 25, 2, 30), "Europe/Berlin"),
-  ).toEqual(new Date("2026-10-25T00:30:00Z"));
-  expect(scheduleInstant(Date.UTC(2026, 0, 1, 0, 0), "Asia/Kathmandu")).toEqual(
+  expect(scheduleInstant("2026-03-08T02:30", "America/New_York")).toBeNull();
+  expect(scheduleInstant("2026-10-25T02:30", "Europe/Berlin")).toEqual(
+    new Date("2026-10-25T00:30:00Z"),
+  );
+  expect(scheduleInstant("2026-01-01T00:00", "Asia/Kathmandu")).toEqual(
     new Date("2025-12-31T18:15:00Z"),
   );
 });

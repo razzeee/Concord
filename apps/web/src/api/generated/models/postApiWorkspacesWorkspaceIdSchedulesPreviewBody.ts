@@ -11,7 +11,6 @@ export type PostApiWorkspacesWorkspaceIdSchedulesPreviewBody = {
   agentProfileId?: string;
   triggerKind: PostApiWorkspacesWorkspaceIdSchedulesPreviewBodyTriggerKind;
   cronExpression?: string | null;
-  /** @nullable */
   runAt?: string | null;
   /**
      * @minLength 1

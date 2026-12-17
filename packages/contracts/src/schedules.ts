@@ -7,9 +7,10 @@ export function scheduleLocalDate(date: Date, timezone: string) {
 }
 
 export function scheduleInstant(
-  localMs: number,
+  localDateTime: string,
   timezone: string,
 ): Date | null {
+  const localMs = Date.parse(`${localDateTime}:00Z`);
   if (!Number.isFinite(localMs)) return null;
   const day = 86_400_000;
   for (const probe of [localMs - day, localMs + day]) {
@@ -154,7 +155,7 @@ export const previewScheduleTimingInputSchema = z
     agentProfileId: z.uuid().optional(),
     triggerKind: scheduleTriggerKindSchema,
     cronExpression: z.string().trim().max(100).nullable().optional(),
-    runAt: z.string().nullable().optional(),
+    runAt: z.string().datetime().nullable().optional(),
     timezone: z.string().trim().min(1).max(100),
   })
   .strict();

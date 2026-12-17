@@ -163,14 +163,13 @@ export function computeNextRunTimes(
   const maxDaysToScan = 366 * 5;
 
   for (let scannedDays = 0; scannedDays < maxDaysToScan; scannedDays += 1) {
-    const year = date.getUTCFullYear();
     const month = date.getUTCMonth() + 1;
-    const day = date.getUTCDate();
     if (parsed.months.has(month) && matchesDay(parsed, date)) {
+      const localDate = date.toISOString().slice(0, 10);
       for (const hour of sortedHours) {
         for (const minute of sortedMinutes) {
           const candidate = scheduleInstant(
-            Date.UTC(year, month - 1, day, hour, minute),
+            `${localDate}T${pad2(hour)}:${pad2(minute)}`,
             config.timezone,
           );
           if (candidate && candidate.getTime() > fromDate.getTime()) {
@@ -183,7 +182,7 @@ export function computeNextRunTimes(
       }
     }
 
-    date.setUTCDate(day + 1);
+    date.setUTCDate(date.getUTCDate() + 1);
   }
   return results;
 }

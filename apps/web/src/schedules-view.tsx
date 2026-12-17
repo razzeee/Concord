@@ -1505,10 +1505,7 @@ function ScheduleFormDialog({
       : null;
   const effectiveRunAt =
     effectiveTriggerKind === "once" && runAtLocal
-      ? (scheduleInstant(
-          Date.parse(`${runAtLocal}:00Z`),
-          timezone,
-        )?.toISOString() ?? null)
+      ? (scheduleInstant(runAtLocal, timezone)?.toISOString() ?? null)
       : null;
   const invalidLocalTime = effectiveTriggerKind === "once" && !effectiveRunAt;
 
