@@ -106,12 +106,16 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
 
 function SheetTitle({
   className,
+  variant = "default",
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.DialogTitle>) {
+}: React.ComponentProps<typeof SheetPrimitive.DialogTitle> & {
+  variant?: "default" | "code";
+}) {
   return (
     <SheetPrimitive.DialogTitle
       className={cn(
-        "font-heading text-base font-medium text-foreground",
+        "font-medium text-foreground",
+        variant === "code" ? "font-mono text-sm" : "font-heading text-base",
         className,
       )}
       {...props}
