@@ -115,7 +115,7 @@ export function WorkbenchToolTrace({
           }}
         >
           <TraceCollapsibleTrigger>
-            <TraceLine className="text-xs">
+            <TraceLine size="xs">
               <TraceIcon>
                 <BrainIcon />
               </TraceIcon>
@@ -167,7 +167,7 @@ export function WorkbenchToolTrace({
           onOpenChange={setStepOpen}
         >
           <SheetTrigger>
-            <TraceLine className="text-xs">
+            <TraceLine size="xs">
               <TraceIcon>{icon}</TraceIcon>
               <TraceTitle>{step.label}</TraceTitle>
               <TraceIcon>
@@ -177,9 +177,7 @@ export function WorkbenchToolTrace({
           </SheetTrigger>
           <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
             <SheetHeader>
-              <SheetTitle className="font-mono text-sm">
-                {step.label}
-              </SheetTitle>
+              <SheetTitle variant="code">{step.label}</SheetTitle>
               <SheetDescription>
                 {combinedOutput.split("\n").length} lines · {step.toolName}
               </SheetDescription>
@@ -205,7 +203,7 @@ export function WorkbenchToolTrace({
         onOpenChange={setStepOpen}
       >
         <TraceCollapsibleTrigger>
-          <TraceLine className="text-xs">
+          <TraceLine size="xs">
             <TraceIcon>{icon}</TraceIcon>
             <TraceTitle>{step.label}</TraceTitle>
           </TraceLine>
@@ -236,7 +234,8 @@ export function WorkbenchToolTrace({
           {grouped ? (
             <TraceCollapsibleTrigger>
               <TraceLine
-                className="min-h-6 text-xs"
+                size="xs"
+                className="min-h-6"
                 status={active?.status === "running" ? "running" : undefined}
               >
                 <TraceIcon>{icon}</TraceIcon>

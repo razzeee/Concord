@@ -31,7 +31,12 @@ test("interleaved results stay with their calls across a message boundary", () =
     {
       kind: "trace",
       steps: [
-        { id: "1", label: "Checked a.ts · File not found", failed: true },
+        {
+          id: "1",
+          label: "Checked a.ts · File not found",
+          resultText: "ENOENT",
+          failed: true,
+        },
         { id: "2", label: "Read b.ts", resultText: "contents", failed: false },
       ],
     },
