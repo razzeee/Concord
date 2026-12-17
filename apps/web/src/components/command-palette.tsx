@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
+import { loadWorkbenchThreads } from "@/lib/workbench-threads";
 import { encodeRepoPath } from "@/lib/workspace-route";
 import { hasDocumentSource } from "@/components/workspace-readiness";
 import { isSharedStoryEdit } from "@/components/context-review-list";
@@ -155,6 +156,8 @@ export function CommandPalette({
     {
       query: {
         enabled: open && canBrowse,
+        queryFn: ({ signal }) =>
+          loadWorkbenchThreads(workspaceId ?? "", {}, signal),
       },
     },
   );

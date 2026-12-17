@@ -728,6 +728,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await page.keyboard.press("Escape");
   engineering = false;
 
+  questionAnswered = false;
   await page.goto(`/acme`);
   const scheduleAttentionLink = page.getByRole("link", {
     name: /Nightly cleanup/,
@@ -739,6 +740,9 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   );
 
   await page.keyboard.press("Control+k");
+  await expect(
+    page.getByRole("option", { name: "Nightly cleanup (Scheduled)" }),
+  ).toBeVisible();
   await expect(page.getByRole("option", { name: "Schedules" })).toBeVisible();
   await expect(
     page.getByRole("option", { name: "New schedule" }),

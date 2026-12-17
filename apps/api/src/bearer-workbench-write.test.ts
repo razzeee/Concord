@@ -72,6 +72,7 @@ import {
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
+  workspaceScheduleRuns,
   workspaces,
 } from "@concord/database";
 import { createApp } from "./app.js";
@@ -3941,6 +3942,15 @@ describe.skipIf(!url)(
           expect(change.statusCode, change.body).toBe(200);
           expect(change.json().status).toBe(status);
         }
+        await database.db
+          .update(workspaceScheduleRuns)
+          .set({ status: "failed", worktreeCleaned: false })
+          .where(eq(workspaceScheduleRuns.id, run.json().run.id));
+        const missing = await app.inject({ url: threadUrl, headers });
+        expect(missing.json()).toMatchObject({
+          worktreeUnavailable: true,
+          diff: { changedFiles: [], headSha: null },
+        });
         expect(await workbench.getCachedInteractiveSession(id!)).toBeFalsy();
         expect((await submit({ action: "clear", version: 1 })).statusCode).toBe(
           200,

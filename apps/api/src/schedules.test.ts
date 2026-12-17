@@ -600,7 +600,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     vi.spyOn(workbench, "createSessionWorktree").mockImplementation(
       async ({ threadId }) => ({
         barePath: join(worktreeTempDir, "bare.git"),
-        worktreePath: join(worktreeTempDir, "wt", threadId),
+        worktreePath: await mkdtemp(join(worktreeTempDir, "wt-")),
         storagePath: join(worktreeTempDir, "st", threadId),
         baseRevision: "a".repeat(40),
       }),
@@ -1601,7 +1601,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     vi.spyOn(workbench, "createSessionWorktree").mockImplementation(
       async (input) => ({
         barePath: join(worktreeTempDir, "bare.git"),
-        worktreePath: join(worktreeTempDir, "wt", input.threadId),
+        worktreePath: await mkdtemp(join(worktreeTempDir, "wt-")),
         storagePath: join(worktreeTempDir, "st", input.threadId),
         baseRevision: "a".repeat(40),
       }),
@@ -1716,6 +1716,15 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(waitingDetail.json().schedule.attentionKind).toBe("question");
     expect(waitingDetail.json().runs[0].status).toBe("waiting_for_attention");
     expect(await listedThread()).toMatchObject({ id: threadId });
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "completed" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+    expect(await listedThread()).toMatchObject({ pendingQuestionCount: 1 });
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "waiting_for_attention" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
     expect(await listedThread("?scheduled=false")).toBeUndefined();
 
     await database.db.insert(workspaceScheduleRuns).values({
@@ -1894,6 +1903,15 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         .status,
     ).toBe("waiting_for_attention");
 
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "completed" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+    expect(await listedThread()).toMatchObject({ pendingApprovalCount: 1 });
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "waiting_for_attention" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
     await database.db
       .update(commandPolicyDecisions)
       .set({ createdAt: new Date(0), expiresAt: new Date(900_000) })

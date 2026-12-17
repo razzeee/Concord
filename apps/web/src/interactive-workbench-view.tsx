@@ -4523,7 +4523,7 @@ export function InteractiveWorkbenchPanel({
                         })
                       }
                     >
-                      {runNow.isPending && <Spinner />}
+                      {runNow.isPending && <Spinner data-icon="inline-start" />}
                       Run now
                     </Button>
                   )}

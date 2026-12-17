@@ -8485,19 +8485,19 @@ export function registerPlatformExtensionRoutes(
   async function scheduledWorktreeUnavailable(
     thread: typeof interactiveThreads.$inferSelect,
   ) {
-    if (!thread.scheduleRunId)
-      return thread.startedBySchedule && !existsSync(thread.worktreePath);
+    if (
+      !thread.startedBySchedule &&
+      !thread.scheduleId &&
+      !thread.scheduleRunId
+    )
+      return false;
+    if (!existsSync(thread.worktreePath)) return true;
+    if (!thread.scheduleRunId) return false;
     const [run] = await db
-      .select({
-        cleaned: workspaceScheduleRuns.worktreeCleaned,
-        status: workspaceScheduleRuns.status,
-      })
+      .select({ cleaned: workspaceScheduleRuns.worktreeCleaned })
       .from(workspaceScheduleRuns)
       .where(eq(workspaceScheduleRuns.id, thread.scheduleRunId));
-    return (
-      run?.cleaned ||
-      ((!run || run.status === "completed") && !existsSync(thread.worktreePath))
-    );
+    return run?.cleaned ?? false;
   }
 
   async function requireThreadWorktree(
@@ -9694,24 +9694,26 @@ export function registerPlatformExtensionRoutes(
         scheduledFilter =
           query.scheduled === "true" ? scheduledThread : not(scheduledThread);
       } else if (!query.active && !query.storyArtifactId && !query.storyPath) {
-        const waiting = await db
+        const scheduled = await db
           .select({
             id: interactiveThreads.id,
             storagePath: interactiveThreads.storagePath,
           })
           .from(interactiveThreads)
-          .innerJoin(
+          .leftJoin(
             workspaceScheduleRuns,
             eq(interactiveThreads.scheduleRunId, workspaceScheduleRuns.id),
           )
           .where(
             and(
               eq(interactiveThreads.workspaceId, ctx.workspaceId),
-              eq(workspaceScheduleRuns.status, "waiting_for_attention"),
+              scheduledThread,
+              eq(interactiveThreads.status, "active"),
+              sql`${workspaceScheduleRuns.worktreeCleaned} is not true`,
             ),
           );
-        await Promise.all(waiting.map(loadLiveStatus));
-        const actionable = waiting
+        await Promise.all(scheduled.map(loadLiveStatus));
+        const actionable = scheduled
           .filter(
             ({ id }) =>
               pendingApprovalsByThread.has(id) ||
