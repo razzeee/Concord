@@ -8,10 +8,7 @@ import {
 } from "./runner-turns.js";
 import { retainParkedQuestion, retainedHistory } from "./workbench-history.js";
 import type { runnerTurnSchema } from "@concord/contracts";
-import {
-  disclosureDigest,
-  scheduleDisclosures,
-} from "./schedule-disclosures.js";
+import { disclosureDigest } from "./schedule-disclosures.js";
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
 import { writeWorkbenchCommitMessage } from "./workbench-commit-message.js";
 import { webFetch, runWebFetch } from "./workbench-fetch.js";
@@ -65,7 +62,6 @@ import {
 } from "./workbench-pull-request.js";
 import {
   workbenchActions,
-  workbenchRequestThread,
   linkedSearchResults,
   workbenchDetailPage,
   pinnedDetailPage,
@@ -94,13 +90,7 @@ import {
 } from "./http-contracts.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import {
-  signingKey,
-  signedSample,
-  deliverWebhook,
-  scheduleWebhookSettings,
-  webhookPreview,
-} from "./schedule-webhook.js";
+import { registerScheduleExternalRoutes } from "./schedule-external-routes.js";
 import { createReadStream } from "node:fs";
 import { withThreadMutation } from "./workbench-thread-lock.js";
 import {
@@ -16042,6 +16032,48 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  const canStartRun: ScheduleRouteDependencies["canStartRun"] = async (
+    workspaceId,
+    source,
+  ) => {
+    if (source.runner && !source.operation && !source.threadId) {
+      const { id, grantId, model } = source.runner;
+      const lease = await runnerConnection(
+        db,
+        workspaceId,
+        source.userId,
+        id,
+        model,
+        true,
+      );
+      return lease?.grantId === grantId;
+    }
+    if (!source.threadId || !source.operation) return false;
+    try {
+      const thread = await findWorkspaceThread(workspaceId, source.threadId);
+      const reason = await threadToolRestrictions(
+        thread,
+        {
+          kind: "user",
+          userId: source.userId,
+          ...(source.patId ? { patId: source.patId } : {}),
+        },
+        source.profileId,
+      );
+      return !reason(source.operation);
+    } catch (error) {
+      if (error instanceof ExtensionHttpError) return false;
+      throw error;
+    }
+  };
+
+  registerScheduleExternalRoutes(app, db, {
+    encryptionKey: options.encryptionKey,
+    canStartRun,
+    requireWorkspaceMember,
+    requireWritableWorkspace,
+  });
+
   const mcpStorySelection = z.toJSONSchema(
     workbenchStorySelectionSchema,
   ).properties;
@@ -16081,177 +16113,6 @@ export function registerPlatformExtensionRoutes(
     },
     ...fileTools,
   ];
-  const disclosuresPath =
-    "/api/workspaces/:workspaceId/schedules/:scheduleId/disclosures";
-  async function ownedSchedule(request: FastifyRequest, reply: FastifyReply) {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const { workspaceId, access, user } = ctx;
-    const id = idSchema.parse(
-      (request.params as { scheduleId: string }).scheduleId,
-    );
-    const target = and(
-      eq(workspaceSchedules.workspaceId, workspaceId),
-      eq(workspaceSchedules.id, id),
-    );
-    const [schedule] = await db.select().from(workspaceSchedules).where(target);
-    if (
-      !schedule ||
-      schedule.createdByUserId !== user.id ||
-      decideWorkspaceAction(
-        access.roles,
-        access.capabilities,
-        "schedules.manage",
-        access.archived,
-      ).outcome !== "allow" ||
-      workbenchRequestThread(request)
-    )
-      throw new ExtensionHttpError(
-        403,
-        "owner_required",
-        "Only the Schedule owner can manage external requests.",
-      );
-    requireWritableWorkspace(access);
-    return { schedule, user };
-  }
-
-  const webhookPath =
-    "/api/workspaces/:workspaceId/schedules/:scheduleId/webhook";
-  async function webhookSettings(request: FastifyRequest, reply: FastifyReply) {
-    const owner = await ownedSchedule(request, reply);
-    if (!owner) return;
-    reply.header("Cache-Control", "no-store");
-    return scheduleWebhookSettings(
-      db,
-      owner.schedule,
-      owner.user.id,
-      request,
-      options.encryptionKey,
-    );
-  }
-  app.get(webhookPath, webhookSettings);
-  app.post(webhookPath, webhookSettings);
-  app.post(
-    "/api/webhooks/schedules/:workspaceId/:scheduleId/deliver",
-    { bodyLimit: 65536 },
-    async (request) => {
-      const { workspaceId, scheduleId } = z
-        .object({ workspaceId: idSchema, scheduleId: idSchema })
-        .parse(request.params);
-      const delivery = await deliverWebhook(
-        db,
-        request,
-        workspaceId,
-        scheduleId,
-        options.encryptionKey,
-        canStartRun,
-      );
-      if (delivery === 401)
-        throw new ExtensionHttpError(
-          401,
-          "invalid_delivery",
-          "Check the signing key, timestamp and delivery ID.",
-        );
-      if (delivery === 409)
-        throw new ExtensionHttpError(
-          409,
-          "delivery_conflict",
-          "Delivery ID already used.",
-        );
-      if (delivery.outcome === "rejected")
-        throw new ExtensionHttpError(
-          400,
-          "invalid_delivery",
-          "Send a JSON object with up to 32 simple field names.",
-        );
-      return delivery;
-    },
-  );
-  app.post(
-    "/api/webhooks/schedules/:workspaceId/:scheduleId/preview",
-    { bodyLimit: 65536 },
-    async (request) => {
-      const { workspaceId, scheduleId } = z
-        .object({ workspaceId: idSchema, scheduleId: idSchema })
-        .parse(request.params);
-      const target = and(
-        eq(workspaceSchedules.workspaceId, workspaceId),
-        eq(workspaceSchedules.id, scheduleId),
-      );
-      const [schedule] = await db
-        .select()
-        .from(workspaceSchedules)
-        .where(target);
-      const denied = new ExtensionHttpError(
-        401,
-        "invalid_sample",
-        "Check the signing key, timestamp and delivery ID.",
-      );
-      if (
-        !schedule?.webhookSalt ||
-        !schedule.createdByUserId ||
-        !signedSample(
-          request,
-          signingKey(
-            options.encryptionKey,
-            schedule.workspaceId,
-            schedule.id,
-            schedule.webhookSalt,
-          ),
-          "preview",
-        )
-      )
-        throw denied;
-      const access = await loadWorkspaceAccess(
-        db,
-        schedule.createdByUserId,
-        workspaceId,
-      );
-      if (
-        !access ||
-        access.archived ||
-        decideWorkspaceAction(
-          access.roles,
-          access.capabilities,
-          "schedules.manage",
-          access.archived,
-        ).outcome !== "allow"
-      )
-        throw denied;
-      const preview = webhookPreview(request.body, schedule.webhookFields);
-      if (!preview)
-        throw new ExtensionHttpError(
-          400,
-          "invalid_sample",
-          "Send a JSON object with up to 32 simple field names.",
-        );
-      const [updated] = await db
-        .update(workspaceSchedules)
-        .set({ webhookPreview: preview })
-        .where(
-          and(
-            target,
-            eq(workspaceSchedules.webhookVersion, schedule.webhookVersion),
-            isNull(workspaceSchedules.webhookApproval),
-          ),
-        )
-        .returning({ id: workspaceSchedules.id });
-      if (!updated) throw denied;
-      return { accepted: true };
-    },
-  );
-
-  async function disclosureSettings(
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ) {
-    const owner = await ownedSchedule(request, reply);
-    if (!owner) return;
-    return scheduleDisclosures(db, owner.schedule, owner.user.id, request);
-  }
-  app.get(disclosuresPath, disclosureSettings);
-  app.post(disclosuresPath, disclosureSettings);
-
   const mcpTools: readonly InteractiveMcpTool[] = [
     {
       name: "capture_preview_screenshot",
@@ -19111,41 +18972,6 @@ export function registerPlatformExtensionRoutes(
         });
         return cancel(current.thread);
       });
-
-  const canStartRun: ScheduleRouteDependencies["canStartRun"] = async (
-    workspaceId,
-    source,
-  ) => {
-    if (source.runner && !source.operation && !source.threadId) {
-      const { id, grantId, model } = source.runner;
-      const lease = await runnerConnection(
-        db,
-        workspaceId,
-        source.userId,
-        id,
-        model,
-        true,
-      );
-      return lease?.grantId === grantId;
-    }
-    if (!source.threadId || !source.operation) return false;
-    try {
-      const thread = await findWorkspaceThread(workspaceId, source.threadId);
-      const reason = await threadToolRestrictions(
-        thread,
-        {
-          kind: "user",
-          userId: source.userId,
-          ...(source.patId ? { patId: source.patId } : {}),
-        },
-        source.profileId,
-      );
-      return !reason(source.operation);
-    } catch (error) {
-      if (error instanceof ExtensionHttpError) return false;
-      throw error;
-    }
-  };
 
   return {
     reservedToolNames: new Set([
