@@ -46,6 +46,8 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@tanstack/oracles": "0.0.7",
+    "fast-check": "^4.11.0",
     "typescript": "^5.9.2",
     "vitest": "^5.1.2"
   }
