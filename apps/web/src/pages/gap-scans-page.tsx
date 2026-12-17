@@ -381,7 +381,7 @@ function GapScanScopeForm({
                 </label>
                 <p
                   id={fullScanHint}
-                  className="ps-[26px] text-xs leading-relaxed text-muted-foreground"
+                  className="ps-6.5 text-xs leading-relaxed text-muted-foreground"
                 >
                   {input.fullScan
                     ? "Check every selected document."
@@ -408,7 +408,7 @@ function GapScanScopeForm({
                   </label>
                   <p
                     id={deliveryHint}
-                    className="ps-[26px] text-xs leading-relaxed text-muted-foreground"
+                    className="ps-6.5 text-xs leading-relaxed text-muted-foreground"
                   >
                     {!input.repositoryIds.length
                       ? "Select a repository to check its merge receipts."
