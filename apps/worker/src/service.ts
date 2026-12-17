@@ -710,6 +710,55 @@ export async function processAnalysisSession(
   const provenanceResult = analysisExecutionProvenanceSchema.safeParse(
     adapter?.executionProvenance,
   );
+  async function failStaleContinuation(
+    tx: Transaction,
+    session: typeof analysisSessions.$inferSelect,
+    attempt: typeof analysisSessionAttempts.$inferSelect,
+    commandId: string,
+  ) {
+    const now = new Date();
+    const failure = {
+      status: "failed" as const,
+      errorCode: "analysis_sources_stale",
+      errorMessage: "Analysis sources changed",
+      errorRetryable: false,
+      completedAt: now,
+      updatedAt: now,
+    };
+    await tx
+      .update(analysisSessions)
+      .set(failure)
+      .where(eq(analysisSessions.id, session.id));
+    await tx
+      .update(analysisSessionAttempts)
+      .set(failure)
+      .where(eq(analysisSessionAttempts.id, attempt.id));
+    await tx.insert(analysisSessionEvents).values({
+      workspaceId: session.workspaceId,
+      analysisSessionId: session.id,
+      attemptId: attempt.id,
+      sequence: await nextAnalysisSequence(tx, session.id),
+      type: "failure",
+      idempotencyKey: `${adapterOperationId}:stale`,
+      payload: {
+        type: "failure",
+        code: failure.errorCode,
+        message: failure.errorMessage,
+        retryable: false,
+      },
+    });
+    await recordAudit(tx, {
+      workspaceId: session.workspaceId,
+      actorId: session.requestedByUserId,
+      action: "command.continuation_stale",
+      targetType: "command",
+      targetId: commandId,
+      requestId: jobId,
+      outcome: "denied",
+      metadata: { operationId: adapterOperationId },
+    });
+  }
+
   async function checkAnalysisAccess(
     tx: Transaction,
     session: typeof analysisSessions.$inferSelect,
@@ -873,47 +922,7 @@ export async function processAnalysisSession(
       )
         return null;
       if (session.staleAt) {
-        const now = new Date();
-        const failure = {
-          status: "failed" as const,
-          errorCode: "analysis_sources_stale",
-          errorMessage: "Analysis sources changed",
-          errorRetryable: false,
-          completedAt: now,
-          updatedAt: now,
-        };
-        await tx
-          .update(analysisSessions)
-          .set(failure)
-          .where(eq(analysisSessions.id, session.id));
-        await tx
-          .update(analysisSessionAttempts)
-          .set(failure)
-          .where(eq(analysisSessionAttempts.id, attempt.id));
-        await tx.insert(analysisSessionEvents).values({
-          workspaceId: session.workspaceId,
-          analysisSessionId: session.id,
-          attemptId: attempt.id,
-          sequence: await nextAnalysisSequence(tx, session.id),
-          type: "failure",
-          idempotencyKey: `${adapterOperationId}:stale`,
-          payload: {
-            type: "failure",
-            code: failure.errorCode,
-            message: failure.errorMessage,
-            retryable: false,
-          },
-        });
-        await recordAudit(tx, {
-          workspaceId: session.workspaceId,
-          actorId: session.requestedByUserId,
-          action: "command.continuation_stale",
-          targetType: "command",
-          targetId: command.id,
-          requestId: jobId,
-          outcome: "denied",
-          metadata: { operationId: adapterOperationId },
-        });
+        await failStaleContinuation(tx, session, attempt, command.id);
         return null;
       }
     }
@@ -1098,47 +1107,12 @@ export async function processAnalysisSession(
       )
         return undefined;
       if (continuation && session.staleAt && !session.cancellationRequestedAt) {
-        const now = new Date();
-        const failure = {
-          status: "failed" as const,
-          errorCode: "analysis_sources_stale",
-          errorMessage: "Analysis sources changed",
-          errorRetryable: false,
-          completedAt: now,
-          updatedAt: now,
-        };
-        await tx
-          .update(analysisSessions)
-          .set(failure)
-          .where(eq(analysisSessions.id, session.id));
-        await tx
-          .update(analysisSessionAttempts)
-          .set(failure)
-          .where(eq(analysisSessionAttempts.id, attempt.id));
-        await tx.insert(analysisSessionEvents).values({
-          workspaceId: session.workspaceId,
-          analysisSessionId: session.id,
-          attemptId: attempt.id,
-          sequence: await nextAnalysisSequence(tx, session.id),
-          type: "failure",
-          idempotencyKey: `${adapterOperationId}:stale`,
-          payload: {
-            type: "failure",
-            code: failure.errorCode,
-            message: failure.errorMessage,
-            retryable: false,
-          },
-        });
-        await recordAudit(tx, {
-          workspaceId: session.workspaceId,
-          actorId: session.requestedByUserId,
-          action: "command.continuation_stale",
-          targetType: "command",
-          targetId: continuation.commandId,
-          requestId: jobId,
-          outcome: "denied",
-          metadata: { operationId: adapterOperationId },
-        });
+        await failStaleContinuation(
+          tx,
+          session,
+          attempt,
+          continuation.commandId,
+        );
         return undefined;
       }
       if (
