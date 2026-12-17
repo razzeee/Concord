@@ -124,15 +124,6 @@ export function parseCronExpression(expression: string): Result<ParsedCron> {
   }
 }
 
-function matchesDay(parsed: ParsedCron, date: Date): boolean {
-  const domMatch = parsed.daysOfMonth.has(date.getUTCDate());
-  const dowMatch = parsed.daysOfWeek.has(date.getUTCDay());
-  if (parsed.dayOfMonthWildcard && parsed.dayOfWeekWildcard) return true;
-  if (parsed.dayOfMonthWildcard) return dowMatch;
-  if (parsed.dayOfWeekWildcard) return domMatch;
-  return domMatch || dowMatch;
-}
-
 export function computeNextRunTimes(
   config: ScheduleTimingConfig,
   fromDate: Date,
@@ -148,38 +139,42 @@ export function computeNextRunTimes(
     return runAt.getTime() > fromDate.getTime() ? [runAt] : [];
   }
 
-  const parsedResult = parseCronExpression(config.cronExpression);
-  if (!parsedResult.ok) return [];
-  const parsed = parsedResult.value;
+  const parsed = parseCronExpression(config.cronExpression);
+  return parsed.ok
+    ? recurringRuns(parsed.value, config.timezone, fromDate, count)
+    : [];
+}
 
-  const sortedHours = [...parsed.hours].sort((a, b) => a - b);
-  const sortedMinutes = [...parsed.minutes].sort((a, b) => a - b);
+function matchesDay(parsed: ParsedCron, date: Date): boolean {
+  const dom = parsed.daysOfMonth.has(date.getUTCDate());
+  const dow = parsed.daysOfWeek.has(date.getUTCDay());
+  if (parsed.dayOfMonthWildcard) return dow;
+  if (parsed.dayOfWeekWildcard) return dom;
+  return dom || dow;
+}
 
-  const date = new Date(`${formatScheduleMinute(fromDate, config.timezone)}Z`);
+function recurringRuns(
+  parsed: ParsedCron,
+  timezone: string,
+  fromDate: Date,
+  count: number,
+) {
+  const localStart = new Date(`${formatScheduleMinute(fromDate, timezone)}Z`);
+  const date = new Date(localStart);
   const results: Date[] = [];
-  const maxDaysToScan = 366 * 5;
-
-  for (let scannedDays = 0; scannedDays < maxDaysToScan; scannedDays += 1) {
-    const month = date.getUTCMonth() + 1;
-    if (parsed.months.has(month) && matchesDay(parsed, date)) {
-      for (const hour of sortedHours) {
-        for (const minute of sortedMinutes) {
-          date.setUTCHours(hour, minute);
-          const candidate = scheduleInstant(
-            formatScheduleMinute(date),
-            config.timezone,
-          );
-          if (candidate && candidate.getTime() > fromDate.getTime()) {
-            results.push(candidate);
-            if (results.length >= count) {
-              return results;
-            }
-          }
-        }
+  for (let day = 0; day < 366 * 5; day++) {
+    if (day > 0) date.setUTCDate(date.getUTCDate() + 1);
+    if (!parsed.months.has(date.getUTCMonth() + 1) || !matchesDay(parsed, date))
+      continue;
+    for (const hour of parsed.hours) {
+      for (const minute of parsed.minutes) {
+        date.setUTCHours(hour, minute);
+        if (date <= localStart) continue;
+        const instant = scheduleInstant(formatScheduleMinute(date), timezone);
+        if (instant && instant > fromDate) results.push(instant);
+        if (results.length >= count) return results;
       }
     }
-
-    date.setUTCDate(date.getUTCDate() + 1);
   }
   return results;
 }
@@ -208,61 +203,36 @@ export function formatCadenceSummary(config: ScheduleTimingConfig): string {
 
   const parsedResult = parseCronExpression(config.cronExpression);
   if (!parsedResult.ok) return config.cronExpression;
-  const parsed = parsedResult.value;
-  const fields = parsed.raw.split(" ");
-  const [minField, hourField, domField, monthField, dowField] = fields as [
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
+  return recurringSummary(parsedResult.value, config.timezone);
+}
 
-  if (
-    minField.startsWith("*/") &&
-    hourField === "*" &&
-    domField === "*" &&
-    monthField === "*" &&
-    dowField === "*"
-  ) {
-    const step = Number.parseInt(minField.slice(2), 10);
-    return `Every ${step} minutes (${config.timezone})`;
+function recurringSummary(parsed: ParsedCron, timezone: string) {
+  const [minField, hourField, , monthField, dowField] = parsed.raw.split(" ");
+  const anyDate = parsed.dayOfMonthWildcard && monthField === "*";
+  const [minute] = parsed.minutes;
+  const [hour] = parsed.hours;
+  if (anyDate && hourField === "*" && parsed.dayOfWeekWildcard) {
+    if (minField?.startsWith("*/"))
+      return `Every ${Number.parseInt(minField.slice(2), 10)} minutes (${timezone})`;
+    if (parsed.minutes.size === 1)
+      return `Every hour at :${pad2(minute!)} ${timezone}`;
   }
-
-  if (
-    parsed.minutes.size === 1 &&
-    hourField === "*" &&
-    domField === "*" &&
-    monthField === "*" &&
-    dowField === "*"
-  ) {
-    const minute = [...parsed.minutes][0]!;
-    return `Every hour at :${pad2(minute)} ${config.timezone}`;
-  }
-
-  if (
-    parsed.minutes.size === 1 &&
-    parsed.hours.size === 1 &&
-    domField === "*" &&
-    monthField === "*"
-  ) {
-    const minute = [...parsed.minutes][0]!;
-    const hour = [...parsed.hours][0]!;
-    const time = `${pad2(hour)}:${pad2(minute)}`;
+  if (anyDate && parsed.minutes.size === 1 && parsed.hours.size === 1) {
+    const time = `${pad2(hour!)}:${pad2(minute!)}`;
 
     if (dowField === "*") {
-      return `Every day at ${time} ${config.timezone}`;
+      return `Every day at ${time} ${timezone}`;
     }
     if (dowField === "1-5") {
-      return `Weekdays at ${time} ${config.timezone}`;
+      return `Weekdays at ${time} ${timezone}`;
     }
     if (parsed.daysOfWeek.size === 1) {
       const dayIndex = [...parsed.daysOfWeek][0]!;
-      return `${WEEKDAY_NAMES[dayIndex]} at ${time} ${config.timezone}`;
+      return `${WEEKDAY_NAMES[dayIndex]} at ${time} ${timezone}`;
     }
   }
 
-  return `${parsed.raw} (${config.timezone})`;
+  return `${parsed.raw} (${timezone})`;
 }
 
 export function validateScheduleTiming(
@@ -285,7 +255,7 @@ export function validateScheduleTiming(
   if (config.triggerKind === "recurring") {
     const parsed = parseCronExpression(config.cronExpression);
     if (!parsed.ok) return parsed;
-    const nextRuns = computeNextRunTimes(config, now, 1);
+    const nextRuns = recurringRuns(parsed.value, config.timezone, now, 1);
     if (nextRuns.length === 0) {
       return {
         ok: false,
@@ -297,7 +267,7 @@ export function validateScheduleTiming(
       ok: true,
       value: {
         nextRunAt: nextRuns[0]!,
-        cadenceSummary: formatCadenceSummary(config),
+        cadenceSummary: recurringSummary(parsed.value, config.timezone),
       },
     };
   }

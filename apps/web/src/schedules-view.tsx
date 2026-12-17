@@ -11,7 +11,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useForm, useStore } from "@tanstack/react-form";
 import { useDebouncer } from "@tanstack/react-pacer";
 import { browserForgeUrl } from "@/lib/git-forge";
-import { differenceInSeconds } from "date-fns";
+import { addHours, differenceInSeconds } from "date-fns";
 import { formatMinutesAndSeconds, formatScheduleTime } from "@/lib/time";
 import {
   useWorkbenchReadiness,
@@ -204,11 +204,6 @@ function getAllIanaTimezones(browserTz: string, currentTz?: string): string[] {
   return [...set];
 }
 
-function toDatetimeLocalValue(iso: string | null, timezone: string): string {
-  const date = iso ? new Date(iso) : new Date(Date.now() + 3600_000);
-  return formatScheduleMinute(date, timezone);
-}
-
 function inferPresetFromSchedule(
   schedule: ScheduleItem | null,
   fallbackTimezone: string,
@@ -220,94 +215,36 @@ function inferPresetFromSchedule(
   customCron: string;
   runAtLocal: string;
 } {
-  const tz = schedule?.timezone ?? fallbackTimezone;
-  if (!schedule) {
-    return {
-      preset: "daily",
-      minute: "00",
-      hour: "02",
-      weekday: "1",
-      customCron: "0 2 * * *",
-      runAtLocal: toDatetimeLocalValue(null, tz),
-    };
-  }
-  if (schedule.triggerKind !== "recurring") {
-    return {
-      preset: schedule.triggerKind,
-      minute: "00",
-      hour: "02",
-      weekday: "1",
-      customCron: "0 2 * * *",
-      runAtLocal: toDatetimeLocalValue(schedule.runAt, tz),
-    };
-  }
-  const cron = (schedule.cronExpression ?? "0 2 * * *").trim();
-  const parts = cron.split(/\s+/);
-  if (parts.length === 5) {
-    const [m, h, dom, mon, dow] = parts as [
-      string,
-      string,
-      string,
-      string,
-      string,
-    ];
-    if (
-      /^\d+$/.test(m) &&
-      h === "*" &&
-      dom === "*" &&
-      mon === "*" &&
-      dow === "*"
-    ) {
-      return {
-        preset: "hourly",
-        minute: m.padStart(2, "0"),
-        hour: "02",
-        weekday: "1",
-        customCron: cron,
-        runAtLocal: toDatetimeLocalValue(null, tz),
-      };
-    }
-    if (
-      /^\d+$/.test(m) &&
-      /^\d+$/.test(h) &&
-      dom === "*" &&
-      mon === "*" &&
-      dow === "*"
-    ) {
-      return {
-        preset: "daily",
-        minute: m.padStart(2, "0"),
-        hour: h.padStart(2, "0"),
-        weekday: "1",
-        customCron: cron,
-        runAtLocal: toDatetimeLocalValue(null, tz),
-      };
-    }
-    if (
-      /^\d+$/.test(m) &&
-      /^\d+$/.test(h) &&
-      dom === "*" &&
-      mon === "*" &&
-      /^[0-6]$/.test(dow)
-    ) {
-      return {
-        preset: "weekly",
-        minute: m.padStart(2, "0"),
-        hour: h.padStart(2, "0"),
-        weekday: dow,
-        customCron: cron,
-        runAtLocal: toDatetimeLocalValue(null, tz),
-      };
-    }
-  }
-  return {
-    preset: "custom",
+  const trigger = schedule?.triggerKind;
+  const runAt = trigger === "recurring" ? null : schedule?.runAt;
+  const cron = trigger === "recurring" ? schedule?.cronExpression : null;
+  const defaults = {
     minute: "00",
     hour: "02",
     weekday: "1",
-    customCron: cron,
-    runAtLocal: toDatetimeLocalValue(null, tz),
+    customCron: cron?.trim() ?? "0 2 * * *",
+    runAtLocal: formatScheduleMinute(
+      runAt ? new Date(runAt) : addHours(Date.now(), 1),
+      schedule?.timezone ?? fallbackTimezone,
+    ),
   };
+  if (trigger !== "recurring")
+    return { ...defaults, preset: trigger ?? "daily" };
+
+  const parts = defaults.customCron.split(/\s+/);
+  const [m = "", h = "", dom, month, day = ""] = parts;
+  if (parts.length === 5 && dom === "*" && month === "*" && /^\d+$/.test(m)) {
+    const minute = m.padStart(2, "0");
+    if (h === "*" && day === "*")
+      return { ...defaults, preset: "hourly", minute };
+    if (/^\d+$/.test(h)) {
+      const hour = h.padStart(2, "0");
+      if (day === "*") return { ...defaults, preset: "daily", minute, hour };
+      if (/^[0-6]$/.test(day))
+        return { ...defaults, preset: "weekly", minute, hour, weekday: day };
+    }
+  }
+  return { ...defaults, preset: "custom" };
 }
 
 function buildCronFromPreset(
