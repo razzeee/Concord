@@ -175,6 +175,48 @@ async function authorize(
   return access;
 }
 
+async function allowedImportKinds(
+  db: Database,
+  userId: string,
+  workspaceId: string,
+  action: "view" | "manage",
+) {
+  const access = await loadWorkspaceAccess(db, userId, workspaceId);
+  if (!access)
+    throw new ImportHttpError(
+      404,
+      "workspace_not_found",
+      "Workspace not found",
+    );
+
+  const canCode =
+    decideWorkspaceAction(
+      access.roles,
+      access.capabilities,
+      "repositories.manage",
+      access.archived,
+    ).outcome === "allow";
+  const canStories =
+    decideWorkspaceAction(
+      access.roles,
+      access.capabilities,
+      "product.use",
+      access.archived,
+    ).outcome === "allow";
+  if (!canCode && !canStories) {
+    throw new ImportHttpError(
+      403,
+      "role_forbidden",
+      `You do not have permission to ${action} workspace imports`,
+    );
+  }
+
+  const allowedKinds: Array<"code" | "stories"> = [];
+  if (canCode) allowedKinds.push("code");
+  if (canStories) allowedKinds.push("stories");
+  return allowedKinds;
+}
+
 function serializeImportRow(
   row: typeof workspaceImports.$inferSelect,
   indexInfo?: {
@@ -356,39 +398,12 @@ export function registerWorkspaceImportRoutes(
       const workspaceId = idSchema.parse(
         (request.params as { workspaceId: string }).workspaceId,
       );
-      const access = await loadWorkspaceAccess(db, user.id, workspaceId);
-      if (!access)
-        throw new ImportHttpError(
-          404,
-          "workspace_not_found",
-          "Workspace not found",
-        );
-
-      const canCode =
-        decideWorkspaceAction(
-          access.roles,
-          access.capabilities,
-          "repositories.manage",
-          access.archived,
-        ).outcome === "allow";
-      const canStories =
-        decideWorkspaceAction(
-          access.roles,
-          access.capabilities,
-          "product.use",
-          access.archived,
-        ).outcome === "allow";
-      if (!canCode && !canStories) {
-        throw new ImportHttpError(
-          403,
-          "role_forbidden",
-          "You do not have permission to view workspace imports",
-        );
-      }
-
-      const allowedKinds: Array<"code" | "stories"> = [];
-      if (canCode) allowedKinds.push("code");
-      if (canStories) allowedKinds.push("stories");
+      const allowedKinds = await allowedImportKinds(
+        db,
+        user.id,
+        workspaceId,
+        "view",
+      );
 
       const visibleImports = and(
         eq(workspaceImports.workspaceId, workspaceId),
@@ -420,7 +435,7 @@ export function registerWorkspaceImportRoutes(
 
       const browsable = browsablePrimaryIndex(db, workspaceId).as("browsable");
       const latest = latestSourceIndex(db, workspaceId);
-      const indexRuns = canCode
+      const indexRuns = allowedKinds.includes("code")
         ? await db
             .select({
               importId: repositoryRevisions.operationId,
@@ -1024,34 +1039,12 @@ export function registerWorkspaceImportRoutes(
         const workspaceId = idSchema.parse(params.workspaceId);
         const importId = idSchema.parse(params.importId);
 
-        const access = await loadWorkspaceAccess(db, user.id, workspaceId);
-        if (!access)
-          throw new ImportHttpError(
-            404,
-            "workspace_not_found",
-            "Workspace not found",
-          );
-        const canCode =
-          decideWorkspaceAction(
-            access.roles,
-            access.capabilities,
-            "repositories.manage",
-            access.archived,
-          ).outcome === "allow";
-        const canStories =
-          decideWorkspaceAction(
-            access.roles,
-            access.capabilities,
-            "product.use",
-            access.archived,
-          ).outcome === "allow";
-        if (!canCode && !canStories) {
-          throw new ImportHttpError(
-            403,
-            "role_forbidden",
-            "You do not have permission to manage workspace imports",
-          );
-        }
+        const allowedKinds = await allowedImportKinds(
+          db,
+          user.id,
+          workspaceId,
+          "manage",
+        );
 
         const updated = await db.transaction(async (tx) => {
           const [existing] = await tx
@@ -1072,10 +1065,7 @@ export function registerWorkspaceImportRoutes(
               "Import run not found",
             );
 
-          if (
-            (existing.kind === "code" && !canCode) ||
-            (existing.kind === "stories" && !canStories)
-          ) {
+          if (!allowedKinds.includes(existing.kind)) {
             throw new ImportHttpError(
               403,
               "role_forbidden",
