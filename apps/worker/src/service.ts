@@ -3152,6 +3152,95 @@ async function isWorkspaceArchived(
   return !workspace || Boolean(workspace.archivedAt);
 }
 
+async function lockWebhookDelivery(tx: Transaction, data: GitForgeWebhookJob) {
+  const deliveryLock = `git-forge-webhook:${data.connectionId}:${data.deliveryId}`;
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
+  );
+}
+
+async function beginWebhookDelivery(
+  tx: Transaction,
+  data: GitForgeWebhookJob,
+  jobId: string,
+) {
+  await lockWebhookDelivery(tx, data);
+  const [delivery] = await tx
+    .select()
+    .from(gitForgeWebhookDeliveries)
+    .where(
+      and(
+        eq(gitForgeWebhookDeliveries.connectionId, data.connectionId),
+        eq(gitForgeWebhookDeliveries.deliveryId, data.deliveryId),
+      ),
+    )
+    .limit(1);
+  if (!delivery || delivery.status !== "pending") return null;
+  const [connection] = await tx
+    .select()
+    .from(gitForgeConnections)
+    .where(eq(gitForgeConnections.id, delivery.connectionId))
+    .limit(1);
+  if (!connection) return null;
+  const attempt = delivery.attempts + 1;
+  await tx
+    .update(gitForgeWebhookDeliveries)
+    .set({ attempts: attempt, updatedAt: new Date() })
+    .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
+
+  const finish = async (
+    status: "ignored" | "failed",
+    reason: string,
+    errorCode: GitForgeErrorCode | null = null,
+  ) => {
+    const now = new Date();
+    const action =
+      status === "ignored"
+        ? "git_forge.webhook_ignored"
+        : "git_forge.webhook_failed";
+    const metadata = {
+      connectionId: connection.id,
+      deliveryId: delivery.deliveryId,
+      attempt,
+      reason,
+      ...(errorCode ? { errorCode } : {}),
+    };
+    await tx
+      .update(gitForgeWebhookDeliveries)
+      .set({ status, errorCode, processedAt: now, updatedAt: now })
+      .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: connection.workspaceId,
+        type: action,
+        operationKey: `git-forge-webhook:${delivery.id}:result`,
+        payload: metadata,
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: connection.workspaceId,
+      actorId: null,
+      action,
+      targetType: "git_forge_webhook_delivery",
+      targetId: delivery.id,
+      requestId: jobId,
+      outcome: status,
+      metadata,
+    });
+  };
+
+  if (await isWorkspaceArchived(tx, connection.workspaceId)) {
+    await finish("ignored", "workspace_archived");
+    return null;
+  }
+
+  const webhookAdapter = getGitForgeWebhookAdapter(
+    parseGitForgeType(connection.provider),
+  );
+  return { delivery, connection, attempt, finish, webhookAdapter };
+}
+
 async function processForgejoReviewWebhookDelivery(
   db: Database,
   data: GitForgeWebhookJob,
@@ -3159,91 +3248,10 @@ async function processForgejoReviewWebhookDelivery(
   encryptionKey: string,
   reader?: RepositorySnapshotReader,
 ) {
-  const deliveryLock = `git-forge-webhook:${data.connectionId}:${data.deliveryId}`;
   const prepared = await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
-    );
-    const [delivery] = await tx
-      .select()
-      .from(gitForgeWebhookDeliveries)
-      .where(
-        and(
-          eq(gitForgeWebhookDeliveries.connectionId, data.connectionId),
-          eq(gitForgeWebhookDeliveries.deliveryId, data.deliveryId),
-        ),
-      )
-      .limit(1);
-    if (!delivery || delivery.status !== "pending") return null;
-    const [connection] = await tx
-      .select()
-      .from(gitForgeConnections)
-      .where(eq(gitForgeConnections.id, delivery.connectionId))
-      .limit(1);
-    if (!connection) return null;
-    const attempt = delivery.attempts + 1;
-    await tx
-      .update(gitForgeWebhookDeliveries)
-      .set({ attempts: attempt, updatedAt: new Date() })
-      .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
-
-    const finish = async (
-      status: "ignored" | "failed",
-      reason: string,
-      errorCode: GitForgeErrorCode | null = null,
-    ) => {
-      const now = new Date();
-      await tx
-        .update(gitForgeWebhookDeliveries)
-        .set({ status, errorCode, processedAt: now, updatedAt: now })
-        .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
-      await tx
-        .insert(sessionEvents)
-        .values({
-          workspaceId: connection.workspaceId,
-          type:
-            status === "ignored"
-              ? "git_forge.webhook_ignored"
-              : "git_forge.webhook_failed",
-          operationKey: `git-forge-webhook:${delivery.id}:result`,
-          payload: {
-            connectionId: connection.id,
-            deliveryId: delivery.deliveryId,
-            attempt,
-            reason,
-            ...(errorCode ? { errorCode } : {}),
-          },
-        })
-        .onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, {
-        workspaceId: connection.workspaceId,
-        actorId: null,
-        action:
-          status === "ignored"
-            ? "git_forge.webhook_ignored"
-            : "git_forge.webhook_failed",
-        targetType: "git_forge_webhook_delivery",
-        targetId: delivery.id,
-        requestId: jobId,
-        outcome: status,
-        metadata: {
-          connectionId: connection.id,
-          deliveryId: delivery.deliveryId,
-          attempt,
-          reason,
-          ...(errorCode ? { errorCode } : {}),
-        },
-      });
-    };
-
-    if (await isWorkspaceArchived(tx, connection.workspaceId)) {
-      await finish("ignored", "workspace_archived");
-      return null;
-    }
-
-    const webhookAdapter = getGitForgeWebhookAdapter(
-      parseGitForgeType(connection.provider),
-    );
+    const pending = await beginWebhookDelivery(tx, data, jobId);
+    if (!pending) return null;
+    const { delivery, connection, attempt, finish, webhookAdapter } = pending;
     let event: GitForgePullRequestEvent | GitForgePullRequestReviewEvent;
     try {
       const payload = JSON.parse(delivery.rawBody) as unknown;
@@ -3623,9 +3631,7 @@ async function processForgejoReviewWebhookDelivery(
     const errorCode: GitForgeErrorCode =
       error instanceof GitForgeError ? error.code : "git_forge_unavailable";
     const shouldRetry = await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
-      );
+      await lockWebhookDelivery(tx, data);
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${`context-review:${prepared.review.id}`}))`,
       );
@@ -3745,9 +3751,7 @@ async function processForgejoReviewWebhookDelivery(
   }
 
   await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
-    );
+    await lockWebhookDelivery(tx, data);
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`context-review:${prepared.review.id}`}))`,
     );
@@ -3935,96 +3939,10 @@ export async function processForgejoWebhookDelivery(
       );
     }
   }
-  const deliveryLock = `git-forge-webhook:${data.connectionId}:${data.deliveryId}`;
   const prepared = await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
-    );
-    const [delivery] = await tx
-      .select()
-      .from(gitForgeWebhookDeliveries)
-      .where(
-        and(
-          eq(gitForgeWebhookDeliveries.connectionId, data.connectionId),
-          eq(gitForgeWebhookDeliveries.deliveryId, data.deliveryId),
-        ),
-      )
-      .limit(1);
-    if (!delivery || delivery.status !== "pending") return null;
-    const [connection] = await tx
-      .select()
-      .from(gitForgeConnections)
-      .where(eq(gitForgeConnections.id, delivery.connectionId))
-      .limit(1);
-    if (!connection) return null;
-    const attempt = delivery.attempts + 1;
-    await tx
-      .update(gitForgeWebhookDeliveries)
-      .set({ attempts: attempt, updatedAt: new Date() })
-      .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
-
-    const finishWithoutResolution = async (
-      status: "ignored" | "failed",
-      reason: string,
-      errorCode: GitForgeErrorCode | null,
-    ) => {
-      const completedAt = new Date();
-      await tx
-        .update(gitForgeWebhookDeliveries)
-        .set({
-          status,
-          errorCode,
-          processedAt: completedAt,
-          updatedAt: completedAt,
-        })
-        .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
-      await tx
-        .insert(sessionEvents)
-        .values({
-          workspaceId: connection.workspaceId,
-          type:
-            status === "ignored"
-              ? "git_forge.webhook_ignored"
-              : "git_forge.webhook_failed",
-          operationKey: `git-forge-webhook:${delivery.id}:result`,
-          payload: {
-            connectionId: connection.id,
-            deliveryId: delivery.deliveryId,
-            attempt,
-            reason,
-            ...(errorCode ? { errorCode } : {}),
-          },
-        })
-        .onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, {
-        workspaceId: connection.workspaceId,
-        actorId: null,
-        action:
-          status === "ignored"
-            ? "git_forge.webhook_ignored"
-            : "git_forge.webhook_failed",
-        targetType: "git_forge_webhook_delivery",
-        targetId: delivery.id,
-        requestId: jobId,
-        outcome: status,
-        metadata: {
-          connectionId: connection.id,
-          deliveryId: delivery.deliveryId,
-          attempt,
-          reason,
-          ...(errorCode ? { errorCode } : {}),
-        },
-      });
-    };
-
-    if (await isWorkspaceArchived(tx, connection.workspaceId)) {
-      await finishWithoutResolution("ignored", "workspace_archived", null);
-      return null;
-    }
-
-    const webhookAdapter = getGitForgeWebhookAdapter(
-      parseGitForgeType(connection.provider),
-    );
+    const pending = await beginWebhookDelivery(tx, data, jobId);
+    if (!pending) return null;
+    const { delivery, connection, attempt, finish, webhookAdapter } = pending;
     let parsedPayload: unknown;
     try {
       parsedPayload = JSON.parse(delivery.rawBody) as unknown;
@@ -4040,7 +3958,7 @@ export async function processForgejoWebhookDelivery(
       eventKind !== "branch_created" &&
       eventKind !== "branch_deleted"
     ) {
-      await finishWithoutResolution("ignored", "unsupported_event", null);
+      await finish("ignored", "unsupported_event");
       return null;
     }
     let event: ReturnType<typeof webhookAdapter.normalizePushEvent>;
@@ -4057,7 +3975,7 @@ export async function processForgejoWebhookDelivery(
               eventKind === "branch_deleted",
             );
     } catch {
-      await finishWithoutResolution(
+      await finish(
         "failed",
         "invalid_payload",
         "git_forge_invalid_webhook_payload",
@@ -4081,7 +3999,7 @@ export async function processForgejoWebhookDelivery(
       !repository.ref ||
       event.ref !== `refs/heads/${repository.ref.replace(/^refs\/heads\//, "")}`
     ) {
-      await finishWithoutResolution(
+      await finish(
         "ignored",
         repository ? "unsupported_branch" : "unsupported_repository",
         null,
@@ -4192,9 +4110,7 @@ export async function processForgejoWebhookDelivery(
     const errorCode: GitForgeErrorCode =
       error instanceof GitForgeError ? error.code : "git_forge_unavailable";
     const shouldRetry = await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
-      );
+      await lockWebhookDelivery(tx, data);
       const [delivery] = await tx
         .select()
         .from(gitForgeWebhookDeliveries)
@@ -4361,9 +4277,7 @@ export async function processForgejoWebhookDelivery(
   }
 
   const synchronized = await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
-    );
+    await lockWebhookDelivery(tx, data);
     const [delivery] = await tx
       .select()
       .from(gitForgeWebhookDeliveries)
