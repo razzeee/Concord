@@ -3594,9 +3594,41 @@ function WorkspaceLayout() {
   const active = routeTab ?? editorTab;
   const [mobileNavigationPath, setMobileNavigationPath] = useState<string>();
   const mobileNavigationOpen = mobileNavigationPath === pathname;
+  const navigationSidebar = useRef<HTMLElement>(null);
   const navigationToggle = useRef<HTMLButtonElement>(null);
   const workspaceContent = useRef<HTMLElement>(null);
   const narrow = useNarrowWorkspace();
+  const pointerFocus = useRef(false);
+  useEffect(() => {
+    if (!narrow || !mobileNavigationOpen) return;
+    const markPointerFocus = () => {
+      pointerFocus.current = true;
+    };
+    const clearPointerFocus = () => {
+      pointerFocus.current = false;
+    };
+    const dismissOnOutsideClick = (event: MouseEvent) => {
+      if (
+        event.target instanceof Node &&
+        !navigationSidebar.current?.contains(event.target)
+      ) {
+        setMobileNavigationPath(undefined);
+      }
+    };
+    const events = new AbortController();
+    const options = { capture: true, signal: events.signal };
+    document.addEventListener("pointerdown", markPointerFocus, options);
+    document.addEventListener("pointercancel", clearPointerFocus, options);
+    document.addEventListener("keydown", clearPointerFocus, options);
+    document.addEventListener("click", clearPointerFocus, options);
+    document.addEventListener("click", dismissOnOutsideClick, {
+      signal: events.signal,
+    });
+    return () => {
+      events.abort();
+      clearPointerFocus();
+    };
+  }, [narrow, mobileNavigationOpen, pathname]);
   const activeLabel = (
     {
       activity: "Overview",
@@ -3676,10 +3708,12 @@ function WorkspaceLayout() {
           Skip to workspace content
         </Button>
         <aside
+          ref={navigationSidebar}
           onBlur={(event) => {
             if (
               narrow &&
               mobileNavigationOpen &&
+              !pointerFocus.current &&
               event.relatedTarget &&
               !event.currentTarget.contains(event.relatedTarget)
             ) {

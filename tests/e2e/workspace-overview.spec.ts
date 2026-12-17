@@ -340,6 +340,10 @@ test("narrow navigation keeps labels after collapsing the sidebar and closes on 
   await expect(toggle).toBeFocused();
   await expect(nav).toBeHidden();
   await page.keyboard.press("Enter");
+  await nav.getByRole("link").last().focus();
+  await page.keyboard.press("Tab");
+  await expect(nav).toBeHidden();
+  await toggle.press("Enter");
   await nav.getByText("Documents").click();
   await expect(nav).toBeHidden();
   await expect(toggle).toBeFocused();

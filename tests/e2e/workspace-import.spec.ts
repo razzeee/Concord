@@ -836,8 +836,16 @@ test.describe("Workspace Import", () => {
     await callout.getByRole("link", { name: "Open import" }).click();
     await expect(page).toHaveURL(/\/repositories\/import$/);
     await page.goBack();
-    await callout.getByRole("button", { name: "Dismiss" }).click();
+    await workspaceNavigation(page);
+    const dismiss = callout.getByRole("button", { name: "Dismiss" });
+    if (test.info().project.use.hasTouch) {
+      await dismiss.tap();
+      await expect(navigation).toBeHidden();
+    } else {
+      await dismiss.click();
+    }
     await expect(callout).toHaveCount(0);
+    await workspaceNavigation(page);
     await navigation
       .getByRole("link", { name: "Sources", exact: true })
       .click();
