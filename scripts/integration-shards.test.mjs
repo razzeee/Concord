@@ -1,14 +1,33 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createVitest } from "vitest/node";
+import { parse } from "yaml";
 import { IntegrationSequencer } from "./integration-shards.mjs";
 
+const workflow = new URL(
+  "../.github/workflows/integration.yml",
+  import.meta.url,
+);
+const { matrix } = parse(readFileSync(workflow, "utf8")).jobs.postgres.strategy;
+const shards = matrix.include.map(({ shard }) => shard);
+
+test("the integration matrix runs every shard exactly once", () => {
+  assert.deepEqual(Object.keys(matrix), ["include"]);
+  assert.deepEqual(
+    shards.toSorted((a, b) => a - b),
+    Array.from({ length: shards.length }, (_, i) => i + 1),
+  );
+});
+
 async function assignmentsFor(vitest, files, selector) {
-  const count = 14;
   const selected = [];
-  for (let index = 1; index <= count; index++) {
+  for (const index of shards) {
     const sequencer = new IntegrationSequencer({
-      config: { root: vitest.config.root, shard: { index, count } },
+      config: {
+        root: vitest.config.root,
+        shard: { index, count: shards.length },
+      },
       getGlobalTestNamePattern: () => selector,
     });
     const shard = await sequencer.shard(index % 2 ? files.toReversed() : files);

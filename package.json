@@ -50,6 +50,7 @@
     "oxlint": "1.96.0",
     "prettier": "3.10.2",
     "typescript": "^5.9.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "2.9.1"
   }
 }
