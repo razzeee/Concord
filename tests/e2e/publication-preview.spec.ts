@@ -478,6 +478,13 @@ test("a Product reviewer can open Suggested changes without workspace setup acce
         roles: ["product_owner"],
       },
     ],
+    [`/api/workspaces/${id}/repositories`]: [
+      { kind: "context", revision: "source" },
+    ],
+    [`/api/workspaces/${id}/artifacts`]: {
+      indexedRevision: "source",
+      artifacts: [],
+    },
     [`/api/workspaces/${id}/suggestions`]: [
       {
         title: "Checkout",
@@ -513,7 +520,13 @@ test("a Product reviewer can open Suggested changes without workspace setup acce
   await expect(
     nav.getByRole("link", { name: "Settings", exact: true }),
   ).toHaveCount(0);
-  await nav.getByRole("link", { name: "Suggested changes" }).click();
+  await expect(
+    nav.getByRole("link", { name: "Suggested changes" }),
+  ).toHaveCount(0);
+  if (narrow) await nav.getByRole("link", { name: "Stories" }).click();
+  await page.getByRole("tab", { name: "In review" }).click();
+  const link = page.getByRole("link", { name: "Suggested changes 1" });
+  await link.click();
   const heading = page.getByRole("heading", { name: "Suggested changes" });
   await expect(heading).toBeVisible();
   await expect(page.getByLabel("Reviewed Markdown")).toHaveValue(
@@ -521,6 +534,16 @@ test("a Product reviewer can open Suggested changes without workspace setup acce
   );
   await page.goBack();
   await expect(heading).not.toBeVisible();
+  await expect(link).toBeVisible();
+  responses[`/api/workspaces/${id}/suggestions`] = [];
+  await Promise.all([
+    page.waitForResponse(`**/api/workspaces/${id}/suggestions`),
+    page.reload(),
+  ]);
+  await expect(page.getByText("No submissions yet.")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Suggested changes/ }),
+  ).toHaveCount(0);
   await page.keyboard.press("Control+k");
   await page.getByRole("combobox").fill("Suggested changes");
   await page.getByRole("option", { name: "Suggested changes" }).click();

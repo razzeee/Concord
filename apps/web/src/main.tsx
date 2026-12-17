@@ -285,6 +285,7 @@ import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
 import { RouteNotFound, ServerError } from "@/components/error-page";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { useReviewSuggestions } from "@/lib/use-review-suggestions";
 import {
   Card,
   CardAction,
@@ -3559,7 +3560,8 @@ function activeWorkspaceTab(pathname: string): string | undefined {
   if (section === "repositories") return "repositories";
   if (section === "agents") return "agents";
   if (section === "members") return "members";
-  if (section === "settings" || section === "suggestions") return section;
+  if (section === "suggestions") return "product";
+  if (section === "settings") return section;
   return "activity";
 }
 
@@ -3627,7 +3629,6 @@ function WorkspaceLayout() {
       agents: "Agents & skills",
       members: "Members",
       settings: "Settings",
-      suggestions: "Suggested changes",
     } as Record<string, string>
   )[active];
   const [sidebarCollapsed, setCollapsed] = useState<boolean>(() => {
@@ -3851,19 +3852,6 @@ function WorkspaceLayout() {
                             >
                               <BookOpenIcon className="size-4 shrink-0" />
                               {!collapsed ? "Stories" : null}
-                            </Link>
-                          ) : null}
-                          {hasProduct &&
-                          !workspace.archivedAt &&
-                          workspace.actions.includes("product.use") ? (
-                            <Link
-                              to="/$workspaceSlug/suggestions"
-                              params={{ workspaceSlug }}
-                              title="Suggested changes"
-                              className={navLink("suggestions")}
-                            >
-                              <MessageSquareTextIcon className="size-4 shrink-0" />
-                              {!collapsed ? "Suggested changes" : null}
                             </Link>
                           ) : null}
                           {hasDesign ? (
@@ -10763,6 +10751,48 @@ function MembersPage() {
   return <MembersPageView key={workspaceId} workspaceId={workspaceId} />;
 }
 
+function StoryReviewList({
+  workspaceId,
+  drafts,
+  reviewerId,
+  search,
+}: {
+  workspaceId: string;
+  drafts: ContextDraft[];
+  reviewerId: string | undefined;
+  search: ReturnType<typeof productSearch>;
+}) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const suggestions = useReviewSuggestions(workspaceId, reviewerId);
+  return (
+    <ContextReviewList
+      workspaceSlug={workspaceSlug}
+      drafts={drafts}
+      search={search}
+    >
+      {suggestions.isLoading ? (
+        <Spinner aria-label="Loading suggestions" />
+      ) : suggestions.isError ? (
+        <ErrorAlert
+          title="Could not load suggestions"
+          message={suggestions.error.message}
+          onRetry={() => void suggestions.refetch()}
+        />
+      ) : suggestions.data?.length ? (
+        <Link
+          to="/$workspaceSlug/suggestions"
+          params={{ workspaceSlug }}
+          className={buttonVariants({ variant: "outline" })}
+        >
+          <MessageSquareTextIcon data-icon="inline-start" />
+          Suggested changes
+          <Badge variant="secondary">{suggestions.data.length}</Badge>
+        </Link>
+      ) : null}
+    </ContextReviewList>
+  );
+}
+
 function ProductStories({
   workspaceId,
   canEdit,
@@ -11162,8 +11192,16 @@ function ProductStories({
       {localEdits}
       {bulk.dialog}
       {canEdit && tab === "reviews" ? (
-        <ContextReviewList
-          workspaceSlug={workspaceSlug}
+        <StoryReviewList
+          workspaceId={workspaceId}
+          reviewerId={
+            contextReady &&
+            !workspace?.archivedAt &&
+            !session.isError &&
+            !session.data?.impersonation
+              ? session.data?.user.id
+              : undefined
+          }
           drafts={allDrafts}
           search={filters}
         />

@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { useReviewSuggestions } from "@/lib/use-review-suggestions";
 import type { GetApiWorkspacesWorkspaceIdSuggestions200Item as ReviewSuggestion } from "@/api/generated/models";
 import * as concord from "@/api/generated/concord";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -62,21 +63,7 @@ function ReviewList({
 }) {
   const [open, setOpen] = useState(false);
   const visible = expanded || open;
-  const query = concord.useGetApiWorkspacesWorkspaceIdSuggestions(workspaceId, {
-    query: {
-      queryKey: [
-        ...concord.getGetApiWorkspacesWorkspaceIdSuggestionsQueryKey(
-          workspaceId,
-        ),
-        reviewerId,
-      ],
-      enabled: visible,
-      gcTime: 0,
-      staleTime: 0,
-      retry: false,
-      refetchInterval: visible ? 15000 : false,
-    },
-  });
+  const query = useReviewSuggestions(workspaceId, reviewerId, visible);
   return (
     <>
       {!expanded ? (
