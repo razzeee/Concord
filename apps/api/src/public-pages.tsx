@@ -12,6 +12,10 @@ export function publicStoryPath(id: string) {
   return `/api/public/stories/${id}`;
 }
 
+export function publicStoryRevisionPath(storyId: string, revision: string) {
+  return `${publicStoryPath(storyId)}?revision=${revision}`;
+}
+
 function page(title: string, style: string, children: ReactNode) {
   return (
     "<!doctype html>" +
@@ -85,10 +89,11 @@ export function renderStoryPage(
   row: StoryRevision,
   comparison: StoryRevision | undefined,
   history: Pick<StoryRevision, "id" | "publishedAt">[],
-  posts: { id: string; name: string; text: string }[],
+  proposals: { id: string; name: string; text: string }[],
   comments: Awaited<ReturnType<typeof visibleComments>>,
 ) {
   const url = publicStoryPath(row.storyId);
+  const revisionUrl = publicStoryRevisionPath(row.storyId, row.id);
   return page(
     row.document.title,
     "body{font:1.1rem/1.6 system-ui}h1{line-height:1.2}img{display:block;max-inline-size:100%}span{display:inline-flex;align-items:center;gap:.5rem}section{border-block-start:1px solid GrayText;padding-block:1rem}",
@@ -105,16 +110,16 @@ export function renderStoryPage(
       <p>
         <a href={`/suggest/${row.id}`}>Suggest a change</a>
       </p>
-      {posts.length > 0 && (
+      {proposals.length > 0 && (
         <>
           <h2>Suggested changes</h2>
-          {posts.map((post) => (
-            <section key={post.id} id={`proposal-${post.id}`}>
-              Submitted by {post.name} ·{" "}
-              <a href={`${url}?revision=${row.id}#proposal-${post.id}`}>
+          {proposals.map((proposal) => (
+            <section key={proposal.id} id={`proposal-${proposal.id}`}>
+              Submitted by {proposal.name} ·{" "}
+              <a href={`${revisionUrl}#proposal-${proposal.id}`}>
                 Link to proposal
               </a>
-              <p>{post.text}</p>
+              <p>{proposal.text}</p>
             </section>
           ))}
         </>
@@ -131,10 +136,10 @@ export function renderStoryPage(
                   <strong>{label}</strong>
                 ) : (
                   <>
-                    <a href={`${url}?revision=${id}`}>{label}</a> ·{" "}
-                    <a href={`${url}?revision=${row.id}&compare=${id}`}>
-                      Compare
-                    </a>
+                    <a href={publicStoryRevisionPath(row.storyId, id)}>
+                      {label}
+                    </a>{" "}
+                    · <a href={`${revisionUrl}&compare=${id}`}>Compare</a>
                   </>
                 )}
               </li>

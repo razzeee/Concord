@@ -1,4 +1,8 @@
-import { renderStoryPage, publicStoryPath } from "./public-pages.js";
+import {
+  renderStoryPage,
+  publicStoryPath,
+  publicStoryRevisionPath,
+} from "./public-pages.js";
 import {
   and,
   desc,
@@ -227,7 +231,7 @@ export function registerPublicStories(
       }
       return {
         revision,
-        url: `${publicStoryPath(base.storyId)}?revision=${revision}`,
+        url: publicStoryRevisionPath(base.storyId, revision),
         title: base.document.title,
         original: base.document.text,
         mode,
@@ -293,7 +297,7 @@ export function registerPublicStories(
       .orderBy(desc(revisions.sequence));
     return rows.map((row) => ({
       ...summary(row),
-      url: `${publicStoryPath(row.storyId)}?revision=${row.id}`,
+      url: publicStoryRevisionPath(row.storyId, row.id),
     }));
   });
   app.put(
@@ -406,7 +410,7 @@ export function registerPublicStories(
       )
       .orderBy(suggestions.contributorId, desc(suggestions.version))
       .as("latest");
-    const posts = await db
+    const proposals = await db
       .select({
         id: latest.id,
         name: users.name,
@@ -430,7 +434,7 @@ export function registerPublicStories(
         row,
         comparison,
         history,
-        posts.map(({ id, name, deletedAt, text }) => ({
+        proposals.map(({ id, name, deletedAt, text }) => ({
           id,
           name: deletedAt
             ? "Ghost"
