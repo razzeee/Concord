@@ -1,0 +1,9 @@
+name: Emit package JavaScript for tests
+description: Build the JavaScript that CI compares with the production build.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: >-
+        pnpm --filter './packages/*' --no-sort build
+        --noCheck --declaration false --noResolve --types node
