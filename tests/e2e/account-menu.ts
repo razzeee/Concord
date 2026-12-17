@@ -6,9 +6,7 @@ export async function openAccountSettings(page: Page) {
 }
 
 export async function openAppearance(page: Page) {
-  await page
-    .getByRole("button", { name: "Search or jump to commands" })
-    .click();
+  await page.getByRole("button", { name: "Search or jump to" }).click();
   await page
     .getByRole("dialog")
     .getByRole("combobox")

@@ -328,8 +328,12 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(
     page.getByRole("link", { name: /copper fitting/ }),
   ).toBeVisible();
+  const account = page.getByRole("button", { name: /Account menu.*Sam/ });
+  await account.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(account).toBeFocused();
   const { violations } = await new AxeBuilder({ page })
-    .include("main")
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(violations).toEqual([]);
@@ -415,9 +419,7 @@ test("searches Workbench messages from the rail and command palette", async ({
   await pending.getByRole("radio", { name: question.answer }).click();
   await expect(pending).toHaveCount(0);
   const palette = page.getByPlaceholder(/Search pages, documents/);
-  await page
-    .getByRole("button", { name: "Search or jump to commands" })
-    .click();
+  await page.getByRole("button", { name: "Search or jump to" }).click();
   await expect(palette).toBeVisible();
   await page.keyboard.press("Meta+k");
   await expect(palette).toBeHidden();

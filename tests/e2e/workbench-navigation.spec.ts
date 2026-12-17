@@ -308,9 +308,7 @@ for (const theme of ["light", "dark"] as const)
       await route.fulfill({ json: responses[path] ?? [] });
     });
     await page.goto("/billing/artifacts");
-    await page
-      .getByRole("button", { name: "Search or jump to commands" })
-      .click();
+    await page.getByRole("button", { name: "Search or jump to" }).click();
     await page
       .getByRole("dialog")
       .getByRole("combobox")

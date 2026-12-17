@@ -196,9 +196,7 @@ test("resets workbench context via thread menu and command palette", async ({
     page.getByText("Focus on currency precision tests"),
   ).toBeVisible();
 
-  await page
-    .getByRole("button", { name: "Search or jump to commands" })
-    .click();
+  await page.getByRole("button", { name: "Search or jump to" }).click();
   await page.getByRole("dialog").getByRole("combobox").fill("Reset context");
   await page.getByRole("option", { name: "Reset context" }).click();
   await expect(resetDialog).toBeVisible();
@@ -363,9 +361,7 @@ test("hides Reset context controls for viewers while still rendering the reset d
     page.getByRole("button", { name: "Thread actions" }),
   ).toHaveCount(0);
 
-  await page
-    .getByRole("button", { name: "Search or jump to commands" })
-    .click();
+  await page.getByRole("button", { name: "Search or jump to" }).click();
   await page.getByRole("dialog").getByRole("combobox").fill("Reset context");
   await expect(page.getByRole("option", { name: "Reset context" })).toHaveCount(
     0,
