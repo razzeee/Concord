@@ -1,6 +1,6 @@
 import { crc32 } from "node:zlib";
-import { execFile, execFileSync } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileSync, fork } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import sharp from "sharp";
 import type { RepositorySnapshotReader } from "@concord/git";
@@ -10,6 +10,7 @@ import {
   beforeEach,
   describe,
   expect,
+  onTestFinished,
   test,
   vi,
 } from "vitest";
@@ -90,6 +91,34 @@ import { updateStoryMarkdown } from "@concord/context";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
+
+function gapScanWorker(timeout: number) {
+  const child = fork(new URL("../test/gap-scan-worker.mjs", import.meta.url), {
+    cwd: new URL("../", import.meta.url),
+    execArgv: ["--import", "tsx"],
+  });
+  const stopped = new AbortController();
+  const exit = once(child, "exit");
+  child.once("exit", () => stopped.abort());
+  onTestFinished(async () => {
+    if (child.connected) child.disconnect();
+    expect(await exit).toEqual([0, null]);
+  });
+  return async (id: string, repositories?: ForgejoRepository[]) => {
+    const signal = AbortSignal.any([
+      stopped.signal,
+      AbortSignal.timeout(timeout),
+    ]);
+    const reply = once(child, "message", { signal });
+    child.send({ id, repositories });
+    try {
+      const [completed] = await reply;
+      expect(completed).toBe(id);
+    } finally {
+      if (signal.aborted) child.kill();
+    }
+  };
+}
 
 integration("walking-skeleton API", () => {
   const origin = "http://localhost:4180";
@@ -11037,25 +11066,9 @@ integration("walking-skeleton API", () => {
       expect(response.statusCode, response.body).toBe(202);
       return response.json<{ id: string }>().id;
     };
+    const worker = gapScanWorker(15000);
     const finish = async (scanId: string) => {
-      await promisify(execFile)(
-        process.execPath,
-        [
-          "--import",
-          "tsx",
-          "--input-type=module",
-          "-e",
-          `
-        import {createDatabase} from "@concord/database";
-        import {processGapScan} from "../worker/src/gap-scans.ts";
-        const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
-        await processGapScan(db,{scanId:process.argv[1]});
-        await pool.end();
-      `,
-          scanId,
-        ],
-        { cwd: new URL("../", import.meta.url), timeout: 15000 },
-      );
+      await worker(scanId);
       return (await get(`gap-scans/${scanId}`)).json();
     };
     const before = (await get("artifacts")).json();
@@ -11422,33 +11435,9 @@ integration("walking-skeleton API", () => {
       focus: scope.focus,
     });
     expect(result.json()).not.toHaveProperty("cost");
-    const processScan = async (id: string) => {
-      await promisify(execFile)(
-        process.execPath,
-        [
-          "--import",
-          "tsx",
-          "--input-type=module",
-          "-e",
-          `
-        import {createDatabase,jobOutbox} from "@concord/database";
-        import {eq} from "drizzle-orm";
-        import {processGapScan} from "../worker/src/gap-scans.ts";
-        const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
-        const [job]=await db.select().from(jobOutbox).where(eq(jobOutbox.id,process.argv[1]));
-        import {withRepositoryVerification} from "@concord/auth";
-        const encryptionKey=Buffer.alloc(32,7).toString("base64");
-        await withRepositoryVerification({
-          encryptionKey,
-          provider:()=>({listRepositories:async()=>JSON.parse(process.argv[2])}),
-        },()=>processGapScan(db,job.payload,encryptionKey));
-        await pool.end();
-      `,
-          id,
-          JSON.stringify(forgejoRepositories),
-        ],
-        { cwd: new URL("../", import.meta.url), timeout: 30000 },
-      );
+    const worker = gapScanWorker(30000);
+    const processScan = async (id: string, deliver = worker) => {
+      await deliver(id, forgejoRepositories);
       return (await get(`gap-scans/${id}`)).json();
     };
     const scan = async (payload = {}) => {
@@ -12041,7 +12030,7 @@ integration("walking-skeleton API", () => {
     const exploring = (await start(owner, { ...ideasScope, previewId })).json();
     const generating = processScan(exploring.id);
     await expect.poll(() => prompts.length, { timeout: 8000 }).toBe(1);
-    const duplicate = await processScan(exploring.id);
+    const duplicate = await processScan(exploring.id, gapScanWorker(30000));
     releaseSuggestion();
     const explored = await generating;
     expect(duplicate.status).toBe("running");
