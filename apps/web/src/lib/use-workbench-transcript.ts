@@ -62,7 +62,10 @@ export function useWorkbenchTranscript({
   const [streamError, setStreamError] = useState<string | null>(null);
   const [streamNonce, setStreamNonce] = useState(0);
   const streamEnabled =
-    !profileUnavailable && !!detail && !detail.thread.profileRestriction;
+    !profileUnavailable &&
+    !!detail &&
+    !detail.worktreeUnavailable &&
+    !detail.thread.profileRestriction;
 
   const isCurrentSubscription = useEffectEvent(
     (key: QueryKey, nonce: number) => {
@@ -255,7 +258,7 @@ export function useWorkbenchTranscript({
   ]);
 
   const currentLiveView =
-    !profileUnavailable && liveView?.threadId === threadId ? liveView : null;
+    streamEnabled && liveView?.threadId === threadId ? liveView : null;
   const view =
     currentLiveView && currentLiveView.receivedAt >= detailUpdatedAt
       ? currentLiveView.view

@@ -1415,6 +1415,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       linkedPullRequests: c.linkedPullRequestsSchema,
       commandGrants: z.array(c.workbenchCommandGrantSchema),
       canApproveCommands: boolean,
+      worktreeUnavailable: boolean.optional(),
       canSwitchPersonalAgent: boolean.optional(),
     }),
   ),

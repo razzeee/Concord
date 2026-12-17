@@ -6,6 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locks } from "node:worker_threads";
+import { commandLimits } from "@concord/contracts";
 import { workbenchActions } from "./workbench-actions.js";
 import {
   scheduleDispatchToken,
@@ -17,6 +18,7 @@ import {
   analysisSessionAttempts,
   analysisSessions,
   auditEvents,
+  commandPolicyDecisions,
   commandRequests,
   createDatabase,
   gitForgeConnections,
@@ -598,7 +600,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     vi.spyOn(workbench, "createSessionWorktree").mockImplementation(
       async ({ threadId }) => ({
         barePath: join(worktreeTempDir, "bare.git"),
-        worktreePath: join(worktreeTempDir, "wt", threadId),
+        worktreePath: await mkdtemp(join(worktreeTempDir, "wt-")),
         storagePath: join(worktreeTempDir, "st", threadId),
         baseRevision: "a".repeat(40),
       }),
@@ -1568,6 +1570,14 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         status: "waiting_for_attention",
         statusReason: expect.stringContaining("unconfirmed"),
       });
+      const inbox = await app.inject({
+        url: `/api/workspaces/${workspaceId}/workbench/threads`,
+        headers: { cookie: adminCookie },
+      });
+      expect(inbox.statusCode).toBe(200);
+      expect(inbox.json()).not.toContainEqual(
+        expect.objectContaining({ id: linked!.interactive_threads.id }),
+      );
       expect(submit).toHaveBeenCalledOnce();
     } finally {
       checkout.mockRestore();
@@ -1578,13 +1588,20 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
 
   test("manual Run now, branch naming, parked question split RBAC, cancel, no-op cleanup, and thread-preserving delete", async () => {
     const fakeSession = makeFakeSessionHandle();
+    vi.spyOn(workbench, "readThreadLiveStatus").mockImplementation(async () => {
+      const snapshot = await fakeSession.snapshot();
+      return {
+        busy: snapshot.busy,
+        pendingQuestionCount: snapshot.pendingQuestions.length,
+      };
+    });
     const removeWorktreeSpy = vi
       .spyOn(workbench, "removeSessionWorktree")
       .mockResolvedValue(undefined);
     vi.spyOn(workbench, "createSessionWorktree").mockImplementation(
       async (input) => ({
         barePath: join(worktreeTempDir, "bare.git"),
-        worktreePath: join(worktreeTempDir, "wt", input.threadId),
+        worktreePath: await mkdtemp(join(worktreeTempDir, "wt-")),
         storagePath: join(worktreeTempDir, "st", input.threadId),
         baseRevision: "a".repeat(40),
       }),
@@ -1646,16 +1663,17 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       /^concord\/schedule-nightly-test-cleanup-[a-f0-9]{6}$/,
     );
 
-    const threadsRes = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/workbench/threads`,
-      headers: { cookie: poCookie },
-    });
-    expect(threadsRes.statusCode).toBe(200);
-    const listedThread = threadsRes
-      .json()
-      .find((t: { id: string }) => t.id === threadId);
-    expect(listedThread).toMatchObject({
+    const threadsUrl = `/api/workspaces/${workspaceId}/workbench/threads`;
+    const listedThread = async (filter = "") => {
+      const response = await app.inject({
+        url: threadsUrl + filter,
+        headers: { cookie: poCookie },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().find((t: { id: string }) => t.id === threadId);
+    };
+    expect(await listedThread()).toBeUndefined();
+    expect(await listedThread("?scheduled=true")).toMatchObject({
       scheduleId: schedule.id,
       scheduleName: "Nightly test cleanup",
       scheduleRunId: run.id,
@@ -1697,6 +1715,17 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(waitingDetail.json().schedule.needsAttention).toBe(true);
     expect(waitingDetail.json().schedule.attentionKind).toBe("question");
     expect(waitingDetail.json().runs[0].status).toBe("waiting_for_attention");
+    expect(await listedThread()).toMatchObject({ id: threadId });
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "completed" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+    expect(await listedThread()).toMatchObject({ pendingQuestionCount: 1 });
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "waiting_for_attention" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+    expect(await listedThread("?scheduled=false")).toBeUndefined();
 
     await database.db.insert(workspaceScheduleRuns).values({
       workspaceId,
@@ -1789,7 +1818,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       origin: { kind: "task", taskId: `workbench:${threadId}` },
       instruction: "Workbench command: pnpm test",
       capabilities: ["core"],
-      status: "running",
+      status: "waiting_for_approval",
       attemptCount: 1,
       executionProvenance: {
         agent: "pi-durable",
@@ -1843,6 +1872,18 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       },
     });
 
+    const createdAt = new Date();
+    await database.db.insert(commandPolicyDecisions).values({
+      commandId: cmdId,
+      commandDigest: "b".repeat(64),
+      policyVersion: "v1",
+      ruleId: "test",
+      outcome: "approval_required",
+      reason: "Review required",
+      limits: commandLimits,
+      createdAt,
+      expiresAt: new Date(createdAt.getTime() + 900_000),
+    });
     await syncScheduledRunStatusForThread(
       database.db,
       threadId,
@@ -1856,10 +1897,29 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     expect(approvalDetail.json().schedule.needsAttention).toBe(true);
     expect(approvalDetail.json().schedule.attentionKind).toBe("approval");
+    expect(await listedThread()).toMatchObject({ id: threadId });
     expect(
       approvalDetail.json().runs.find((r: { id: string }) => r.id === run.id)
         .status,
     ).toBe("waiting_for_attention");
+
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "completed" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+    expect(await listedThread()).toMatchObject({ pendingApprovalCount: 1 });
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "waiting_for_attention" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+    await database.db
+      .update(commandPolicyDecisions)
+      .set({ createdAt: new Date(0), expiresAt: new Date(900_000) })
+      .where(eq(commandPolicyDecisions.commandId, cmdId));
+    expect(await listedThread()).toBeUndefined();
+    expect(await listedThread("?scheduled=true")).toMatchObject({
+      pendingApprovalCount: 0,
+    });
 
     const poApproveCommand = await app.inject({
       method: "POST",
@@ -1905,6 +1965,26 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       .runs.find((r: { id: string }) => r.id === run.id);
     expect(completedRun.status).toBe("completed");
     expect(completedRun.worktreeCleaned).toBe(true);
+    expect(await listedThread()).toBeUndefined();
+    expect(await listedThread("?scheduled=true")).toMatchObject({
+      id: threadId,
+    });
+    const blocked = await app.inject({
+      method: "POST",
+      url: `${threadsUrl}/${threadId}/messages`,
+      headers: { cookie: engineerCookie, origin: "http://localhost:4180" },
+      payload: { content: "Try again" },
+    });
+    expect(blocked.statusCode, blocked.body).toBe(409);
+    expect(blocked.body).toContain("worktree_unavailable");
+    const rename = await app.inject({
+      method: "PATCH",
+      url: `${threadsUrl}/${threadId}`,
+      headers: { cookie: engineerCookie, origin: "http://localhost:4180" },
+      payload: { title: "Nightly cleanup report" },
+    });
+    expect(rename.statusCode, rename.body).toBe(200);
+    expect(rename.json().title).toBe("Nightly cleanup report");
 
     const allocation = vi.spyOn(threadStorage, "withThreadStorage");
     allocation.mockImplementationOnce(async () => {
@@ -2197,6 +2277,12 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       .where(eq(interactiveThreads.id, threadId));
     expect(preservedThread).toBeTruthy();
     expect(preservedThread!.scheduleId).toBeNull();
+    const remove = await app.inject({
+      method: "DELETE",
+      url: `${threadsUrl}/${threadId}`,
+      headers: { cookie: engineerCookie, origin: "http://localhost:4180" },
+    });
+    expect(remove.statusCode, remove.body).toBe(204);
   });
 
   test("fails closed when workspace is archived and rejects unauthorized internal dispatch", async () => {

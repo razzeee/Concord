@@ -72,6 +72,7 @@ import {
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
+  workspaceScheduleRuns,
   workspaces,
 } from "@concord/database";
 import { createApp } from "./app.js";
@@ -3888,6 +3889,69 @@ describe.skipIf(!url)(
             ).toMatchObject({ status: "completed", worktreeCleaned: true }),
           { timeout: 10000, interval: 300 },
         );
+        const history = await app.inject({
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${id}`,
+          headers,
+        });
+        expect(history.statusCode, history.body).toBe(200);
+        expect(history.json()).toMatchObject({
+          worktreeUnavailable: true,
+          diff: { changedFiles: [], headSha: null },
+          view: {
+            busy: false,
+            items: expect.arrayContaining([
+              expect.objectContaining({ kind: "user" }),
+            ]),
+          },
+        });
+        await completeApplicationIndex();
+        const threadUrl = `/api/workspaces/${workspaceId}/workbench/threads/${id}`;
+        const screenshot = {
+          id: randomUUID(),
+          kind: "screenshot",
+          author: "Sam",
+          createdAt: new Date().toISOString(),
+          capture: "a".repeat(64),
+          revision: baseRevision,
+          viewport: { width: 800, height: 600 },
+          theme: "light",
+        };
+        await database.db.insert(auditEvents).values({
+          workspaceId,
+          actorId: teammateId,
+          action: "workbench.exploratory_evidence",
+          targetType: "thread",
+          targetId: id!,
+          requestId: randomUUID(),
+          outcome: "succeeded",
+          metadata: screenshot,
+        });
+        const evidence = await app.inject({
+          url: `${threadUrl}/preview/evidence`,
+          headers,
+        });
+        expect(evidence.statusCode, evidence.body).toBe(200);
+        expect(evidence.json()).toEqual([screenshot]);
+        for (const status of ["settled", "active"]) {
+          const change = await app.inject({
+            method: "PATCH",
+            url: threadUrl,
+            headers,
+            payload: { status },
+          });
+          expect(change.statusCode, change.body).toBe(200);
+          expect(change.json().status).toBe(status);
+        }
+        await database.db
+          .update(workspaceScheduleRuns)
+          .set({ status: "failed", worktreeCleaned: false })
+          .where(eq(workspaceScheduleRuns.id, run.json().run.id));
+        const missing = await app.inject({ url: threadUrl, headers });
+        expect(missing.json()).toMatchObject({
+          worktreeUnavailable: true,
+          diff: { changedFiles: [], headSha: null },
+        });
+        expect(await workbench.getCachedInteractiveSession(id!)).toBeFalsy();
         expect((await submit({ action: "clear", version: 1 })).statusCode).toBe(
           200,
         );

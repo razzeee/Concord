@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
+import { loadWorkbenchThreads } from "@/lib/workbench-threads";
 import { encodeRepoPath } from "@/lib/workspace-route";
 import { hasDocumentSource } from "@/components/workspace-readiness";
 import { isSharedStoryEdit } from "@/components/context-review-list";
@@ -155,29 +156,30 @@ export function CommandPalette({
     {
       query: {
         enabled: open && canBrowse,
+        queryFn: ({ signal }) =>
+          loadWorkbenchThreads(workspaceId ?? "", {}, signal),
       },
     },
   );
-  const activeWorkbenchThread =
+  const listedThread =
     threadNumber && threads.data
       ? threads.data.find(
           (thread) =>
-            (String(thread.number) === String(threadNumber) ||
-              thread.id === threadNumber) &&
-            thread.status === "active",
+            String(thread.number) === String(threadNumber) ||
+            thread.id === threadNumber,
         )
       : undefined;
   const activeThreadDetail =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
       workspaceId ?? "",
-      activeWorkbenchThread?.id ?? "",
+      listedThread?.id ?? threadNumber ?? "",
       {
         query: {
           enabled:
             open &&
             canUseEngineering &&
-            Boolean(activeWorkbenchThread) &&
-            !activeWorkbenchThread?.profileRestriction,
+            Boolean(threadNumber) &&
+            !listedThread?.profileRestriction,
         },
       },
     );
@@ -328,9 +330,10 @@ export function CommandPalette({
                   )
                 : null}
               {canUseEngineering &&
-              activeWorkbenchThread &&
-              !activeWorkbenchThread.profileRestriction &&
-              activeThreadDetail.data &&
+              !listedThread?.profileRestriction &&
+              activeThreadDetail.data?.thread.status === "active" &&
+              !activeThreadDetail.data.thread.profileRestriction &&
+              !activeThreadDetail.data.worktreeUnavailable &&
               activeThreadDetail.data.view.runFailure?.reason !==
                 "history_only" &&
               !activeThreadDetail.isError ? (
