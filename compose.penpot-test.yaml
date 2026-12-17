@@ -25,7 +25,7 @@ services:
       interval: 2s
       retries: 30
   penpot-backend:
-    image: penpotapp/backend:2.19.5
+    image: penpotapp/backend:2.20.0
     environment:
       <<: *penpot
       PENPOT_DATABASE_URI: postgresql://penpot-postgres/penpot
