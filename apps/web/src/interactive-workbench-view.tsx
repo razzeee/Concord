@@ -864,23 +864,26 @@ export function InteractiveWorkbenchPanel({
           refetchOnMount: "always",
           staleTime: 0,
           refetchInterval: (q) =>
-            q.state.data?.thread.profileRestriction === "private" ||
-            q.state.data?.tasks?.some(
-              (task) =>
-                task.state !== "Completed" && task.state !== "Cancelled",
-            ) ||
-            q.state.data?.view.busy ||
-            q.state.data?.view.compacting ||
-            q.state.data?.commands?.some(
-              (c) =>
-                c.status === "waiting_for_approval" ||
-                c.status === "execution_queued" ||
-                c.status === "running",
-            )
-              ? 3_000
-              : q.state.data?.tasks?.length
-                ? 15000
-                : false,
+            q.state.data?.worktreeCleaned
+              ? false
+              : q.state.data?.thread.profileRestriction === "private" ||
+                  q.state.data?.tasks?.some(
+                    (task) =>
+                      task.state !== "Completed" && task.state !== "Cancelled",
+                  ) ||
+                  q.state.data?.view.busy ||
+                  q.state.data?.view.compacting ||
+                  q.state.data?.commands?.some(
+                    (c) =>
+                      c.status === "waiting_for_approval" ||
+                      c.status === "execution_queued" ||
+                      c.status === "running",
+                  )
+                ? 3_000
+                : q.state.data?.tasks?.length ||
+                    q.state.data?.thread.scheduleRunId
+                  ? 15000
+                  : false,
         },
       },
     );
@@ -894,6 +897,46 @@ export function InteractiveWorkbenchPanel({
       detailQuery.error.code === "agent_profile_required"),
   );
   const accessibleDetail = profileUnavailable ? undefined : detailQuery.data;
+  const worktreeCleaned = accessibleDetail?.worktreeCleaned === true;
+  const rerunScheduleId =
+    canManageSchedules && worktreeCleaned
+      ? accessibleDetail.thread.scheduleId
+      : null;
+  const runNow =
+    concord.usePostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunNow({
+      mutation: {
+        onSuccess: ({ run, threadId }, { scheduleId }) => {
+          void client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdSchedulesQueryKey(
+                workspaceId,
+              ),
+          });
+          void client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfiniteQueryKey(
+                workspaceId,
+                scheduleId,
+              ),
+          });
+          void client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+                workspaceId,
+              ),
+          });
+          if (threadId)
+            onSelect({ id: threadId, number: run.threadNumber ?? undefined });
+          else toast({ title: run.statusReason ?? "Run queued." });
+        },
+        onError: (error) =>
+          toast({
+            type: "error",
+            title: "Could not start Run",
+            description: error.message,
+          }),
+      },
+    });
   const personalHandoff =
     profileRestriction === "private" ||
     accessibleDetail?.thread.profileRestriction === "private";
@@ -986,7 +1029,12 @@ export function InteractiveWorkbenchPanel({
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills(
       workspaceId,
       activeId ?? "",
-      { query: { enabled: Boolean(activeId), staleTime: 30_000 } },
+      {
+        query: {
+          enabled: Boolean(activeId && accessibleDetail && !worktreeCleaned),
+          staleTime: 30_000,
+        },
+      },
     );
   const threadSkills = threadSkillsQuery.data ?? [];
 
@@ -1104,9 +1152,12 @@ export function InteractiveWorkbenchPanel({
           canReadTranscript(candidate),
       )
     : undefined;
-  const canAccessProfile = Boolean(accessibleDetail) && !personalHandoff;
+  const canAccessProfile =
+    Boolean(accessibleDetail) && !personalHandoff && !worktreeCleaned;
   const canManageRun =
-    canEdit && (canAccessProfile || profileRestriction === "disabled");
+    canEdit &&
+    !worktreeCleaned &&
+    (canAccessProfile || profileRestriction === "disabled");
   const canEditRun = canEdit && canAccessProfile && !historyOnly;
   const handoffStatus = !showPersonalHandoff
     ? null
@@ -1708,11 +1759,8 @@ export function InteractiveWorkbenchPanel({
     () => searchThreads?.(railSearch) ?? railThreads,
     [searchThreads, railSearch, railThreads],
   );
-  const filteredThreads = scheduledOnly
-    ? matches.filter((t) => Boolean(t.scheduleId || t.scheduleRunId))
-    : matches;
-  const workingThreads = filteredThreads.filter(isWorkingThread);
-  const settledThreads = filteredThreads.filter((t) => !isWorkingThread(t));
+  const workingThreads = matches.filter(isWorkingThread);
+  const settledThreads = matches.filter((t) => !isWorkingThread(t));
   const workingBucket = bucketByStory(workingThreads);
   const settledBucket = bucketByStory(settledThreads);
   const workingCount = workingThreads.length;
@@ -2524,7 +2572,7 @@ export function InteractiveWorkbenchPanel({
                       variant="ghost"
                       onClick={() => setScheduledOnly(false)}
                     >
-                      Show all
+                      Back to Workbench
                     </Button>
                   ) : null}
                 </div>
@@ -2556,7 +2604,7 @@ export function InteractiveWorkbenchPanel({
                   variant="outline"
                   onClick={() => setScheduledOnly(false)}
                 >
-                  Show all threads
+                  Back to Workbench
                 </Button>
               </Empty>
             ) : null}
@@ -2604,7 +2652,7 @@ export function InteractiveWorkbenchPanel({
             stories.length === 0 &&
             totalRailItems === 0 ? (
               <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-                No threads yet.
+                Select Scheduled to see threads from Schedule Runs.
               </p>
             ) : null}
           </div>
@@ -2654,7 +2702,11 @@ export function InteractiveWorkbenchPanel({
                   >
                     {thread.title}
                   </h2>
-                  {renderThreadStatus(thread.status, Boolean(view?.busy))}
+                  {worktreeCleaned ? (
+                    <Badge variant="secondary">Read-only</Badge>
+                  ) : (
+                    renderThreadStatus(thread.status, Boolean(view?.busy))
+                  )}
                   <Button
                     variant="ghost-muted"
                     size="icon-sm"
@@ -3004,7 +3056,7 @@ export function InteractiveWorkbenchPanel({
                     Reopen
                   </Button>
                 ) : null}
-                {canEdit ? (
+                {canEdit && !worktreeCleaned ? (
                   <DropdownMenu>
                     <Tooltip>
                       <TooltipTrigger
@@ -3487,7 +3539,8 @@ export function InteractiveWorkbenchPanel({
                     </Button>
                   </div>
                 )}
-              {streamState === "reconnecting" || streamState === "error" ? (
+              {!worktreeCleaned &&
+              (streamState === "reconnecting" || streamState === "error") ? (
                 <div
                   role={streamState === "error" ? "alert" : "status"}
                   aria-live="polite"
@@ -4444,6 +4497,29 @@ export function InteractiveWorkbenchPanel({
                   </div>
                 );
               })()}
+              {worktreeCleaned && (
+                <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+                  <p>
+                    Concord removed the working copy because this Run made no
+                    changes.
+                  </p>
+                  {rerunScheduleId && (
+                    <Button
+                      size="sm"
+                      disabled={runNow.isPending}
+                      onClick={() =>
+                        runNow.mutate({
+                          workspaceId,
+                          scheduleId: rerunScheduleId,
+                        })
+                      }
+                    >
+                      {runNow.isPending && <Spinner />}
+                      Run now
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         ) : detailTargetId && detailQuery.isPending ? (
@@ -4468,7 +4544,9 @@ export function InteractiveWorkbenchPanel({
                 <SquareTerminalIcon />
               </EmptyMedia>
               <EmptyTitle>
-                {threads.length === 0 ? "No threads yet" : "Select a thread"}
+                {threads.length === 0
+                  ? "No threads in this view"
+                  : "Select a thread"}
               </EmptyTitle>
               <EmptyDescription>
                 {threads.length

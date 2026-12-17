@@ -6,11 +6,12 @@ const personalAgentId = "22222222-2222-4222-8222-222222222222";
 const scheduleId = "33333333-3333-4333-8333-333333333333";
 const runId = "44444444-4444-4444-8444-444444444444";
 const threadId = "55555555-5555-4555-8555-555555555555";
+const apiRoute = /^https?:\/\/[^/]+\/api\//;
 
 test("shows actionable empty state linking to Sources when no primary repo is connected", async ({
   page,
 }) => {
-  await page.route("**/api/**", async (route) => {
+  await page.route(apiRoute, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/account/theme") {
       return route.fulfill({ json: { themePreference: "system" } });
@@ -75,6 +76,9 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   let schedules: Array<Record<string, unknown>> = [];
   let runs: Array<Record<string, unknown>> = [];
   let questionAnswered = false;
+  const cleanedId = "66666666-6666-4666-8666-666666666666";
+  const cleanedRunId = "88888888-8888-4888-8888-888888888888";
+  let engineering = false;
   let hasPrimaryRepo = true;
 
   const buildSchedule = (
@@ -113,7 +117,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     updatedAt: nowIso,
   });
 
-  await page.route("**/api/**", async (route) => {
+  await page.route(apiRoute, async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     const method = route.request().method();
@@ -141,7 +145,12 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
             name: "Acme",
             slug: "acme",
             roles: ["product_owner"],
-            actions: ["workspace.view", "product.use", "schedules.manage"],
+            actions: [
+              "workspace.view",
+              "product.use",
+              "schedules.manage",
+              ...(engineering ? ["engineering.use"] : []),
+            ],
             capabilities: ["core", "product"],
           },
         ],
@@ -337,8 +346,12 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       runs = [
         {
           ...waitingRun,
-          id: "88888888-8888-4888-8888-888888888888",
+          id: cleanedRunId,
+          threadId: cleanedId,
           threadNumber: 8,
+          worktreeCleaned: true,
+          changedFilesCount: 0,
+          pendingQuestionCount: 0,
           status: "completed",
           statusReason: "Later run completed",
         },
@@ -353,6 +366,8 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       });
     }
     if (path === `/api/workspaces/${workspaceId}/workbench/threads`) {
+      if (questionAnswered && !url.searchParams.has("scheduled"))
+        return route.fulfill({ json: [] });
       return route.fulfill({
         json: [
           {
@@ -381,13 +396,17 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       });
     }
     if (
-      path === `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`
+      path === `/api/workspaces/${workspaceId}/workbench/threads/${threadId}` ||
+      path === `/api/workspaces/${workspaceId}/workbench/threads/7` ||
+      path === `/api/workspaces/${workspaceId}/workbench/threads/8`
     ) {
+      const cleaned = path.endsWith("/8");
       return route.fulfill({
         json: {
+          worktreeCleaned: cleaned,
           thread: {
-            id: threadId,
-            number: 7,
+            id: cleaned ? cleanedId : threadId,
+            number: cleaned ? 8 : 7,
             workspaceId,
             agentProfileId: botId,
             activeProvider: "openai-compatible",
@@ -395,7 +414,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
             modelOverride: null,
             scheduleId,
             scheduleName: "Nightly cleanup",
-            scheduleRunId: runId,
+            scheduleRunId: cleaned ? cleanedRunId : runId,
             title: "Nightly cleanup (Scheduled)",
             branch: "concord/schedule-nightly-cleanup-444444",
             baseBranch: "main",
@@ -408,8 +427,16 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
             updatedAt: nowIso,
           },
           view: {
-            busy: questionAnswered,
-            items: [],
+            busy: !cleaned && questionAnswered,
+            items: cleaned
+              ? [
+                  {
+                    id: "1",
+                    kind: "assistant",
+                    text: "No stale snapshots found.",
+                  },
+                ]
+              : [],
             activeTools: [],
             streamingText: "",
             queuedInputs: 0,
@@ -521,6 +548,8 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await expect(scheduledFilter).toBeVisible();
   await scheduledFilter.click();
   await expect(scheduledFilter).toHaveAttribute("aria-pressed", "true");
+  await scheduledFilter.click();
+  await expect(scheduledFilter).toHaveAttribute("aria-pressed", "false");
   await expect(
     page.getByRole("link", { name: /Scheduled: Nightly cleanup/ }),
   ).toBeVisible();
@@ -568,6 +597,25 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     page.getByRole("heading", { name: "Run history" }),
   ).toBeVisible();
   await expect(page.getByText("Later run completed")).toBeVisible();
+
+  await page.locator('a[href="/acme/workbench/8"]').click();
+  await expect(page.getByText("No stale snapshots found.")).toBeVisible();
+  await expect(page.getByText("Read-only", { exact: true })).toBeVisible();
+  engineering = true;
+  await page.reload();
+  await expect(page.getByText("No stale snapshots found.")).toBeVisible();
+  await expect(page.getByLabel("Message the agent")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Thread actions" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Run now" }).click();
+  await expect(page).toHaveURL(/\/workbench\/7$/);
+  await expect(
+    page.getByRole("heading", { name: "Nightly cleanup (Scheduled)" }),
+  ).toBeVisible();
+  await expect(page.getByText("Read-only", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Message the agent")).toBeVisible();
+  engineering = false;
 
   await page.goto(`/acme`);
   const scheduleAttentionLink = page.getByRole("link", {
@@ -774,7 +822,7 @@ async function mockSchedules(page: Page, canManage = false) {
     updatedAt: nowIso,
   };
 
-  await page.route("**/api/**", async (route) => {
+  await page.route(apiRoute, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/account/theme") {
       return route.fulfill({ json: { themePreference: "system" } });

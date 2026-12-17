@@ -3888,6 +3888,22 @@ describe.skipIf(!url)(
             ).toMatchObject({ status: "completed", worktreeCleaned: true }),
           { timeout: 10000, interval: 300 },
         );
+        const history = await app.inject({
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${id}`,
+          headers,
+        });
+        expect(history.statusCode, history.body).toBe(200);
+        expect(history.json()).toMatchObject({
+          worktreeCleaned: true,
+          diff: { changedFiles: [], headSha: null },
+          view: {
+            busy: false,
+            items: expect.arrayContaining([
+              expect.objectContaining({ kind: "user" }),
+            ]),
+          },
+        });
+        expect(await workbench.getCachedInteractiveSession(id!)).toBeFalsy();
         expect((await submit({ action: "clear", version: 1 })).statusCode).toBe(
           200,
         );

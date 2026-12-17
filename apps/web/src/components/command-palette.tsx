@@ -331,6 +331,7 @@ export function CommandPalette({
               activeWorkbenchThread &&
               !activeWorkbenchThread.profileRestriction &&
               activeThreadDetail.data &&
+              !activeThreadDetail.data.worktreeCleaned &&
               activeThreadDetail.data.view.runFailure?.reason !==
                 "history_only" &&
               !activeThreadDetail.isError ? (
