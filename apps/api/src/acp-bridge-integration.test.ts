@@ -70,6 +70,7 @@ import {
 } from "@concord/database";
 import { encryptRepositoryCredential } from "@concord/git";
 import { createApp } from "./app.js";
+import { completedApplicationIndex } from "./application-index.test-support.js";
 import { prepareWorkbenchFile } from "./workbench-files.js";
 import {
   closeInteractiveSession,
@@ -487,19 +488,22 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         defaultBranch: "main",
         ref: "main",
         currentRevision: baseRevision,
+        status: "current",
         url: `file://${bareOrigin}`,
       })
       .returning();
     repoConnectionId = repo!.id;
-    await database.db.insert(applicationIndexRuns).values({
-      workspaceId,
-      connectionId: repoConnectionId,
-      revision: baseRevision,
-      sourceUrl: `file://${bareOrigin}`,
-      sourceRef: "main",
-      status: "completed",
-      jobId: randomUUID(),
-    });
+    await database.db.insert(applicationIndexRuns).values(
+      completedApplicationIndex(
+        {
+          workspaceId,
+          connectionId: repoConnectionId,
+          revision: baseRevision,
+          sourceUrl: `file://${bareOrigin}`,
+        },
+        1,
+      ),
+    );
 
     const [contextRepo] = await database.db
       .insert(repositoryConnections)

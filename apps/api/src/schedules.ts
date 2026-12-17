@@ -64,6 +64,7 @@ import type {
 } from "@concord/agents/interactive";
 import * as workbench from "./interactive-workbench.js";
 import { withThreadStorage } from "./thread-storage.js";
+import { isWorkbenchApplicationAvailable } from "./workbench-context.js";
 import { withThreadMutation } from "./workbench-thread-lock.js";
 import { scheduleDispatchToken } from "@concord/commands/protocol";
 
@@ -1066,9 +1067,18 @@ export function registerScheduleRoutes(
     const repositoryBranch =
       primaryRepo.repo.ref || primaryRepo.repo.defaultBranch || "main";
     const baseBranch = schedule.baseBranch?.trim() || repositoryBranch;
-    const pinnedRevision =
-      baseBranch === repositoryBranch ? primaryRepo.repo.currentRevision : null;
+    let pinnedRevision: string | null = null;
     if (baseBranch === repositoryBranch) {
+      if (
+        !primaryRepo.repo.url ||
+        !isWorkbenchApplicationAvailable(primaryRepo.repo)
+      ) {
+        const reason =
+          "The application repository is unavailable. Check the connection in Sources and refresh it before starting a new Run.";
+        await failUnclaimed(reason);
+        throw new ScheduleHttpError(409, "repository_unavailable", reason);
+      }
+      pinnedRevision = primaryRepo.repo.currentRevision;
       const [index] = pinnedRevision
         ? await db
             .select({ id: applicationIndexRuns.id })
@@ -1077,6 +1087,7 @@ export function registerScheduleRoutes(
               and(
                 eq(applicationIndexRuns.workspaceId, schedule.workspaceId),
                 eq(applicationIndexRuns.connectionId, primaryRepo.repo.id),
+                eq(applicationIndexRuns.sourceUrl, primaryRepo.repo.url),
                 eq(
                   applicationIndexRuns.sourceGeneration,
                   primaryRepo.repo.sourceGeneration,

@@ -50,6 +50,7 @@ import * as workbench from "./interactive-workbench.js";
 import { pinWorkbenchCommandApplication } from "./workbench-context.js";
 import * as threadStorage from "./thread-storage.js";
 import { createApp } from "./app.js";
+import { completedApplicationIndex } from "./application-index.test-support.js";
 import {
   attachRunMonitor,
   finalizeScheduleRun,
@@ -350,16 +351,14 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       defaultBranch: "main",
       status: "current",
     });
-    await database.db.insert(applicationIndexRuns).values({
-      workspaceId,
-      connectionId: repoId,
-      sourceUrl,
-      sourceRef: "main",
-      revision,
-      status: "completed",
-      current: true,
-      jobId: randomUUID(),
-    });
+    await database.db
+      .insert(applicationIndexRuns)
+      .values(
+        completedApplicationIndex(
+          { workspaceId, connectionId: repoId, sourceUrl, revision },
+          0,
+        ),
+      );
 
     const encryptedCred = encryptRepositoryCredential(
       { token: "sk-test" },
@@ -1509,12 +1508,13 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(await fetchPage(2)).toEqual([tiedIds[0], oldest]);
   });
 
-  test("Run linkage preserves the indexed checkout when the branch advances and prompt submission fails", async () => {
+  async function checkoutSchedule(baseBranch: string | null = null) {
     const [schedule] = await database.db
       .insert(workspaceSchedules)
       .values({
         workspaceId,
         name: "Thread storage",
+        baseBranch,
         createdByUserId: poUserId,
         updatedByUserId: poUserId,
         prompt: "Check dependencies",
@@ -1524,13 +1524,51 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         agentProfileId: botProfileId,
       })
       .returning();
-    const runNow = () =>
-      app.inject({
-        method: "POST",
-        url: `/api/workspaces/${workspaceId}/schedules/${schedule!.id}/run-now`,
-        headers: { cookie: poCookie },
-      });
-    commit("unindexed");
+    return {
+      schedule: schedule!,
+      runNow: () =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/schedules/${schedule!.id}/run-now`,
+          headers: { cookie: poCookie },
+        }),
+    };
+  }
+
+  test.each([
+    ["unavailable", "repository_unavailable"],
+    ["unindexed", "application_index_not_ready"],
+  ] as const)(
+    "blocks an %s application before checkout",
+    async (state, code) => {
+      const { runNow } = await checkoutSchedule();
+      const checkout = vi
+        .spyOn(workbench, "createSessionWorktree")
+        .mockRejectedValue(new Error("Unexpected checkout"));
+      try {
+        await database.db
+          .update(repositoryConnections)
+          .set(
+            state === "unavailable"
+              ? { status: "unavailable" }
+              : { currentRevision: "b".repeat(40) },
+          )
+          .where(eq(repositoryConnections.id, repoId));
+        const blocked = await runNow();
+        expect(blocked.statusCode).toBe(409);
+        expect(blocked.json().error.code).toBe(code);
+        expect(checkout).not.toHaveBeenCalled();
+      } finally {
+        checkout.mockRestore();
+        await database.db
+          .update(repositoryConnections)
+          .set({ currentRevision: revision, status: "current" })
+          .where(eq(repositoryConnections.id, repoId));
+      }
+    },
+  );
+
+  function useLocalCheckout() {
     const create = workbench.createSessionWorktree;
     const checkout = vi
       .spyOn(workbench, "createSessionWorktree")
@@ -1538,31 +1576,60 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         create({ ...input, repoCloneUrl: upstream }),
       );
     const handle = makeFakeSessionHandle();
-    const submit = vi
-      .spyOn(handle, "submit")
-      .mockRejectedValue(new Error("Prompt rejected"));
     const open = vi
       .spyOn(workbench, "getOrOpenInteractiveSession")
       .mockResolvedValue(handle);
     vi.stubEnv("CONCORD_WORKTREE_ROOT", worktreeTempDir);
+    return {
+      checkout,
+      handle,
+      restore() {
+        checkout.mockRestore();
+        open.mockRestore();
+        vi.unstubAllEnvs();
+      },
+    };
+  }
+
+  test("a release Schedule checks out its own commit instead of the indexed main revision", async () => {
+    const { runNow } = await checkoutSchedule("release");
+    execFileSync("git", ["checkout", "-qb", "release", revision], {
+      cwd: upstream,
+    });
+    commit("release only");
+    const release = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: upstream,
+      encoding: "utf8",
+    }).trim();
+    execFileSync("git", ["checkout", "-q", "main"], { cwd: upstream });
+    const { restore } = useLocalCheckout();
     try {
-      await database.db
-        .update(repositoryConnections)
-        .set({ currentRevision: "b".repeat(40) })
-        .where(eq(repositoryConnections.id, repoId));
-      try {
-        const blocked = await runNow();
-        expect(blocked.statusCode).toBe(409);
-        expect(blocked.json().error.code).toBe("application_index_not_ready");
-        expect(checkout).not.toHaveBeenCalled();
-      } finally {
-        await database.db
-          .update(repositoryConnections)
-          .set({ currentRevision: revision })
-          .where(eq(repositoryConnections.id, repoId));
-      }
+      const response = await runNow();
+      expect(response.statusCode, response.body).toBe(201);
+      const [thread] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, response.json().threadId));
+      expect(thread?.baseRevision).toBe(release);
+      expect(thread?.baseBranch).toBe("release");
+      await finalizeScheduleRun(database.db, response.json().run.id, {
+        status: "cancelled",
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  test("Run linkage preserves the indexed checkout when the branch advances and prompt submission fails", async () => {
+    const { schedule, runNow } = await checkoutSchedule();
+    commit("unindexed");
+    const { checkout, handle, restore } = useLocalCheckout();
+    const submit = vi
+      .spyOn(handle, "submit")
+      .mockRejectedValue(new Error("Prompt rejected"));
+    try {
       await database.pool.query(
-        `ALTER TABLE workspace_schedule_runs ADD CONSTRAINT test_run_link CHECK (schedule_id <> '${schedule!.id}' OR thread_id IS NULL)`,
+        `ALTER TABLE workspace_schedule_runs ADD CONSTRAINT test_run_link CHECK (schedule_id <> '${schedule.id}' OR thread_id IS NULL)`,
       );
       try {
         expect((await runNow()).statusCode).toBe(500);
@@ -1580,7 +1647,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
           await database.db
             .select()
             .from(interactiveThreads)
-            .where(eq(interactiveThreads.scheduleId, schedule!.id)),
+            .where(eq(interactiveThreads.scheduleId, schedule.id)),
         ).toHaveLength(0);
         expect(submit).not.toHaveBeenCalled();
       } finally {
@@ -1598,7 +1665,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
           workspaceScheduleRuns,
           eq(workspaceScheduleRuns.threadId, interactiveThreads.id),
         )
-        .where(eq(interactiveThreads.scheduleId, schedule!.id));
+        .where(eq(interactiveThreads.scheduleId, schedule.id));
       expect(existsSync(linked!.interactive_threads.worktreePath)).toBe(true);
       expect(linked!.interactive_threads.applicationSourceGeneration).toBe(1);
       await expect(
@@ -1629,9 +1696,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       );
       expect(submit).toHaveBeenCalledOnce();
     } finally {
-      checkout.mockRestore();
-      open.mockRestore();
-      vi.unstubAllEnvs();
+      restore();
     }
   });
 
