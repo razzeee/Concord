@@ -20,10 +20,12 @@ export function isSharedStoryEdit(draft: ContextDraft) {
 }
 
 export function ContextReviewList({
+  children,
   drafts,
   workspaceSlug,
   search,
 }: {
+  children?: React.ReactNode;
   drafts: ContextDraft[];
   workspaceSlug: string;
   search: ProductNavigationContext;
@@ -35,9 +37,10 @@ export function ContextReviewList({
         ["publishing", "published", "reviewing"].includes(draft.status) ||
         draft.submitted),
   );
-  if (!reviews.length) return <p>No submissions yet.</p>;
+  if (!reviews.length && !children) return <p>No submissions yet.</p>;
   return (
     <ul className="flex flex-col gap-3">
+      {children && <li>{children}</li>}
       {reviews.map((draft) => (
         <li key={draft.id}>
           <Link
