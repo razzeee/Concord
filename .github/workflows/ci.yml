@@ -12,12 +12,87 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+
 jobs:
-  check:
+  style:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Check formatting while building packages for script tests
+        run: |
+          pnpm format:check &
+          format=$!
+          pnpm --filter './packages/*' build
+          wait "$format"
+      - run: pnpm lint "$CHECK_BASE"
+      - run: pnpm lint:ui
+      - run: pnpm test:scripts
+
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        target: [packages, apps, build]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/setup
+      - name: Emit package JavaScript for tests
+        if: matrix.target == 'packages'
+        run: &runtime pnpm --filter './packages/*' --no-sort build --noCheck --declaration false
+      - name: Set aside the test build
+        if: matrix.target == 'packages'
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime/packages"
+          for pkg in packages/*; do mv "$pkg/dist" "$RUNNER_TEMP/runtime/$pkg"; done
+      - run: pnpm --filter './packages/*' build
+      - name: Require identical JavaScript in tests and production
+        if: matrix.target == 'packages'
+        run: |
+          for pkg in packages/*; do
+            diff -qr -x '*.d.ts' "$RUNNER_TEMP/runtime/$pkg" "$pkg/dist"
+          done
+      - if: matrix.target == 'build'
+        run: pnpm --filter './apps/*' build
+      - if: matrix.target != 'build'
+        run: pnpm --filter './${{ matrix.target }}/*' check
+      - name: Check generated API spec and client
+        if: matrix.target == 'packages'
+        run: |
+          pnpm api:generate
+          changes=$(git status --porcelain -- apps/web/openapi.json apps/web/src/api/generated)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            exit 1
+          fi
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/setup
+      - name: Emit package JavaScript for tests
+        run: *runtime
+      - name: Test runner host, packages, web, and runner
+        run: |
+          pnpm test:runner-host &
+          host=$!
+          pnpm test:workspace --project '!@concord/api' --project '!@concord/worker'
+          wait "$host"
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     services:
       postgres:
         image: postgres:17-alpine
@@ -28,42 +103,37 @@ jobs:
         ports:
           - 5432/tcp
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U concord -d concord_test"
           --health-interval 2s --health-timeout 3s --health-retries 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Check formatting with Prettier
-        run: pnpm format:check
-      - name: Lint with Oxlint
-        run: pnpm lint "$CHECK_BASE"
-      - name: Lint web design system
-        run: pnpm lint:ui
-      - run: pnpm build
-      - run: pnpm check
-      - name: Check generated API spec and client
-        run: |
-          pnpm api:generate
-          changes=$(git status --porcelain -- apps/web/openapi.json apps/web/src/api/generated)
-          if [ -n "$changes" ]; then
-            echo "$changes"
-            exit 1
-          fi
-      - run: pnpm test:runner-host
-      - run: pnpm test:scripts
-      - name: Test packages, web, and runner
-        run: pnpm test:workspace --project '!@concord/api' --project '!@concord/worker'
+          fetch-depth: ${{ strategy.job-index == 0 && '0' || '1' }}
+      - uses: ./.github/actions/setup
+      - name: Check migration history and upgrades
+        if: strategy.job-index == 0
+        env:
+          TEST_DATABASE_URL: postgres://concord:concord@localhost:${{ job.services.postgres.ports['5432'] }}/concord_test
+        run: pnpm migrations:check "$CHECK_BASE" --upgrade
+      - name: Emit package JavaScript for tests
+        run: *runtime
       - name: Test API and worker with PostgreSQL
         env:
           DATABASE_URL: postgres://concord:concord@localhost:${{ job.services.postgres.ports['5432'] }}/concord_test
         run: |
-          TEST_DATABASE_URL="$DATABASE_URL" pnpm migrations:check "$CHECK_BASE" --upgrade
           pnpm db:migrate
-          TEST_DATABASE_URL="$DATABASE_URL" pnpm test:integration
+          TEST_DATABASE_URL="$DATABASE_URL" pnpm test:workspace \
+            --project @concord/api --project @concord/worker \
+            --no-file-parallelism --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  check:
+    if: always()
+    needs: [style, compile, tests, integration]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to succeed
+        run: |
+          for result in ${{ join(needs.*.result, ' ') }}; do
+            test "$result" = success
+          done
