@@ -1,4 +1,9 @@
 import {
+  renderStoryPage,
+  publicStoryPath,
+  publicStoryRevisionPath,
+} from "./public-pages.js";
+import {
   and,
   desc,
   eq,
@@ -36,68 +41,15 @@ import {
 type Revision = typeof revisions.$inferSelect;
 type Database = ReturnType<typeof createDatabase>["db"];
 
-function path(id: string) {
-  return `/api/public/stories/${id}`;
-}
-
 export function summary(
   row: Revision | { storyId: string; id: string; title: string },
 ) {
   return {
     id: row.storyId,
-    url: path(row.storyId),
+    url: publicStoryPath(row.storyId),
     revision: row.id,
     title: "title" in row ? row.title : row.document.title,
   };
-}
-
-export function escape(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function article(row: Revision) {
-  const doc = row.document;
-  const files = doc.attachments.map((file, index) => {
-    const url = `${path(row.storyId)}/${row.id}/attachments/${index}`;
-    return `<section><a href="${url}">${escape(file.label)}</a>${file.png ? `<img src="${url}" alt="${escape(file.label)}">` : `<p>${escape(file.text)}</p>`}</section>`;
-  });
-  const people = doc.contributors.map(
-    (person) =>
-      `<span>${person.avatarUrl ? `<img width="32" height="32" alt="" src="${escape(person.avatarUrl)}">` : ""}${escape(person.name)}</span>`,
-  );
-  const report = `/report/${row.id}`;
-  const accounts = doc.contributors.map((person, index) =>
-    doc.contributorIds[index]
-      ? `<li><a href="${report}/${index}">Report account: ${escape(person.name)}</a></li>`
-      : "",
-  );
-  return `<article>Story · ${escape(doc.status)}<h1>${escape(doc.title)}</h1>${people.join(" ")}<p>${escape(doc.text)}</p>${files.join("")}
-  <details><summary>Report abuse</summary><ul><li><a href="${report}/contribution">Report this revision</a></li><li><a href="${report}/workspace">Report this workspace</a></li>${accounts.join("")}</ul></details></article>`;
-}
-
-function page(
-  row: Revision,
-  comparison: Revision | undefined,
-  history: Pick<Revision, "id" | "publishedAt">[],
-  posts: { id: string; name: string; text: string }[],
-  comments: Awaited<ReturnType<typeof visibleComments>>,
-) {
-  const url = path(row.storyId);
-  const entries = history.map(({ id, publishedAt }, i) => {
-    const label = `Revision ${history.length - i} · ${publishedAt.toISOString().slice(0, 10)}`;
-    return `<li>${id === row.id ? `<strong>${label}</strong>` : `<a href="${url}?revision=${id}">${label}</a> · <a href="${url}?revision=${row.id}&amp;compare=${id}">Compare</a>`}</li>`;
-  });
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(row.document.title)}</title>
-  <style>html{color-scheme:light dark}body{font:1.1rem/1.6 system-ui;max-inline-size:44rem;margin:3rem auto;padding-inline:1rem;overflow-wrap:anywhere}h1{line-height:1.2}p{white-space:pre-wrap}img{display:block;max-inline-size:100%}span{display:inline-flex;align-items:center;gap:.5rem}section{border-block-start:1px solid GrayText;padding-block:1rem}</style>
-  <main>${comparison ? `<h2>Compared with</h2>${article(comparison)}<hr><h2>Selected revision</h2>` : ""}${article(row)}
-  <p><a href="/suggest/${row.id}">Suggest a change</a></p>
-  ${posts.length ? `<h2>Suggested changes</h2>${posts.map((post) => `<section id="proposal-${post.id}">Submitted by ${escape(post.name)} · <a href="${url}?revision=${row.id}#proposal-${post.id}">Link to proposal</a><p>${escape(post.text)}</p></section>`).join("")}` : ""}
-  <nav><h2>Public revisions</h2><a href="${url}">Latest revision</a><ul>${entries.join("")}</ul></nav>
-  <section><h2>Discussion</h2>${comments.map((c) => `<article id="comment-${c.id}"><strong>${escape(c.author)}</strong> · <a href="${url}#comment-${c.id}">${c.createdAt.slice(0, 10)}</a>${c.replyTo ? ` · <a href="#comment-${c.replyTo}">In reply to</a>` : ""}<p>${escape(c.text)}</p></article>`).join("")}<a href="/discussion/${row.storyId}">Join discussion</a></section></main></html>`;
 }
 
 export function protect(reply: FastifyReply) {
@@ -279,7 +231,7 @@ export function registerPublicStories(
       }
       return {
         revision,
-        url: `${path(base.storyId)}?revision=${revision}`,
+        url: publicStoryRevisionPath(base.storyId, revision),
         title: base.document.title,
         original: base.document.text,
         mode,
@@ -345,7 +297,7 @@ export function registerPublicStories(
       .orderBy(desc(revisions.sequence));
     return rows.map((row) => ({
       ...summary(row),
-      url: `${path(row.storyId)}?revision=${row.id}`,
+      url: publicStoryRevisionPath(row.storyId, row.id),
     }));
   });
   app.put(
@@ -458,7 +410,7 @@ export function registerPublicStories(
       )
       .orderBy(suggestions.contributorId, desc(suggestions.version))
       .as("latest");
-    const posts = await db
+    const proposals = await db
       .select({
         id: latest.id,
         name: users.name,
@@ -478,11 +430,11 @@ export function registerPublicStories(
     if (!rows.every((item) => history.some((entry) => entry.id === item.id)))
       return reply.code(404).send();
     return reply.type("text/html; charset=utf-8").send(
-      page(
+      renderStoryPage(
         row,
         comparison,
         history,
-        posts.map(({ id, name, deletedAt, text }) => ({
+        proposals.map(({ id, name, deletedAt, text }) => ({
           id,
           name: deletedAt
             ? "Ghost"

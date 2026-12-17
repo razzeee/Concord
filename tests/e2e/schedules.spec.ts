@@ -567,6 +567,20 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     page.getByText(/After saving, open Webhook delivery/),
   ).toBeVisible();
   await expect(page.getByLabel("Timezone (IANA)")).toBeHidden();
+  await page.getByLabel("Cadence").selectOption("once");
+  const zone = page.getByLabel("Timezone (IANA)");
+  const originalZone = await zone.inputValue();
+  await zone.selectOption("America/New_York");
+  const runAt = page.getByLabel("Run date and time");
+  await runAt.fill("2030-03-10T02:30");
+  const gap = page.getByText("That time does not exist in America/New_York.");
+  await expect(gap).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Create schedule" }),
+  ).toBeDisabled();
+  await runAt.fill("2030-03-10T03:30");
+  await expect(gap).toBeHidden();
+  await zone.selectOption(originalZone);
   await page.getByLabel("Cadence").selectOption("daily");
   await expect(page.getByText("Every day at 02:00 UTC")).toBeVisible();
 
@@ -995,6 +1009,76 @@ async function mockSchedules(page: Page, canManage = false) {
   });
   return schedule;
 }
+
+test("renaming a one-off Schedule preserves the second occurrence of a repeated minute", async ({
+  page,
+}) => {
+  const schedule = await mockSchedules(page, true);
+  const original = "2030-10-27T01:30:45.123Z";
+  Object.assign(schedule, {
+    triggerKind: "once",
+    cronExpression: null,
+    timezone: "Europe/Berlin",
+    runAt: original,
+    nextRunAt: original,
+    cadenceSummary: "Once on October 27 at 02:30 Europe/Berlin",
+  });
+  await page.route("**/agents", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: botId,
+          scope: "workspace_bot",
+          enabled: true,
+          name: "Maintainer Bot",
+        },
+      ],
+    }),
+  );
+  await page.route("**/schedules/preview", (route) => {
+    const { runAt } = route.request().postDataJSON();
+    return route.fulfill({
+      json: {
+        valid: true,
+        cadenceSummary: runAt,
+        nextRuns: [runAt],
+        error: null,
+      },
+    });
+  });
+  await page.route(`**/schedules/${scheduleId}`, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({
+          json: { ...schedule, ...route.request().postDataJSON() },
+        })
+      : route.fallback(),
+  );
+  await page.goto(`/acme/schedules?scheduleId=${scheduleId}`);
+  await page.getByRole("button", { name: "Edit" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit schedule" });
+  const localTime = dialog.getByLabel("Run date and time");
+  await expect(localTime).toHaveValue("2030-10-27T02:30");
+  await expect(dialog.getByText(original)).toBeVisible();
+  await localTime.fill("2030-10-27T02:31");
+  await expect(dialog.getByText("2030-10-27T00:31:00.000Z")).toBeVisible();
+  await localTime.fill("2030-10-27T02:30");
+  const zone = dialog.getByLabel("Timezone (IANA)");
+  await zone.selectOption("America/New_York");
+  await expect(dialog.getByText("2030-10-27T06:30:00.000Z")).toBeVisible();
+  await zone.selectOption("Europe/Berlin");
+  await expect(dialog.getByText(original)).toBeVisible();
+  await dialog.getByLabel("Name").fill("Renamed audit");
+  const saved = page.waitForRequest(
+    (request) =>
+      request.method() === "PATCH" &&
+      request.url().endsWith(`/schedules/${scheduleId}`),
+  );
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  expect((await saved).postDataJSON()).toMatchObject({
+    name: "Renamed audit",
+    runAt: original,
+  });
+});
 
 test("viewers can retry a failed selected run lookup in read-only mode", async ({
   page,

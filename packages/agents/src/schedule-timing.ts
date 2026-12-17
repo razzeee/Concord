@@ -1,3 +1,4 @@
+import { formatScheduleMinute, scheduleInstant } from "@concord/contracts";
 import { CronExpressionParser } from "cron-parser";
 
 export const ONE_OFF_GRACE_WINDOW_MS = 15 * 60 * 1000;
@@ -57,25 +58,6 @@ const WEEKDAY_NAMES = [
   "Fridays",
   "Saturdays",
 ] as const;
-
-const formatterCache = new Map<string, Intl.DateTimeFormat>();
-
-function getPartsFormatter(timezone: string): Intl.DateTimeFormat {
-  let formatter = formatterCache.get(timezone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    });
-    formatterCache.set(timezone, formatter);
-  }
-  return formatter;
-}
 
 export function isValidIanaTimezone(timezone: string): boolean {
   const trimmed = timezone.trim();
@@ -142,100 +124,9 @@ export function parseCronExpression(expression: string): Result<ParsedCron> {
   }
 }
 
-interface WallClock {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-}
-
-function getWallClock(date: Date, timezone: string): WallClock {
-  const parts = getPartsFormatter(timezone).formatToParts(date);
-  let year = 0;
-  let month = 0;
-  let day = 0;
-  let hour = 0;
-  let minute = 0;
-
-  for (const part of parts) {
-    if (part.type === "year") year = Number.parseInt(part.value, 10);
-    else if (part.type === "month") month = Number.parseInt(part.value, 10);
-    else if (part.type === "day") day = Number.parseInt(part.value, 10);
-    else if (part.type === "hour") {
-      hour = Number.parseInt(part.value, 10);
-      if (hour === 24) hour = 0;
-    } else if (part.type === "minute") {
-      minute = Number.parseInt(part.value, 10);
-    }
-  }
-
-  return { year, month, day, hour, minute };
-}
-
-function sameWallClock(a: WallClock, b: WallClock): boolean {
-  return (
-    a.year === b.year &&
-    a.month === b.month &&
-    a.day === b.day &&
-    a.hour === b.hour &&
-    a.minute === b.minute
-  );
-}
-
-function wallClockToUtc(target: WallClock, timezone: string): Date | null {
-  const targetUtcMs = Date.UTC(
-    target.year,
-    target.month - 1,
-    target.day,
-    target.hour,
-    target.minute,
-    0,
-    0,
-  );
-
-  let candidateMs = targetUtcMs;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const actual = getWallClock(new Date(candidateMs), timezone);
-    if (sameWallClock(actual, target)) {
-      const earlierMs = candidateMs - 60 * 60 * 1000;
-      if (sameWallClock(getWallClock(new Date(earlierMs), timezone), target)) {
-        return new Date(earlierMs);
-      }
-      return new Date(candidateMs);
-    }
-    const actualUtcMs = Date.UTC(
-      actual.year,
-      actual.month - 1,
-      actual.day,
-      actual.hour,
-      actual.minute,
-      0,
-      0,
-    );
-    candidateMs += targetUtcMs - actualUtcMs;
-  }
-
-  return null;
-}
-
-function daysInMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
-}
-
-function dayOfWeekUtc(year: number, month: number, day: number): number {
-  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-}
-
-function matchesDay(
-  parsed: ParsedCron,
-  year: number,
-  month: number,
-  day: number,
-): boolean {
-  const domMatch = parsed.daysOfMonth.has(day);
-  const dowMatch = parsed.daysOfWeek.has(dayOfWeekUtc(year, month, day));
-
+function matchesDay(parsed: ParsedCron, date: Date): boolean {
+  const domMatch = parsed.daysOfMonth.has(date.getUTCDate());
+  const dowMatch = parsed.daysOfWeek.has(date.getUTCDay());
   if (parsed.dayOfMonthWildcard && parsed.dayOfWeekWildcard) return true;
   if (parsed.dayOfMonthWildcard) return dowMatch;
   if (parsed.dayOfWeekWildcard) return domMatch;
@@ -264,20 +155,18 @@ export function computeNextRunTimes(
   const sortedHours = [...parsed.hours].sort((a, b) => a - b);
   const sortedMinutes = [...parsed.minutes].sort((a, b) => a - b);
 
-  const startWall = getWallClock(fromDate, config.timezone);
-  let year = startWall.year;
-  let month = startWall.month;
-  let day = startWall.day;
-
+  const date = new Date(`${formatScheduleMinute(fromDate, config.timezone)}Z`);
   const results: Date[] = [];
   const maxDaysToScan = 366 * 5;
 
   for (let scannedDays = 0; scannedDays < maxDaysToScan; scannedDays += 1) {
-    if (parsed.months.has(month) && matchesDay(parsed, year, month, day)) {
+    const month = date.getUTCMonth() + 1;
+    if (parsed.months.has(month) && matchesDay(parsed, date)) {
       for (const hour of sortedHours) {
         for (const minute of sortedMinutes) {
-          const candidate = wallClockToUtc(
-            { year, month, day, hour, minute },
+          date.setUTCHours(hour, minute);
+          const candidate = scheduleInstant(
+            formatScheduleMinute(date),
             config.timezone,
           );
           if (candidate && candidate.getTime() > fromDate.getTime()) {
@@ -290,17 +179,8 @@ export function computeNextRunTimes(
       }
     }
 
-    day += 1;
-    if (day > daysInMonth(year, month)) {
-      day = 1;
-      month += 1;
-      if (month > 12) {
-        month = 1;
-        year += 1;
-      }
-    }
+    date.setUTCDate(date.getUTCDate() + 1);
   }
-
   return results;
 }
 

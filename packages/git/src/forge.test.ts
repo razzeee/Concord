@@ -8,6 +8,8 @@ test("next links ignore quoted delimiters and match whole relation names", () =>
     ),
   ).toBe("second");
   expect(parseNextLink('<first>; title="a, b; rel=next"; rel=prev')).toBeNull();
+  expect(parseNextLink('<second>; foo; rel="next"')).toBe("second");
+  expect(parseNextLink('<second>; rel="next", junk')).toBe("second");
 });
 
 test("retry delays take priority and invalid delays fall back to reset timestamps", () => {

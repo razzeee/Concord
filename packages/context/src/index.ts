@@ -3,6 +3,9 @@ import { editableArtifactFields } from "./editable.js";
 export { editableArtifactFields } from "./editable.js";
 import { parsePenpotReviewTarget } from "@concord/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { toString } from "mdast-util-to-string";
+import type { Nodes } from "mdast";
+import { SKIP, visit } from "unist-util-visit";
 import { diff3Merge } from "node-diff3";
 import { isMap, isSeq, parseDocument } from "yaml";
 import { projectStoryMarkdown } from "./story.js";
@@ -232,17 +235,10 @@ export function publicationText(markdown: string) {
   const attachments: { label: string; text: string }[] = [];
   const inline = new Set<number>();
   let omitted = false;
-  type Node = {
-    type: string;
-    value?: string;
-    url?: string;
-    children?: Node[];
-    position?: { start: { offset?: number | undefined } } | undefined;
-  };
-  function render(node: Node): string {
+  function render(node: Nodes): string {
     switch (node.type) {
       case "text":
-        return (node.value ?? "").replace(/!?\[\[[^\]]*\]\]/g, () => {
+        return node.value.replace(/!?\[\[[^\]]*\]\]/g, () => {
           omitted = true;
           return "";
         });
@@ -252,14 +248,14 @@ export function publicationText(markdown: string) {
       case "list":
       case "listItem":
       case "blockquote":
-        return node.children?.map(render).filter(Boolean).join("\n") ?? "";
+        return node.children.map(render).filter(Boolean).join("\n");
       case "paragraph":
       case "heading":
       case "strong":
       case "emphasis":
-        return node.children?.map(render).join("") ?? "";
+        return node.children.map(render).join("");
       case "link": {
-        const content = node.url?.match(
+        const content = node.url.match(
           /^data:text\/plain;base64,([A-Za-z0-9+/=]{1,65536})$/,
         );
         const offset = node.position?.start.offset;
@@ -274,7 +270,7 @@ export function publicationText(markdown: string) {
             break;
           inline.add(offset);
           attachments.push({
-            label: node.children?.map(render).join("") ?? "",
+            label: node.children.map(render).join(""),
             text,
           });
           return "";
@@ -304,83 +300,52 @@ function unresolvedLinks(
   { includeLinkedImages = false } = {},
 ): ArtifactLink[] {
   const links: ArtifactLink[] = [];
-  type MarkdownNode = {
-    type: string;
-    value?: string;
-    url?: string;
-    alt?: string;
-    identifier?: string;
-    children?: MarkdownNode[];
-    position?: { start: { offset?: number }; end: { offset?: number } };
-  };
-  const tree = parsed as MarkdownNode;
   const definitions = new Map<string, string>();
-  function collectDefinitions(node: MarkdownNode) {
-    if (node.type === "definition" && node.identifier && node.url)
-      definitions.set(node.identifier.toLowerCase(), node.url);
-    node.children?.forEach(collectDefinitions);
-  }
-  function text(node: MarkdownNode): string {
-    return node.value ?? node.alt ?? node.children?.map(text).join("") ?? "";
-  }
-  function visitImages(node: MarkdownNode) {
-    if (node.type === "image" || node.type === "imageReference") visit(node);
-    else node.children?.forEach(visitImages);
-  }
-  function visit(node: MarkdownNode) {
+  visit(parsed, "definition", ({ identifier, url }) => {
+    if (url) definitions.set(identifier.toLowerCase(), url);
+  });
+  function collect(node: Nodes) {
     if (
       includeLinkedImages &&
       (node.type === "link" || node.type === "linkReference")
     )
-      node.children?.forEach(visitImages);
+      visit(node, ["image", "imageReference"], collect);
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (
-      (node.type === "link" || node.type === "image") &&
-      typeof node.url === "string" &&
+      (node.type === "link" ||
+        node.type === "image" ||
+        node.type === "linkReference" ||
+        node.type === "imageReference") &&
       start !== undefined &&
       end !== undefined
     ) {
+      const target =
+        "url" in node
+          ? node.url.trim()
+          : definitions.get(node.identifier.toLowerCase());
+      if (target === undefined) return SKIP;
       const label =
-        node.type === "image"
-          ? (node.alt ?? "")
-          : markdown
+        node.type === "link"
+          ? markdown
               .slice(start, end)
               .replace(/^\[/, "")
-              .replace(/\]\([\s\S]*$/, "");
+              .replace(/\]\([\s\S]*$/, "")
+          : toString(node);
       links.push({
-        kind: node.type === "image" ? "markdown-image" : "markdown",
+        kind:
+          node.type === "image" || node.type === "imageReference"
+            ? "markdown-image"
+            : "markdown",
         label,
-        target: node.url.trim(),
+        target,
         targetPath: null,
         start,
         end,
       });
-      return;
+      return SKIP;
     }
-    if (
-      (node.type === "linkReference" || node.type === "imageReference") &&
-      node.identifier &&
-      start !== undefined &&
-      end !== undefined
-    ) {
-      const target = definitions.get(node.identifier.toLowerCase());
-      if (target)
-        links.push({
-          kind: node.type === "imageReference" ? "markdown-image" : "markdown",
-          label: text(node),
-          target,
-          targetPath: null,
-          start,
-          end,
-        });
-      return;
-    }
-    if (
-      node.type === "text" &&
-      typeof node.value === "string" &&
-      start !== undefined
-    ) {
+    if (node.type === "text" && start !== undefined) {
       const obsidian = /(!?)\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
       for (const match of node.value.matchAll(obsidian)) {
         const linkStart = start + match.index;
@@ -394,10 +359,9 @@ function unresolvedLinks(
         });
       }
     }
-    node.children?.forEach(visit);
+    return undefined;
   }
-  collectDefinitions(tree);
-  visit(tree);
+  visit(parsed, collect);
   return links;
 }
 

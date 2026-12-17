@@ -1,5 +1,28 @@
+import { TZDate, tzOffset } from "@date-fns/tz";
 import { z } from "zod";
 import { workbenchProfileRestrictionSchema } from "./delivery.js";
+
+export function formatScheduleMinute(date: Date, timezone?: string) {
+  const local = timezone ? new TZDate(date.getTime(), timezone) : date;
+  return Number.isNaN(local.getTime()) ? "" : local.toISOString().slice(0, 16);
+}
+
+export function scheduleInstant(
+  localDateTime: string,
+  timezone: string,
+): Date | null {
+  const local = new Date(`${localDateTime}Z`);
+  if (!localDateTime || formatScheduleMinute(local) !== localDateTime)
+    return null;
+  const localMs = local.getTime();
+  const day = 86_400_000;
+  for (const probe of [localMs - day, localMs + day]) {
+    const offset = tzOffset(timezone, new Date(probe));
+    const candidate = new Date(localMs - offset * 60_000);
+    if (tzOffset(timezone, candidate) === offset) return candidate;
+  }
+  return null;
+}
 
 export const scheduleWebhookPreviewSchema = z.object({
   receivedAt: z.iso.datetime(),
@@ -135,7 +158,7 @@ export const previewScheduleTimingInputSchema = z
     agentProfileId: z.uuid().optional(),
     triggerKind: scheduleTriggerKindSchema,
     cronExpression: z.string().trim().max(100).nullable().optional(),
-    runAt: z.string().nullable().optional(),
+    runAt: z.string().datetime().nullable().optional(),
     timezone: z.string().trim().min(1).max(100),
   })
   .strict();

@@ -142,6 +142,22 @@ describe("schedule timing", () => {
     ]);
   });
 
+  test("fires only at the first occurrence of a repeated half hour on Lord Howe Island", () => {
+    const runs = computeNextRunTimes(
+      {
+        triggerKind: "recurring",
+        cronExpression: "45 1 * * *",
+        timezone: "Australia/Lord_Howe",
+      },
+      new Date("2026-04-04T14:00:00Z"),
+      2,
+    );
+    expect(runs.map((run) => run.toISOString())).toEqual([
+      "2026-04-04T14:45:00.000Z",
+      "2026-04-05T15:15:00.000Z",
+    ]);
+  });
+
   test("computes next run for one-off schedules", () => {
     const future = new Date("2026-12-10T03:00:00.000Z");
     const before = new Date("2026-12-04T12:00:00.000Z");
