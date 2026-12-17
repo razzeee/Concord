@@ -5239,9 +5239,18 @@ integration("walking-skeleton API", () => {
       url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
       headers: { cookie },
     });
+    const disconnected = await app.inject({
+      method: "DELETE",
+      url: `/api/workspaces/${workspaceId}/git-forge`,
+      headers: { cookie, origin },
+    });
 
     expect(connection.statusCode).toBe(404);
     expect(repositories.statusCode).toBe(404);
+    expect(disconnected.statusCode).toBe(404);
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
+      { workspaceId, managed: true },
+    ]);
     expect(connection.body + repositories.body).not.toContain(secret);
     expect(forgejoWebhookCalls).toHaveLength(0);
   });
@@ -5695,67 +5704,87 @@ integration("walking-skeleton API", () => {
     }
   });
 
-  test("owner selection uses the credential rotated during webhook registration", async () => {
-    const cookie = await signIn();
-    const workspaceId = (
+  test.each(["rotation", "replacement"])(
+    "owner selection handles forge %s during webhook registration",
+    async (change) => {
+      const replacesConnection = change === "replacement";
+      const cookie = await signIn();
+      const workspaceId = (
+        await app.inject({
+          method: "POST",
+          url: "/api/workspaces",
+          headers: { cookie, origin },
+          payload: {
+            name: "Rotation",
+            slug: "rotation",
+            capabilities: ["core"],
+          },
+        })
+      ).json().id;
+      const url = `/api/workspaces/${workspaceId}/git-forge`;
       await app.inject({
-        method: "POST",
-        url: "/api/workspaces",
-        headers: { cookie, origin },
-        payload: { name: "Rotation", slug: "rotation", capabilities: ["core"] },
-      })
-    ).json().id;
-    const url = `/api/workspaces/${workspaceId}/git-forge`;
-    await app.inject({
-      method: "PUT",
-      url,
-      headers: { cookie, origin },
-      payload: {
-        baseUrl: "https://owner.example.test",
-        token: "old-owner-token",
-      },
-    });
-    forgejoRepositories = [
-      {
-        public: true,
-        id: 500,
-        fullName: "owner/context",
-        cloneUrl: "https://owner.example.test/owner/context.git",
-        defaultBranch: "main",
-        permissions: { push: true, admin: true },
-      },
-    ];
-    duringForgejoWebhook = async () => {
-      const rotated = await app.inject({
         method: "PUT",
         url,
         headers: { cookie, origin },
         payload: {
           baseUrl: "https://owner.example.test",
-          token: "rotated-owner-token",
+          token: "old-owner-token",
         },
       });
-      expect(rotated.statusCode).toBe(200);
-      expect(rotated.json().generation).toBe(1);
-    };
+      forgejoRepositories = [
+        {
+          public: true,
+          id: 500,
+          fullName: "owner/context",
+          cloneUrl: "https://owner.example.test/owner/context.git",
+          defaultBranch: "main",
+          permissions: { push: true, admin: true },
+        },
+      ];
+      duringForgejoWebhook = async () => {
+        const rotated = await app.inject({
+          method: "PUT",
+          url,
+          headers: { cookie, origin },
+          payload: {
+            baseUrl: replacesConnection
+              ? "https://replacement.example.test"
+              : "https://owner.example.test",
+            token: "rotated-owner-token",
+          },
+        });
+        expect(rotated.statusCode).toBe(200);
+        expect(rotated.json().generation).toBe(replacesConnection ? 2 : 1);
+      };
 
-    const selected = await app.inject({
-      method: "POST",
-      url: `${url}/repositories`,
-      headers: { cookie, origin },
-      payload: { kind: "context", externalRepositoryId: 500 },
-    });
+      const selected = await app.inject({
+        method: "POST",
+        url: `${url}/repositories`,
+        headers: { cookie, origin },
+        payload: { kind: "context", externalRepositoryId: 500 },
+      });
 
-    expect(selected.statusCode).toBe(202);
-    const [candidate] = await database.db.select().from(repositoryConnections);
-    expect(
-      decryptRepositoryCredential(
-        candidate!.pendingCredentialEncrypted!,
-        Buffer.alloc(32, 7).toString("base64"),
-      ),
-    ).toEqual({ username: "acceptance", token: "rotated-owner-token" });
-    expect(selected.body).not.toContain("owner-token");
-  });
+      if (replacesConnection) {
+        expect(selected.statusCode).toBe(409);
+        expect(selected.json().error.code).toBe("git_forge_connection_changed");
+        expect(await database.db.select().from(repositoryConnections)).toEqual(
+          [],
+        );
+        return;
+      }
+      expect(selected.statusCode).toBe(202);
+      const [candidate] = await database.db
+        .select()
+        .from(repositoryConnections);
+      expect(
+        decryptRepositoryCredential(
+          candidate!.pendingCredentialEncrypted!,
+          Buffer.alloc(32, 7).toString("base64"),
+        ),
+      ).toEqual({ username: "acceptance", token: "rotated-owner-token" });
+      expect(selected.body).not.toContain("owner-token");
+    },
+  );
 
   test("testing replacement credentials does not damage the saved Forgejo status", async () => {
     const cookie = await signIn();

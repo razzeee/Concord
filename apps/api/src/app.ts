@@ -1168,12 +1168,12 @@ export async function createApp(options: AppOptions) {
       throw failure.error;
     }
 
-    async function listGitForgeRepositories(
-      userId: string,
+    async function findExternalGitForgeConnection(
+      executor: SqlExecutor,
       workspaceId: string,
-      requestId: string,
+      lock?: "update",
     ) {
-      const [connection] = await db
+      const query = executor
         .select()
         .from(gitForgeConnections)
         .where(
@@ -1183,7 +1183,17 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .limit(1);
-      if (!connection || connection.managed)
+      const [connection] = await (lock ? query.for(lock) : query);
+      return connection;
+    }
+
+    async function listGitForgeRepositories(
+      userId: string,
+      workspaceId: string,
+      requestId: string,
+    ) {
+      const connection = await findExternalGitForgeConnection(db, workspaceId);
+      if (!connection)
         throw new HttpError(
           404,
           "git_forge_connection_not_found",
@@ -6245,17 +6255,11 @@ export async function createApp(options: AppOptions) {
             workspaceId,
             "repositories.manage",
           );
-          const [existing] = await tx
-            .select()
-            .from(gitForgeConnections)
-            .where(
-              and(
-                eq(gitForgeConnections.workspaceId, workspaceId),
-                eq(gitForgeConnections.managed, false),
-              ),
-            )
-            .limit(1)
-            .for("update");
+          const existing = await findExternalGitForgeConnection(
+            tx,
+            workspaceId,
+            "update",
+          );
           if (!existing)
             throw new HttpError(
               404,
@@ -6378,17 +6382,11 @@ export async function createApp(options: AppOptions) {
             "repositories.manage",
             { configureHost: true },
           );
-          const [existing] = await tx
-            .select()
-            .from(gitForgeConnections)
-            .where(
-              and(
-                eq(gitForgeConnections.workspaceId, workspaceId),
-                eq(gitForgeConnections.managed, false),
-              ),
-            )
-            .limit(1)
-            .for("update");
+          const existing = await findExternalGitForgeConnection(
+            tx,
+            workspaceId,
+            "update",
+          );
           const now = new Date();
           const providerChanged = Boolean(
             existing &&
@@ -6572,17 +6570,11 @@ export async function createApp(options: AppOptions) {
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
         await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-        const [connection] = await db
-          .select()
-          .from(gitForgeConnections)
-          .where(
-            and(
-              eq(gitForgeConnections.workspaceId, workspaceId),
-              eq(gitForgeConnections.managed, false),
-            ),
-          )
-          .limit(1);
-        if (!connection || connection.managed)
+        const connection = await findExternalGitForgeConnection(
+          db,
+          workspaceId,
+        );
+        if (!connection)
           throw new HttpError(
             404,
             "git_forge_connection_not_found",
@@ -6766,17 +6758,11 @@ export async function createApp(options: AppOptions) {
             "repositories.manage",
             { configureHost: true },
           );
-          const [currentForge] = await tx
-            .select()
-            .from(gitForgeConnections)
-            .where(
-              and(
-                eq(gitForgeConnections.workspaceId, workspaceId),
-                eq(gitForgeConnections.managed, false),
-              ),
-            )
-            .limit(1)
-            .for("update");
+          const currentForge = await findExternalGitForgeConnection(
+            tx,
+            workspaceId,
+            "update",
+          );
           if (
             !currentForge ||
             currentForge.id !== providerState.connection.id ||
