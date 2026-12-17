@@ -796,7 +796,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.gapScanRequestSchema,
   ),
   "GET /gap-scans/:scanId": read(c.gapScanSchema),
-  "GET /gaps": read(c.gapCollectionSchema),
+  "GET /gaps": read(
+    c.gapCollectionSchema,
+    object({ scanId: c.idSchema.optional() }),
+  ),
   "POST /gaps": response(201, c.gapReceiptSchema, c.reportGapSchema),
   "GET /gap-assignees": read(c.gapMembersSchema),
   "POST /gaps/:gapId/actions": response(

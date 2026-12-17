@@ -169,6 +169,11 @@ import {
 } from "@/story-order";
 import { StoryList, StoryRow } from "@/components/story-list";
 import { GapsPage, gapSearch, useGaps } from "@/pages/gaps-page";
+import {
+  GapScanDetailsPage,
+  GapScanHistoryPage,
+  NewGapScanPage,
+} from "@/pages/gap-scans-page";
 import { ArtifactReturnLink } from "@/components/artifact-return-link";
 import { editableArtifactFields } from "@concord/context/editable";
 import { MarkdownSource } from "@/components/markdown-editor";
@@ -1053,6 +1058,23 @@ const gapsRoute = createRoute({
   validateSearch: gapSearch,
   component: GapsPage,
 });
+const gapScanHistoryRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/gaps/scans",
+  component: GapScanHistoryPage,
+});
+const newGapScanRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/gaps/scans/new",
+  component: NewGapScanPage,
+});
+const gapScanDetailsRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/gaps/scans/$scanId",
+  component: () => (
+    <GapScanDetailsPage scanId={gapScanDetailsRoute.useParams().scanId} />
+  ),
+});
 const productModuleRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/product",
@@ -1239,6 +1261,9 @@ const routeTree = rootRoute.addChildren([
       workspaceRoute,
       productModuleRoute,
       gapsRoute,
+      gapScanHistoryRoute,
+      newGapScanRoute,
+      gapScanDetailsRoute,
       designModuleRoute,
       deliveryModuleRoute,
       membersRoute,

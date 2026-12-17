@@ -53,6 +53,18 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
     retryId: null as string | null,
   });
   const previous: ReturnType<typeof scan>[] = [];
+  const selection = {
+    documentCount: 1,
+    repositories,
+    designs: [design],
+    focus: artifact.title,
+  };
+  const foundGapId = "11111111-2222-4333-8444-555555555574";
+  const resultFor = (entry: ReturnType<typeof scan>) => ({
+    ...entry,
+    selection,
+    ideas: [],
+  });
   const saved: unknown[] = [];
   const idea = {
     sourceTitle: artifact.title,
@@ -71,6 +83,19 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
     const { pathname, searchParams } = new URL(request.url());
     if (pathname === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (pathname === `${base}/gaps` && searchParams.get("scanId") === id)
+      return route.fulfill({
+        json: {
+          openCount: 1,
+          items: [
+            {
+              id: foundGapId,
+              evidence: { title: "Lunar eclipse notification" },
+              reason: "The story has no acceptance criteria for notifications.",
+            },
+          ],
+        },
+      });
     if (pathname === `${base}/gap-scans/preview`) {
       const input = request.postDataJSON();
       return route.fulfill({
@@ -98,14 +123,17 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
         id = crypto.randomUUID();
         status = "completed";
         scans.set(`${base}/gap-scans/${id}`, {
-          ...scan(),
+          ...resultFor(scan()),
           includeIdeas: true,
-          selection: { includeIdeas: true },
+          selection: { ...selection, includeIdeas: true },
           ...results.shift(),
         });
       }
       started.push(input);
-      return route.fulfill({ status: 202, json: scan() });
+      return route.fulfill({
+        status: 202,
+        json: scans.get(`${base}/gap-scans/${id}`) ?? resultFor(scan()),
+      });
     }
     if (
       pathname === `${base}/gap-scans/${id}/cancel` ||
@@ -118,10 +146,26 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
         id = retryId;
       }
       status = cancel ? "cancelled" : "queued";
-      return route.fulfill({ status: cancel ? 200 : 202, json: scan() });
+      return route.fulfill({
+        status: cancel ? 200 : 202,
+        json: cancel
+          ? { ...resultFor(scan()), selection: null }
+          : resultFor(scan()),
+      });
     }
     if (scans.has(pathname))
       return route.fulfill({ json: scans.get(pathname) });
+    if (pathname.startsWith(`${base}/gap-scans/`)) {
+      const entry = [scan(), ...previous].find((item) =>
+        pathname.endsWith(`/${item.id}`),
+      );
+      return entry
+        ? route.fulfill({ json: resultFor(entry) })
+        : route.fulfill({
+            status: 404,
+            json: { message: "Scan was not found" },
+          });
+    }
     if (pathname === `${base}/drafts` && request.method() === "POST") {
       saved.push(request.postDataJSON());
       return route.fulfill({ status: 201, json: { number: 1 } });
@@ -152,8 +196,8 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
       ],
       [`${base}/penpot/sources`]: { sources: [] },
       [`${base}/analysis-sessions`]: { sessions: [] },
-      [`${base}/gaps`]: { items: [] },
       [`${base}/pull-requests`]: { pullRequests: [] },
+      [`${base}/gaps`]: { items: [], openCount: 0 },
       [`${base}/drafts`]: { drafts: [] },
       [`${base}/stories/drafts`]: { drafts: [] },
       [`${base}/artifacts`]: {
@@ -180,8 +224,15 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
     };
     return route.fulfill({ json: responses[pathname] ?? [] });
   });
-  const dialog = page.getByRole("dialog");
+  const view = page.getByRole("main", { name: "Gaps", exact: true });
   const find = page.getByRole("button", { name: "Find gaps" });
+  const history = view.getByRole("link", { name: "Scan history", exact: true });
+  const goToNewScan = async () => {
+    await view.getByRole("link", { name: "New scan", exact: true }).click();
+    await expect(
+      view.getByRole("heading", { name: "New gap scan" }),
+    ).toBeVisible();
+  };
   for (const [path, heading] of [
     ["", "Atlas"],
     [`/artifacts/${artifact.path}`, artifact.title],
@@ -199,49 +250,63 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
   ] as const) {
     await page.goto(`/atlas${path}`);
     await find.click({ timeout: 8000 });
-    await expect(dialog).toContainText(label);
-    await expect(dialog).toContainText(
-      `${count} document${count === 1 ? "" : "s"}`,
+    await expect(page).toHaveURL(/\/gaps\/scans\/new$/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(view).toContainText(label);
+    await expect(view).toContainText(
+      count === 1 ? "1 document" : "4 documents",
     );
-    await expect(dialog).toContainText("2 repositories");
-    await expect(dialog).toContainText("1 design");
-    await expect(dialog).toContainText(
-      /story and screen titles.*Penpot object names/,
-    );
-    await expect(dialog).toContainText(
-      /compares static JSX control labels and duration constants with published text/,
-    );
-    await expect(dialog.getByLabel("Check merge receipts")).toBeChecked();
-    await expect(dialog.getByLabel("Include product ideas")).not.toBeChecked();
-    await expect(dialog.getByLabel("Full scan")).not.toBeChecked();
+    await expect(view).toContainText("2 repositories");
+    await expect(view).toContainText("1 design");
+    await expect(view.getByLabel("Check merge receipts")).toBeChecked();
+    await expect(view.getByLabel("Include product ideas")).not.toBeChecked();
+    await expect(view.getByLabel("Full scan")).not.toBeChecked();
     if (path === "/gaps") {
-      await page.keyboard.press("Escape");
-      await expect(dialog).toBeHidden();
+      await view.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(page).toHaveURL(/\/atlas\/gaps$/);
+      await history.click();
+      await goToNewScan();
+      await view.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(page).toHaveURL(/\/atlas\/gaps\/scans$/);
     }
   }
-  await dialog.getByLabel(design.name).click();
-  await expect(dialog).toContainText("0 designs");
-  await dialog.getByLabel(design.name).click();
-  await expect(dialog).toContainText("1 design");
-  await dialog.getByLabel("Focus").fill(artifact.title);
-  await dialog.getByRole("button", { name: "Clear repositories" }).click();
-  await expect(dialog).toContainText("0 repositories");
-  await expect(dialog.getByLabel("Check merge receipts")).toBeDisabled();
-  await dialog.getByRole("button", { name: "Select all repositories" }).click();
-  await expect(dialog).toContainText("2 repositories");
-  await dialog.getByLabel("Mobile").click();
-  await expect(dialog).toContainText("1 repository");
-  const delivery = dialog.getByLabel("Check merge receipts");
+  await page.reload();
+  await expect(view).toContainText("1 document");
+  const details = view.getByText("What the scan checks");
+  const scanRules = view.getByText(
+    /compares static JSX control labels and duration constants with published text/,
+  );
+  await expect(scanRules).toBeHidden();
+  await details.click();
+  await expect(scanRules).toBeVisible();
+  await details.click();
+  await expect(scanRules).toBeHidden();
+
+  await view.getByLabel(design.name).click();
+  await expect(view).toContainText("0 designs");
+  await view.getByLabel(design.name).click();
+  await expect(view).toContainText("1 design");
+  await view.getByLabel("Focus").fill(artifact.title);
+  await view.getByRole("button", { name: "Clear repositories" }).click();
+  await expect(view).toContainText("0 repositories");
+  await expect(view.getByLabel("Check merge receipts")).toBeDisabled();
+  await view.getByRole("button", { name: "Select all repositories" }).click();
+  await expect(view).toContainText("2 repositories");
+  await view.getByLabel("Mobile").click();
+  await expect(view).toContainText("1 repository");
+  const delivery = view.getByLabel("Check merge receipts");
   await delivery.click();
   await expect(delivery).not.toBeChecked();
   await delivery.click();
   await expect(delivery).toBeChecked();
-  await dialog.getByLabel("Full scan").click();
-  await dialog.getByLabel("Full scan").click();
-  await expect(dialog.getByLabel("Full scan")).not.toBeChecked();
-  await dialog.getByLabel("Full scan").click();
-  await dialog.getByRole("button", { name: "Start scan" }).click();
-  await expect(dialog).toContainText("Scan queued");
+  await view.getByLabel("Full scan").click();
+  await view.getByLabel("Full scan").click();
+  await expect(view.getByLabel("Full scan")).not.toBeChecked();
+  await view.getByLabel("Full scan").click();
+  const start = view.getByRole("button", { name: "Start scan" });
+  await start.click();
+  await expect(page).toHaveURL(`/atlas/gaps/scans/${id}`);
+  await expect(view).toContainText("Scan queued");
   expect(started).toEqual([
     {
       documentIds: [artifact.artifactId],
@@ -254,32 +319,37 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
       previewId: "b".repeat(64),
     },
   ]);
-  await dialog.getByRole("button", { name: "Done" }).click();
-  await page.goto("/atlas/gaps");
-  await find.click();
-  await dialog
-    .getByRole("button", { name: "Cancel scan" })
-    .click({ timeout: 4000 });
-  await expect(dialog).toContainText("Scan cancelled");
-  await dialog.getByRole("button", { name: "Retry scan" }).click();
-  await expect(dialog).toContainText("Scan queued");
-  await expect(dialog).toContainText("Scan cancelled");
-  await expect(dialog.getByRole("button", { name: "Retry scan" })).toHaveCount(
-    0,
-  );
+  await page.reload();
+  await view.getByRole("button", { name: "Cancel scan" }).click();
+  await expect(view).toContainText("Scan cancelled");
+  await expect(
+    view.getByRole("region", { name: "Scan sources" }),
+  ).toContainText("1 document");
+  const cancelledPath = new URL(page.url()).pathname;
+  await view.getByRole("button", { name: "Retry scan" }).click();
+  await expect(page).not.toHaveURL(cancelledPath);
+  await expect(view).toContainText("Scan queued");
+  await page.goBack();
+  await expect(view.getByRole("link", { name: "Open retry" })).toBeVisible();
+  await view.getByRole("link", { name: "Open retry" }).click();
   status = "partial";
-  await page.keyboard.press("Escape");
-  await expect(find).toContainText("Partial results");
-  await find.click();
-  await expect(dialog).toContainText("Designs unavailable");
-  await expect(dialog).toContainText("1 published story");
+  await page.reload();
+  await expect(view).toContainText("Designs unavailable");
+  await expect(view).toContainText("1 published story");
+  await expect(
+    view.getByRole("link", { name: /Lunar eclipse notification/ }),
+  ).toHaveAttribute("href", `/atlas/gaps?gap=${foundGapId}`);
   status = "completed";
   await page.reload();
-  await expect(find).toContainText("Scan complete");
-  await find.click();
-  await expect(dialog).toContainText("Changes since");
-  await expect(dialog.getByLabel("Full scan")).not.toBeChecked();
-  const toggle = dialog.getByLabel("Include product ideas");
+  await expect(view).toContainText("Scan complete");
+  await expect(view).toContainText("Changes since");
+  await history.click();
+  await expect(
+    view.getByRole("link", { name: /Scan cancelled/ }),
+  ).toBeVisible();
+  await goToNewScan();
+  await expect(view.getByLabel("Full scan")).not.toBeChecked();
+  const toggle = view.getByLabel("Include product ideas");
   await toggle.click();
   await toggle.click();
   await expect(toggle).not.toBeChecked();
@@ -288,29 +358,31 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
     "No product ideas for this scan.",
   ]) {
     await toggle.click();
-    await dialog.getByRole("button", { name: "Start scan" }).click();
-    await expect(dialog).toContainText(message);
+    await start.click();
+    await expect(view).toContainText(message);
     await expect(
-      dialog.getByRole("button", { name: "Preview story" }),
+      view.getByRole("button", { name: "Preview story" }),
     ).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Done" }).click();
-    await find.click();
+    await history.click();
+    await goToNewScan();
     await expect(toggle).not.toBeChecked();
   }
   await toggle.click();
-  await dialog.getByRole("button", { name: "Start scan" }).click();
-  await expect(dialog).toContainText(idea.title);
+  await start.click();
+  await expect(view).toContainText(idea.title);
   await page.reload();
-  await find.click();
-  await expect(dialog).toContainText(idea.title);
-  await dialog.getByRole("button", { name: "Hide ideas" }).click();
-  await expect(dialog).not.toContainText(idea.title);
-  await dialog.getByRole("button", { name: "Show ideas" }).nth(1).click();
-  await expect(dialog).toContainText("No product ideas for this scan.");
-  await dialog.getByRole("button", { name: "Show ideas" }).first().click();
-  await expect(dialog).toContainText(idea.title);
+  await expect(view).toContainText(idea.title);
+  await history.click();
+  const ideasRuns = view.getByRole("link", {
+    name: /Scan complete.*Product ideas/,
+  });
+  await ideasRuns.nth(1).click();
+  await expect(view).toContainText("No product ideas for this scan.");
+  await history.click();
+  await ideasRuns.first().click();
+  await expect(view).toContainText(idea.title);
   expect(started[1]).toMatchObject({ includeIdeas: true });
-  await dialog.getByRole("button", { name: "Preview story" }).click();
+  await view.getByRole("button", { name: "Preview story" }).click();
   const title = page.getByLabel("Title", { exact: true });
   await expect(title).toHaveValue(idea.title);
   expect(saved).toEqual([]);

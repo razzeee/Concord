@@ -14,14 +14,14 @@ import {
 } from "@/components/ui/input-group";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import * as concord from "@/api/generated/concord";
-import { FindGaps } from "@/components/find-gaps";
+import { canScanGaps, FindGaps } from "@/components/find-gaps";
 import { EvidenceExcerpt } from "@/components/evidence-excerpt";
 import { Revision } from "@/components/revision";
 import { GapActions, ReportGapDialog } from "@/components/gap-triage";
 import { GapRemedies } from "@/components/gap-remedies";
 import { GapSelection, type SelectedGap } from "@/components/gap-selection";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   NativeSelect,
   NativeSelectOption,
@@ -34,6 +34,7 @@ import {
   WorkspaceShell,
 } from "@/lib/page-primitives";
 import { useWorkspaceRoute } from "@/lib/workspace-route";
+import { cn } from "@/lib/utils";
 import { SourceLink } from "@/penpot";
 
 type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
@@ -42,15 +43,20 @@ export function useGaps(
   workspace: ReturnType<typeof useWorkspace>["data"],
   refetchInterval = 30_000,
 ) {
-  return concord.useGetApiWorkspacesWorkspaceIdGaps(workspace?.id ?? "", {
-    query: {
-      enabled: Boolean(
-        workspace?.capabilities.includes("product") && !workspace.inheritedOnly,
-      ),
-      refetchInterval,
-      retry: false,
+  return concord.useGetApiWorkspacesWorkspaceIdGaps(
+    workspace?.id ?? "",
+    undefined,
+    {
+      query: {
+        enabled: Boolean(
+          workspace?.capabilities.includes("product") &&
+          !workspace.inheritedOnly,
+        ),
+        refetchInterval,
+        retry: false,
+      },
     },
-  });
+  );
 }
 
 const filters = [
@@ -272,7 +278,7 @@ function GapDetails({ gap }: { gap: Gap }) {
 }
 
 export function GapsPage() {
-  const { workspaceId } = useWorkspaceRoute();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
   const query = useGaps(workspace, 3000);
   const [selection, setSelection] = useState<SelectedGap[]>([]);
@@ -361,8 +367,19 @@ export function GapsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className={pageTitle}>Gaps</h1>
           {query.isEnabled && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <FindGaps workspaceId={workspaceId} />
+              {canScanGaps(workspace) && (
+                <Link
+                  to="/$workspaceSlug/gaps/scans"
+                  params={{ workspaceSlug }}
+                  className={cn(
+                    buttonVariants({ variant: "outline", size: "sm" }),
+                  )}
+                >
+                  Scan history
+                </Link>
+              )}
               {workspace?.actions.includes("product.use") &&
                 !workspace.archivedAt && (
                   <ReportGapDialog
