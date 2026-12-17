@@ -1935,37 +1935,47 @@ export function registerScheduleRoutes(
     },
   );
 
+  async function requireManagedSchedule(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) {
+    const ctx = await requireWorkspaceAccess(
+      request,
+      reply,
+      "schedules.manage",
+    );
+    if (!ctx) return;
+
+    const scheduleId = idSchema.parse(
+      (request.params as { scheduleId: string }).scheduleId,
+    );
+    const [existing] = await db
+      .select()
+      .from(workspaceSchedules)
+      .where(
+        and(
+          eq(workspaceSchedules.id, scheduleId),
+          eq(workspaceSchedules.workspaceId, ctx.workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!existing) {
+      throw new ScheduleHttpError(
+        404,
+        "schedule_not_found",
+        "Schedule not found.",
+      );
+    }
+    return { ctx, scheduleId, existing };
+  }
+
   app.post(
     "/api/workspaces/:workspaceId/schedules/:scheduleId/pause",
     async (request, reply) => {
       try {
-        const ctx = await requireWorkspaceAccess(
-          request,
-          reply,
-          "schedules.manage",
-        );
-        if (!ctx) return;
-
-        const scheduleId = idSchema.parse(
-          (request.params as { scheduleId: string }).scheduleId,
-        );
-        const [existing] = await db
-          .select()
-          .from(workspaceSchedules)
-          .where(
-            and(
-              eq(workspaceSchedules.id, scheduleId),
-              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!existing) {
-          throw new ScheduleHttpError(
-            404,
-            "schedule_not_found",
-            "Schedule not found.",
-          );
-        }
+        const target = await requireManagedSchedule(request, reply);
+        if (!target) return;
+        const { ctx, scheduleId, existing } = target;
 
         const now = new Date();
         await db.transaction(async (tx) => {
@@ -2021,33 +2031,9 @@ export function registerScheduleRoutes(
     "/api/workspaces/:workspaceId/schedules/:scheduleId/resume",
     async (request, reply) => {
       try {
-        const ctx = await requireWorkspaceAccess(
-          request,
-          reply,
-          "schedules.manage",
-        );
-        if (!ctx) return;
-
-        const scheduleId = idSchema.parse(
-          (request.params as { scheduleId: string }).scheduleId,
-        );
-        const [existing] = await db
-          .select()
-          .from(workspaceSchedules)
-          .where(
-            and(
-              eq(workspaceSchedules.id, scheduleId),
-              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!existing) {
-          throw new ScheduleHttpError(
-            404,
-            "schedule_not_found",
-            "Schedule not found.",
-          );
-        }
+        const target = await requireManagedSchedule(request, reply);
+        if (!target) return;
+        const { ctx, scheduleId, existing } = target;
 
         const now = new Date();
         const timingConfig = toTimingConfig(existing);
@@ -2102,33 +2088,9 @@ export function registerScheduleRoutes(
     "/api/workspaces/:workspaceId/schedules/:scheduleId",
     async (request, reply) => {
       try {
-        const ctx = await requireWorkspaceAccess(
-          request,
-          reply,
-          "schedules.manage",
-        );
-        if (!ctx) return;
-
-        const scheduleId = idSchema.parse(
-          (request.params as { scheduleId: string }).scheduleId,
-        );
-        const [existing] = await db
-          .select()
-          .from(workspaceSchedules)
-          .where(
-            and(
-              eq(workspaceSchedules.id, scheduleId),
-              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!existing) {
-          throw new ScheduleHttpError(
-            404,
-            "schedule_not_found",
-            "Schedule not found.",
-          );
-        }
+        const target = await requireManagedSchedule(request, reply);
+        if (!target) return;
+        const { ctx, scheduleId, existing } = target;
 
         await db.transaction(async (tx) => {
           await tx

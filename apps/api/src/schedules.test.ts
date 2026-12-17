@@ -1202,6 +1202,23 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     },
   );
 
+  test.each(["/pause", "/resume", ""])(
+    "checks access before looking up a missing Schedule%s",
+    async (suffix) => {
+      const url = `/api/workspaces/${workspaceId}/schedules/${randomUUID()}${suffix}`;
+      const change = (cookie: string) =>
+        app.inject({
+          method: suffix ? "POST" : "DELETE",
+          url,
+          headers: { cookie },
+        });
+      expect((await change(viewerCookie)).statusCode).toBe(403);
+      const missing = await change(adminCookie);
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json().error.code).toBe("schedule_not_found");
+    },
+  );
+
   test("enforces 5-role RBAC, bot-only validation, CRUD, pause/resume, and audit logging", async () => {
     const personalRes = await app.inject({
       method: "POST",
