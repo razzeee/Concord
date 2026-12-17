@@ -19,7 +19,6 @@ import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 type Props = {
   workspaceId: string;
   documents?: readonly { artifactId: string; authoritative: boolean }[];
-  title?: string;
 };
 
 type Scan = concord.GetApiWorkspacesWorkspaceIdGapScansQueryResult[number];
@@ -143,7 +142,7 @@ function ScanHistory({
   );
 }
 
-export function FindGaps({ workspaceId, documents, title }: Props) {
+export function FindGaps({ workspaceId, documents }: Props) {
   const { data: workspace } = useWorkspace(workspaceId);
   const [open, setOpen] = useState(false);
   const initial = concord.usePostApiWorkspacesWorkspaceIdGapScansPreview();
@@ -224,7 +223,7 @@ export function FindGaps({ workspaceId, documents, title }: Props) {
             workspaceId={workspaceId}
             initial={initial.data}
             refresh={history.refetch}
-            label={documents ? (title ?? "Current list") : undefined}
+            listScope={documents !== undefined}
             close={() => setOpen(false)}
           />
         )}
@@ -236,19 +235,19 @@ export function FindGaps({ workspaceId, documents, title }: Props) {
 function Scope({
   workspaceId,
   initial,
-  label,
+  listScope,
   close,
   refresh,
 }: {
   workspaceId: string;
   initial: concord.PostApiWorkspacesWorkspaceIdGapScansPreviewMutationResult;
-  label: string | undefined;
+  listScope: boolean;
   close: () => void;
   refresh: () => void;
 }) {
   const [input, setInput] = useState({
     fullScan: false,
-    ...(label !== undefined && { documentIds: initial.documentIds }),
+    ...(listScope && { documentIds: initial.documentIds }),
     focus: "",
     ...(initial.includeDelivery && { includeDelivery: true }),
     includeIdeas: false,
@@ -279,7 +278,9 @@ function Scope({
   return (
     <>
       <fieldset disabled={start.isPending} className="grid min-w-0 gap-4">
-        <p className="font-medium wrap-anywhere">{label ?? "Workspace"}</p>
+        <p className="font-medium">
+          {listScope ? "Current list" : "Workspace"}
+        </p>
         <div className="grid gap-1">
           <label className="flex items-center gap-2">
             <Checkbox

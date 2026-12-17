@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("Find gaps previews the current view and starts the chosen scope", async ({
+test("Find gaps is available on Gaps and Documents and starts the chosen scope", async ({
   page,
 }) => {
   const workspaceId = "11111111-2222-4333-8444-555555555555";
@@ -152,6 +152,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
       ],
       [`${base}/penpot/sources`]: { sources: [] },
       [`${base}/analysis-sessions`]: { sessions: [] },
+      [`${base}/gaps`]: { items: [] },
       [`${base}/pull-requests`]: { pullRequests: [] },
       [`${base}/drafts`]: { drafts: [] },
       [`${base}/stories/drafts`]: { drafts: [] },
@@ -181,16 +182,27 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
   });
   const dialog = page.getByRole("dialog");
   const find = page.getByRole("button", { name: "Find gaps" });
-  for (const [path, label] of [
-    ["", "Workspace"],
-    ["/artifacts", "Current list"],
+  for (const [path, heading] of [
+    ["", "Atlas"],
     [`/artifacts/${artifact.path}`, artifact.title],
-    ["/product?q=eclipses", "Current list"],
+    ["/product", "Stories"],
+  ] as const) {
+    await page.goto(`/atlas${path}`);
+    await expect(
+      page.getByRole("heading", { name: heading, exact: true }),
+    ).toBeVisible();
+    await expect(find).toHaveCount(0);
+  }
+  for (const [path, label, count] of [
+    ["/gaps", "Workspace", 4],
+    ["/artifacts", "Current list", 1],
   ] as const) {
     await page.goto(`/atlas${path}`);
     await find.click({ timeout: 8000 });
     await expect(dialog).toContainText(label);
-    await expect(dialog).toContainText(path ? "1 document" : "4 documents");
+    await expect(dialog).toContainText(
+      `${count} document${count === 1 ? "" : "s"}`,
+    );
     await expect(dialog).toContainText("2 repositories");
     await expect(dialog).toContainText("1 design");
     await expect(dialog).toContainText(
@@ -202,7 +214,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     await expect(dialog.getByLabel("Check merge receipts")).toBeChecked();
     await expect(dialog.getByLabel("Include product ideas")).not.toBeChecked();
     await expect(dialog.getByLabel("Full scan")).not.toBeChecked();
-    if (!path.startsWith("/product")) {
+    if (path === "/gaps") {
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
     }
@@ -243,7 +255,7 @@ test("Find gaps previews the current view and starts the chosen scope", async ({
     },
   ]);
   await dialog.getByRole("button", { name: "Done" }).click();
-  await page.goto("/atlas");
+  await page.goto("/atlas/gaps");
   await find.click();
   await dialog
     .getByRole("button", { name: "Cancel scan" })
