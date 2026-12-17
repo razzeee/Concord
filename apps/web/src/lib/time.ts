@@ -41,11 +41,12 @@ function compactDuration(seconds: number, showRemainder: boolean) {
   if (!minutes) return "<1m";
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
-  const primary = hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-  const remainder = hours < 24 ? minutes % 60 : hours % 24;
-  return showRemainder && remainder
-    ? `${primary} ${remainder}${hours < 24 ? "m" : "h"}`
-    : primary;
+  if (hours < 24)
+    return showRemainder && minutes % 60
+      ? `${hours}h ${minutes % 60}m`
+      : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  return showRemainder && hours % 24 ? `${days}d ${hours % 24}h` : `${days}d`;
 }
 
 export function formatThreadAge(iso: string) {

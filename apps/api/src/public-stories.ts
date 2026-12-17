@@ -1,4 +1,4 @@
-import { renderStoryPage, publicStoryPath as path } from "./public-pages.js";
+import { renderStoryPage, publicStoryPath } from "./public-pages.js";
 import {
   and,
   desc,
@@ -42,7 +42,7 @@ export function summary(
 ) {
   return {
     id: row.storyId,
-    url: path(row.storyId),
+    url: publicStoryPath(row.storyId),
     revision: row.id,
     title: "title" in row ? row.title : row.document.title,
   };
@@ -227,7 +227,7 @@ export function registerPublicStories(
       }
       return {
         revision,
-        url: `${path(base.storyId)}?revision=${revision}`,
+        url: `${publicStoryPath(base.storyId)}?revision=${revision}`,
         title: base.document.title,
         original: base.document.text,
         mode,
@@ -293,7 +293,7 @@ export function registerPublicStories(
       .orderBy(desc(revisions.sequence));
     return rows.map((row) => ({
       ...summary(row),
-      url: `${path(row.storyId)}?revision=${row.id}`,
+      url: `${publicStoryPath(row.storyId)}?revision=${row.id}`,
     }));
   });
   app.put(

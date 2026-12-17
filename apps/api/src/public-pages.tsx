@@ -6,7 +6,7 @@ import type {
 } from "@concord/database";
 import type { visibleComments } from "./discussions.js";
 
-type Revision = typeof publicStoryRevisions.$inferSelect;
+type StoryRevision = typeof publicStoryRevisions.$inferSelect;
 
 export function publicStoryPath(id: string) {
   return `/api/public/stories/${id}`;
@@ -31,7 +31,7 @@ function page(title: string, style: string, children: ReactNode) {
   );
 }
 
-function Article({ row }: { row: Revision }) {
+function StoryArticle({ row }: { row: StoryRevision }) {
   const doc = row.document;
   const report = `/report/${row.id}`;
   return (
@@ -82,9 +82,9 @@ function Article({ row }: { row: Revision }) {
 }
 
 export function renderStoryPage(
-  row: Revision,
-  comparison: Revision | undefined,
-  history: Pick<Revision, "id" | "publishedAt">[],
+  row: StoryRevision,
+  comparison: StoryRevision | undefined,
+  history: Pick<StoryRevision, "id" | "publishedAt">[],
   posts: { id: string; name: string; text: string }[],
   comments: Awaited<ReturnType<typeof visibleComments>>,
 ) {
@@ -96,12 +96,12 @@ export function renderStoryPage(
       {comparison && (
         <>
           <h2>Compared with</h2>
-          <Article row={comparison} />
+          <StoryArticle row={comparison} />
           <hr />
           <h2>Selected revision</h2>
         </>
       )}
-      <Article row={row} />
+      <StoryArticle row={row} />
       <p>
         <a href={`/suggest/${row.id}`}>Suggest a change</a>
       </p>
