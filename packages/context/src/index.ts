@@ -3,7 +3,6 @@ import { editableArtifactFields } from "./editable.js";
 export { editableArtifactFields } from "./editable.js";
 import { parsePenpotReviewTarget } from "@concord/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { definitions } from "mdast-util-definitions";
 import { toString } from "mdast-util-to-string";
 import type { Nodes } from "mdast";
 import { SKIP, visit } from "unist-util-visit";
@@ -301,7 +300,10 @@ function unresolvedLinks(
   { includeLinkedImages = false } = {},
 ): ArtifactLink[] {
   const links: ArtifactLink[] = [];
-  const resolve = definitions(parsed);
+  const definitions = new Map<string, string>();
+  visit(parsed, "definition", ({ identifier, url }) => {
+    if (url) definitions.set(identifier.toLowerCase(), url);
+  });
   function collect(node: Nodes) {
     if (
       includeLinkedImages &&
@@ -311,42 +313,36 @@ function unresolvedLinks(
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (
-      (node.type === "link" || node.type === "image") &&
+      (node.type === "link" ||
+        node.type === "image" ||
+        node.type === "linkReference" ||
+        node.type === "imageReference") &&
       start !== undefined &&
       end !== undefined
     ) {
+      const target =
+        "url" in node
+          ? node.url.trim()
+          : definitions.get(node.identifier.toLowerCase());
+      if (target === undefined) return SKIP;
       const label =
-        node.type === "image"
-          ? (node.alt ?? "")
-          : markdown
+        node.type === "link"
+          ? markdown
               .slice(start, end)
               .replace(/^\[/, "")
-              .replace(/\]\([\s\S]*$/, "");
+              .replace(/\]\([\s\S]*$/, "")
+          : toString(node);
       links.push({
-        kind: node.type === "image" ? "markdown-image" : "markdown",
+        kind:
+          node.type === "image" || node.type === "imageReference"
+            ? "markdown-image"
+            : "markdown",
         label,
-        target: node.url.trim(),
+        target,
         targetPath: null,
         start,
         end,
       });
-      return SKIP;
-    }
-    if (
-      (node.type === "linkReference" || node.type === "imageReference") &&
-      start !== undefined &&
-      end !== undefined
-    ) {
-      const target = resolve(node.identifier)?.url;
-      if (target)
-        links.push({
-          kind: node.type === "imageReference" ? "markdown-image" : "markdown",
-          label: toString(node),
-          target,
-          targetPath: null,
-          start,
-          end,
-        });
       return SKIP;
     }
     if (node.type === "text" && start !== undefined) {

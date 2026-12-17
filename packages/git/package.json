@@ -16,14 +16,12 @@
   },
   "dependencies": {
     "@concord/contracts": "workspace:*",
-    "http-link-header": "^2.0.0",
     "ipaddr.js": "^2.5.0",
     "jose": "^6.3.1",
     "undici": "^7.30.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/http-link-header": "^1.0.7",
     "typescript": "^5.9.2",
     "vitest": "^5.1.2"
   }

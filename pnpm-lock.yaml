@@ -489,9 +489,6 @@ importers:
       mdast-util-to-string:
         specifier: 4.0.0
         version: 4.0.0
-      p-limit:
-        specifier: ^7.3.3
-        version: 7.3.3
       pg-boss:
         specifier: ^12.8.0
         version: 12.29.0
@@ -660,9 +657,6 @@ importers:
       '@concord/contracts':
         specifier: workspace:*
         version: link:../contracts
-      mdast-util-definitions:
-        specifier: ^6.0.0
-        version: 6.0.0
       mdast-util-from-markdown:
         specifier: ^2.0.2
         version: 2.0.3
@@ -741,9 +735,6 @@ importers:
       '@concord/contracts':
         specifier: workspace:*
         version: link:../contracts
-      http-link-header:
-        specifier: ^2.0.0
-        version: 2.0.0
       ipaddr.js:
         specifier: ^2.5.0
         version: 2.5.0
@@ -757,9 +748,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
-      '@types/http-link-header':
-        specifier: ^1.0.7
-        version: 1.0.7
       typescript:
         specifier: ^5.9.2
         version: 5.9.3
@@ -3770,9 +3758,6 @@ packages:
   '@types/hast@3.0.5':
     resolution: {integrity: sha512-rp/ezSWaD1m44dPKICGhiskI13nVr7qTloFwDa/IYkhhf5nzwP+zIQcIJh3WIFSBOy/H1PzB40jPjMDksN4F+g==}
 
-  '@types/http-link-header@1.0.7':
-    resolution: {integrity: sha512-snm5oLckop0K3cTDAiBnZDy6ncx9DJ3mCRDvs42C884MbVYPP74Tiq2hFsSDRTyjK6RyDYDIulPiW23ge+g5Lw==}
-
   '@types/json-schema@7.0.15':
     resolution: {integrity: sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==}
 
@@ -5067,9 +5052,6 @@ packages:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
     engines: {node: '>= 0.8'}
 
-  http-link-header@2.0.0:
-    resolution: {integrity: sha512-B/fyM4H8aqE/70YxObsJjPOpF4MBx2fRG1c7XsPb7XFdA8yZkK6pgcBeGVtMJJ3XVzRk8gj4223f/RLJtqbReg==}
-
   http-proxy-agent@9.1.0:
     resolution: {integrity: sha512-2NxoveTT58mjYT4n3RPTEfCZGLMbidoO8XEieXfpSYxu+PQJ1qpx4ypwH6N+uF9twBPIvRRgvkvW5HUTYWENig==}
     engines: {node: '>= 20'}
@@ -5497,9 +5479,6 @@ packages:
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
-
-  mdast-util-definitions@6.0.0:
-    resolution: {integrity: sha512-scTllyX6pnYNZH/AIp/0ePz6s4cZtARxImwoPJ7kS42n+MnVsI4XbnG6d4ibehRIldYMWM2LD7ImQblVhUejVQ==}
 
   mdast-util-find-and-replace@3.0.5:
     resolution: {integrity: sha512-of3wZLEBWpK8mSYy8wmKnwyxfUKjhCkXxGLz45DVBqfcahTP37LscCK+0oAZh+ReZ5OunPDkB2zdGMIxrojLhw==}
@@ -9634,10 +9613,6 @@ snapshots:
     dependencies:
       '@types/unist': 3.0.3
 
-  '@types/http-link-header@1.0.7':
-    dependencies:
-      '@types/node': 26.6.11
-
   '@types/json-schema@7.0.15': {}
 
   '@types/mdast@4.0.4':
@@ -10991,8 +10966,6 @@ snapshots:
       statuses: 2.0.2
       toidentifier: 1.0.1
 
-  http-link-header@2.0.0: {}
-
   http-proxy-agent@9.1.0:
     dependencies:
       agent-base: 9.0.0
@@ -11349,12 +11322,6 @@ snapshots:
   marked@18.3.0: {}
 
   math-intrinsics@1.1.0: {}
-
-  mdast-util-definitions@6.0.0:
-    dependencies:
-      '@types/mdast': 4.0.4
-      '@types/unist': 3.0.3
-      unist-util-visit: 5.2.0
 
   mdast-util-find-and-replace@3.0.5:
     dependencies:

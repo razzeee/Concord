@@ -23,7 +23,6 @@
   },
   "dependencies": {
     "@concord/contracts": "workspace:*",
-    "mdast-util-definitions": "^6.0.0",
     "mdast-util-from-markdown": "^2.0.2",
     "mdast-util-to-string": "^4.0.0",
     "node-diff3": "^3.2.1",
