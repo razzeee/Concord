@@ -107,29 +107,30 @@ export function WorkspaceModelPicker({
       !allowedAgentIds || allowedAgentIds.includes(provider.agentId),
   );
 
-  const resolved: SelectedModel | null = React.useMemo(() => {
-    if (value?.agentProfileId && value?.model) return value;
-    const first = providers[0];
-    if (!first) return null;
-    const model = first.defaultModel || first.models[0]?.id || "";
-    return model ? { agentProfileId: first.agentId, model } : null;
-  }, [value, providers]);
+  const [firstProvider] = providers;
+  if (!firstProvider) return null;
 
-  if (providers.length === 0) return null;
-
+  const fallbackModel =
+    firstProvider.defaultModel || firstProvider.models[0]?.id;
+  const resolved =
+    value?.agentProfileId && value.model
+      ? value
+      : fallbackModel
+        ? { agentProfileId: firstProvider.agentId, model: fallbackModel }
+        : null;
   const encodedValue = resolved
     ? `${resolved.agentProfileId}::${resolved.model}`
     : "";
   const activeProvider =
     providers.find((p) => p.agentId === resolved?.agentProfileId) ??
-    providers[0];
-  const activeModelObj = activeProvider?.models.find(
+    firstProvider;
+  const activeModelObj = activeProvider.models.find(
     (m) => m.id === resolved?.model,
   );
   const displayLabel =
     activeModelObj?.name ||
     resolved?.model ||
-    activeProvider?.defaultModel ||
+    activeProvider.defaultModel ||
     "Select model";
 
   const triggerElement =
