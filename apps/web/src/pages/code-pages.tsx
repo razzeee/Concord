@@ -4,6 +4,7 @@ import {
   type CodeRevision,
 } from "@/lib/code-navigation";
 import * as concord from "@/api/generated/concord";
+import { formatByteCount } from "@concord/contracts";
 import { Fragment, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -61,12 +62,6 @@ import {
 } from "@/lib/page-primitives";
 import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
-
-function formatByteCount(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 const EXTENSION_TO_SHIKI_LANG: Record<string, BundledLanguage> = {
   ts: "typescript",

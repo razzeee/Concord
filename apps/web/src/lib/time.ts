@@ -1,5 +1,6 @@
 import {
   differenceInCalendarDays,
+  differenceInSeconds,
   formatDistanceToNowStrict,
   isYesterday,
   secondsToMinutes,
@@ -33,4 +34,33 @@ export function formatRelativeTime(iso: string) {
   if (Math.abs(differenceInCalendarDays(new Date(), date)) > 30)
     return date.toLocaleDateString(undefined, dateFields);
   return formatDistanceToNowStrict(date, { addSuffix: true });
+}
+
+function compactDuration(seconds: number, showRemainder: boolean) {
+  const minutes = secondsToMinutes(seconds);
+  if (!minutes) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const primary = hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+  const remainder = hours < 24 ? minutes % 60 : hours % 24;
+  return showRemainder && remainder
+    ? `${primary} ${remainder}${hours < 24 ? "m" : "h"}`
+    : primary;
+}
+
+export function formatThreadAge(iso: string) {
+  return compactDuration(
+    Math.max(0, differenceInSeconds(Date.now(), iso)),
+    false,
+  );
+}
+
+export function formatScheduleTime(iso: string | null | undefined) {
+  if (!iso) return "—";
+  const seconds = differenceInSeconds(iso, Date.now(), {
+    roundingMethod: "round",
+  });
+  if (Number.isNaN(seconds)) return "—";
+  if (seconds >= 0) return `in ${compactDuration(seconds, true)}`;
+  return seconds > -60 ? "just now" : `${compactDuration(-seconds, false)} ago`;
 }

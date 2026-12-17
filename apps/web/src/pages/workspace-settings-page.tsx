@@ -1,6 +1,7 @@
 import { SettingsSection } from "@/components/settings-section";
 import {
   gitForgeConnectionSchema,
+  formatByteCount,
   projectProgressSchema,
   suggestionPolicySchema,
   workbenchPermissionModeSchema,
@@ -83,16 +84,6 @@ const optionalCapabilities: Array<{
   },
 ];
 
-function formatStorage(bytes: number) {
-  const units = ["B", "kB", "MB", "GB", "TB", "PB"];
-  let index = 0;
-  while (bytes >= 1000 && index < units.length - 1) {
-    bytes /= 1000;
-    index++;
-  }
-  return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${units[index]}`;
-}
-
 function WorkspaceStorage({ workspaceId }: { workspaceId: string }) {
   const { data, error } = concord.useGetApiWorkspacesWorkspaceIdStorage(
     workspaceId,
@@ -112,7 +103,7 @@ function WorkspaceStorage({ workspaceId }: { workspaceId: string }) {
       ) : (
         <div className="flex flex-col gap-3">
           <p className="text-sm font-medium">
-            {formatStorage(data.bytes)} used
+            {formatByteCount(data.bytes, "storage")} used
           </p>
           {data.warning && (
             <Alert>

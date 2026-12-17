@@ -1,5 +1,24 @@
+import { TZDateMini, tzOffset } from "@date-fns/tz";
 import { z } from "zod";
 import { workbenchProfileRestrictionSchema } from "./delivery.js";
+
+export function scheduleLocalDate(date: Date, timezone: string) {
+  return new TZDateMini(date.getTime(), timezone);
+}
+
+export function scheduleInstant(
+  localMs: number,
+  timezone: string,
+): Date | null {
+  if (!Number.isFinite(localMs)) return null;
+  const day = 86_400_000;
+  for (const probe of [localMs - day, localMs + day]) {
+    const offset = tzOffset(timezone, new Date(probe));
+    const candidate = new Date(localMs - offset * 60_000);
+    if (tzOffset(timezone, candidate) === offset) return candidate;
+  }
+  return null;
+}
 
 export const scheduleWebhookPreviewSchema = z.object({
   receivedAt: z.iso.datetime(),

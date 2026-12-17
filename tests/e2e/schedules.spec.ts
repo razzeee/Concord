@@ -567,6 +567,20 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     page.getByText(/After saving, open Webhook delivery/),
   ).toBeVisible();
   await expect(page.getByLabel("Timezone (IANA)")).toBeHidden();
+  await page.getByLabel("Cadence").selectOption("once");
+  const zone = page.getByLabel("Timezone (IANA)");
+  const originalZone = await zone.inputValue();
+  await zone.selectOption("America/New_York");
+  const runAt = page.getByLabel("Run date and time");
+  await runAt.fill("2030-03-10T02:30");
+  const gap = page.getByText("That time does not exist in America/New_York.");
+  await expect(gap).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Create schedule" }),
+  ).toBeDisabled();
+  await runAt.fill("2030-03-10T03:30");
+  await expect(gap).toBeHidden();
+  await zone.selectOption(originalZone);
   await page.getByLabel("Cadence").selectOption("daily");
   await expect(page.getByText("Every day at 02:00 UTC")).toBeVisible();
 

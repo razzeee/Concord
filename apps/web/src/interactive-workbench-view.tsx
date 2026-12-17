@@ -1,6 +1,6 @@
 import { WorkbenchToolTrace } from "@/components/workbench-tool-trace";
 import { groupTranscriptItems } from "@/lib/workbench-tool-trace";
-import { formatExactTime } from "@/lib/time";
+import { formatExactTime, formatThreadAge } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import { loadWorkbenchThreads } from "@/lib/workbench-threads";
 import { toast } from "@/components/ui/toast";
@@ -240,17 +240,6 @@ type InteractiveThreadResponse = Awaited<
 >;
 type InteractiveThreadView = InteractiveThreadResponse["view"];
 type WorkbenchThreadViewer = InteractiveThreadResponse["viewers"][number];
-function formatThreadAge(iso: string) {
-  const minutes = Math.max(
-    0,
-    Math.floor((Date.now() - Date.parse(iso)) / 60000),
-  );
-  if (minutes === 0) return "<1m";
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
-  return `${Math.floor(minutes / 1440)}d`;
-}
-
 function initialsFor(name: string, email?: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {

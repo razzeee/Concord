@@ -1,4 +1,5 @@
 import { reportException } from "@concord/reporting/node";
+import pLimit from "p-limit";
 import {
   scheduleDispatchToken,
   workbenchNotificationToken,
@@ -2530,19 +2531,8 @@ export async function checkDueContextBranches(
       )
       .limit(128);
     if (!rows.length) return;
-    const due = rows.values();
-    await Promise.all(
-      Array.from({ length: Math.min(6, rows.length) }, async () => {
-        for (const { id } of due)
-          await checkContextBranch(
-            db,
-            id,
-            resolver,
-            encryptionKey,
-            reader,
-            cutoff,
-          );
-      }),
+    await pLimit(6).map(rows, ({ id }) =>
+      checkContextBranch(db, id, resolver, encryptionKey, reader, cutoff),
     );
   }
 }

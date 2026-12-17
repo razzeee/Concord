@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ACTIVE_SCHEDULE_RUN_STATUSES,
+  scheduleInstant,
+  scheduleLocalDate,
   type ScheduleTriggerKind,
 } from "@concord/contracts";
 import { ScheduleDisclosures } from "@/components/schedule-disclosures";
@@ -9,8 +11,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useForm, useStore } from "@tanstack/react-form";
 import { useDebouncer } from "@tanstack/react-pacer";
 import { browserForgeUrl } from "@/lib/git-forge";
-import { differenceInSeconds } from "date-fns";
-import { formatMinutesAndSeconds } from "@/lib/time";
+import { differenceInSeconds, format } from "date-fns";
+import { formatMinutesAndSeconds, formatScheduleTime } from "@/lib/time";
 import {
   useWorkbenchReadiness,
   WorkspaceSetupHint,
@@ -120,31 +122,6 @@ function getBrowserTimezone(): string {
   }
 }
 
-function formatRelativeTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const ts = new Date(iso).getTime();
-  if (Number.isNaN(ts)) return "—";
-  const diffSec = differenceInSeconds(ts, Date.now(), {
-    roundingMethod: "round",
-  });
-  const abs = Math.abs(diffSec);
-  const past = diffSec < 0;
-
-  if (abs < 60) return past ? "just now" : "in <1m";
-  const mins = Math.floor(abs / 60);
-  if (mins < 60) return past ? `${mins}m ago` : `in ${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) {
-    const remMins = mins % 60;
-    const label = remMins > 0 && !past ? `${hours}h ${remMins}m` : `${hours}h`;
-    return past ? `${label} ago` : `in ${label}`;
-  }
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  const label = remHours > 0 && !past ? `${days}d ${remHours}h` : `${days}d`;
-  return past ? `${label} ago` : `in ${label}`;
-}
-
 function formatInTimezone(iso: string, timezone: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -229,89 +206,10 @@ function getAllIanaTimezones(browserTz: string, currentTz?: string): string[] {
 
 function toDatetimeLocalValue(iso: string | null, timezone: string): string {
   const date = iso ? new Date(iso) : new Date(Date.now() + 3600_000);
-  if (Number.isNaN(date.getTime())) return "";
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).formatToParts(date);
-    const get = (type: string) =>
-      parts.find((p) => p.type === type)?.value ?? "00";
-    const h = get("hour") === "24" ? "00" : get("hour");
-    return `${get("year")}-${get("month")}-${get("day")}T${h}:${get("minute")}`;
-  } catch {
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}T${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
-  }
-}
-
-function wallClockLocalToUtcIso(
-  localValue: string,
-  timezone: string,
-): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(
-    localValue.trim(),
-  );
-  if (!match) return null;
-  const [, y, mo, d, h, mi] = match;
-  const target = {
-    year: Number.parseInt(y!, 10),
-    month: Number.parseInt(mo!, 10),
-    day: Number.parseInt(d!, 10),
-    hour: Number.parseInt(h!, 10),
-    minute: Number.parseInt(mi!, 10),
-  };
-  const targetUtcMs = Date.UTC(
-    target.year,
-    target.month - 1,
-    target.day,
-    target.hour,
-    target.minute,
-    0,
-    0,
-  );
-  try {
-    const fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    });
-    let candidateMs = targetUtcMs;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const parts = fmt.formatToParts(new Date(candidateMs));
-      const getNum = (type: string) =>
-        Number.parseInt(parts.find((p) => p.type === type)?.value ?? "0", 10);
-      const ay = getNum("year");
-      const amo = getNum("month");
-      const ad = getNum("day");
-      const ah = getNum("hour") === 24 ? 0 : getNum("hour");
-      const ami = getNum("minute");
-      if (
-        ay === target.year &&
-        amo === target.month &&
-        ad === target.day &&
-        ah === target.hour &&
-        ami === target.minute
-      ) {
-        return new Date(candidateMs).toISOString();
-      }
-      const actualUtcMs = Date.UTC(ay, amo - 1, ad, ah, ami, 0, 0);
-      candidateMs += targetUtcMs - actualUtcMs;
-    }
-    return new Date(candidateMs).toISOString();
-  } catch {
-    const fallback = new Date(localValue);
-    return Number.isNaN(fallback.getTime()) ? null : fallback.toISOString();
-  }
+  const local = scheduleLocalDate(date, timezone);
+  return Number.isNaN(local.getTime())
+    ? ""
+    : format(local, "yyyy-MM-dd'T'HH:mm");
 }
 
 function inferPresetFromSchedule(
@@ -1047,7 +945,7 @@ export function SchedulesView({
                               {formatInTimezone(iso, detailSchedule.timezone)}
                             </span>
                             <span className="text-foreground">
-                              {formatRelativeTime(iso)}
+                              {formatScheduleTime(iso)}
                             </span>
                           </li>
                         ))}
@@ -1133,7 +1031,7 @@ export function SchedulesView({
                                         : "Scheduled"}
                                   </span>
                                   <span className="font-mono text-2xs text-muted-foreground">
-                                    {formatRelativeTime(run.createdAt)}
+                                    {formatScheduleTime(run.createdAt)}
                                   </span>
                                 </div>
                                 {duration && (
@@ -1368,7 +1266,7 @@ function LedgerGroup({
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {item.latestRun
-                        ? `${runStatusLabel(item.latestRun.status)} · ${formatRelativeTime(item.latestRun.createdAt)}`
+                        ? `${runStatusLabel(item.latestRun.status)} · ${formatScheduleTime(item.latestRun.createdAt)}`
                         : item.status === "paused"
                           ? "Paused"
                           : "Never run"}
@@ -1378,7 +1276,7 @@ function LedgerGroup({
                     <span className="truncate">{item.cadenceSummary}</span>
                     {item.nextRunAt && item.status === "active" && (
                       <span className="font-mono text-2xs">
-                        · {formatRelativeTime(item.nextRunAt)}
+                        · {formatScheduleTime(item.nextRunAt)}
                       </span>
                     )}
                     {item.status === "paused" &&
@@ -1607,12 +1505,16 @@ function ScheduleFormDialog({
       : null;
   const effectiveRunAt =
     effectiveTriggerKind === "once" && runAtLocal
-      ? wallClockLocalToUtcIso(runAtLocal, timezone)
+      ? (scheduleInstant(
+          Date.parse(`${runAtLocal}:00Z`),
+          timezone,
+        )?.toISOString() ?? null)
       : null;
+  const invalidLocalTime = effectiveTriggerKind === "once" && !effectiveRunAt;
 
   const previewRequest = useDebouncer(previewMutation.mutate, { wait: 150 });
   useEffect(() => {
-    if (!open) return;
+    if (!open || invalidLocalTime) return;
     let active = true;
     previewRequest.maybeExecute(
       {
@@ -1644,6 +1546,7 @@ function ScheduleFormDialog({
     effectiveTriggerKind,
     effectiveCron,
     effectiveRunAt,
+    invalidLocalTime,
     timezone,
   ]);
 
@@ -1684,6 +1587,7 @@ function ScheduleFormDialog({
 
   async function saveSchedule() {
     setSubmitError(null);
+    if (invalidLocalTime) return;
     if (!selectedBotProfileId) {
       setSubmitError(
         "Configure and enable a shared workspace bot in Agents & skills first.",
@@ -1745,6 +1649,7 @@ function ScheduleFormDialog({
               form="schedule-form"
               disabled={
                 isSaving ||
+                invalidLocalTime ||
                 botProfiles.length === 0 ||
                 (preview !== null && !preview.valid)
               }
@@ -1990,6 +1895,7 @@ function ScheduleFormDialog({
                 <Input
                   id="schedule-run-at"
                   type="datetime-local"
+                  aria-invalid={invalidLocalTime}
                   value={runAtLocal}
                   onChange={(e) =>
                     form.setFieldValue("runAtLocal", e.target.value)
@@ -1999,7 +1905,13 @@ function ScheduleFormDialog({
             )}
 
             <div className="rounded-md bg-muted/40 p-2.5 text-xs">
-              {preview?.valid ? (
+              {invalidLocalTime ? (
+                <div role="alert" className="text-destructive">
+                  {runAtLocal
+                    ? `That time does not exist in ${timezone}. Choose another time.`
+                    : "Choose a date and time."}
+                </div>
+              ) : preview?.valid ? (
                 <div className="flex flex-col gap-1.5">
                   <div className="font-medium text-foreground">
                     {preview.cadenceSummary}

@@ -54,6 +54,7 @@
     "@tanstack/oracles": "0.0.7",
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.1.12",
+    "@types/react-dom": "^19.1.9",
     "@types/smtp-server": "^3.5.13",
     "@types/ws": "8.18.2",
     "fast-check": "^4.11.0",

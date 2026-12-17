@@ -209,15 +209,28 @@ export function inferSafeWorkbenchFileExtension(
   return "bin";
 }
 
-export function formatWorkbenchAttachmentSize(bytes: number): string {
+export function formatByteCount(
+  bytes: number,
+  style: "storage" | "file" | "attachment" = "file",
+): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
-  const gb = mb / 1024;
-  return `${gb.toFixed(1)} GB`;
+  const decimal = style === "storage";
+  const base = decimal ? 1000 : 1024;
+  const units = ["B", decimal ? "kB" : "KB", "MB", "GB", "TB", "PB"];
+  let index = 0;
+  while (bytes >= base && index < units.length - 1) {
+    bytes /= base;
+    index++;
+  }
+  if (decimal)
+    return `${bytes.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${units[index]}`;
+  const fractional =
+    index > 0 && (style === "file" || bytes < 10 || index >= 3);
+  return `${bytes.toFixed(fractional ? 1 : 0)} ${units[index]}`;
+}
+
+export function formatWorkbenchAttachmentSize(bytes: number): string {
+  return formatByteCount(bytes, "attachment");
 }
 
 export const workbenchAttachmentIdSchema = z

@@ -4,12 +4,27 @@ import {
   editableArtifact,
   mergeContextDraft,
   parseContextSnapshot,
+  publicationText,
   projectStoryMarkdown,
   storyCriterionPassages,
   updateStoryMarkdown,
   renderContextArtifact,
   validateContextDraft,
 } from "./index.js";
+
+test("publication resolves a linked image against the first matching definition", () => {
+  const markdown =
+    "[![Diagram][art]](https://example.org)\n\n[Art]: first.png\n[art]: second.png";
+  expect(publicationText(markdown).files).toEqual([
+    expect.objectContaining({
+      kind: "markdown-image",
+      label: "Diagram",
+      target: "first.png",
+      start: 1,
+      end: 16,
+    }),
+  ]);
+});
 
 const canonicalPaths = {
   "context/product/initiatives/initiative.md": "initiative",
