@@ -1,4 +1,5 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { visit } from "unist-util-visit";
 
 export function slugifySkillName(value: string): string {
   const slug = value
@@ -18,30 +19,6 @@ export function extractInvokedSkillIds(text: string): string[] {
     if (rawId) found.add(slugifySkillName(rawId));
   }
   return [...found];
-}
-
-type MarkdownNode = {
-  type: string;
-  position?:
-    | {
-        start: { offset?: number | undefined };
-        end: { offset?: number | undefined };
-      }
-    | undefined;
-  children?: readonly MarkdownNode[] | undefined;
-};
-
-function codeRanges(node: MarkdownNode): { start: number; end: number }[] {
-  const start = node.position?.start.offset;
-  const end = node.position?.end.offset;
-  if (
-    (node.type === "code" || node.type === "inlineCode") &&
-    start !== undefined &&
-    end !== undefined
-  ) {
-    return [{ start, end }];
-  }
-  return node.children?.flatMap(codeRanges) ?? [];
 }
 
 function isAppendedLegacyContext(
@@ -103,7 +80,11 @@ export function replaceWorkbenchPromptBlocks(
       ? []
       : [{ tag, attributes, index, blockEnd: close + closing.length }];
   });
-  const quoted = codeRanges(fromMarkdown(text));
+  if (!candidates.length) return text;
+  const quoted: { start: number; end: number }[] = [];
+  visit(fromMarkdown(text), ["code", "inlineCode"], ({ position }) => {
+    quoted.push({ start: position!.start.offset!, end: position!.end.offset! });
+  });
   const byEnd = new Map<number, (typeof candidates)[number]>();
   for (const candidate of candidates) {
     const earlier = byEnd.get(candidate.blockEnd);
@@ -119,7 +100,6 @@ export function replaceWorkbenchPromptBlocks(
   const blocks = [...byEnd.values()].sort(
     (left, right) => left.index - right.index,
   );
-  if (!blocks.length) return text;
   const lastBlockByKey = new Map(
     blocks.map(({ tag, attributes, index }) => [
       promptBlockKey(tag, attributes),

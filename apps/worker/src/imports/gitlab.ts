@@ -132,66 +132,34 @@ export async function fetchGitLabIssues(
     }
   };
 
-  const keysetInitialUrl = `${apiBase}/projects/${projectRef}/issues?pagination=keyset&order_by=id&sort=asc&per_page=100`;
-  const firstRes = await fetchJson(keysetInitialUrl, {
-    method: "GET",
-    headers,
-  });
+  const endpoint = `${apiBase}/projects/${projectRef}/issues`;
+  const getPage = (url: string) => fetchJson(url, { method: "GET", headers });
+  const offsetUrl = (page: number) => `${endpoint}?per_page=100&page=${page}`;
+  let res = await getPage(
+    `${endpoint}?pagination=keyset&order_by=id&sort=asc&per_page=100`,
+  );
+  const offset = [400, 405, 422].includes(res.status);
+  let page = 1;
+  if (offset) res = await getPage(offsetUrl(page));
 
-  if (
-    firstRes.status >= 200 &&
-    firstRes.status < 300 &&
-    Array.isArray(firstRes.body)
-  ) {
-    collectBatch(firstRes.body as RawGitLabIssue[]);
-    if (options.onProgress) await options.onProgress(issues.length);
-    let nextUrl = parseNextLink(firstRes.headers.get("link"));
-    while (nextUrl) {
-      const res = await fetchJson(nextUrl, { method: "GET", headers });
-      if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body)) {
-        throw new StoryImportProviderError(
-          "provider_unavailable",
-          "GitLab API returned an unexpected response",
-        );
-      }
-      collectBatch(res.body as RawGitLabIssue[]);
-      if (options.onProgress) await options.onProgress(issues.length);
-      nextUrl = parseNextLink(res.headers.get("link"));
+  while (true) {
+    if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body)) {
+      throw new StoryImportProviderError(
+        "provider_unavailable",
+        "GitLab API returned an unexpected response",
+      );
     }
-  } else if (
-    firstRes.status === 400 ||
-    firstRes.status === 405 ||
-    firstRes.status === 422
-  ) {
-    let page = 1;
-    let nextUrl: string | null =
-      `${apiBase}/projects/${projectRef}/issues?per_page=100&page=1`;
-    while (nextUrl) {
-      const res = await fetchJson(nextUrl, { method: "GET", headers });
-      if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body)) {
-        throw new StoryImportProviderError(
-          "provider_unavailable",
-          "GitLab API returned an unexpected response",
-        );
-      }
-      collectBatch(res.body as RawGitLabIssue[]);
-      if (options.onProgress) await options.onProgress(issues.length);
-      const linkNext = parseNextLink(res.headers.get("link"));
-      const xNext = res.headers.get("x-next-page")?.trim();
-      if (linkNext) {
-        nextUrl = linkNext;
-      } else if (xNext && /^\d+$/.test(xNext) && Number(xNext) > page) {
-        page = Number(xNext);
-        nextUrl = `${apiBase}/projects/${projectRef}/issues?per_page=100&page=${page}`;
-      } else {
-        nextUrl = null;
-      }
+    collectBatch(res.body);
+    await options.onProgress?.(issues.length);
+    let next = parseNextLink(res.headers.get("link"));
+    if (!next && offset) {
+      const value = res.headers.get("x-next-page")?.trim();
+      if (!value || !/^\d+$/.test(value) || Number(value) <= page) break;
+      page = Number(value);
+      next = offsetUrl(page);
     }
-  } else {
-    throw new StoryImportProviderError(
-      "provider_unavailable",
-      "GitLab API returned an unexpected response",
-    );
+    if (!next) break;
+    res = await getPage(next);
   }
 
   return [...epicsById.values(), ...issues];

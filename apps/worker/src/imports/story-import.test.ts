@@ -153,6 +153,62 @@ describe("story import markdown normalization", () => {
 });
 
 describe("deterministic canonical-context batch mapper", () => {
+  it("drops an invalid parent without rewriting relationship examples in a Story", () => {
+    const feature: ExternalIssueRecord = {
+      provider: "github",
+      externalId: "#1",
+      keyPrefix: "gh-1",
+      kind: "feature",
+      title: "Setup",
+      bodyMarkdown: "[Missing](missing.md)",
+      status: "proposed",
+      externalStatus: "open",
+      externalUrl: "https://github.com/acme/app/issues/1",
+      labels: ["true", "42", "a: b", "#tag"],
+      milestone: "null",
+      assignees: ["alice"],
+      reporter: null,
+      parentExternalId: null,
+    };
+    const example =
+      "```yaml\nrelationships:\n  - type: part-of\n    target: gh-1-setup\n```";
+    const story = {
+      ...feature,
+      kind: "story" as const,
+      keyPrefix: "gh-2",
+      externalId: "#2",
+      externalUrl: "https://github.com/acme/app/issues/2",
+      title: "Example:\n---\nstatus: approved",
+      bodyMarkdown: example,
+    };
+    const capabilities = ["core", "product"] as const;
+    const { files, warnings } = mapExternalIssuesToContextBatch(
+      [feature, story, { ...story, externalId: "#3", parentExternalId: "#1" }],
+      {
+        importingUser: "alice",
+        enabledCapabilities: capabilities,
+        existingFiles: [],
+      },
+    );
+    expect(warnings.map(({ externalId, code }) => [externalId, code])).toEqual([
+      ["#1", "unresolved_link"],
+      ["#3", "missing_parent_feature"],
+    ]);
+    const { artifacts } = parseContextSnapshot(files, capabilities);
+    expect(artifacts).toHaveLength(2);
+    for (const artifact of artifacts) {
+      expect(artifact.errors).toEqual([]);
+      expect(artifact.markdown).toContain(example);
+      expect(artifact.relationships).toEqual([]);
+      expect(artifact.properties).toMatchObject({
+        title: story.title,
+        status: "proposed",
+        external_labels: story.labels,
+        external_milestone: "null",
+      });
+    }
+  });
+
   it("maps Features, Stories with part-of, subtasks, milestones, conservative statuses, owners, collision slugs, and skips already-imported items", () => {
     const records: ExternalIssueRecord[] = [
       {
@@ -673,6 +729,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
   });
 
   it("follows an unquoted next relation on GitLab keyset pages", async () => {
+    const progress: number[] = [];
     const next =
       "https://gitlab.example.com/api/v4/projects/42/issues?cursor=a,b";
     const issues = await fetchGitLabIssues(
@@ -683,6 +740,9 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       },
       {
         lookup,
+        onProgress: async (count) => {
+          progress.push(count);
+        },
         fetchImpl: async (url) =>
           String(url) === next
             ? Response.json([{ iid: 2 }])
@@ -694,10 +754,11 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       },
     );
     expect(issues.map((issue) => issue.externalId)).toEqual(["#1", "#2"]);
+    expect(progress).toEqual([1, 2]);
   });
 
   it("fetches GitLab issues with keyset pagination, automatic offset fallback, and Epic/Milestone mapping", async () => {
-    let sawOffsetFallback = false;
+    const pages: (string | null)[] = [];
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       expect(
@@ -706,39 +767,36 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
         ],
       ).toBe("gl-pat");
       if (url.includes("pagination=keyset")) {
-        return new Response(
-          JSON.stringify({ message: "Keyset pagination not supported" }),
+        return Response.json(
+          { message: "Keyset pagination not supported" },
           { status: 400 },
         );
       }
-      sawOffsetFallback = true;
+      pages.push(new URL(url).searchParams.get("page"));
       if (url.includes("page=2")) {
-        return new Response(
-          JSON.stringify([
-            {
-              id: 200,
-              iid: 2,
-              title: "Second issue",
-              description: "GLFM body",
-              state: "closed",
-              web_url: "https://gitlab.example.com/grp/proj/-/issues/2",
-              labels: ["backend"],
-              milestone: { title: "M2" },
-              epic: {
-                id: 10,
-                iid: 5,
-                title: "Payments Epic",
-                url: "/groups/grp/-/epics/5",
-              },
-              assignees: [{ username: "jdoe" }],
-              author: { username: "pm" },
+        return Response.json([
+          {
+            id: 200,
+            iid: 2,
+            title: "Second issue",
+            description: "GLFM body",
+            state: "closed",
+            web_url: "https://gitlab.example.com/grp/proj/-/issues/2",
+            labels: ["backend"],
+            milestone: { title: "M2" },
+            epic: {
+              id: 10,
+              iid: 5,
+              title: "Payments Epic",
+              url: "/groups/grp/-/epics/5",
             },
-          ]),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
+            assignees: [{ username: "jdoe" }],
+            author: { username: "pm" },
+          },
+        ]);
       }
-      return new Response(
-        JSON.stringify([
+      return Response.json(
+        [
           {
             id: 100,
             iid: 1,
@@ -754,14 +812,8 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
             assignees: [],
             author: { username: "pm" },
           },
-        ]),
-        {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-            "x-next-page": "2",
-          },
-        },
+        ],
+        { headers: { "x-next-page": "2" } },
       );
     };
 
@@ -777,7 +829,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
         lookup,
       },
     );
-    expect(sawOffsetFallback).toBe(true);
+    expect(pages).toEqual(["1", "2"]);
     expect(
       issues.find((issue) => issue.externalId === "#1")?.projectReferences,
     ).toEqual(["42", "grp/proj"]);
