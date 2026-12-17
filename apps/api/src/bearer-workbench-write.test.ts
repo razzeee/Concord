@@ -2393,6 +2393,7 @@ describe.skipIf(!url)(
           const name =
             kind === "child" ? "start_workbench_thread" : "run_schedule_now";
           if (kind === "Run") {
+            await completeApplicationIndex();
             await send(parent, "tool_search", { query: "create_schedule" });
             const created = await send(parent, "create_schedule", {
               requestId: scheduleId,
