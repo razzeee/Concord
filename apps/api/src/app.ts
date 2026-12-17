@@ -9503,6 +9503,7 @@ export async function createApp(options: AppOptions) {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
+      const { scanId } = request.query as { scanId?: string };
       const scope = workbenchGapScope(request);
       const context = await indexedContext(
         user.id,
@@ -9515,7 +9516,7 @@ export async function createApp(options: AppOptions) {
         context,
         user.id,
         undefined,
-        scope?.scanId,
+        scope ? scope.scanId : scanId,
       );
       const items = rows.map(({ item }) => item);
       return {

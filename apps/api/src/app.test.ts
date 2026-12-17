@@ -11954,6 +11954,9 @@ integration("walking-skeleton API", () => {
     const latest = (await preview()).json();
     const queued = await start(owner, { previewId: latest.previewId });
     expect(queued.statusCode, queued.body).toBe(202);
+    const queuedGaps = `gaps?scanId=${queued.json().id}`;
+    expect((await get(queuedGaps)).json()).toEqual({ items: [], openCount: 0 });
+    expect((await get(queuedGaps, outsider)).statusCode).toBe(404);
     const history = async (cookie = owner) =>
       (await get("gap-scans", cookie)).json();
     expect((await history())[0]).toMatchObject({

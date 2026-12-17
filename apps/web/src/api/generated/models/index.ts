@@ -488,6 +488,7 @@ export * from './getApiWorkspacesWorkspaceIdGapScansScanId200Selection';
 export * from './getApiWorkspacesWorkspaceIdGapScansScanId200SelectionDesignsItem';
 export * from './getApiWorkspacesWorkspaceIdGapScansScanId200SelectionRepositoriesItem';
 export * from './getApiWorkspacesWorkspaceIdGapScansScanId200Status';
+export * from './getApiWorkspacesWorkspaceIdGapsParams';
 export * from './getApiWorkspacesWorkspaceIdGitForge200';
 export * from './getApiWorkspacesWorkspaceIdGitForge200Account';
 export * from './getApiWorkspacesWorkspaceIdGitForge200ErrorCode';
