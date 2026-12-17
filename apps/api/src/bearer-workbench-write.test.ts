@@ -2613,6 +2613,7 @@ describe.skipIf(!url)(
               agentProfileId: secondBotProfileId,
             });
             expect(result.isError, result.text).toBe(false);
+            await completeApplicationIndex();
             guestWrite = true;
             const run = await app.inject({
               method: "POST",
@@ -3819,6 +3820,7 @@ describe.skipIf(!url)(
       args: Record<string, string>,
       destination: string,
     ) {
+      await completeApplicationIndex();
       const base = `/api/workspaces/${workspaceId}/schedules`;
       const headers = { cookie: teammateCookie, origin: "http://web.test" };
       const schedule = await app.inject({

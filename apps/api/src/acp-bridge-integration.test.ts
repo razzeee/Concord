@@ -491,6 +491,15 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       })
       .returning();
     repoConnectionId = repo!.id;
+    await database.db.insert(applicationIndexRuns).values({
+      workspaceId,
+      connectionId: repoConnectionId,
+      revision: baseRevision,
+      sourceUrl: `file://${bareOrigin}`,
+      sourceRef: "main",
+      status: "completed",
+      jobId: randomUUID(),
+    });
 
     const [contextRepo] = await database.db
       .insert(repositoryConnections)

@@ -15,6 +15,7 @@ import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { createDatabase, ToolAuthority } from "@concord/database";
 import {
   applyScheduleRunOutcome,
+  applicationIndexRuns,
   gitForgeConnections,
   interactiveThreads,
   repositoryConnections,
@@ -1062,11 +1063,37 @@ export function registerScheduleRoutes(
 
     const now = new Date();
     const threadId = crypto.randomUUID();
-    const baseBranch =
-      schedule.baseBranch?.trim() ||
-      primaryRepo.repo.ref ||
-      primaryRepo.repo.defaultBranch ||
-      "main";
+    const repositoryBranch =
+      primaryRepo.repo.ref || primaryRepo.repo.defaultBranch || "main";
+    const baseBranch = schedule.baseBranch?.trim() || repositoryBranch;
+    const pinnedRevision =
+      baseBranch === repositoryBranch ? primaryRepo.repo.currentRevision : null;
+    if (baseBranch === repositoryBranch) {
+      const [index] = pinnedRevision
+        ? await db
+            .select({ id: applicationIndexRuns.id })
+            .from(applicationIndexRuns)
+            .where(
+              and(
+                eq(applicationIndexRuns.workspaceId, schedule.workspaceId),
+                eq(applicationIndexRuns.connectionId, primaryRepo.repo.id),
+                eq(
+                  applicationIndexRuns.sourceGeneration,
+                  primaryRepo.repo.sourceGeneration,
+                ),
+                eq(applicationIndexRuns.revision, pinnedRevision),
+                eq(applicationIndexRuns.status, "completed"),
+              ),
+            )
+            .limit(1)
+        : [];
+      if (!index) {
+        const reason =
+          "Refresh sources and wait for application indexing to finish before starting a new Run.";
+        await failUnclaimed(reason);
+        throw new ScheduleHttpError(409, "application_index_not_ready", reason);
+      }
+    }
     const branch = buildScheduleBranchName(schedule.name, runId);
     const title = `${schedule.name} (Scheduled)`.slice(0, 120);
     const actorUserId =
@@ -1160,6 +1187,7 @@ export function registerScheduleRoutes(
           threadId,
           repoCloneUrl: cloneUrl,
           baseBranch,
+          pinnedRevision,
           branch,
           username: gitHttpUsername(
             parseGitForgeType(primaryRepo.forgejo.provider),
