@@ -150,6 +150,7 @@ import {
   isNotNull,
   isNull,
   ne,
+  not,
   notInArray,
   or,
   sql,
@@ -354,7 +355,9 @@ import {
 } from "./workspace-access-token-auth.js";
 import {
   type ScheduleRouteDependencies,
+  parkedOnAgentQuestion,
   syncScheduledRunStatusForThread,
+  waitingForCommandApproval,
 } from "./schedules.js";
 import { workbenchSignals } from "./workbench-signals.js";
 import {
@@ -8481,7 +8484,7 @@ export function registerPlatformExtensionRoutes(
     return current;
   }
 
-  async function hasCleanedWorktree(
+  async function scheduledWorktreeUnavailable(
     thread: typeof interactiveThreads.$inferSelect,
   ) {
     if (!thread.scheduleRunId)
@@ -8502,11 +8505,11 @@ export function registerPlatformExtensionRoutes(
   async function requireThreadWorktree(
     thread: typeof interactiveThreads.$inferSelect,
   ) {
-    if (await hasCleanedWorktree(thread))
+    if (await scheduledWorktreeUnavailable(thread))
       throw new ExtensionHttpError(
         409,
-        "worktree_cleaned",
-        "Concord removed this Run's working copy. Start a new Run to continue.",
+        "worktree_unavailable",
+        "This Run's working copy is unavailable.",
       );
   }
 
@@ -8529,6 +8532,49 @@ export function registerPlatformExtensionRoutes(
     });
   }
 
+  async function readThreadOverview(
+    ctx: { workspaceId: string; user: { id: string } },
+    openingThread: typeof interactiveThreads.$inferSelect,
+    personalProfileRestricted = false,
+  ) {
+    const worktreeUnavailable =
+      await scheduledWorktreeUnavailable(openingThread);
+    const history =
+      (await retainedHistory(db, openingThread)) ??
+      (personalProfileRestricted || worktreeUnavailable
+        ? await readSharedTranscript(openingThread)
+        : null);
+    const snapshot = history
+      ? {
+          view: history,
+          activeModel: { provider: null, model: null },
+          thread: personalProfileRestricted
+            ? await findWorkspaceThread(ctx.workspaceId, openingThread.id)
+            : await requireReadableJournalThread(ctx, openingThread),
+        }
+      : await readThreadSession(
+          ctx,
+          openingThread,
+          async (handle, current) => ({
+            view: await handle.snapshot(),
+            activeModel: handle.getModel(),
+            thread: current,
+          }),
+        );
+    return {
+      ...snapshot,
+      worktreeUnavailable,
+      readDiff: () =>
+        worktreeUnavailable
+          ? { changedFiles: [], diff: "", headSha: null }
+          : readWorktreeDiff(
+              openingThread.worktreePath,
+              openingThread.baseBranch,
+              openingThread.baseRevision,
+            ),
+    };
+  }
+
   async function readTranscript<T>(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
@@ -8539,7 +8585,7 @@ export function registerPlatformExtensionRoutes(
       >,
     ) => Promise<T>,
   ) {
-    if (await hasCleanedWorktree(thread))
+    if (await scheduledWorktreeUnavailable(thread))
       await requireReadableJournalThread(ctx, thread);
     else if (!(await usesAnotherMembersAgent(ctx, thread)))
       return readThreadSession(ctx, thread, read);
@@ -9623,25 +9669,27 @@ export function registerPlatformExtensionRoutes(
               ])
               .parse(query.cursor.split("~"));
       const pageSize = 30;
-      const manualThread = and(
-        eq(interactiveThreads.startedBySchedule, false),
-        isNull(interactiveThreads.scheduleId),
-        isNull(interactiveThreads.scheduleRunId),
-      );
+      const scheduledThread = or(
+        eq(interactiveThreads.startedBySchedule, true),
+        isNotNull(interactiveThreads.scheduleId),
+        isNotNull(interactiveThreads.scheduleRunId),
+      )!;
       const scheduledFilter =
         query.scheduled === "true"
-          ? or(
-              eq(interactiveThreads.startedBySchedule, true),
-              isNotNull(interactiveThreads.scheduleId),
-              isNotNull(interactiveThreads.scheduleRunId),
-            )
+          ? scheduledThread
           : query.scheduled === "false"
-            ? manualThread
+            ? not(scheduledThread)
             : query.active || query.storyArtifactId || query.storyPath
               ? undefined
               : or(
-                  manualThread,
-                  eq(workspaceScheduleRuns.status, "waiting_for_attention"),
+                  not(scheduledThread),
+                  and(
+                    eq(workspaceScheduleRuns.status, "waiting_for_attention"),
+                    inArray(workspaceScheduleRuns.statusReason, [
+                      parkedOnAgentQuestion,
+                      waitingForCommandApproval,
+                    ]),
+                  ),
                 );
       const [candidates, pendingApprovalsByThread, workspaceSlug] =
         await Promise.all([
@@ -10520,29 +10568,8 @@ export function registerPlatformExtensionRoutes(
         threadRow.threadVersion,
         openingSource?.existingPr ?? null,
       );
-      const worktreeCleaned = await hasCleanedWorktree(openingThread);
-      const history =
-        (await retainedHistory(db, openingThread)) ??
-        (personalProfileRestricted || worktreeCleaned
-          ? await readSharedTranscript(openingThread)
-          : null);
-      const { view, activeModel, thread } = history
-        ? {
-            view: history,
-            activeModel: { provider: null, model: null },
-            thread: personalProfileRestricted
-              ? await findWorkspaceThread(ctx.workspaceId, openingThread.id)
-              : await requireReadableJournalThread(ctx, openingThread),
-          }
-        : await readThreadSession(
-            ctx,
-            openingThread,
-            async (handle, current) => ({
-              view: await handle.snapshot(),
-              activeModel: handle.getModel(),
-              thread: current,
-            }),
-          );
+      const { view, activeModel, thread, worktreeUnavailable, readDiff } =
+        await readThreadOverview(ctx, openingThread, personalProfileRestricted);
       await retainParkedQuestion(db, thread, view);
       const [
         diff,
@@ -10554,13 +10581,7 @@ export function registerPlatformExtensionRoutes(
         workspaceSlug,
         linkedPullRequests,
       ] = await Promise.all([
-        worktreeCleaned
-          ? { changedFiles: [], diff: "", headSha: null }
-          : readWorktreeDiff(
-              openingThread.worktreePath,
-              openingThread.baseBranch,
-              openingThread.baseRevision,
-            ),
+        readDiff(),
         db
           .select({
             provider: workspaceAgentProfiles.provider,
@@ -10609,7 +10630,7 @@ export function registerPlatformExtensionRoutes(
         canAccessPrStack(ctx.access) ? readThreadPullRequestLinks(thread) : [],
       ]);
       const userCanApproveCommands =
-        !worktreeCleaned &&
+        !worktreeUnavailable &&
         !personalProfileRestricted &&
         decideWorkspaceAction(
           ctx.access.roles,
@@ -10750,7 +10771,7 @@ export function registerPlatformExtensionRoutes(
           updatedAt: thread.updatedAt.toISOString(),
         },
         view: await attributeTranscript(db, view),
-        worktreeCleaned,
+        worktreeUnavailable,
         diff,
         commands,
         viewers: getThreadViewers(thread.id),
@@ -10759,7 +10780,7 @@ export function registerPlatformExtensionRoutes(
         commandGrants,
         canApproveCommands,
         canSwitchPersonalAgent:
-          !worktreeCleaned &&
+          !worktreeUnavailable &&
           personalProfileRestricted &&
           !thread.personalRunnerId &&
           view.runFailure?.reason !== "history_only" &&
@@ -10863,7 +10884,7 @@ export function registerPlatformExtensionRoutes(
   for (const path of [evidencePath, `${evidencePath}/:evidenceId`]) {
     app.get(path, async (request, reply) => {
       reply.header("Cache-Control", "no-store");
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadAccess(
         request,
         reply,
         "Engineering access is required.",
@@ -11120,7 +11141,7 @@ export function registerPlatformExtensionRoutes(
   app.patch(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId",
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadAccess(
         request,
         reply,
         "Your workspace role cannot update interactive threads",
@@ -11149,6 +11170,7 @@ export function registerPlatformExtensionRoutes(
       const titleOnly = Object.keys(parsed.data).every(
         (key) => key === "title",
       );
+      if (!titleOnly) await requireThreadWorktree(access.thread);
       const selection = titleOnly
         ? null
         : await resolveMutationProfile(
@@ -11392,7 +11414,7 @@ export function registerPlatformExtensionRoutes(
   app.delete(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId",
     serializeThreadMutation(async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadAccess(
         request,
         reply,
         "Your workspace role cannot delete interactive threads",
@@ -12285,7 +12307,7 @@ export function registerPlatformExtensionRoutes(
       };
     });
   });
-  async function requireEngineeringThread(
+  async function requireEngineeringThreadAccess(
     request: FastifyRequest,
     reply: FastifyReply,
     forbiddenMessage: string,
@@ -12312,8 +12334,15 @@ export function registerPlatformExtensionRoutes(
       ctx.workspaceId,
       (request.params as { threadId: string }).threadId,
     );
-    if (request.method !== "GET") await requireThreadWorktree(thread);
     return { ctx, thread };
+  }
+
+  async function requireEngineeringThread(
+    ...args: Parameters<typeof requireEngineeringThreadAccess>
+  ) {
+    const access = await requireEngineeringThreadAccess(...args);
+    if (access) await requireThreadWorktree(access.thread);
+    return access;
   }
 
   app.get(
@@ -12779,7 +12808,7 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/messages/:requestId",
     async (request, reply) => {
-      const access = await requireEngineeringThread(
+      const access = await requireEngineeringThreadAccess(
         request,
         reply,
         "Your workspace role cannot read message receipts",
@@ -13859,7 +13888,7 @@ export function registerPlatformExtensionRoutes(
   const stackPath =
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/pr-stack";
   app.get(stackPath, async (request, reply) => {
-    const access = await requireEngineeringThread(
+    const access = await requireEngineeringThreadAccess(
       request,
       reply,
       "Engineering permission required.",
@@ -18045,22 +18074,8 @@ export function registerPlatformExtensionRoutes(
           input.threadId,
         );
         if (!thread) return fail(-32004, "Workbench thread not found");
-        const cleaned = await hasCleanedWorktree(thread);
-        const [view, diff] = cleaned
-          ? [
-              await readSharedTranscript(
-                await requireReadableJournalThread(ctx, thread),
-              ),
-              { changedFiles: [] },
-            ]
-          : await Promise.all([
-              readThreadSession(ctx, thread, (handle) => handle.snapshot()),
-              readWorktreeDiff(
-                thread.worktreePath,
-                thread.baseBranch,
-                thread.baseRevision,
-              ),
-            ]);
+        const { view, readDiff } = await readThreadOverview(ctx, thread);
+        const diff = await readDiff();
         return respond({
           thread: {
             id: thread.id,

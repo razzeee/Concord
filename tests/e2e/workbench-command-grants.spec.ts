@@ -58,7 +58,7 @@ async function openDock(
   });
 
   const root = `/api/workspaces/${workspaceId}/workbench/threads`;
-  await page.route("**/api/**", async (route) => {
+  await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (!path.startsWith("/api/")) return route.continue();

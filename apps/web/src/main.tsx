@@ -6,6 +6,7 @@ import {
 } from "@/lib/code-navigation";
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
+import { loadWorkbenchThreads } from "@/lib/workbench-threads";
 import { OrganizationsDialog } from "@/components/organizations-dialog";
 import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
 import { WorkbenchSearchView } from "@/workbench-search-view";
@@ -73,7 +74,6 @@ import {
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
   workbenchMessageLinkSchema,
-  workbenchThreadNextCursorHeader,
   findingRequestSchema,
   idSchema,
   workbenchSearchQuerySchema,
@@ -722,25 +722,8 @@ function overviewThreads(workspaceId: string) {
       query: {
         refetchInterval: 15_000,
         retry: false,
-        queryFn: async ({ signal }) => {
-          const threads = [];
-          let cursor: string | null = null;
-          do {
-            const page =
-              await concord.getApiWorkspacesWorkspaceIdWorkbenchThreads(
-                workspaceId,
-                cursor ? { ...params, cursor } : params,
-                {
-                  signal,
-                  onHeaders(headers) {
-                    cursor = headers.get(workbenchThreadNextCursorHeader);
-                  },
-                },
-              );
-            threads.push(...page);
-          } while (cursor);
-          return threads;
-        },
+        queryFn: ({ signal }) =>
+          loadWorkbenchThreads(workspaceId, params, signal),
       },
     },
   );

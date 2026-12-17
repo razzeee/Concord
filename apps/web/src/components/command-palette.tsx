@@ -158,26 +158,25 @@ export function CommandPalette({
       },
     },
   );
-  const activeWorkbenchThread =
+  const listedThread =
     threadNumber && threads.data
       ? threads.data.find(
           (thread) =>
-            (String(thread.number) === String(threadNumber) ||
-              thread.id === threadNumber) &&
-            thread.status === "active",
+            String(thread.number) === String(threadNumber) ||
+            thread.id === threadNumber,
         )
       : undefined;
   const activeThreadDetail =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
       workspaceId ?? "",
-      activeWorkbenchThread?.id ?? "",
+      listedThread?.id ?? threadNumber ?? "",
       {
         query: {
           enabled:
             open &&
             canUseEngineering &&
-            Boolean(activeWorkbenchThread) &&
-            !activeWorkbenchThread?.profileRestriction,
+            Boolean(threadNumber) &&
+            !listedThread?.profileRestriction,
         },
       },
     );
@@ -328,10 +327,10 @@ export function CommandPalette({
                   )
                 : null}
               {canUseEngineering &&
-              activeWorkbenchThread &&
-              !activeWorkbenchThread.profileRestriction &&
-              activeThreadDetail.data &&
-              !activeThreadDetail.data.worktreeCleaned &&
+              !listedThread?.profileRestriction &&
+              activeThreadDetail.data?.thread.status === "active" &&
+              !activeThreadDetail.data.thread.profileRestriction &&
+              !activeThreadDetail.data.worktreeUnavailable &&
               activeThreadDetail.data.view.runFailure?.reason !==
                 "history_only" &&
               !activeThreadDetail.isError ? (

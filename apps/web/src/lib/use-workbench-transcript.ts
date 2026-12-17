@@ -64,7 +64,7 @@ export function useWorkbenchTranscript({
   const streamEnabled =
     !profileUnavailable &&
     !!detail &&
-    !detail.worktreeCleaned &&
+    !detail.worktreeUnavailable &&
     !detail.thread.profileRestriction;
 
   const isCurrentSubscription = useEffectEvent(

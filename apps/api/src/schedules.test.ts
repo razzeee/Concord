@@ -1568,6 +1568,14 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         status: "waiting_for_attention",
         statusReason: expect.stringContaining("unconfirmed"),
       });
+      const inbox = await app.inject({
+        url: `/api/workspaces/${workspaceId}/workbench/threads`,
+        headers: { cookie: adminCookie },
+      });
+      expect(inbox.statusCode).toBe(200);
+      expect(inbox.json()).not.toContainEqual(
+        expect.objectContaining({ id: linked!.interactive_threads.id }),
+      );
       expect(submit).toHaveBeenCalledOnce();
     } finally {
       checkout.mockRestore();
@@ -1920,7 +1928,15 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       payload: { content: "Try again" },
     });
     expect(blocked.statusCode, blocked.body).toBe(409);
-    expect(blocked.body).toContain("worktree_cleaned");
+    expect(blocked.body).toContain("worktree_unavailable");
+    const rename = await app.inject({
+      method: "PATCH",
+      url: `${threadsUrl}/${threadId}`,
+      headers: { cookie: engineerCookie, origin: "http://localhost:4180" },
+      payload: { title: "Nightly cleanup report" },
+    });
+    expect(rename.statusCode, rename.body).toBe(200);
+    expect(rename.json().title).toBe("Nightly cleanup report");
 
     const allocation = vi.spyOn(threadStorage, "withThreadStorage");
     allocation.mockImplementationOnce(async () => {
@@ -2213,6 +2229,12 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       .where(eq(interactiveThreads.id, threadId));
     expect(preservedThread).toBeTruthy();
     expect(preservedThread!.scheduleId).toBeNull();
+    const remove = await app.inject({
+      method: "DELETE",
+      url: `${threadsUrl}/${threadId}`,
+      headers: { cookie: engineerCookie, origin: "http://localhost:4180" },
+    });
+    expect(remove.statusCode, remove.body).toBe(204);
   });
 
   test("fails closed when workspace is archived and rejects unauthorized internal dispatch", async () => {

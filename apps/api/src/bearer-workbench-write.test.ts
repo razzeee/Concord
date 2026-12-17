@@ -3894,7 +3894,7 @@ describe.skipIf(!url)(
         });
         expect(history.statusCode, history.body).toBe(200);
         expect(history.json()).toMatchObject({
-          worktreeCleaned: true,
+          worktreeUnavailable: true,
           diff: { changedFiles: [], headSha: null },
           view: {
             busy: false,

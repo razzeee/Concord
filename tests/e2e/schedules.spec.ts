@@ -78,6 +78,8 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   let questionAnswered = false;
   const cleanedId = "66666666-6666-4666-8666-666666666666";
   const cleanedRunId = "88888888-8888-4888-8888-888888888888";
+  const grantId = "99999999-9999-4999-8999-999999999999";
+  let revoked = false;
   let engineering = false;
   let hasPrimaryRepo = true;
 
@@ -366,6 +368,14 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       });
     }
     if (path === `/api/workspaces/${workspaceId}/workbench/threads`) {
+      if (
+        url.searchParams.get("scheduled") === "true" &&
+        !url.searchParams.has("cursor")
+      )
+        return route.fulfill({
+          json: [],
+          headers: { "x-concord-next-cursor": "older" },
+        });
       if (questionAnswered && !url.searchParams.has("scheduled"))
         return route.fulfill({ json: [] });
       return route.fulfill({
@@ -403,7 +413,25 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       const cleaned = path.endsWith("/8");
       return route.fulfill({
         json: {
-          worktreeCleaned: cleaned,
+          worktreeUnavailable: cleaned,
+          commandGrants:
+            cleaned && !revoked
+              ? [
+                  {
+                    id: grantId,
+                    threadId: cleanedId,
+                    executable: "pnpm",
+                    commandPrefix: ["test"],
+                    commandPattern: "pnpm test",
+                    grantedBy: {
+                      id: "po-1",
+                      name: "Product Owner",
+                      email: "po@example.com",
+                    },
+                    createdAt: nowIso,
+                  },
+                ]
+              : [],
           thread: {
             id: cleaned ? cleanedId : threadId,
             number: cleaned ? 8 : 7,
@@ -464,6 +492,13 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
           commands: [],
         },
       });
+    }
+    if (
+      method === "DELETE" &&
+      path.endsWith(`/${cleanedId}/command-grants/${grantId}`)
+    ) {
+      revoked = true;
+      return route.fulfill({ status: 204 });
     }
     if (path.endsWith("/questions/q-task-1/respond")) {
       questionAnswered = true;
@@ -546,7 +581,11 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     exact: true,
   });
   await expect(scheduledFilter).toBeVisible();
+  const nextPage = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get("cursor") === "older",
+  );
   await scheduledFilter.click();
+  await nextPage;
   await expect(scheduledFilter).toHaveAttribute("aria-pressed", "true");
   await scheduledFilter.click();
   await expect(scheduledFilter).toHaveAttribute("aria-pressed", "false");
@@ -605,9 +644,23 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await page.reload();
   await expect(page.getByText("No stale snapshots found.")).toBeVisible();
   await expect(page.getByLabel("Message the agent")).toHaveCount(0);
+  const revoke = page.getByRole("button", {
+    name: "Revoke always allow for pnpm test",
+  });
+  await revoke.click();
+  await expect(revoke).toHaveCount(0);
+  expect(revoked).toBe(true);
+  await page.getByRole("button", { name: "Thread actions" }).click();
   await expect(
-    page.getByRole("button", { name: "Thread actions" }),
+    page.getByRole("menuitem", { name: "Rename thread" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Delete thread" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Reset context" }),
   ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Run now" }).click();
   await expect(page).toHaveURL(/\/workbench\/7$/);
   await expect(
@@ -615,6 +668,13 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   ).toBeVisible();
   await expect(page.getByText("Read-only", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Message the agent")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("dialog").getByRole("combobox").fill("Reset context");
+  await page.getByRole("option", { name: "Reset context" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Reset context" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
   engineering = false;
 
   await page.goto(`/acme`);

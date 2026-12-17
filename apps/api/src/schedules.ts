@@ -67,6 +67,8 @@ import { withThreadMutation } from "./workbench-thread-lock.js";
 import { scheduleDispatchToken } from "@concord/commands/protocol";
 
 type Db = ReturnType<typeof createDatabase>["db"];
+export const waitingForCommandApproval = "Waiting for command approval";
+export const parkedOnAgentQuestion = "Parked on agent question";
 const unconfirmedLaunch =
   "Launch unconfirmed. Check the original Workbench journal before continuing.";
 
@@ -366,13 +368,13 @@ export async function syncScheduledRunStatusForThread(
   if (pendingApprovalCount > 0) {
     if (
       run.status !== "waiting_for_attention" ||
-      run.statusReason !== "Waiting for command approval"
+      run.statusReason !== waitingForCommandApproval
     ) {
       await db
         .update(workspaceScheduleRuns)
         .set({
           status: "waiting_for_attention",
-          statusReason: "Waiting for command approval",
+          statusReason: waitingForCommandApproval,
           updatedAt: new Date(),
         })
         .where(activeRun);
@@ -383,13 +385,13 @@ export async function syncScheduledRunStatusForThread(
   if (pendingQuestionCount > 0) {
     if (
       run.status !== "waiting_for_attention" ||
-      run.statusReason !== "Parked on agent question"
+      run.statusReason !== parkedOnAgentQuestion
     ) {
       await db
         .update(workspaceScheduleRuns)
         .set({
           status: "waiting_for_attention",
-          statusReason: "Parked on agent question",
+          statusReason: parkedOnAgentQuestion,
           updatedAt: new Date(),
         })
         .where(activeRun);

@@ -2,6 +2,7 @@ import { WorkbenchToolTrace } from "@/components/workbench-tool-trace";
 import { groupTranscriptItems } from "@/lib/workbench-tool-trace";
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
+import { loadWorkbenchThreads } from "@/lib/workbench-threads";
 import { toast } from "@/components/ui/toast";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { omitUndefined, type PatchWorkbenchThread } from "@concord/contracts";
@@ -803,17 +804,24 @@ export function InteractiveWorkbenchPanel({
     },
   );
 
+  const threadFilter = scheduledOnly
+    ? ({ scheduled: "true" } as const)
+    : undefined;
   const threadsKey =
     concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
       workspaceId,
-      scheduledOnly ? { scheduled: "true" } : undefined,
+      threadFilter,
     );
   const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
     workspaceId,
-    scheduledOnly ? { scheduled: "true" } : undefined,
+    threadFilter,
     {
       query: {
         refetchInterval: 10_000,
+        ...(threadFilter && {
+          queryFn: ({ signal }) =>
+            loadWorkbenchThreads(workspaceId, threadFilter, signal),
+        }),
       },
     },
   );
@@ -864,8 +872,8 @@ export function InteractiveWorkbenchPanel({
           refetchOnMount: "always",
           staleTime: 0,
           refetchInterval: (q) =>
-            q.state.data?.worktreeCleaned
-              ? false
+            q.state.data?.worktreeUnavailable
+              ? 15_000
               : q.state.data?.thread.profileRestriction === "private" ||
                   q.state.data?.tasks?.some(
                     (task) =>
@@ -897,9 +905,9 @@ export function InteractiveWorkbenchPanel({
       detailQuery.error.code === "agent_profile_required"),
   );
   const accessibleDetail = profileUnavailable ? undefined : detailQuery.data;
-  const worktreeCleaned = accessibleDetail?.worktreeCleaned === true;
+  const worktreeUnavailable = accessibleDetail?.worktreeUnavailable === true;
   const rerunScheduleId =
-    canManageSchedules && worktreeCleaned
+    canManageSchedules && worktreeUnavailable
       ? accessibleDetail.thread.scheduleId
       : null;
   const runNow =
@@ -1031,7 +1039,9 @@ export function InteractiveWorkbenchPanel({
       activeId ?? "",
       {
         query: {
-          enabled: Boolean(activeId && accessibleDetail && !worktreeCleaned),
+          enabled: Boolean(
+            activeId && accessibleDetail && !worktreeUnavailable,
+          ),
           staleTime: 30_000,
         },
       },
@@ -1152,13 +1162,12 @@ export function InteractiveWorkbenchPanel({
           canReadTranscript(candidate),
       )
     : undefined;
-  const canAccessProfile =
-    Boolean(accessibleDetail) && !personalHandoff && !worktreeCleaned;
-  const canManageRun =
-    canEdit &&
-    !worktreeCleaned &&
-    (canAccessProfile || profileRestriction === "disabled");
-  const canEditRun = canEdit && canAccessProfile && !historyOnly;
+  const canAccessProfile = Boolean(accessibleDetail) && !personalHandoff;
+  const canInteract = canAccessProfile && !worktreeUnavailable;
+  const canManageThread =
+    canEdit && (canAccessProfile || profileRestriction === "disabled");
+  const canManageRun = canManageThread && !worktreeUnavailable;
+  const canEditRun = canEdit && canInteract && !historyOnly;
   const handoffStatus = !showPersonalHandoff
     ? null
     : view?.busy || view?.compacting || view?.pendingQuestions.length
@@ -2702,7 +2711,7 @@ export function InteractiveWorkbenchPanel({
                   >
                     {thread.title}
                   </h2>
-                  {worktreeCleaned ? (
+                  {worktreeUnavailable ? (
                     <Badge variant="secondary">Read-only</Badge>
                   ) : (
                     renderThreadStatus(thread.status, Boolean(view?.busy))
@@ -3056,7 +3065,7 @@ export function InteractiveWorkbenchPanel({
                     Reopen
                   </Button>
                 ) : null}
-                {canEdit && !worktreeCleaned ? (
+                {canEdit ? (
                   <DropdownMenu>
                     <Tooltip>
                       <TooltipTrigger
@@ -3142,7 +3151,7 @@ export function InteractiveWorkbenchPanel({
                           Reopen thread
                         </DropdownMenuItem>
                       ) : null}
-                      {canManageRun && (
+                      {canManageThread && (
                         <>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
@@ -3496,7 +3505,7 @@ export function InteractiveWorkbenchPanel({
                           </span>
                         )}
                         {canUseEngineering &&
-                          canAccessProfile &&
+                          canInteract &&
                           !wait.outcome &&
                           (!wait.deliveryStatus ||
                             wait.deliveryStatus === "retrying") && (
@@ -3539,7 +3548,7 @@ export function InteractiveWorkbenchPanel({
                     </Button>
                   </div>
                 )}
-              {!worktreeCleaned &&
+              {!worktreeUnavailable &&
               (streamState === "reconnecting" || streamState === "error") ? (
                 <div
                   role={streamState === "error" ? "alert" : "status"}
@@ -4183,7 +4192,7 @@ export function InteractiveWorkbenchPanel({
                 );
                 const showComposer = canEditRun && thread.status === "active";
                 const canAnswerQuestion =
-                  canAccessProfile &&
+                  canInteract &&
                   thread.status === "active" &&
                   (canEdit || (isScheduledThread && canManageSchedules));
                 const pendingQuestions = canAnswerQuestion
@@ -4206,7 +4215,8 @@ export function InteractiveWorkbenchPanel({
                   !showComposer &&
                   !pendingQuestion &&
                   !(canEditRun && retryFindingSend) &&
-                  threadCommands.length === 0
+                  threadCommands.length === 0 &&
+                  !accessibleDetail?.commandGrants?.length
                 )
                   return null;
                 const stepPendingQuestion = (delta: -1 | 1) => {
@@ -4294,14 +4304,12 @@ export function InteractiveWorkbenchPanel({
                         userId={currentUserId}
                         canManageReviews={
                           canManageReviews &&
-                          canAccessProfile &&
+                          canInteract &&
                           accessibleDetail?.canApproveCommands !== false
                         }
-                        canUseEngineering={
-                          canUseEngineering && canAccessProfile
-                        }
+                        canUseEngineering={canUseEngineering && canInteract}
                         canAlwaysAllow={
-                          canAccessProfile && thread.status === "active"
+                          canInteract && thread.status === "active"
                         }
                         canRevokeGrants={
                           canAccessProfile &&
@@ -4497,12 +4505,9 @@ export function InteractiveWorkbenchPanel({
                   </div>
                 );
               })()}
-              {worktreeCleaned && (
+              {worktreeUnavailable && (
                 <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-                  <p>
-                    Concord removed the working copy because this Run made no
-                    changes.
-                  </p>
+                  <p>This Run's working copy is unavailable.</p>
                   {rerunScheduleId && (
                     <Button
                       size="sm"
@@ -4940,7 +4945,7 @@ export function InteractiveWorkbenchPanel({
           </Dialog>
 
           <Dialog
-            open={canManageRun && deleteDialogOpen}
+            open={canManageThread && deleteDialogOpen}
             onOpenChange={setDeleteDialogOpen}
           >
             <DialogContent className="sm:max-w-md">

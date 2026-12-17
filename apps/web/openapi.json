@@ -25016,7 +25016,7 @@
                     "canApproveCommands": {
                       "type": "boolean"
                     },
-                    "worktreeCleaned": {
+                    "worktreeUnavailable": {
                       "type": "boolean"
                     },
                     "canSwitchPersonalAgent": {
