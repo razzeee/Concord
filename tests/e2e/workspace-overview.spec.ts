@@ -311,7 +311,7 @@ test("the command palette respects shortcut modifiers and restores focus on dism
   await expect(search).toBeFocused();
 
   const trigger = page.getByRole("button", {
-    name: "Search or jump to commands",
+    name: "Search or jump to",
   });
   await trigger.press("Enter");
   const close = dialog.getByRole("button", { name: "Close" });
@@ -520,9 +520,7 @@ test("opens empty Documents and Code collections from workspace navigation and g
   await expect(
     page.getByText("No indexed files in this folder."),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Search or jump to commands" })
-    .click();
+  await page.getByRole("button", { name: "Search or jump to" }).click();
   await page.getByRole("dialog").getByRole("combobox").fill("Documents");
   await page.getByRole("option", { name: "Documents", exact: true }).click();
   await expect(

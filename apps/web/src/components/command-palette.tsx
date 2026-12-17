@@ -246,7 +246,7 @@ export function CommandPalette({
       <Button
         variant="outline"
         size="sm"
-        aria-label="Search or jump to commands"
+        aria-label={narrow ? "Search or jump to commands" : undefined}
         aria-haspopup="dialog"
         aria-keyshortcuts="Control+k Meta+k"
         onClick={() => setOpen(true)}

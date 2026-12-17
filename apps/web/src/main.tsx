@@ -1536,14 +1536,9 @@ function AppLayout() {
                 />
                 <DropdownMenu>
                   <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label="Account menu"
-                      />
-                    }
+                    render={<Button variant="ghost" size="sm" />}
                   >
+                    <span className="sr-only">Account menu</span>
                     <Avatar className="size-7">
                       <AvatarImage
                         src={data.user.avatarUrl ?? undefined}
@@ -1551,7 +1546,7 @@ function AppLayout() {
                       />
                       <AvatarFallback>{initials}</AvatarFallback>
                     </Avatar>
-                    <span className="hidden max-w-40 truncate md:block">
+                    <span className="sr-only md:not-sr-only md:max-w-40 md:truncate">
                       {data.user.name}
                     </span>
                     <ChevronDownIcon />

@@ -414,9 +414,7 @@ test("administrators find the build in System settings", async ({ page }) => {
   }
 
   await page.getByRole("link", { name: "Back to workspaces" }).click();
-  await page
-    .getByRole("button", { name: "Search or jump to commands" })
-    .click();
+  await page.getByRole("button", { name: "Search or jump to" }).click();
   await page.getByRole("option", { name: "System settings" }).click();
   await expect(build).toBeVisible();
 
@@ -435,9 +433,7 @@ test("non-administrators cannot open System settings", async ({ page }) => {
     page.getByRole("menuitem", { name: "System settings" }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page
-    .getByRole("button", { name: "Search or jump to commands" })
-    .click();
+  await page.getByRole("button", { name: "Search or jump to" }).click();
   await expect(
     page.getByRole("option", { name: "System settings" }),
   ).toHaveCount(0);

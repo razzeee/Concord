@@ -409,9 +409,7 @@ test("programmer presets apply immediately, persist across reload, and can be sw
   );
   await expect(page.locator("html")).toHaveCSS("--background", "#eff1f5");
 
-  await page
-    .getByRole("button", { name: "Search or jump to commands" })
-    .click();
+  await page.getByRole("button", { name: "Search or jump to" }).click();
   await page.getByRole("dialog").getByRole("combobox").fill("Dracula");
   await page.getByRole("option", { name: /Theme: Dracula/i }).click();
   await expect(page.locator("html")).toHaveAttribute(
