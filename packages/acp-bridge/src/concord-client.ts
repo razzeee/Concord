@@ -12,6 +12,8 @@ import {
   workbenchThreadSummarySchema,
   type Actor,
   type InteractiveTranscriptItem,
+  type PendingQuestion,
+  type QuestionResponse as WorkbenchQuestionResponse,
   type WorkbenchTranscriptAttachment,
   type WorkbenchThreadEntriesPage,
   type WorkbenchThreadStreamError,
@@ -30,6 +32,7 @@ export type {
   PatchWorkbenchThreadInput,
   PostWorkbenchMessageInput,
   PostWorkbenchMessageResponse,
+  WorkbenchQuestionResponse,
   WorkbenchThreadSummary,
 };
 
@@ -52,11 +55,8 @@ export interface WorkbenchActiveTool {
   output?: string;
 }
 
-export interface WorkbenchPendingQuestionOption {
-  label: string;
-  description?: string;
-  value?: string;
-}
+export type WorkbenchPendingQuestionOption =
+  PendingQuestion["questions"][number]["options"][number];
 
 export interface WorkbenchPendingQuestionItem {
   id: string;
@@ -84,17 +84,6 @@ export interface InteractiveThreadView extends WorkbenchSnapshotCursor {
   items: WorkbenchViewItem[];
   [key: string]: unknown;
 }
-
-export type WorkbenchQuestionResponse =
-  | { kind: "dismissed" }
-  | {
-      kind: "answered";
-      answers: Array<{
-        id: string;
-        values: string[];
-        custom?: string;
-      }>;
-    };
 
 export interface WorkbenchCommandReceipt {
   id: string;

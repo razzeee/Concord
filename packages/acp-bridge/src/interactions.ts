@@ -1,4 +1,12 @@
 import type {
+  CreateElicitationRequest,
+  ElicitationPropertySchema,
+  RequestPermissionOutcome,
+  RequestPermissionRequest,
+} from "@agentclientprotocol/sdk";
+import { questionOptionValue } from "@concord/contracts";
+import { z } from "zod";
+import type {
   CommandReviewInput,
   WorkbenchCommandReceipt,
   WorkbenchPendingQuestion,
@@ -7,15 +15,11 @@ import type {
 } from "./concord-client.js";
 import { stripWorktreePaths, type PathSanitizeContext } from "./paths.js";
 
-function optionValue(option: { label: string; value?: string }): string {
-  return option.value ?? option.label;
-}
-
 export function buildElicitationParams(
   sessionId: string,
   pending: WorkbenchPendingQuestion,
-): Record<string, unknown> {
-  const properties: Record<string, unknown> = {};
+): CreateElicitationRequest {
+  const properties: Record<string, ElicitationPropertySchema> = {};
   const required: string[] = [];
   const messageLines: string[] = [];
 
@@ -34,35 +38,25 @@ export function buildElicitationParams(
       continue;
     }
 
-    const enumValues = options.map(optionValue);
-    const oneOf = options.map((opt) => ({
-      const: optionValue(opt),
-      title: opt.label,
-      ...(opt.description ? { description: opt.description } : {}),
-    }));
-
-    if (q.multiSelect) {
-      properties[q.id] = {
-        type: "array",
-        title,
-        description: q.question,
-        minItems: q.allowCustomAnswer ? 0 : 1,
-        uniqueItems: true,
-        items: {
-          type: "string",
-          enum: enumValues,
-          oneOf,
-        },
-      };
-    } else {
-      properties[q.id] = {
-        type: "string",
-        title,
-        description: q.question,
-        enum: enumValues,
-        oneOf,
-      };
-    }
+    const choice = {
+      type: "string" as const,
+      enum: options.map(questionOptionValue),
+      oneOf: options.map((opt) => ({
+        const: questionOptionValue(opt),
+        title: opt.label,
+        ...(opt.description ? { description: opt.description } : {}),
+      })),
+    };
+    properties[q.id] = q.multiSelect
+      ? {
+          type: "array",
+          title,
+          description: q.question,
+          minItems: q.allowCustomAnswer ? 0 : 1,
+          uniqueItems: true,
+          items: choice,
+        }
+      : { ...choice, title, description: q.question };
 
     if (q.allowCustomAnswer) {
       properties[`${q.id}__custom`] = {
@@ -92,14 +86,11 @@ function parseSingleQuestionAnswer(
   content: Record<string, unknown>,
 ): { id: string; values: string[]; custom?: string } {
   const options = q.options ?? [];
-  const validValues = new Set(options.map(optionValue));
+  const validValues = new Set(options.map(questionOptionValue));
   const raw = content[q.id];
   const rawCustom = content[`${q.id}__custom`];
 
-  let custom =
-    typeof rawCustom === "string" && rawCustom.trim().length > 0
-      ? rawCustom.trim()
-      : undefined;
+  let custom = typeof rawCustom === "string" ? rawCustom.trim() : "";
 
   if (options.length === 0 && q.allowCustomAnswer) {
     const text =
@@ -112,24 +103,12 @@ function parseSingleQuestionAnswer(
   }
 
   const values: string[] = [];
-  if (Array.isArray(raw)) {
-    for (const entry of raw) {
-      if (typeof entry === "string" && entry.trim().length > 0) {
-        const trimmed = entry.trim();
-        if (validValues.has(trimmed)) {
-          values.push(trimmed);
-        } else if (q.allowCustomAnswer && !custom) {
-          custom = trimmed;
-        }
-      }
-    }
-  } else if (typeof raw === "string" && raw.trim().length > 0) {
-    const trimmed = raw.trim();
-    if (validValues.has(trimmed)) {
-      values.push(trimmed);
-    } else if (q.allowCustomAnswer && !custom) {
-      custom = trimmed;
-    }
+  for (const entry of Array.isArray(raw) ? raw : [raw]) {
+    if (typeof entry !== "string") continue;
+    const value = entry.trim();
+    if (!value) continue;
+    if (validValues.has(value)) values.push(value);
+    else if (q.allowCustomAnswer && !custom) custom = value;
   }
 
   return {
@@ -139,28 +118,19 @@ function parseSingleQuestionAnswer(
   };
 }
 
+const acceptedForm = z.object({
+  action: z.literal("accept"),
+  content: z.record(z.string(), z.unknown()),
+});
+
 export function parseElicitationResult(
   pending: WorkbenchPendingQuestion,
   result: unknown,
 ): WorkbenchQuestionResponse {
-  if (typeof result !== "object" || result === null || Array.isArray(result)) {
-    return { kind: "dismissed" };
-  }
-  const rec = result as Record<string, unknown>;
-  if (rec.action !== "accept") {
-    return { kind: "dismissed" };
-  }
-  const content =
-    typeof rec.content === "object" &&
-    rec.content !== null &&
-    !Array.isArray(rec.content)
-      ? (rec.content as Record<string, unknown>)
-      : null;
-  if (!content) {
-    return { kind: "dismissed" };
-  }
+  const parsed = acceptedForm.safeParse(result);
+  if (!parsed.success) return { kind: "dismissed" };
   const answers = pending.questions.map((q) =>
-    parseSingleQuestionAnswer(q, content),
+    parseSingleQuestionAnswer(q, parsed.data.content),
   );
   return { kind: "answered", answers };
 }
@@ -178,7 +148,7 @@ export function isSingleChoiceQuestion(
 export function buildSingleChoicePermissionParams(
   sessionId: string,
   pending: WorkbenchPendingQuestion,
-): Record<string, unknown> {
+): RequestPermissionRequest {
   const q = pending.questions[0]!;
   const options = q.options ?? [];
   const title = q.header ? `${q.header}: ${q.question}` : q.question;
@@ -196,9 +166,9 @@ export function buildSingleChoicePermissionParams(
     },
     options: [
       ...options.map((opt) => ({
-        optionId: optionValue(opt),
+        optionId: questionOptionValue(opt),
         name: opt.label,
-        kind: "allow_once",
+        kind: "allow_once" as const,
       })),
       {
         optionId: QUESTION_DISMISS_OPTION_ID,
@@ -209,27 +179,19 @@ export function buildSingleChoicePermissionParams(
   };
 }
 
+const selection = z.object({
+  outcome: z.literal("selected"),
+  optionId: z.string().min(1),
+});
+const permission = z.union([
+  z.object({ outcome: selection }).transform(({ outcome }) => outcome),
+  selection,
+]);
+
 export function parsePermissionOutcome(
   result: unknown,
-): { outcome: "selected"; optionId: string } | { outcome: "cancelled" } {
-  if (typeof result !== "object" || result === null || Array.isArray(result)) {
-    return { outcome: "cancelled" };
-  }
-  const rec = result as Record<string, unknown>;
-  const rawOutcome =
-    typeof rec.outcome === "object" &&
-    rec.outcome !== null &&
-    !Array.isArray(rec.outcome)
-      ? (rec.outcome as Record<string, unknown>)
-      : rec;
-  if (
-    rawOutcome.outcome === "selected" &&
-    typeof rawOutcome.optionId === "string" &&
-    rawOutcome.optionId.length > 0
-  ) {
-    return { outcome: "selected", optionId: rawOutcome.optionId };
-  }
-  return { outcome: "cancelled" };
+): RequestPermissionOutcome {
+  return permission.safeParse(result).data ?? { outcome: "cancelled" };
 }
 
 export function parseSingleChoicePermissionResult(
@@ -275,7 +237,7 @@ export function buildCommandPermissionParams(
   sessionId: string,
   command: WorkbenchCommandReceipt,
   pathContext: PathSanitizeContext,
-): Record<string, unknown> {
+): RequestPermissionRequest {
   const commandLine = formatCommandLine(command, pathContext);
   const canAlwaysAllow =
     !command.requestedDestination && !command.requestedSecretName;
@@ -301,7 +263,7 @@ export function buildCommandPermissionParams(
             {
               optionId: "allow_always",
               name: "Always allow in this thread",
-              kind: "allow_always",
+              kind: "allow_always" as const,
             },
           ]
         : []),

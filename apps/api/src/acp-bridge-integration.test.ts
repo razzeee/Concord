@@ -17,6 +17,7 @@ import * as runnerAccess from "./personal-runner-access.js";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
@@ -116,58 +117,19 @@ function createProtocolDriver(
   input: NodeJS.WritableStream,
   output: NodeJS.ReadableStream,
 ) {
-  let buffer = "";
   const received: Record<string, unknown>[] = [];
-  const waiters: Array<() => void> = [];
-
-  output.setEncoding("utf8");
-  output.on("data", (chunk: string) => {
-    buffer += chunk;
-    let idx = buffer.indexOf("\n");
-    while (idx >= 0) {
-      const line = buffer.slice(0, idx).trim();
-      buffer = buffer.slice(idx + 1);
-      if (line.length > 0) {
-        received.push(acpMessageSchema.parse(JSON.parse(line)));
-        while (waiters.length > 0) waiters.shift()!();
-      }
-      idx = buffer.indexOf("\n");
-    }
+  createInterface({ input: output }).on("line", (line) => {
+    if (line.trim()) received.push(acpMessageSchema.parse(JSON.parse(line)));
   });
 
   const send = (msg: unknown) => {
     input.write(`${JSON.stringify(msg)}\n`);
   };
 
-  const waitForMessage = async (
+  const waitForMessage = (
     predicate: (msg: Record<string, unknown>) => boolean,
-    timeoutMs = 5_000,
-  ): Promise<Record<string, unknown>> => {
-    const deadline = Date.now() + timeoutMs;
-    while (true) {
-      const found = received.find(predicate);
-      if (found) return found;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        throw new Error(
-          `Timed out waiting for ACP message. Received: ${JSON.stringify(received)}`,
-        );
-      }
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          reject(
-            new Error(
-              `Timed out waiting for ACP message. Received: ${JSON.stringify(received)}`,
-            ),
-          );
-        }, remaining);
-        waiters.push(() => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
-  };
+    timeout = 5_000,
+  ) => vi.waitUntil(() => received.find(predicate), { timeout, interval: 10 });
 
   return {
     received,
@@ -1516,10 +1478,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
           prompt: [{ type: "text", text: "First held turn" }],
         },
       });
-      for (let i = 0; i < 40 && llmRequests.length < 1; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(llmRequests.length).toBe(1);
+      await expect.poll(() => llmRequests, { timeout: 2_000 }).toHaveLength(1);
 
       driver.send({
         jsonrpc: "2.0",
@@ -1555,10 +1514,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
           prompt: [{ type: "text", text: "Turn to cancel" }],
         },
       });
-      for (let i = 0; i < 40 && llmRequests.length < 1; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      expect(llmRequests.length).toBe(1);
+      await expect.poll(() => llmRequests, { timeout: 2_000 }).toHaveLength(1);
 
       driver.send({
         jsonrpc: "2.0",

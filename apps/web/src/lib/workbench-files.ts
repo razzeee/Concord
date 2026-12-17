@@ -11,6 +11,7 @@ import {
   deleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId,
   getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsUrl,
 } from "@/api/generated/concord";
+import { createUuid } from "./uuid";
 import { isSupportedWorkbenchImageType } from "./workbench-images";
 
 export const WORKBENCH_LARGE_PASTE_BYTES = 32 * 1024;
@@ -98,10 +99,7 @@ export function stageWorkbenchFiles(
       continue;
     }
     accepted.push({
-      id:
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      id: createUuid(),
       file,
       name,
       mimeType: sanitizeWorkbenchAttachmentMimeType(file.type),

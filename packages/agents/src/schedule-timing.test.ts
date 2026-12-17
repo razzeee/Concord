@@ -142,6 +142,23 @@ describe("schedule timing", () => {
     ]);
   });
 
+  test("orders unsorted cron fields after the clock has moved back", () => {
+    const runs = computeNextRunTimes(
+      {
+        triggerKind: "recurring",
+        cronExpression: "45,15 2,1 * * *",
+        timezone: "America/New_York",
+      },
+      new Date("2026-11-01T06:10:00Z"),
+      3,
+    );
+    expect(runs.map((run) => run.toISOString())).toEqual([
+      "2026-11-01T07:15:00.000Z",
+      "2026-11-01T07:45:00.000Z",
+      "2026-11-02T06:15:00.000Z",
+    ]);
+  });
+
   test("fires only at the first occurrence of a repeated half hour on Lord Howe Island", () => {
     const runs = computeNextRunTimes(
       {

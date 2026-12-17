@@ -1,5 +1,7 @@
 import type { ThemeAppearance, ThemeColors } from "@concord/contracts";
 import {
+  blend,
+  clampRgb,
   formatHex,
   modeRgb,
   modeLrgb,
@@ -15,48 +17,14 @@ const oklch = registerColorMode(modeOklch);
 registerColorMode(modeLrgb);
 registerColorMode(modeP3);
 
-type Rgb = { r: number; g: number; b: number };
-type Rgba = Rgb & { a: number };
 type Oklch = { l: number; c: number; h: number };
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 
-export function rgbToHex({ r, g, b }: Rgb): string {
-  return formatHex({ mode: "rgb", r, g, b });
-}
-
-export function hexToRgb(hex: string): Rgb | null {
-  if (!/^#[0-9a-f]{6}$/i.test(hex.trim())) return null;
-  const { r, g, b } = rgb(hex.trim())!;
-  return { r, g, b };
-}
-
-function parseRgba(input: string): Rgba | null {
-  const value = input.trim();
-  if (!/^(?:#|rgba?\(|color\(\s*(?:srgb|display-p3)\s)/i.test(value))
-    return null;
-  const color = rgb(value);
-  if (!color) return null;
-  const { r, g, b, alpha = 1 } = color;
-  if (![r, g, b, alpha].every(Number.isFinite)) return null;
-  return {
-    r: clamp(r, 0, 1),
-    g: clamp(g, 0, 1),
-    b: clamp(b, 0, 1),
-    a: clamp(alpha, 0, 1),
-  };
-}
-
-export function compositeOver(fg: Rgba, bgHex: string): Rgb {
-  if (fg.a >= 0.999) return { r: fg.r, g: fg.g, b: fg.b };
-  const bg = hexToRgb(bgHex) ?? { r: 0, g: 0, b: 0 };
-  const alpha = clamp(fg.a, 0, 1);
-  return {
-    r: fg.r * alpha + bg.r * (1 - alpha),
-    g: fg.g * alpha + bg.g * (1 - alpha),
-    b: fg.b * alpha + bg.b * (1 - alpha),
-  };
+function themeRgb(hex: string) {
+  const value = hex.trim();
+  return rgb(/^#[0-9a-f]{6}$/i.test(value) ? value : "#000000")!;
 }
 
 export function parseColorToHex(
@@ -64,13 +32,20 @@ export function parseColorToHex(
   backdropHex = "#000000",
 ): string | null {
   if (!input || typeof input !== "string") return null;
-  const rgba = parseRgba(input);
-  if (!rgba) return null;
-  return rgbToHex(compositeOver(rgba, backdropHex));
-}
-
-function themeRgb(hex: string) {
-  return { mode: "rgb" as const, ...(hexToRgb(hex) ?? { r: 0, g: 0, b: 0 }) };
+  const value = input.trim();
+  if (!/^(?:#|rgba?\(|color\(\s*(?:srgb|display-p3)\s)/i.test(value))
+    return null;
+  const color = rgb(value);
+  if (!color) return null;
+  const { r, g, b, alpha = 1 } = color;
+  if (![r, g, b, alpha].every(Number.isFinite)) return null;
+  if (alpha >= 0.999) return formatHex(color);
+  return formatHex(
+    blend([
+      themeRgb(backdropHex),
+      { ...clampRgb(color), alpha: Math.max(0, alpha) },
+    ]),
+  );
 }
 
 export function relativeLuminance(hex: string): number {
@@ -91,14 +66,9 @@ export function oklchToHex({ l, c, h }: Oklch): string {
 }
 
 export function mixHex(hexA: string, hexB: string, ratioB: number): string {
-  const a = hexToRgb(hexA) ?? { r: 0, g: 0, b: 0 };
-  const b = hexToRgb(hexB) ?? { r: 0, g: 0, b: 0 };
-  const t = clamp(ratioB, 0, 1);
-  return rgbToHex({
-    r: a.r * (1 - t) + b.r * t,
-    g: a.g * (1 - t) + b.g * t,
-    b: a.b * (1 - t) + b.b * t,
-  });
+  return formatHex(
+    blend([themeRgb(hexA), { ...themeRgb(hexB), alpha: clamp(ratioB, 0, 1) }]),
+  );
 }
 
 export function ensureContrast(

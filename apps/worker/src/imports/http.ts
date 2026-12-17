@@ -1,3 +1,4 @@
+import { setTimeout as defaultSleep } from "node:timers/promises";
 import { omitUndefined } from "@concord/contracts";
 import {
   ExternalResponseTooLargeError,
@@ -19,10 +20,6 @@ const DEFAULT_BUDGET_MS = 10 * 60 * 1_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_ISSUE_PAGE_BYTES = 32 * 1024 * 1024;
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export interface RateLimitedFetcher {
   fetchJson: (
     url: string,
@@ -41,7 +38,7 @@ export function createRateLimitedFetcher(
   const allowedPrivateHosts = getEnvAllowedPrivateHosts();
 
   const checkCancelled = async () => {
-    if (options.isCancelled && (await options.isCancelled())) {
+    if (await options.isCancelled?.()) {
       throw new StoryImportProviderError(
         "import_cancelled",
         "Import was cancelled",
@@ -50,20 +47,17 @@ export function createRateLimitedFetcher(
   };
 
   const fetchJson = async (url: string, init: RequestInit = {}) => {
-    try {
-      if (new URL(url).origin !== origin) {
-        throw new ImportSecurityError(
-          "blocked_source_host",
-          "External issue tracker returned a URL outside its configured origin",
-        );
-      }
-    } catch (error) {
-      if (error instanceof ImportSecurityError) {
-        throw new StoryImportProviderError(error.code, error.message);
-      }
+    const target = URL.parse(url);
+    if (!target) {
       throw new StoryImportProviderError(
         "invalid_source_url",
         "Invalid external API URL",
+      );
+    }
+    if (target.origin !== origin) {
+      throw new StoryImportProviderError(
+        "blocked_source_host",
+        "External issue tracker returned a URL outside its configured origin",
       );
     }
 
