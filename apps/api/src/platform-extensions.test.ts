@@ -3237,7 +3237,7 @@ describe.skipIf(!url)(
                 {
                   filePath: "src/app.ts",
                   startLine: 5,
-                  endLine: 8,
+                  endLine: 3,
                   severity: "medium",
                   title: "Unused branch",
                   body: "Remove dead branch",
@@ -3248,9 +3248,21 @@ describe.skipIf(!url)(
         },
       });
       expect(mcpRecord.statusCode).toBe(200);
-      expect(
-        JSON.parse(mcpRecord.json().result.content[0].text).findingsCount,
-      ).toBe(1);
+      const recorded = JSON.parse(mcpRecord.json().result.content[0].text);
+      expect(recorded.findingsCount).toBe(1);
+      const [stored] = await database.db
+        .select({
+          session: codeReviews.analysisSessionId,
+          start: codeReviewFindings.startLine,
+          end: codeReviewFindings.endLine,
+        })
+        .from(codeReviews)
+        .innerJoin(
+          codeReviewFindings,
+          eq(codeReviewFindings.reviewId, codeReviews.id),
+        )
+        .where(eq(codeReviews.id, recorded.reviewId));
+      expect(stored).toEqual({ session: started.sessionId, start: 5, end: 5 });
 
       // Session transcript search finds the MCP-started session
       const searchRes = await app.inject({

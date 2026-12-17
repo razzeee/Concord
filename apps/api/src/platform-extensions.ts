@@ -1,3 +1,7 @@
+import {
+  canRecordCodeReview,
+  insertCodeReview,
+} from "./code-review-recording.js";
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { lockActiveAccount } from "./account-lock.js";
 import { preferredRunner, runnerConnection } from "./personal-runner-access.js";
@@ -3350,20 +3354,7 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const canRecord =
-        decideWorkspaceAction(
-          ctx.access.roles,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome === "allow" ||
-        decideWorkspaceAction(
-          ctx.access.roles,
-          ctx.access.capabilities,
-          "reviews.manage",
-          ctx.access.archived,
-        ).outcome === "allow";
-      if (!canRecord)
+      if (!canRecordCodeReview(ctx.access))
         throw new ExtensionHttpError(
           403,
           "role_forbidden",
@@ -3389,56 +3380,27 @@ export function registerPlatformExtensionRoutes(
           );
       }
       const created = await db.transaction(async (tx) => {
-        const [review] = await tx
-          .insert(codeReviews)
-          .values({
-            workspaceId: ctx.workspaceId,
-            analysisSessionId: input.analysisSessionId ?? null,
-            mode: input.mode,
-            baseRevision: input.baseRevision,
-            headRevision: input.headRevision,
-            pullRequestNumber: input.pullRequestNumber ?? null,
-            mergeAdvice: input.mergeAdvice,
-            summary: input.summary,
-            model: input.model,
-            verifierModel: input.verifierModel ?? null,
-            status: "completed",
-            createdByUserId: ctx.user.id,
-          })
-          .returning();
-        const insertedFindings = input.findings.length
-          ? await tx
-              .insert(codeReviewFindings)
-              .values(
-                input.findings.map((item) => ({
-                  workspaceId: ctx.workspaceId,
-                  reviewId: review!.id,
-                  filePath: item.filePath,
-                  startLine: item.startLine,
-                  endLine: Math.max(item.endLine, item.startLine),
-                  severity: item.severity,
-                  verifiersConfirmed: item.verifiersConfirmed,
-                  title: item.title,
-                  body: item.body,
-                })),
-              )
-              .returning()
-          : [];
+        const { review, findings } = await insertCodeReview(
+          tx,
+          ctx.workspaceId,
+          ctx.user.id,
+          input,
+        );
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
           action: "code_review.recorded",
           targetType: "code_review",
-          targetId: review!.id,
+          targetId: review.id,
           requestId: request.id,
           outcome: "succeeded",
           metadata: {
-            mode: review!.mode,
-            findingsCount: insertedFindings.length,
-            headRevision: review!.headRevision,
+            mode: review.mode,
+            findingsCount: findings.length,
+            headRevision: review.headRevision,
           },
         });
-        return { review: review!, findings: insertedFindings };
+        return { review, findings };
       });
       return reply
         .code(201)
@@ -17965,60 +17927,12 @@ export function registerPlatformExtensionRoutes(
       }
 
       if (toolName === "record_code_review") {
-        const canRecord =
-          decideWorkspaceAction(
-            ctx.access.roles,
-            ctx.access.capabilities,
-            "engineering.use",
-            ctx.access.archived,
-          ).outcome === "allow" ||
-          decideWorkspaceAction(
-            ctx.access.roles,
-            ctx.access.capabilities,
-            "reviews.manage",
-            ctx.access.archived,
-          ).outcome === "allow";
-        if (!canRecord)
+        if (!canRecordCodeReview(ctx.access))
           return fail(-32001, "Insufficient role to record code reviews");
         const input = createCodeReviewSchema.parse(args);
-        const created = await db.transaction(async (tx) => {
-          const [review] = await tx
-            .insert(codeReviews)
-            .values({
-              workspaceId: ctx.workspaceId,
-              analysisSessionId: input.analysisSessionId ?? null,
-              mode: input.mode,
-              baseRevision: input.baseRevision,
-              headRevision: input.headRevision,
-              pullRequestNumber: input.pullRequestNumber ?? null,
-              mergeAdvice: input.mergeAdvice,
-              summary: input.summary,
-              model: input.model,
-              verifierModel: input.verifierModel ?? null,
-              status: "completed",
-              createdByUserId: ctx.user.id,
-            })
-            .returning();
-          const findings = input.findings.length
-            ? await tx
-                .insert(codeReviewFindings)
-                .values(
-                  input.findings.map((item) => ({
-                    workspaceId: ctx.workspaceId,
-                    reviewId: review!.id,
-                    filePath: item.filePath,
-                    startLine: item.startLine,
-                    endLine: Math.max(item.endLine, item.startLine),
-                    severity: item.severity,
-                    verifiersConfirmed: item.verifiersConfirmed,
-                    title: item.title,
-                    body: item.body,
-                  })),
-                )
-                .returning()
-            : [];
-          return { review: review!, findings };
-        });
+        const created = await db.transaction((tx) =>
+          insertCodeReview(tx, ctx.workspaceId, ctx.user.id, input),
+        );
         return respond({
           reviewId: created.review.id,
           findingsCount: created.findings.length,
