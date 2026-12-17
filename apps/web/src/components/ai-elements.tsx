@@ -431,38 +431,6 @@ export function ChangedFilesTree({
   );
 }
 
-/**
- * AI Elements: Suggestion chips (one-click follow-up prompts).
- */
-export function AiPromptSuggestions({
-  suggestions,
-  onSelect,
-  disabled = false,
-}: {
-  suggestions: string[];
-  onSelect: (prompt: string) => void;
-  disabled?: boolean;
-}) {
-  if (suggestions.length === 0) return null;
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {suggestions.map((suggestion) => (
-        <Button
-          key={suggestion}
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={disabled}
-          onClick={() => onSelect(suggestion)}
-          className="h-7 rounded-full px-3 text-xs font-normal text-muted-foreground hover:text-foreground"
-        >
-          {suggestion}
-        </Button>
-      ))}
-    </div>
-  );
-}
-
 export function AiSourcesTrace({
   sources,
   defaultOpen = true,

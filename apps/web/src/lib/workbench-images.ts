@@ -16,8 +16,6 @@ export interface StagedWorkbenchImage {
   data: string;
 }
 
-export const WORKBENCH_IMAGE_ACCEPT = WORKBENCH_IMAGE_MIME_TYPES.join(",");
-
 const MIME_SET = new Set<string>(WORKBENCH_IMAGE_MIME_TYPES);
 
 const EXTENSION_BY_MIME: Record<WorkbenchImageMimeType, string> = {
@@ -61,27 +59,6 @@ function readFileAsBase64(file: File): Promise<string> {
     };
     reader.readAsDataURL(file);
   });
-}
-
-export function extractClipboardImageFiles(
-  dataTransfer: DataTransfer | null | undefined,
-): File[] {
-  if (!dataTransfer) return [];
-  const files: File[] = [];
-  if (dataTransfer.items) {
-    for (const item of Array.from(dataTransfer.items)) {
-      if (item.kind !== "file") continue;
-      if (item.type && !item.type.startsWith("image/")) continue;
-      const file = item.getAsFile();
-      if (file && file.type.startsWith("image/")) files.push(file);
-    }
-  }
-  if (files.length === 0 && dataTransfer.files) {
-    for (const file of Array.from(dataTransfer.files)) {
-      if (file.type.startsWith("image/")) files.push(file);
-    }
-  }
-  return files;
 }
 
 export function hasDraggedFiles(
