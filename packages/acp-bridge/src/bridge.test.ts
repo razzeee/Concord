@@ -6,6 +6,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
+import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -75,25 +76,9 @@ function createStdioHarness(
   const output = new PassThrough();
   const stderr = new PassThrough();
 
-  let stdoutBuffer = "";
   const received: Record<string, unknown>[] = [];
-  const waiters: Array<() => void> = [];
-
-  output.setEncoding("utf8");
-  output.on("data", (chunk: string) => {
-    stdoutBuffer += chunk;
-    let newlineIndex = stdoutBuffer.indexOf("\n");
-    while (newlineIndex >= 0) {
-      const line = stdoutBuffer.slice(0, newlineIndex).trim();
-      stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
-      if (line.length > 0) {
-        received.push(JSON.parse(line) as Record<string, unknown>);
-        while (waiters.length > 0) {
-          waiters.shift()!();
-        }
-      }
-      newlineIndex = stdoutBuffer.indexOf("\n");
-    }
+  createInterface({ input: output }).on("line", (line) => {
+    if (line.trim()) received.push(JSON.parse(line));
   });
 
   let stderrText = "";
@@ -112,35 +97,10 @@ function createStdioHarness(
     sendRaw(JSON.stringify(message));
   };
 
-  const waitForMessage = async (
+  const waitForMessage = (
     predicate: (msg: Record<string, unknown>) => boolean,
-    timeoutMs = 3_000,
-  ): Promise<Record<string, unknown>> => {
-    const deadline = Date.now() + timeoutMs;
-    while (true) {
-      const found = received.find(predicate);
-      if (found) return found;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        throw new Error(
-          `Timed out waiting for message. Received so far: ${JSON.stringify(received)}`,
-        );
-      }
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          reject(
-            new Error(
-              `Timed out waiting for message. Received so far: ${JSON.stringify(received)}`,
-            ),
-          );
-        }, remaining);
-        waiters.push(() => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
-  };
+    timeout = 3_000,
+  ) => vi.waitUntil(() => received.find(predicate), { timeout, interval: 10 });
 
   return {
     bridge,
@@ -2694,6 +2654,14 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
                 options: [],
                 allowCustomAnswer: true,
               },
+              {
+                id: "regions",
+                header: "Regions",
+                question: "Where should we deploy?",
+                options: [{ label: "East" }, { label: "West", value: "w" }],
+                multiSelect: true,
+                allowCustomAnswer: true,
+              },
             ],
           },
         ],
@@ -2715,6 +2683,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
             properties: {
               db: expect.objectContaining({ type: "string" }),
               notes: expect.objectContaining({ type: "string" }),
+              regions: { type: "array", items: { enum: ["East", "w"] } },
             },
           },
         },
@@ -2728,13 +2697,12 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
           content: {
             db: "pg",
             notes: "Zero downtime",
+            regions: ["East", " w ", "North"],
           },
         },
       });
 
-      for (let i = 0; i < 40 && questionResponses.length < 1; i++) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
+      await vi.waitUntil(() => questionResponses[0]);
       expect(questionResponses).toEqual([
         {
           threadId,
@@ -2744,6 +2712,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
             answers: [
               { id: "db", values: ["pg"] },
               { id: "notes", values: [], custom: "Zero downtime" },
+              { id: "regions", values: ["East", "w"], custom: "North" },
             ],
           },
         },
@@ -2782,10 +2751,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
         result: { action: "decline" },
       });
 
-      for (let i = 0; i < 40 && questionResponses.length < 2; i++) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      expect(questionResponses[1]).toEqual({
+      expect(await vi.waitUntil(() => questionResponses[1])).toEqual({
         threadId,
         taskId: "q-task-decline",
         body: { kind: "dismissed" },
@@ -2924,9 +2890,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
         },
       });
 
-      for (let i = 0; i < 40 && questionResponses.length < 1; i++) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
+      await vi.waitUntil(() => questionResponses[0]);
       expect(questionResponses).toEqual([
         {
           threadId,
@@ -3114,10 +3078,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
         result: { outcome: { outcome: "selected", optionId: "allow_once" } },
       });
 
-      for (let i = 0; i < 40 && reviewCalls.length < 1; i++) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      expect(reviewCalls[0]).toEqual({
+      expect(await vi.waitUntil(() => reviewCalls[0])).toEqual({
         sessionId: "asess-1",
         commandId: "cmd-1",
         action: "approve",
@@ -3141,10 +3102,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
         result: { outcome: { outcome: "selected", optionId: "allow_always" } },
       });
 
-      for (let i = 0; i < 40 && reviewCalls.length < 2; i++) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      expect(reviewCalls[1]).toEqual({
+      expect(await vi.waitUntil(() => reviewCalls[1])).toEqual({
         sessionId: "asess-1",
         commandId: "cmd-2",
         action: "approve",
@@ -3168,10 +3126,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
         result: { outcome: { outcome: "selected", optionId: "reject_once" } },
       });
 
-      for (let i = 0; i < 40 && reviewCalls.length < 3; i++) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      expect(reviewCalls[2]).toEqual({
+      expect(await vi.waitUntil(() => reviewCalls[2])).toEqual({
         sessionId: "asess-1",
         commandId: "cmd-3",
         action: "deny",
@@ -3644,14 +3599,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
         id: secretReq.id,
         result: { outcome: { outcome: "selected", optionId: "allow_once" } },
       });
-      for (
-        let i = 0;
-        i < 40 && !h.getStderr().includes("command_already_reviewed");
-        i++
-      ) {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      expect(h.getStderr()).toContain("command_already_reviewed");
+      await expect.poll(h.getStderr).toContain("command_already_reviewed");
       expect(
         h.received.some(
           (m) =>
