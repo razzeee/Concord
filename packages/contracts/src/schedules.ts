@@ -1,17 +1,20 @@
-import { TZDateMini, tzOffset } from "@date-fns/tz";
+import { TZDate, tzOffset } from "@date-fns/tz";
 import { z } from "zod";
 import { workbenchProfileRestrictionSchema } from "./delivery.js";
 
-export function scheduleLocalDate(date: Date, timezone: string) {
-  return new TZDateMini(date.getTime(), timezone);
+export function formatScheduleMinute(date: Date, timezone?: string) {
+  const local = timezone ? new TZDate(date.getTime(), timezone) : date;
+  return Number.isNaN(local.getTime()) ? "" : local.toISOString().slice(0, 16);
 }
 
 export function scheduleInstant(
   localDateTime: string,
   timezone: string,
 ): Date | null {
-  const localMs = Date.parse(`${localDateTime}:00Z`);
-  if (!Number.isFinite(localMs)) return null;
+  const local = new Date(`${localDateTime}Z`);
+  if (!localDateTime || formatScheduleMinute(local) !== localDateTime)
+    return null;
+  const localMs = local.getTime();
   const day = 86_400_000;
   for (const probe of [localMs - day, localMs + day]) {
     const offset = tzOffset(timezone, new Date(probe));

@@ -1,4 +1,4 @@
-import { scheduleInstant, scheduleLocalDate } from "@concord/contracts";
+import { formatScheduleMinute, scheduleInstant } from "@concord/contracts";
 import { CronExpressionParser } from "cron-parser";
 
 export const ONE_OFF_GRACE_WINDOW_MS = 15 * 60 * 1000;
@@ -155,21 +155,18 @@ export function computeNextRunTimes(
   const sortedHours = [...parsed.hours].sort((a, b) => a - b);
   const sortedMinutes = [...parsed.minutes].sort((a, b) => a - b);
 
-  const start = scheduleLocalDate(fromDate, config.timezone);
-  const date = new Date(
-    Date.UTC(start.getFullYear(), start.getMonth(), start.getDate()),
-  );
+  const date = new Date(`${formatScheduleMinute(fromDate, config.timezone)}Z`);
   const results: Date[] = [];
   const maxDaysToScan = 366 * 5;
 
   for (let scannedDays = 0; scannedDays < maxDaysToScan; scannedDays += 1) {
     const month = date.getUTCMonth() + 1;
     if (parsed.months.has(month) && matchesDay(parsed, date)) {
-      const localDate = date.toISOString().slice(0, 10);
       for (const hour of sortedHours) {
         for (const minute of sortedMinutes) {
+          date.setUTCHours(hour, minute);
           const candidate = scheduleInstant(
-            `${localDate}T${pad2(hour)}:${pad2(minute)}`,
+            formatScheduleMinute(date),
             config.timezone,
           );
           if (candidate && candidate.getTime() > fromDate.getTime()) {

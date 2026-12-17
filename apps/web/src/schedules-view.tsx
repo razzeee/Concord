@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ACTIVE_SCHEDULE_RUN_STATUSES,
   scheduleInstant,
-  scheduleLocalDate,
+  formatScheduleMinute,
   type ScheduleTriggerKind,
 } from "@concord/contracts";
 import { ScheduleDisclosures } from "@/components/schedule-disclosures";
@@ -11,7 +11,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useForm, useStore } from "@tanstack/react-form";
 import { useDebouncer } from "@tanstack/react-pacer";
 import { browserForgeUrl } from "@/lib/git-forge";
-import { differenceInSeconds, format } from "date-fns";
+import { differenceInSeconds } from "date-fns";
 import { formatMinutesAndSeconds, formatScheduleTime } from "@/lib/time";
 import {
   useWorkbenchReadiness,
@@ -206,10 +206,7 @@ function getAllIanaTimezones(browserTz: string, currentTz?: string): string[] {
 
 function toDatetimeLocalValue(iso: string | null, timezone: string): string {
   const date = iso ? new Date(iso) : new Date(Date.now() + 3600_000);
-  const local = scheduleLocalDate(date, timezone);
-  return Number.isNaN(local.getTime())
-    ? ""
-    : format(local, "yyyy-MM-dd'T'HH:mm");
+  return formatScheduleMinute(date, timezone);
 }
 
 function inferPresetFromSchedule(
@@ -1503,10 +1500,16 @@ function ScheduleFormDialog({
     effectiveTriggerKind === "recurring"
       ? buildCronFromPreset(preset, minute, hour, weekday, customCron)
       : null;
+  const unchangedOneOff =
+    editing?.triggerKind === "once" &&
+    runAtLocal === defaultValues.runAtLocal &&
+    timezone === defaultValues.timezone;
   const effectiveRunAt =
-    effectiveTriggerKind === "once" && runAtLocal
-      ? (scheduleInstant(runAtLocal, timezone)?.toISOString() ?? null)
-      : null;
+    effectiveTriggerKind !== "once" || !runAtLocal
+      ? null
+      : unchangedOneOff
+        ? editing.runAt
+        : (scheduleInstant(runAtLocal, timezone)?.toISOString() ?? null);
   const invalidLocalTime = effectiveTriggerKind === "once" && !effectiveRunAt;
 
   const previewRequest = useDebouncer(previewMutation.mutate, { wait: 150 });
