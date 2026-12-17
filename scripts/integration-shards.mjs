@@ -3,9 +3,9 @@ import { BaseSequencer } from "vitest/node";
 
 const groups = {
   "apps/api/src/app.test.ts": [
-    /anonymous publication|command /,
+    /anonymous publication|command |account /,
     /(?:delivery|published) gap scans|artifact |code |deployment |registration |legacy /,
-    /document |public |private |owner|organization|workspace |account |only /,
+    /document |public |private |owner|organization|workspace |only /,
   ],
   "apps/api/src/bearer-workbench-write.test.ts": [
     /approved reads|public fetch|only the Schedule |only another reviewer /,
@@ -13,7 +13,7 @@ const groups = {
   ],
   "apps/worker/src/service.test.ts": [
     /pg-boss |an |analysis |queued |provisioning /,
-    /a |updating |draft /,
+    /a |draft /,
   ],
 };
 
@@ -28,12 +28,21 @@ function partitions(patterns) {
   return [...matches, new RegExp(`^${excluded.join("")}`, "s")];
 }
 
+function intersect(partition, selector) {
+  if (!selector) return partition;
+  const search = selector.sticky ? "" : "(?s:.*?)";
+  return new RegExp(
+    `(?=(?s-im:${partition.source}))${search}(?:${selector.source})`,
+    selector.flags,
+  );
+}
+
 const seconds = {
   "apps/api/src/workbench-search.test.ts": 43,
   "apps/api/src/acp-bridge-integration.test.ts": 40,
-  "apps/api/src/bearer-workbench-write.test.ts": 37,
+  "apps/api/src/app.test.ts": 38,
   "apps/worker/src/service.test.ts": 34,
-  "apps/api/src/app.test.ts": 31,
+  "apps/api/src/bearer-workbench-write.test.ts": 30,
   "apps/api/src/platform-extensions.test.ts": 24,
   "apps/api/src/workbench-command-grants.test.ts": 18,
   "apps/api/src/schedules.test.ts": 16,
@@ -64,13 +73,17 @@ export class IntegrationSequencer extends BaseSequencer {
         groups[path] && count >= groups[path].length + 1
           ? partitions(groups[path])
           : [undefined];
-      for (const testNamePattern of patterns) {
+      for (const partition of patterns) {
         const shard = shards.reduce((a, b) => (a.load <= b.load ? a : b));
         shard.load += cost;
         shard.files.push(
-          testNamePattern
+          partition
             ? file.project.createSpecification(file.moduleId, {
-                testNamePattern,
+                ...file,
+                testNamePattern: intersect(
+                  partition,
+                  file.testNamePattern ?? this.ctx.getGlobalTestNamePattern(),
+                ),
               })
             : file,
         );

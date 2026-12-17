@@ -24,46 +24,19 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      - name: Check formatting while building packages for script tests
+      - name: Emit package JavaScript for tests
+        run: &runtime >-
+          pnpm --filter './packages/*' --no-sort build
+          --noCheck --declaration false --noResolve --types node
+      - name: Check formatting, lint and run script tests
         run: |
           pnpm format:check &
           format=$!
-          pnpm --filter './packages/*' build
+          pnpm lint "$CHECK_BASE"
+          pnpm lint:ui
+          pnpm test:scripts
           wait "$format"
-      - run: pnpm lint "$CHECK_BASE"
-      - run: pnpm lint:ui
-      - run: pnpm test:scripts
-
-  compile:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      matrix:
-        target: [packages, apps, build]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: ./.github/actions/setup
-      - name: Emit package JavaScript for tests
-        if: matrix.target == 'packages'
-        run: &runtime pnpm --filter './packages/*' --no-sort build --noCheck --declaration false
-      - name: Set aside the test build
-        if: matrix.target == 'packages'
-        run: |
-          mkdir -p "$RUNNER_TEMP/runtime/packages"
-          for pkg in packages/*; do mv "$pkg/dist" "$RUNNER_TEMP/runtime/$pkg"; done
-      - run: pnpm --filter './packages/*' build
-      - name: Require identical JavaScript in tests and production
-        if: matrix.target == 'packages'
-        run: |
-          for pkg in packages/*; do
-            diff -qr -x '*.d.ts' "$RUNNER_TEMP/runtime/$pkg" "$pkg/dist"
-          done
-      - if: matrix.target == 'build'
-        run: pnpm --filter './apps/*' build
-      - if: matrix.target != 'build'
-        run: pnpm --filter './${{ matrix.target }}/*' check
       - name: Check generated API spec and client
-        if: matrix.target == 'packages'
         run: |
           pnpm api:generate
           changes=$(git status --porcelain -- apps/web/openapi.json apps/web/src/api/generated)
@@ -71,6 +44,46 @@ jobs:
             echo "$changes"
             exit 1
           fi
+
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: --max-semi-space-size=128
+    strategy:
+      matrix:
+        target: [packages, check, build, web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/setup
+      - name: Emit package JavaScript for tests
+        if: matrix.target == 'packages'
+        run: *runtime
+      - name: Set aside the test build
+        if: matrix.target == 'packages'
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime/packages"
+          for pkg in packages/*; do mv "$pkg/dist" "$RUNNER_TEMP/runtime/$pkg"; done
+      - if: matrix.target != 'web'
+        run: pnpm --filter './packages/*' build
+      - name: Require identical JavaScript in tests and production
+        if: matrix.target == 'packages'
+        run: |
+          for pkg in packages/*; do
+            diff -qr -x '*.d.ts' "$RUNNER_TEMP/runtime/$pkg" "$pkg/dist"
+          done
+      - if: matrix.target == 'packages'
+        run: pnpm --filter './packages/*' --no-sort check
+      - if: matrix.target == 'check' || matrix.target == 'build'
+        run: pnpm --filter './apps/*' --filter '!@concord/web' ${{ matrix.target }}
+      - name: Check and bundle the web app
+        if: matrix.target == 'web'
+        run: |
+          pnpm --filter '@concord/web^...' build
+          pnpm --filter @concord/web check &
+          types=$!
+          pnpm --filter @concord/web exec vite build
+          wait "$types"
 
   tests:
     runs-on: ubuntu-latest
@@ -92,35 +105,36 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_DB: concord_test
-          POSTGRES_USER: concord
-          POSTGRES_PASSWORD: concord
-        ports:
-          - 5432/tcp
-        options: >-
-          --tmpfs /var/lib/postgresql/data
-          --health-cmd "pg_isready -U concord -d concord_test"
-          --health-interval 2s --health-timeout 3s --health-retries 20
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     steps:
+      - name: Start PostgreSQL during checkout and dependency installation
+        run: |
+          docker run --rm --name concord-postgres --publish 127.0.0.1::5432 \
+            --tmpfs /var/lib/postgresql/data \
+            -e POSTGRES_DB=concord_test -e POSTGRES_USER=concord -e POSTGRES_PASSWORD=concord \
+            postgres:17-alpine > "$RUNNER_TEMP/postgres.log" 2>&1 &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: ${{ strategy.job-index == 0 && '0' || '1' }}
+          fetch-depth: ${{ matrix.shard == 3 && '0' || '1' }}
       - uses: ./.github/actions/setup
-      - name: Check migration history and upgrades
-        if: strategy.job-index == 0
-        env:
-          TEST_DATABASE_URL: postgres://concord:concord@localhost:${{ job.services.postgres.ports['5432'] }}/concord_test
-        run: pnpm migrations:check "$CHECK_BASE" --upgrade
       - name: Emit package JavaScript for tests
         run: *runtime
+      - name: Wait for PostgreSQL
+        run: |
+          for attempt in {1..40}; do
+            if docker exec concord-postgres pg_isready -h 127.0.0.1 -U concord -d concord_test; then
+              address=$(docker port concord-postgres 5432/tcp)
+              echo "DATABASE_URL=postgres://concord:concord@$address/concord_test" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/postgres.log"
+          exit 1
+      - name: Check migration history and upgrades
+        if: matrix.shard == 3
+        run: TEST_DATABASE_URL="$DATABASE_URL" pnpm migrations:check "$CHECK_BASE" --upgrade
       - name: Test API and worker with PostgreSQL
-        env:
-          DATABASE_URL: postgres://concord:concord@localhost:${{ job.services.postgres.ports['5432'] }}/concord_test
         run: |
           pnpm db:migrate
           TEST_DATABASE_URL="$DATABASE_URL" pnpm test:workspace \
