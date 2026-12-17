@@ -49,6 +49,7 @@ See [README.md](README.md) for local setup, ports, and Compose profiles.
 ## Pull requests
 
 - Never open a pull request unless a maintainer explicitly asks. One request is one pull request. Split only when asked.
+- When writing or updating a PR body, use the [PR skill](.agents/skills/pr/SKILL.md) and fill in every section of the [PR template](.github/pull_request_template.md).
 
 ## Verifying
 
