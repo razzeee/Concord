@@ -2059,12 +2059,7 @@ export function InteractiveWorkbenchPanel({
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
       mode,
       ...(composerFinding ? { finding: composerFinding } : {}),
-      ...(selectedModel
-        ? {
-            agentProfileId: selectedModel.agentProfileId,
-            model: selectedModel.model,
-          }
-        : {}),
+      ...selectedModel,
     };
     const draft = JSON.stringify([
       activeId,
@@ -2180,12 +2175,7 @@ export function InteractiveWorkbenchPanel({
       threadId: activeId,
       data: {
         compact: mode === "compact",
-        ...(selectedModel
-          ? {
-              agentProfileId: selectedModel.agentProfileId,
-              model: selectedModel.model,
-            }
-          : {}),
+        ...selectedModel,
       },
     });
   }
