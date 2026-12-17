@@ -21,10 +21,6 @@ export const sectionTitle = "text-base font-semibold tracking-tight";
 export const eyebrow = "text-xs font-medium text-muted-foreground";
 export const pin =
   "break-all rounded border-l-2 border-pin bg-pin-surface px-1.5 py-0.5 font-mono text-xs text-pin box-decoration-clone";
-export const ledgerHead =
-  "flex items-baseline justify-between gap-4 border-b pb-3";
-export const ledgerCount =
-  "text-xs font-medium text-muted-foreground tabular-nums";
 export const traceabilityRow =
   "flex min-w-0 flex-col gap-1 border-b border-border/70 pb-3.5 last:border-b-0 last:pb-0";
 export const markdownBody =
