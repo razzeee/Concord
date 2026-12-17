@@ -1,3 +1,5 @@
+import { WorkbenchToolTrace } from "@/components/workbench-tool-trace";
+import { groupTranscriptItems } from "@/lib/workbench-tool-trace";
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
@@ -21,10 +23,7 @@ import {
   writeFindingSend,
 } from "@/lib/finding-request-retry";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
-import {
-  WorkbenchActiveToolsTrace,
-  WorkbenchRetryBackoffBanner,
-} from "@/components/workbench-live-activity";
+import { WorkbenchRetryBackoffBanner } from "@/components/workbench-live-activity";
 import {
   ReviewFindingsBar,
   type ReviewFindingFilter,
@@ -57,8 +56,6 @@ import {
 } from "@/lib/diff-annotations";
 import {
   BookOpenIcon,
-  BotIcon,
-  BrainIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   Code2Icon,
@@ -66,9 +63,7 @@ import {
   ExternalLinkIcon,
   FileDiffIcon,
   FileIcon,
-  FilePenIcon,
   FileTextIcon,
-  FolderOpenIcon,
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
@@ -85,10 +80,8 @@ import {
   SearchIcon,
   Settings2Icon,
   ShieldIcon,
-  TerminalIcon,
   Trash2Icon,
   WifiOffIcon,
-  WrenchIcon,
   XIcon,
   SquareTerminalIcon,
 } from "lucide-react";
@@ -141,12 +134,6 @@ import {
   AttachmentTrigger,
 } from "@/components/ui/attachment";
 import {
-  CodeBlock,
-  CodeBlockActions,
-  CodeBlockContent,
-  CodeBlockCopyButton,
-} from "@/components/ui/code-block";
-import {
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -186,11 +173,9 @@ import {
 } from "@/components/ui/popover";
 import {
   Sheet,
-  SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
-  SheetTrigger,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -199,16 +184,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  Trace,
-  TraceCollapsible,
-  TraceCollapsibleContent,
-  TraceCollapsibleTrigger,
-  TraceDescription,
-  TraceIcon,
-  TraceLine,
-  TraceTitle,
-} from "@/components/ui/trace";
 import {
   AiContextUsage,
   ChangedFilesTree,
@@ -264,24 +239,6 @@ type InteractiveThreadResponse = Awaited<
 >;
 type InteractiveThreadView = InteractiveThreadResponse["view"];
 type WorkbenchThreadViewer = InteractiveThreadResponse["viewers"][number];
-type NormalizedTranscriptItem = InteractiveThreadView["items"][number];
-
-type PairedToolStep = {
-  id: string;
-  toolName: string;
-  failed?: boolean;
-  argsText?: string;
-  resultText?: string;
-  label: string;
-};
-
-type TraceStep = PairedToolStep | { id: string; thought: string };
-
-type GroupedTurn =
-  | { kind: "user"; item: NormalizedTranscriptItem }
-  | { kind: "assistant"; item: NormalizedTranscriptItem }
-  | { kind: "trace"; id: string; steps: TraceStep[] };
-
 function formatThreadAge(iso: string) {
   const minutes = Math.max(
     0,
@@ -576,462 +533,6 @@ function LoadErrorAlert({
     );
   }
   return alert;
-}
-
-function cleanToolOutput(raw: string): string {
-  return raw
-    .replace(/^<harness>\s*\n?/gm, "")
-    .replace(/\n?<\/harness>\s*$/gm, "")
-    .replace(
-      /\/var\/lib\/concord-worktrees\/[a-f0-9-]+\/worktrees\/[a-f0-9-]+\//gi,
-      "./",
-    )
-    .trim();
-}
-
-const TOOL_META: Record<string, { verb: string; icon: typeof WrenchIcon }> = {
-  read: { verb: "Read", icon: FileTextIcon },
-  grep: { verb: "Searched", icon: SearchIcon },
-  find: { verb: "Found", icon: SearchIcon },
-  ls: { verb: "Listed", icon: FolderOpenIcon },
-  write: { verb: "Wrote", icon: FilePenIcon },
-  edit: { verb: "Edited", icon: FilePenIcon },
-  bash: { verb: "Ran", icon: TerminalIcon },
-  request_command: { verb: "Requested command", icon: TerminalIcon },
-  codemode: { verb: "Ran script", icon: WrenchIcon },
-  subagent: { verb: "Subagent", icon: BotIcon },
-  skill: { verb: "Loaded skill", icon: BookOpenIcon },
-  workspace_context: { verb: "Context", icon: BookOpenIcon },
-};
-
-function toolArguments(argsText?: string): Record<string, unknown> | null {
-  if (argsText) {
-    try {
-      const v = JSON.parse(argsText);
-      if (v && typeof v === "object" && !Array.isArray(v)) return v;
-    } catch {}
-  }
-  return null;
-}
-
-function formatToolLabel(
-  toolName: string,
-  argsText?: string,
-  isError?: boolean,
-): string {
-  const parsed = toolArguments(argsText);
-  if (toolName === "skill" && typeof parsed?.name === "string") {
-    return isError
-      ? `Failed loading skill ${parsed.name}`
-      : `Loaded skill ${parsed.name}`;
-  }
-  const verb = isError
-    ? "Failed"
-    : (TOOL_META[toolName]?.verb ?? `Ran ${toolName}`);
-  if (toolName === "grep" && typeof parsed?.pattern === "string") {
-    const p = parsed.pattern.replace(/\s+/g, " ").trim();
-    const loc = typeof parsed.path === "string" ? ` in ${parsed.path}` : "";
-    return `${verb} "${p.length > 48 ? `${p.slice(0, 48)}...` : p}"${loc}`;
-  }
-  if (toolName === "find") {
-    const pat = typeof parsed?.pattern === "string" ? parsed.pattern : "*";
-    const loc = typeof parsed?.path === "string" ? ` in ${parsed.path}` : "";
-    return `${verb} ${pat}${loc}`;
-  }
-  if (toolName === "ls") {
-    return `${verb} ${typeof parsed?.path === "string" ? parsed.path : "."}`;
-  }
-  if (toolName === "bash" && typeof parsed?.command === "string") {
-    const cmd = parsed.command.replace(/\s+/g, " ").trim();
-    return `${verb} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
-  }
-  if (
-    toolName === "request_command" &&
-    typeof parsed?.executable === "string"
-  ) {
-    const args = Array.isArray(parsed.arguments)
-      ? parsed.arguments.map(String)
-      : [];
-    const cmd = [parsed.executable, ...args]
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    return `${isError ? "Failed" : "Requested"} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
-  }
-  if (
-    (toolName === "read" || toolName === "write" || toolName === "edit") &&
-    typeof parsed?.path === "string"
-  ) {
-    return `${verb} ${parsed.path}`;
-  }
-  if (toolName === "subagent" && typeof parsed?.task === "string") {
-    const t = parsed.task.replace(/\s+/g, " ").trim();
-    return `${verb}: ${t.length > 64 ? `${t.slice(0, 64)}...` : t}`;
-  }
-  if (isError) {
-    return toolName === "codemode" ? "Failed script" : `Failed ${toolName}`;
-  }
-  return verb;
-}
-
-function formatToolResultLabel(
-  item: NormalizedTranscriptItem,
-  toolName: string,
-  argsText?: string,
-): string {
-  const label = formatToolLabel(toolName, argsText);
-  const text = item.text ?? "";
-  if (
-    toolName === "read" &&
-    item.isError &&
-    /ENOENT|no such file or directory/i.test(text)
-  ) {
-    return `${label.replace(/^Read\b/, "Checked")} · File not found`;
-  }
-  if (toolName === "grep" && text.trim() === "No matches found.") {
-    return `${label} · No matches`;
-  }
-  if (toolName === "find" && text.trim() === "No matching files found.") {
-    return `${label} · No matching files`;
-  }
-  if (toolName === "request_command") {
-    const result =
-      /^commandId: [^\n]+\r?\nstatus: (\w+)(?:\r?\nexitCode: (\d+))?/.exec(
-        text,
-      );
-    switch (result?.[1]) {
-      case "completed":
-        if (!item.isError) return `${label} · Completed`;
-        break;
-      case "failed":
-        if (result[2]) return `${label} · Exited with code ${result[2]}`;
-        break;
-      case "policy_denied":
-        return `${label} · Policy denied`;
-      case "review_denied":
-        return `${label} · Approval denied`;
-      case "review_expired":
-        return `${label} · Approval expired`;
-      case "timed_out":
-        return `${label} · Timed out`;
-      case "cancelled":
-        return `${label} · Cancelled`;
-      case "stale":
-        return `${label} · Stale`;
-    }
-  }
-  return item.isError ? formatToolLabel(toolName, argsText, true) : label;
-}
-
-function groupTranscriptItems(
-  items: NormalizedTranscriptItem[],
-): GroupedTurn[] {
-  const groups: GroupedTurn[] = [];
-  const stepByCallId = new Map<string, PairedToolStep>();
-  function appendStep(step: TraceStep) {
-    const previous = groups.at(-1);
-    if (previous?.kind === "trace") previous.steps.push(step);
-    else groups.push({ kind: "trace", id: `trace-${step.id}`, steps: [step] });
-  }
-  const answeredCalls = new Set(
-    items.flatMap((item) =>
-      item.kind === "question" && item.toolCallId ? [item.toolCallId] : [],
-    ),
-  );
-
-  for (const item of items) {
-    if (item.kind === "tool_call") {
-      if (item.toolCallId && answeredCalls.has(item.toolCallId)) continue;
-      const step: PairedToolStep = {
-        id: item.id,
-        toolName: item.toolName ?? "tool",
-        argsText: item.text,
-        label: formatToolLabel(item.toolName ?? "tool", item.text),
-      };
-      if (item.toolCallId) stepByCallId.set(item.toolCallId, step);
-      appendStep(step);
-    } else if (item.kind === "tool_result") {
-      const existing = item.toolCallId
-        ? stepByCallId.get(item.toolCallId)
-        : undefined;
-      if (existing) {
-        existing.resultText = item.text;
-        existing.failed = Boolean(item.isError);
-        existing.label = formatToolResultLabel(
-          item,
-          existing.toolName,
-          existing.argsText,
-        );
-      } else {
-        const toolName = item.toolName ?? "tool";
-        appendStep({
-          id: item.id,
-          toolName,
-          failed: Boolean(item.isError),
-          resultText: item.text,
-          label: formatToolResultLabel(item, toolName),
-        });
-      }
-    } else if (item.kind === "user") {
-      groups.push({ kind: "user", item });
-    } else if (item.kind === "thinking") {
-      appendStep({ id: item.id, thought: item.text });
-    } else {
-      groups.push({ kind: "assistant", item });
-    }
-  }
-  return groups;
-}
-
-function summarizeTools(tools: PairedToolStep[]) {
-  if (!tools.length) return "Thought process";
-  if (tools.length === 1) return tools[0]!.label;
-  const reads = new Set<string>();
-  const changes = new Set<string>();
-  let commands = 0;
-  let requests = 0;
-  let searches = 0;
-  let other = 0;
-  for (const tool of tools) {
-    const { toolName } = tool;
-    if (toolName === "request_command") {
-      requests++;
-      continue;
-    }
-    if (tool.failed) continue;
-    if (toolName === "read" || toolName === "edit" || toolName === "write") {
-      const path = toolArguments(tool.argsText)?.path;
-      if (typeof path === "string") {
-        (toolName === "read" ? reads : changes).add(path);
-      } else other++;
-    } else if (toolName === "bash") commands++;
-    else if (toolName === "grep" || toolName === "find" || toolName === "ls")
-      searches++;
-    else other++;
-  }
-  const labels = [];
-  if (reads.size)
-    labels.push(`read ${reads.size} ${reads.size === 1 ? "file" : "files"}`);
-  if (changes.size)
-    labels.push(
-      `changed ${changes.size} ${changes.size === 1 ? "file" : "files"}`,
-    );
-  if (commands)
-    labels.push(`ran ${commands} ${commands === 1 ? "command" : "commands"}`);
-  if (requests)
-    labels.push(
-      `requested ${requests} ${requests === 1 ? "command" : "commands"}`,
-    );
-  if (searches)
-    labels.push(`ran ${searches} ${searches === 1 ? "search" : "searches"}`);
-  if (other) labels.push(`used ${other} ${other === 1 ? "tool" : "tools"}`);
-  if (!labels.length) return "Tool calls";
-  const summary = new Intl.ListFormat("en").format(labels);
-  return summary.charAt(0).toUpperCase() + summary.slice(1);
-}
-
-type LiveTools = Pick<InteractiveThreadView, "activeTools" | "nestedTools">;
-
-function WorkbenchToolTrace({
-  id,
-  steps,
-  live,
-}: {
-  id: string;
-  steps: TraceStep[];
-  live?: LiveTools | undefined;
-}) {
-  const [groupOpen, setGroupOpen] = useState(false);
-  const [openSteps, setOpenSteps] = useState(
-    () => new Map<string, "inline" | "sheet">(),
-  );
-  const { summary, failures, lastTool } = useMemo(() => {
-    const tools = steps.filter((step) => "toolName" in step);
-    return {
-      summary: summarizeTools(tools),
-      failures: tools.filter((step) => step.failed).length,
-      lastTool: tools.at(-1),
-    };
-  }, [steps]);
-  const active =
-    live?.nestedTools?.findLast((tool) => tool.status === "running") ??
-    live?.activeTools.findLast((tool) => tool.status === "running") ??
-    live?.activeTools.at(-1) ??
-    live?.nestedTools?.at(-1);
-  const grouped =
-    steps.length + (live?.activeTools.length ?? 0) > 1 ||
-    Boolean(live?.nestedTools?.length);
-  const toolName = active?.name ?? lastTool?.toolName;
-  const Icon = toolName ? (TOOL_META[toolName]?.icon ?? WrenchIcon) : BrainIcon;
-
-  const renderTraceStep = (step: TraceStep) => {
-    if ("thought" in step) {
-      const lineCount = step.thought.split("\n").length;
-      return (
-        <TraceCollapsible
-          key={step.id}
-          onOpenChange={(open) => {
-            if (open) setGroupOpen(true);
-          }}
-        >
-          <TraceCollapsibleTrigger>
-            <TraceLine className="text-xs">
-              <TraceIcon>
-                <BrainIcon />
-              </TraceIcon>
-              <TraceTitle>Thought process</TraceTitle>
-              <TraceDescription>
-                {lineCount === 1
-                  ? `${step.thought.length} chars`
-                  : `${lineCount} lines`}
-              </TraceDescription>
-            </TraceLine>
-          </TraceCollapsibleTrigger>
-          <TraceCollapsibleContent>
-            <div className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-              {step.thought}
-            </div>
-          </TraceCollapsibleContent>
-        </TraceCollapsible>
-      );
-    }
-    const Icon = TOOL_META[step.toolName]?.icon ?? WrenchIcon;
-    const cleanedResult =
-      step.resultText !== undefined
-        ? cleanToolOutput(step.resultText) || "(empty output)"
-        : null;
-    const combinedOutput = [
-      step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
-      cleanedResult,
-    ]
-      .filter(Boolean)
-      .join("\n\n---\n\n");
-    const isLongOutput =
-      combinedOutput.length > 900 || combinedOutput.split("\n").length > 24;
-    const openAs = openSteps.get(step.id);
-    const presentation = openAs ?? (isLongOutput ? "sheet" : "inline");
-    const setStepOpen = (open: boolean) => {
-      if (open) setGroupOpen(true);
-      setOpenSteps((previous) => {
-        const next = new Map(previous);
-        if (open) next.set(step.id, presentation);
-        else next.delete(step.id);
-        return next;
-      });
-    };
-    if (presentation === "sheet") {
-      return (
-        <Sheet
-          key={step.id}
-          open={openAs !== undefined}
-          onOpenChange={setStepOpen}
-        >
-          <SheetTrigger>
-            <TraceLine className="text-xs">
-              <TraceIcon>
-                <Icon />
-              </TraceIcon>
-              <TraceTitle>{step.label}</TraceTitle>
-              <TraceIcon>
-                <ChevronRightIcon />
-              </TraceIcon>
-            </TraceLine>
-          </SheetTrigger>
-          <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
-            <SheetHeader>
-              <SheetTitle className="font-mono text-sm">
-                {step.label}
-              </SheetTitle>
-              <SheetDescription>
-                {combinedOutput.split("\n").length} lines · {step.toolName}
-              </SheetDescription>
-            </SheetHeader>
-            <CodeBlock size="sm" className="mx-4 mb-4 w-auto">
-              <CodeBlockActions>
-                <CodeBlockCopyButton
-                  value={cleanedResult ?? step.argsText ?? ""}
-                />
-              </CodeBlockActions>
-              <CodeBlockContent lineNumbers wrap className="max-h-[75dvh]">
-                {combinedOutput}
-              </CodeBlockContent>
-            </CodeBlock>
-          </SheetContent>
-        </Sheet>
-      );
-    }
-    return (
-      <TraceCollapsible
-        key={step.id}
-        open={openAs !== undefined}
-        onOpenChange={setStepOpen}
-      >
-        <TraceCollapsibleTrigger>
-          <TraceLine className="text-xs">
-            <TraceIcon>
-              <Icon />
-            </TraceIcon>
-            <TraceTitle>{step.label}</TraceTitle>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent>
-          <CodeBlock size="sm">
-            <CodeBlockActions>
-              <CodeBlockCopyButton
-                value={cleanedResult ?? step.argsText ?? ""}
-              />
-            </CodeBlockActions>
-            <CodeBlockContent wrap className="max-h-64">
-              {combinedOutput || "(no details)"}
-            </CodeBlockContent>
-          </CodeBlock>
-        </TraceCollapsibleContent>
-      </TraceCollapsible>
-    );
-  };
-
-  return (
-    <MessageScrollerItem messageId={id}>
-      <Trace className="gap-1.5 ps-1">
-        <TraceCollapsible
-          open={!grouped || groupOpen}
-          onOpenChange={setGroupOpen}
-        >
-          {grouped ? (
-            <TraceCollapsibleTrigger>
-              <TraceLine
-                className="min-h-6 text-xs"
-                status={active?.status === "running" ? "running" : undefined}
-              >
-                <TraceIcon>
-                  <Icon />
-                </TraceIcon>
-                <TraceTitle>
-                  {active ? `${active.name} · ${active.status}` : summary}
-                </TraceTitle>
-                {failures > 0 ? (
-                  <TraceDescription>{failures} failed</TraceDescription>
-                ) : null}
-              </TraceLine>
-            </TraceCollapsibleTrigger>
-          ) : null}
-          <TraceCollapsibleContent
-            className={grouped ? "" : "m-0 border-0 p-0"}
-          >
-            <Trace className="gap-1.5">
-              {(!grouped || groupOpen) && steps.map(renderTraceStep)}
-              {active && live ? (
-                <WorkbenchActiveToolsTrace
-                  activeTools={live.activeTools}
-                  nestedTools={live.nestedTools}
-                />
-              ) : null}
-            </Trace>
-          </TraceCollapsibleContent>
-        </TraceCollapsible>
-      </Trace>
-    </MessageScrollerItem>
-  );
 }
 
 export type WorkbenchRouteSearch = {
