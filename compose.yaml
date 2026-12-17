@@ -278,7 +278,7 @@ services:
       - penpot-assets:/opt/data/assets
 
   penpot-exporter:
-    image: penpotapp/exporter:2.19.5
+    image: penpotapp/exporter:2.20.0
     profiles: ["penpot"]
     environment:
       PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
