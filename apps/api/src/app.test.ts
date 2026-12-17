@@ -11440,6 +11440,7 @@ integration("walking-skeleton API", () => {
       await deliver(id, forgejoRepositories);
       return (await get(`gap-scans/${id}`)).json();
     };
+    const redeliverScan = (id: string) => processScan(id, gapScanWorker(30000));
     const scan = async (payload = {}) => {
       const response = await start(owner, payload);
       expect(response.statusCode, response.body).toBe(202);
@@ -11778,7 +11779,7 @@ integration("walking-skeleton API", () => {
       errorCode: "design_unavailable",
       selection: null,
     });
-    expect(await processScan(partial.id)).toEqual(partial);
+    expect(await redeliverScan(partial.id)).toEqual(partial);
     expect((await history(await signIn()))[0]).toMatchObject({
       id: partial.id,
       status: "partial",
@@ -12030,7 +12031,7 @@ integration("walking-skeleton API", () => {
     const exploring = (await start(owner, { ...ideasScope, previewId })).json();
     const generating = processScan(exploring.id);
     await expect.poll(() => prompts.length, { timeout: 8000 }).toBe(1);
-    const duplicate = await processScan(exploring.id, gapScanWorker(30000));
+    const duplicate = await redeliverScan(exploring.id);
     releaseSuggestion();
     const explored = await generating;
     expect(duplicate.status).toBe("running");
@@ -12052,7 +12053,7 @@ integration("walking-skeleton API", () => {
     expect((await get(`gap-scans/${explored.id}`)).json().ideas).toEqual(
       explored.ideas,
     );
-    expect((await processScan(explored.id)).ideas).toEqual(explored.ideas);
+    expect((await redeliverScan(explored.id)).ideas).toEqual(explored.ideas);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain(sky!.markdown);
     expect(prompts[0]).not.toMatch(/harmonies|receipts|refunds/i);
