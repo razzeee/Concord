@@ -160,6 +160,51 @@ test("expiry preserves clean owned trees and edits hidden from git status", asyn
   }
 });
 
+test("fetches branch history when Git refuses an unadvertised pin without using the tip", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-pin-"));
+  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  const repo = join(root, "upstream");
+  const bare = join(root, "project", "bare.git");
+  function git(cwd: string, ...args: string[]) {
+    return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  }
+  try {
+    git(root, "init", "-q", "-b", "main", repo);
+    git(repo, "config", "user.email", "fixture@example.test");
+    git(repo, "config", "user.name", "Fixture");
+    git(repo, "commit", "--allow-empty", "-qm", "Indexed");
+    const pinnedRevision = git(repo, "rev-parse", "HEAD");
+    git(repo, "commit", "--allow-empty", "-qm", "New tip");
+    git(root, "init", "--bare", "-q", bare);
+    git(bare, "config", "protocol.version", "0");
+    const input = {
+      workspaceId: "project",
+      threadId: "one",
+      branch: "thread-one",
+      baseBranch: "main",
+      repoCloneUrl: repo,
+      pinnedRevision,
+      username: "fixture",
+      token: "unused",
+    };
+    const tree = await createSessionWorktree(input);
+    expect(git(tree.worktreePath, "rev-parse", "HEAD")).toBe(pinnedRevision);
+    await expect(
+      createSessionWorktree({
+        ...input,
+        threadId: "two",
+        branch: "thread-two",
+        pinnedRevision: "b".repeat(40),
+      }),
+    ).rejects.toThrow();
+    expect(git(bare, "branch", "--list", "thread-two")).toBe("");
+    expect(git(bare, "for-each-ref", "refs/concord/workbench")).toBe("");
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("opens the pinned application commit, preserves existing threads and includes staged edits", async () => {
   const directory = await mkdtemp(join(tmpdir(), "concord-worktree-"));
   vi.stubEnv("CONCORD_WORKTREE_ROOT", join(directory, "workspaces"));

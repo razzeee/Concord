@@ -159,24 +159,35 @@ export async function createSessionWorktree(input: {
   }
   await runGit(["worktree", "prune"], { cwd: barePath }).catch(() => {});
 
-  if (input.pinnedRevision && !/^[a-f0-9]{40}$/.test(input.pinnedRevision))
+  const { pinnedRevision } = input;
+  if (pinnedRevision && !/^[a-f0-9]{40}$/.test(pinnedRevision))
     throw new Error("Invalid pinned application revision");
   const startRef = `refs/concord/workbench/${input.threadId}`;
-  const revision = input.pinnedRevision ?? `refs/heads/${input.baseBranch}`;
-  let baseRevision: string;
-  try {
-    await runGit(
+  const branchRef = `refs/heads/${input.baseBranch}`;
+  const fetchStart = (source: string) =>
+    runGit(
       [
         "fetch",
         "--no-write-fetch-head",
         "--",
         input.repoCloneUrl,
-        `${revision}:${startRef}`,
+        `${source}:${startRef}`,
       ],
       { cwd: barePath, auth },
     );
+  let baseRevision: string;
+  try {
+    try {
+      await fetchStart(pinnedRevision ?? branchRef);
+    } catch (error) {
+      if (!pinnedRevision) throw error;
+      await fetchStart(branchRef);
+      if (!(await worktreeContainsRevision(barePath, pinnedRevision, startRef)))
+        throw error;
+    }
+    const revision = pinnedRevision ?? startRef;
     baseRevision = (
-      await runGit(["rev-parse", "--verify", `${startRef}^{commit}`], {
+      await runGit(["rev-parse", "--verify", `${revision}^{commit}`], {
         cwd: barePath,
       })
     ).trim();

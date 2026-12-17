@@ -15,6 +15,7 @@ import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { createDatabase, ToolAuthority } from "@concord/database";
 import {
   applyScheduleRunOutcome,
+  applicationIndexRuns,
   gitForgeConnections,
   interactiveThreads,
   repositoryConnections,
@@ -63,6 +64,7 @@ import type {
 } from "@concord/agents/interactive";
 import * as workbench from "./interactive-workbench.js";
 import { withThreadStorage } from "./thread-storage.js";
+import { isWorkbenchApplicationAvailable } from "./workbench-context.js";
 import { withThreadMutation } from "./workbench-thread-lock.js";
 import { scheduleDispatchToken } from "@concord/commands/protocol";
 
@@ -1062,11 +1064,47 @@ export function registerScheduleRoutes(
 
     const now = new Date();
     const threadId = crypto.randomUUID();
-    const baseBranch =
-      schedule.baseBranch?.trim() ||
-      primaryRepo.repo.ref ||
-      primaryRepo.repo.defaultBranch ||
-      "main";
+    const repositoryBranch =
+      primaryRepo.repo.ref || primaryRepo.repo.defaultBranch || "main";
+    const baseBranch = schedule.baseBranch?.trim() || repositoryBranch;
+    let pinnedRevision: string | null = null;
+    if (baseBranch === repositoryBranch) {
+      if (
+        !primaryRepo.repo.url ||
+        !isWorkbenchApplicationAvailable(primaryRepo.repo)
+      ) {
+        const reason =
+          "The application repository is unavailable. Check the connection in Sources and refresh it before starting a new Run.";
+        await failUnclaimed(reason);
+        throw new ScheduleHttpError(409, "repository_unavailable", reason);
+      }
+      pinnedRevision = primaryRepo.repo.currentRevision;
+      const [index] = pinnedRevision
+        ? await db
+            .select({ id: applicationIndexRuns.id })
+            .from(applicationIndexRuns)
+            .where(
+              and(
+                eq(applicationIndexRuns.workspaceId, schedule.workspaceId),
+                eq(applicationIndexRuns.connectionId, primaryRepo.repo.id),
+                eq(applicationIndexRuns.sourceUrl, primaryRepo.repo.url),
+                eq(
+                  applicationIndexRuns.sourceGeneration,
+                  primaryRepo.repo.sourceGeneration,
+                ),
+                eq(applicationIndexRuns.revision, pinnedRevision),
+                eq(applicationIndexRuns.status, "completed"),
+              ),
+            )
+            .limit(1)
+        : [];
+      if (!index) {
+        const reason =
+          "Refresh sources and wait for application indexing to finish before starting a new Run.";
+        await failUnclaimed(reason);
+        throw new ScheduleHttpError(409, "application_index_not_ready", reason);
+      }
+    }
     const branch = buildScheduleBranchName(schedule.name, runId);
     const title = `${schedule.name} (Scheduled)`.slice(0, 120);
     const actorUserId =
@@ -1160,6 +1198,7 @@ export function registerScheduleRoutes(
           threadId,
           repoCloneUrl: cloneUrl,
           baseBranch,
+          pinnedRevision,
           branch,
           username: gitHttpUsername(
             parseGitForgeType(primaryRepo.forgejo.provider),

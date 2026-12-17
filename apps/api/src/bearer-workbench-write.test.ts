@@ -2393,6 +2393,7 @@ describe.skipIf(!url)(
           const name =
             kind === "child" ? "start_workbench_thread" : "run_schedule_now";
           if (kind === "Run") {
+            await completeApplicationIndex();
             await send(parent, "tool_search", { query: "create_schedule" });
             const created = await send(parent, "create_schedule", {
               requestId: scheduleId,
@@ -2613,6 +2614,7 @@ describe.skipIf(!url)(
               agentProfileId: secondBotProfileId,
             });
             expect(result.isError, result.text).toBe(false);
+            await completeApplicationIndex();
             guestWrite = true;
             const run = await app.inject({
               method: "POST",
@@ -3819,6 +3821,7 @@ describe.skipIf(!url)(
       args: Record<string, string>,
       destination: string,
     ) {
+      await completeApplicationIndex();
       const base = `/api/workspaces/${workspaceId}/schedules`;
       const headers = { cookie: teammateCookie, origin: "http://web.test" };
       const schedule = await app.inject({
