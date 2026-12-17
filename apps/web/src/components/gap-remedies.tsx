@@ -23,6 +23,7 @@ import {
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorAlert, useWorkspace } from "@/lib/page-primitives";
+import { createUuid } from "@/lib/uuid";
 import { useRefreshGaps } from "./gap-triage";
 
 type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
@@ -128,7 +129,7 @@ export function GapRemedies({
             size="sm"
             variant="outline"
             onClick={() =>
-              setPreview({ remedy, label, gap, requestId: crypto.randomUUID() })
+              setPreview({ remedy, label, gap, requestId: createUuid() })
             }
           >
             {label}

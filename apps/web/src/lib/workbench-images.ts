@@ -6,6 +6,7 @@ import {
   WORKBENCH_MAX_TOTAL_IMAGE_BYTES,
   type WorkbenchImageMimeType,
 } from "@concord/contracts";
+import { createUuid } from "./uuid";
 
 export interface StagedWorkbenchImage {
   id: string;
@@ -122,10 +123,7 @@ export async function stageWorkbenchImageFiles(
       const previewUrl = URL.createObjectURL(file);
       const fallbackName = `pasted-image.${EXTENSION_BY_MIME[file.type]}`;
       accepted.push({
-        id:
-          typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        id: createUuid(),
         name: (file.name?.trim() || fallbackName).slice(
           0,
           WORKBENCH_MAX_IMAGE_NAME_LENGTH,

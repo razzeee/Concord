@@ -13,6 +13,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { createUuid } from "@/lib/uuid";
 import * as concord from "@/api/generated/concord";
 import { canScanGaps, FindGaps } from "@/components/find-gaps";
 import { EvidenceExcerpt } from "@/components/evidence-excerpt";
@@ -516,7 +517,7 @@ export function GapsPage() {
                               const item = {
                                 id: gap.id,
                                 version: gap.version,
-                                requestId: crypto.randomUUID(),
+                                requestId: createUuid(),
                               };
                               setSelection((current) =>
                                 checked
