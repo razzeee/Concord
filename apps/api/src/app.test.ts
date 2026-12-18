@@ -14778,7 +14778,10 @@ export const requestRefundsAfterDays = 7;`,
       artifact: {
         id: "story-imported",
         status: "approved",
-        owners: ["one@example.com", "two@example.com"],
+        owners: [
+          expect.stringMatching(/^legacy-owner:[0-9a-f]{64}$/),
+          expect.stringMatching(/^legacy-owner:[0-9a-f]{64}$/),
+        ],
       },
     });
     expect(rebase.json().markdown).toContain("upstream: preserved");
@@ -14944,6 +14947,14 @@ export const requestRefundsAfterDays = 7;`,
     expect(rebasedRestoration.json().markdown).toContain(
       "# keep relation comment",
     );
+    const [persisted] = await database.db
+      .select({ artifact: contextDrafts.artifact })
+      .from(contextDrafts)
+      .where(eq(contextDrafts.id, draft.id));
+    expect(persisted?.artifact.owners).toEqual([
+      "one@example.com",
+      "two@example.com",
+    ]);
   });
 
   test("an incomplete story can rebase after another publication, finish, and publish", async () => {
@@ -15149,7 +15160,7 @@ export const requestRefundsAfterDays = 7;`,
       ...draft.artifact,
       title: "Retained outcome",
       targetRepositoryId: crypto.randomUUID(),
-      owners: ["po@example.com", "second@example.com"],
+      owners: [crypto.randomUUID(), crypto.randomUUID()],
       markdown:
         "## Description\nA retained outcome.\n\n## Acceptance criteria\n- A retained condition.\n",
     };
@@ -15660,7 +15671,7 @@ export const requestRefundsAfterDays = 7;`,
       type: "feature",
       title: "Refunds",
       status: "proposed",
-      owners: ["product@example.com"],
+      owners: [crypto.randomUUID()],
       capabilities: ["product"],
       relationships: [],
       markdown: "Refund policy.",
