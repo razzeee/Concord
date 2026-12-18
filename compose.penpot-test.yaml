@@ -52,7 +52,7 @@ services:
       redis:
         condition: service_healthy
   penpot-frontend:
-    image: penpotapp/frontend:2.19.5
+    image: penpotapp/frontend:2.20.0
     environment:
       <<: *penpot
     depends_on:
