@@ -256,7 +256,7 @@ services:
       retries: 30
 
   penpot-backend:
-    image: penpotapp/backend:2.19.5
+    image: penpotapp/backend:2.20.0
     profiles: ["penpot"]
     environment:
       PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
