@@ -334,7 +334,7 @@ function Review({
   const result =
     data &&
     session.data &&
-    proposal(preview, published, session.data.user.email, selected);
+    proposal(preview, published, session.data.user.id, selected);
   const link = remedy === "choose" || remedy === "link";
   const markdown = text ?? result?.artifact.markdown;
   const stale =

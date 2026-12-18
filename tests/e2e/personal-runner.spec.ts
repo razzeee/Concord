@@ -90,6 +90,8 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
     await row.getByRole("button", { name: "Share" }).click();
     await row.getByLabel("Member email").fill(actor.email);
     await row.getByRole("button", { name: "Grant access" }).click();
+    await expect(row).toContainText(`Shared with ${actor.name}`);
+    await row.screenshot({ path: testInfo.outputPath("shared.png") });
     await expect(section).toContainText("Local worktree");
     await expect(section).toContainText("disk space");
     await section.getByRole("button", { name: "Prefer", exact: true }).click();

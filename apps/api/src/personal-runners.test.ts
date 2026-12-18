@@ -309,7 +309,11 @@ describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
       post(`${url}/grants`, { runnerId: id, email }, session);
     expect((await grant(guest, null)).statusCode).toBe(404);
     expect((await grant(cookie, member.email)).statusCode).toBe(204);
-    expect(await choices(cookie)).toMatchObject({ available: [] });
+    expect(await choices(cookie)).toMatchObject({
+      available: [],
+      grants: [{ memberName: "Engineer" }],
+    });
+    expect(await choices(cookie)).not.toHaveProperty("grants.0.email");
     expect(await choices()).toMatchObject({
       available: [{ id, name: "Laptop", online: true }],
     });

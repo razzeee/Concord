@@ -75,7 +75,11 @@ export async function runnerChoices(
   actorId: string,
 ) {
   const owned = await db
-    .select({ id: grants.id, runnerId: grants.runnerId, email: users.email })
+    .select({
+      id: grants.id,
+      runnerId: grants.runnerId,
+      memberName: users.name,
+    })
     .from(grants)
     .innerJoin(runners, eq(runners.id, grants.runnerId))
     .leftJoin(users, eq(users.id, grants.userId))
@@ -86,7 +90,7 @@ export async function runnerChoices(
         isNull(runners.revokedAt),
       ),
     )
-    .orderBy(users.email, grants.id);
+    .orderBy(users.name, grants.id);
   const choices = await eligible(db, workspaceId, actorId);
   const available = choices.map(({ id, name, owner, worktree, online }) => ({
     id,

@@ -18,6 +18,7 @@ import {
 import {
   cancellableWorkspaceImportStages,
   omitUndefined,
+  sharedDisplayNameSchema,
   type Capability,
   type WorkspaceImportSourceConfig,
   type WorkspaceImportSummary,
@@ -916,17 +917,15 @@ async function runStoryImport(
 
   let importingUser = "concord-importer";
   let authorName = "Concord Importer";
-  let authorEmail = "importer@concord.invalid";
   if (row.createdByUserId) {
     const [u] = await db
-      .select({ email: users.email, name: users.name })
+      .select({ name: users.name })
       .from(users)
       .where(eq(users.id, row.createdByUserId))
       .limit(1);
     if (u) {
-      importingUser = u.email;
-      authorName = u.name;
-      authorEmail = u.email;
+      importingUser = row.createdByUserId;
+      authorName = sharedDisplayNameSchema.parse(u.name);
     }
   }
 
@@ -1152,7 +1151,7 @@ async function runStoryImport(
       advanceSource: isDirect,
       message: title,
       authorName,
-      authorEmail,
+      authorEmail: "importer@concord.invalid",
       files: batch.files.map((f) => ({ path: f.path, content: f.content })),
       credential: contextCred,
     });

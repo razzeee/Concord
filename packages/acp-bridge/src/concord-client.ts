@@ -36,9 +36,7 @@ export type {
   WorkbenchThreadSummary,
 };
 
-export interface WorkbenchActor extends Pick<Actor, "id" | "name"> {
-  email?: Actor["email"];
-}
+export type WorkbenchActor = Actor;
 
 export interface WorkbenchViewItem extends Omit<
   InteractiveTranscriptItem,

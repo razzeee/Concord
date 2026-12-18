@@ -116,17 +116,19 @@ function OrganizationMembers({
                   key={member.id}
                   className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"
                 >
-                  <span className="break-all">{member.email}</span>
+                  <span className="min-w-0 font-medium wrap-anywhere">
+                    {member.name}
+                  </span>
                   <div className="flex items-center gap-2">
                     <NativeSelect
-                      aria-label={`Role for ${member.email}`}
+                      aria-label={`Role for ${member.name}`}
                       disabled={!editable || update.isPending}
                       value={member.role}
                       onChange={(event) =>
                         update.mutate({
                           organizationId,
                           data: {
-                            email: member.email,
+                            userId: member.id,
                             role: event.target.value as Organization["role"],
                             expectedRole: member.role,
                           },
@@ -138,7 +140,7 @@ function OrganizationMembers({
                     <Button
                       size="sm"
                       variant="ghost"
-                      aria-label={`Remove ${member.email}`}
+                      aria-label={`Remove ${member.name}`}
                       disabled={!editable || update.isPending}
                       onClick={() =>
                         setDeparture({ id: member.id, retained: [] })
@@ -150,8 +152,8 @@ function OrganizationMembers({
                   {departure?.id === member.id ? (
                     <div className="grid w-full gap-3 rounded-md bg-muted p-3">
                       <p>
-                        Remove {member.email} from {organization.name}? They
-                        will lose inherited access to all its workspaces.
+                        Remove {member.name} from {organization.name}? They will
+                        lose inherited access to all its workspaces.
                       </p>
                       {member.directAssignments.length ? (
                         <fieldset className="grid gap-2">
@@ -192,7 +194,7 @@ function OrganizationMembers({
                               {
                                 organizationId,
                                 data: {
-                                  email: member.email,
+                                  userId: member.id,
                                   role: null,
                                   expectedRole: member.role,
                                   retainWorkspaceIds: departure.retained,

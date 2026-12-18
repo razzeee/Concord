@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sharedDisplayNameSchema } from "./shared-identity.js";
 
 export const workbenchProfileRestrictionSchema = z.enum([
   "private",
@@ -130,8 +131,7 @@ export type WorkbenchPermissionMode = z.infer<
 
 export const workbenchThreadViewerSchema = z.object({
   id: z.string(),
-  name: z.string(),
-  email: z.string(),
+  name: sharedDisplayNameSchema,
   connectedAt: z.string(),
 });
 export type WorkbenchThreadViewer = z.infer<typeof workbenchThreadViewerSchema>;

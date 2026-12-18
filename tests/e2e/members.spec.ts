@@ -66,7 +66,7 @@ test("inherited access is separate from direct workspace roles", async ({
 
 test("the members page refreshes its prefetched list after each change", async ({
   page,
-}) => {
+}, testInfo) => {
   const workspaceId = "10000000-0000-4000-8000-000000000001";
   const base = `/api/workspaces/${workspaceId}/members`;
   const owner = {
@@ -75,11 +75,10 @@ test("the members page refreshes its prefetched list after each change", async (
     email: "owner@example.com",
     roles: ["admin"],
   };
-  const members = [owner];
+  const members = [{ id: owner.id, name: owner.name, roles: owner.roles }];
   const account = {
     id: "guest",
     name: "Guest",
-    email: "guest@example.com",
     pending: false,
   };
   let listReads = 0;
@@ -109,7 +108,7 @@ test("the members page refreshes its prefetched list after each change", async (
       if (path === `/api/workspaces/${workspaceId}/member-options`) {
         const { query } = request.postDataJSON();
         return route.fulfill({
-          json: account.email.includes(query) ? [account] : [],
+          json: query === "guest@example.com" ? [account] : [],
         });
       }
       if (path === base && request.method() === "GET") {
@@ -117,9 +116,10 @@ test("the members page refreshes its prefetched list after each change", async (
         return route.fulfill({ json: members });
       }
       if (path === base && request.method() === "POST") {
-        const { email, roles, userId } = request.postDataJSON();
+        const { roles, userId } = request.postDataJSON();
         expect(userId).toBe(account.id);
-        members.push({ id: "guest", name: "Guest", email, roles });
+        expect(request.postDataJSON()).not.toHaveProperty("email");
+        members.push({ id: "guest", name: "Guest", roles });
         return route.fulfill({ status: 201, json: members[1] });
       }
       if (path === `${base}/guest` && request.method() === "PATCH") {
@@ -147,19 +147,17 @@ test("the members page refreshes its prefetched list after each change", async (
   await search.fill("unknown@example.com");
   await expect(page.getByText("No matching accounts.")).toBeVisible();
   await search.fill("guest@example.com");
-  await expect(
-    page.getByRole("option", { name: /guest@example.com/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("option", { name: "Guest" })).toBeVisible();
   await search.press("Enter");
-  await expect(picker).toContainText(account.email);
+  await expect(picker).toContainText(account.name);
   await expect(invite).toBeEnabled();
   await page.getByRole("button", { name: "Add member" }).click();
-  const guest = page
-    .getByRole("article")
-    .filter({ hasText: "guest@example.com" });
+  const guest = page.getByRole("article").filter({ hasText: "Guest" });
+  await expect(guest.getByText("guest@example.com")).toHaveCount(0);
   const viewer = guest.getByRole("checkbox", { name: "Viewer" });
   const engineer = guest.getByRole("checkbox", { name: "Engineer" });
   await expect(viewer).toBeChecked();
+  await guest.screenshot({ path: testInfo.outputPath("member.png") });
   await engineer.click();
   await expect(engineer).toBeChecked();
   await expect(viewer).toBeChecked();

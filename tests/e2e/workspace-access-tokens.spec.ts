@@ -260,7 +260,7 @@ test("member can open Connections from settings to create, inspect, copy, and re
 
 test("workspace admin with members.manage can view and revoke another member's token", async ({
   page,
-}) => {
+}, testInfo) => {
   const admin = {
     id: "20000000-0000-4000-8000-000000000010",
     name: "Grace Admin",
@@ -368,7 +368,8 @@ test("workspace admin with members.manage can view and revoke another member's t
   const row = section.locator("li", { hasText: "Bob Zed Client" });
   await expect(row).toBeVisible();
   await expect(row.getByText("Teammate Bob")).toBeVisible();
-  await expect(row.getByText("bob@example.test")).toBeVisible();
+  await expect(row.getByText("bob@example.test")).toHaveCount(0);
+  await row.screenshot({ path: testInfo.outputPath("token-owner.png") });
 
   await row.getByRole("button", { name: "Revoke" }).click();
   await page

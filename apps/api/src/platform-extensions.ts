@@ -231,6 +231,7 @@ import {
   retryWorkbenchThreadSchema,
   sessionAnalyticsSchema,
   sessionAnalyticsSearchHitSchema,
+  sharedDisplayNameSchema,
   syncSkillsLockSchema,
   updateAgentProfileSchema,
   updateAgentSkillSchema,
@@ -828,14 +829,13 @@ function publicMcpToken(row: typeof mcpTokens.$inferSelect) {
 
 function publicWorkspaceAccessToken(
   row: typeof workspaceAccessTokens.$inferSelect,
-  owner: { name: string; email: string },
+  ownerName: string,
 ) {
   return workspaceAccessTokenSchema.parse({
     id: row.id,
     workspaceId: row.workspaceId,
     userId: row.userId,
-    userName: owner.name,
-    userEmail: owner.email,
+    userName: ownerName,
     name: row.name,
     tokenPrefix: row.tokenPrefix,
     scopes: row.scopes,
@@ -1677,8 +1677,8 @@ export function registerPlatformExtensionRoutes(
           branch,
           advanceSource: !review,
           message,
-          authorName: ctx.user.name,
-          authorEmail: ctx.user.email,
+          authorName: sharedDisplayNameSchema.parse(ctx.user.name),
+          authorEmail: "concord@concord.invalid",
           ...auth,
           files,
           ...(removeSkills && { removeSkills }),
@@ -9616,8 +9616,8 @@ export function registerPlatformExtensionRoutes(
     return counts;
   }
 
-  function actorFromUser(user: { id: string; name: string; email: string }) {
-    return { id: user.id, name: user.name, email: user.email };
+  function actorFromUser(user: { id: string; name: string }) {
+    return { id: user.id, name: sharedDisplayNameSchema.parse(user.name) };
   }
 
   app.get(
@@ -9731,7 +9731,6 @@ export function registerPlatformExtensionRoutes(
             thread: interactiveThreads,
             cursorTime: sql<string>`to_char(${interactiveThreads.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
             creatorName: users.name,
-            creatorEmail: users.email,
             creatorDeleted: users.deletedAt,
             profileProvider: workspaceAgentProfiles.provider,
             profileModel: workspaceAgentProfiles.model,
@@ -9808,7 +9807,6 @@ export function registerPlatformExtensionRoutes(
         ({
           thread: r,
           creatorName,
-          creatorEmail,
           creatorDeleted,
           profileProvider,
           profileModel,
@@ -9857,7 +9855,6 @@ export function registerPlatformExtensionRoutes(
             : {
                 id: r.createdByUserId,
                 name: creatorName ?? "Member",
-                email: creatorEmail ?? "",
               },
           createdAt: r.createdAt.toISOString(),
           updatedAt: r.updatedAt.toISOString(),
@@ -9971,7 +9968,6 @@ export function registerPlatformExtensionRoutes(
         createdAt: auditEvents.createdAt,
         actorId: auditEvents.actorId,
         actorName: users.name,
-        actorEmail: users.email,
         actorDeleted: users.deletedAt,
       })
       .from(auditEvents)
@@ -10003,8 +9999,13 @@ export function registerPlatformExtensionRoutes(
       outcome: row.outcome,
       metadata: inheritedOnly
         ? {}
-        : row.actorDeleted && Object.hasOwn(row.metadata, "author")
-          ? { ...row.metadata, author: ghost.name }
+        : typeof row.metadata.author === "string"
+          ? {
+              ...row.metadata,
+              author: row.actorDeleted
+                ? ghost.name
+                : sharedDisplayNameSchema.parse(row.metadata.author),
+            }
           : row.metadata,
       createdAt: row.createdAt.toISOString(),
       actor: row.actorDeleted
@@ -10013,9 +10014,8 @@ export function registerPlatformExtensionRoutes(
           ? {
               id: row.actorId,
               name: row.actorName ?? "Workspace member",
-              email: inheritedOnly ? "" : (row.actorEmail ?? ""),
             }
-          : { id: "system", name: "Concord", email: "" },
+          : { id: "system", name: "Concord" },
     }));
   });
 
@@ -10613,7 +10613,6 @@ export function registerPlatformExtensionRoutes(
         db
           .select({
             name: users.name,
-            email: users.email,
             deletedAt: users.deletedAt,
           })
           .from(users)
@@ -10785,7 +10784,6 @@ export function registerPlatformExtensionRoutes(
             : {
                 id: thread.createdByUserId,
                 name: creatorRow?.name ?? "Member",
-                email: creatorRow?.email ?? "",
               },
           createdAt: thread.createdAt.toISOString(),
           updatedAt: thread.updatedAt.toISOString(),
@@ -11864,11 +11862,7 @@ export function registerPlatformExtensionRoutes(
 
       const stopViewer = registerThreadViewer({
         threadId: thread.id,
-        user: {
-          id: ctx.user.id,
-          name: ctx.user.name,
-          email: ctx.user.email,
-        },
+        user: actorFromUser(ctx.user),
         onPresence: (viewers) => {
           sendEvent(
             "presence",
@@ -15408,7 +15402,10 @@ export function registerPlatformExtensionRoutes(
                 await db.transaction(requirePushAccess);
               },
               commitMessage,
-              author: { name: ctx.user.name, email: ctx.user.email },
+              author: {
+                name: sharedDisplayNameSchema.parse(ctx.user.name),
+                email: "concord@concord.invalid",
+              },
               username,
               token: forgejoToken,
             });
@@ -15948,7 +15945,6 @@ export function registerPlatformExtensionRoutes(
         .select({
           token: workspaceAccessTokens,
           ownerName: users.name,
-          ownerEmail: users.email,
         })
         .from(workspaceAccessTokens)
         .innerJoin(users, eq(workspaceAccessTokens.userId, users.id))
@@ -15962,10 +15958,7 @@ export function registerPlatformExtensionRoutes(
         )
         .orderBy(desc(workspaceAccessTokens.createdAt));
       return rows.map((row) =>
-        publicWorkspaceAccessToken(row.token, {
-          name: row.ownerName,
-          email: row.ownerEmail,
-        }),
+        publicWorkspaceAccessToken(row.token, row.ownerName),
       );
     },
   );
@@ -16027,10 +16020,7 @@ export function registerPlatformExtensionRoutes(
       });
       return reply.code(201).send(
         createdWorkspaceAccessTokenSchema.parse({
-          token: publicWorkspaceAccessToken(created, {
-            name: ctx.user.name,
-            email: ctx.user.email,
-          }),
+          token: publicWorkspaceAccessToken(created, ctx.user.name),
           secret,
         }),
       );

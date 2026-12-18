@@ -1275,7 +1275,7 @@ export function getActiveInteractiveSessionCount(): number {
 
 type ThreadViewerConnection = {
   connectionId: string;
-  user: { id: string; name: string; email: string };
+  user: Pick<WorkbenchThreadViewer, "id" | "name">;
   connectedAt: string;
   onPresence: (viewers: WorkbenchThreadViewer[]) => void;
 };
@@ -1296,7 +1296,6 @@ function computeThreadViewers(
       byUserId.set(conn.user.id, {
         id: conn.user.id,
         name: conn.user.name,
-        email: conn.user.email,
         connectedAt: conn.connectedAt,
       });
     } else if (conn.connectedAt < existing.connectedAt) {
@@ -1327,7 +1326,7 @@ export function getThreadViewers(threadId: string): WorkbenchThreadViewer[] {
 
 export function registerThreadViewer(input: {
   threadId: string;
-  user: { id: string; name: string; email: string };
+  user: ThreadViewerConnection["user"];
   onPresence: (viewers: WorkbenchThreadViewer[]) => void;
 }): () => void {
   let connections = threadViewerConnections.get(input.threadId);
@@ -1344,7 +1343,6 @@ export function registerThreadViewer(input: {
     user: {
       id: input.user.id,
       name: input.user.name,
-      email: input.user.email,
     },
     connectedAt: new Date().toISOString(),
     onPresence: input.onPresence,

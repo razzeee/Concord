@@ -2674,8 +2674,12 @@ const questionExtension = defineExtension({
                         ? { factual: true }
                         : {}),
                       ...omitUndefined({
-                        author: recorded.author,
-                        delegation: recorded.delegation,
+                        author: recorded.author
+                          ? actorSchema.parse(recorded.author)
+                          : undefined,
+                        delegation: recorded.delegation
+                          ? questionDelegationSchema.parse(recorded.delegation)
+                          : undefined,
                         respondedAt: recorded.respondedAt,
                       }),
                     },
@@ -3960,7 +3964,20 @@ export async function openInteractivePiSession(
         response.kind === "answered"
           ? {
               ...response,
-              ...omitUndefined({ author, delegation }),
+              ...omitUndefined({
+                author: author
+                  ? { ...actorSchema.parse(author), email: "" }
+                  : undefined,
+                delegation: delegation
+                  ? {
+                      ...delegation,
+                      initiator: {
+                        ...actorSchema.parse(delegation.initiator),
+                        email: "",
+                      },
+                    }
+                  : undefined,
+              }),
               respondedAt: new Date().toISOString(),
             }
           : response,
@@ -4062,7 +4079,7 @@ export async function openInteractivePiSession(
       }
       const author =
         typeof actor === "object" && actor !== null && "name" in actor
-          ? { id: actor.id, name: actor.name, email: actor.email }
+          ? actorSchema.parse(actor)
           : undefined;
       const findingId =
         typeof actor === "object" && "findingId" in actor

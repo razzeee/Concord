@@ -879,7 +879,8 @@ export function NewDocumentDraftPage({
         };
   const { workspace, ready, checking, failed, retry, canCreateDraft } =
     useDocumentReadiness(workspaceId);
-  const { currentUserEmail } = useWorkspaceMembersDirectory(workspaceId);
+  const { currentUserId, currentUserEmail } =
+    useWorkspaceMembersDirectory(workspaceId);
 
   const allowedTypes = artifactTypes.filter(
     (type) =>
@@ -927,11 +928,11 @@ export function NewDocumentDraftPage({
 
   const [ownerInitialized, setOwnerInitialized] = useState(Boolean(initial));
   useEffect(() => {
-    if (currentUserEmail && !ownerInitialized) {
+    if (currentUserId && !ownerInitialized) {
       setOwnerInitialized(true);
-      setOwners([currentUserEmail]);
+      setOwners([currentUserId]);
     }
-  }, [currentUserEmail, ownerInitialized]);
+  }, [currentUserId, ownerInitialized]);
 
   const derivedSlug = slugify(title) || "untitled";
   const effectiveId = customId.trim() || `${docType}-${derivedSlug}`;
@@ -1045,7 +1046,7 @@ export function NewDocumentDraftPage({
         docType !== defaultType ||
         status !== "proposed" ||
         owners.length !== 1 ||
-        owners[0] !== currentUserEmail ||
+        owners[0] !== currentUserId ||
         relationships.length ||
         markdown !== defaultMarkdownForType(defaultType) ||
         customId ||

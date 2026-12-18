@@ -146,8 +146,8 @@ function RoleChoices({
   );
 }
 
-function initialsFor(name: string, email: string): string {
-  const source = name.trim() || email;
+function initialsFor(name: string): string {
+  const source = name.trim() || "Member";
   const parts = source.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
   return source.slice(0, 2).toUpperCase();
@@ -206,8 +206,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const [roleFilter, setRoleFilter] = useState<
     WorkspaceRole | "all" | "inherited"
   >("all");
-  const [impersonateTarget, setImpersonateTarget] =
-    useState<ImpersonationActor | null>(null);
+  const [impersonateTarget, setImpersonateTarget] = useState<Pick<
+    ImpersonationActor,
+    "id" | "name"
+  > | null>(null);
   const canImpersonate =
     Boolean(session.data?.user.isAdministrator) && !session.data?.impersonation;
   const memberGridColumns = canImpersonate
@@ -224,8 +226,8 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
 
   const add = concord.usePostApiWorkspacesWorkspaceIdMembers({
     mutation: {
-      onSuccess: async (_result, input) => {
-        toast({ title: `Added ${input.data.email}` });
+      onSuccess: async (member) => {
+        toast({ title: `Added ${member.name}` });
         await refreshAccess();
       },
     },
@@ -274,7 +276,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const [pendingRemoveMember, setPendingRemoveMember] = useState<{
     id: string;
     name: string;
-    email: string;
     isSelf: boolean;
     inherited: boolean;
   } | null>(null);
@@ -330,10 +331,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
       )
         return false;
       if (!q) return true;
-      return (
-        member.name.toLowerCase().includes(q) ||
-        member.email.toLowerCase().includes(q)
-      );
+      return member.name.toLowerCase().includes(q);
     });
   }, [memberList, searchQuery, roleFilter]);
 
@@ -453,7 +451,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   event.preventDefault();
                   if (!selected || sending) return;
                   const account = {
-                    email: selected.email,
                     userId: selected.id,
                   };
                   const action = (
@@ -528,7 +525,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       options={choices.map((item) => ({
                         value: item.id,
                         label: item.name,
-                        subtitle: item.email,
+                        ...(query &&
+                        results?.some((result) => result.id === item.id)
+                          ? { keywords: query }
+                          : {}),
                         ...(item.pending && { badge: "Invited" }),
                       }))}
                     />
@@ -668,7 +668,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                 />
                               ) : null}
                               <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
-                                {initialsFor(member.name, member.email)}
+                                {initialsFor(member.name)}
                               </AvatarFallback>
                             </Avatar>
                             <div className="min-w-0">
@@ -682,9 +682,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                   </span>
                                 ) : null}
                               </div>
-                              <p className="text-xs wrap-anywhere text-muted-foreground">
-                                {member.email}
-                              </p>
                               {member.actions && (
                                 <p className="mt-1 text-sm font-medium">
                                   {member.organizationRole
@@ -763,7 +760,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                   setPendingRemoveMember({
                                     id: member.id,
                                     name: member.name,
-                                    email: member.email,
                                     isSelf,
                                     inherited: Boolean(member.organizationRole),
                                   });
@@ -807,7 +803,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                 ? `${pendingRemoveMember.name} will keep inherited access through ${workspace?.organizationName}.`
                 : pendingRemoveMember.isSelf
                   ? "You will immediately lose access to this workspace and its repositories, stories, and threads unless another workspace admin adds you back."
-                  : `${pendingRemoveMember.name} (${pendingRemoveMember.email}) will immediately lose access to this workspace.`
+                  : `${pendingRemoveMember.name} will immediately lose access to this workspace.`
               : ""
           }
           confirmLabel={

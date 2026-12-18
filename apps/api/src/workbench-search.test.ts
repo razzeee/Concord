@@ -449,6 +449,13 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       author: "Robin",
       title: "Windmill",
     });
+    expect((await evidence()).actor).toEqual({ id: author.id, name: "Robin" });
+    const activeEntry = await app.inject({
+      url: `/api/workspaces/${workspaceId}/workbench/threads/${shared.id}/entries/${item.linkId}`,
+      headers: { cookie: readerCookie },
+    });
+    expect(activeEntry.statusCode, activeEntry.body).toBe(200);
+    expect(activeEntry.body).not.toContain(author.email);
     const deleted = await app.inject({
       method: "POST",
       url: "/api/account/delete",
@@ -465,7 +472,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         {
           delegation: {
             ...delegation,
-            initiator: { id: "ghost", name: "Ghost", email: "" },
+            initiator: { id: "ghost", name: "Ghost" },
           },
         },
         page.items[1],
@@ -480,7 +487,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       items: [
         {
           text: "Inspect the windmill",
-          author: { id: "ghost", name: "Ghost", email: "" },
+          author: { id: "ghost", name: "Ghost" },
         },
       ],
     });

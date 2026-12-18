@@ -8,6 +8,5 @@
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewersItem = {
   id: string;
   name: string;
-  email: string;
   connectedAt: string;
 };

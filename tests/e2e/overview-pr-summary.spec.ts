@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const secondary = "e702ed96-1052-47bf-9132-242e005587ec";
 const createdAt = "2026-11-30T09:30:00Z";
 const updatedAt = "2026-12-03T16:45:00Z";
+const ownerId = "b1629929-ba6a-4db4-b632-4d719a660501";
 
 async function openOverview(
   page: Page,
@@ -12,9 +13,8 @@ async function openOverview(
   const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
   const base = `/api/workspaces/${id}`;
   const actor = {
-    id: "ada",
+    id: ownerId,
     name: "Ada Lovelace",
-    email: "ada+stories@example.com",
   };
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
@@ -28,13 +28,7 @@ async function openOverview(
             : "team/web";
       if (pathname === `${base}/pull-requests` && scenario === "request error")
         return route.fulfill({ status: 503, json: {} });
-      if (
-        showAvatars &&
-        [
-          `${base}/avatars/${actor.id}`,
-          `${base}/avatars/${encodeURIComponent(actor.email)}`,
-        ].includes(pathname)
-      ) {
+      if (showAvatars && pathname === `${base}/avatars/${actor.id}`) {
         return route.fulfill({
           contentType: "image/png",
           body: Buffer.from(
@@ -81,6 +75,7 @@ async function openOverview(
           },
         ],
         [`${base}/agents`]: [{ enabled: true }],
+        [`${base}/member-identities`]: showAvatars ? [actor] : [],
         [`${base}/artifacts`]: {
           artifacts:
             showAvatars && searchParams.get("type") === "story"
@@ -90,7 +85,7 @@ async function openOverview(
                     title: "Check out",
                     path: "context/product/stories/story-checkout.md",
                     status: "approved",
-                    owners: [actor.email],
+                    owners: [actor.id],
                     relationships: [],
                     errors: [],
                   },
@@ -347,12 +342,11 @@ test("shows saved profile photos for activity actors and published story owners"
   });
   const loadedAvatar = '[data-slot="avatar"][data-loading-status="loaded"]';
   await expect(
-    page.locator(`${loadedAvatar} img[src$="/avatars/ada"]`),
+    page.locator(`${loadedAvatar} img[src$="/avatars/${ownerId}"]`),
   ).toBeVisible();
   await page.goto("/storefront/product");
   await expect(
-    page.locator(
-      `${loadedAvatar} img[src$="/avatars/ada%2Bstories%40example.com"]`,
-    ),
+    page.locator(`${loadedAvatar} img[src$="/avatars/${ownerId}"]`),
   ).toBeVisible();
+  await expect(page.getByRole("main").getByText("Ada Lovelace")).toBeVisible();
 });

@@ -362,7 +362,7 @@ describe("workbench thread viewer presence registry", () => {
 
     const stopAlice1 = registerThreadViewer({
       threadId,
-      user: { id: "u-alice", name: "Alice Chen", email: "alice@example.test" },
+      user: { id: "u-alice", name: "Alice Chen" },
       onPresence: aliceTab1,
     });
     cleanups.push(stopAlice1);
@@ -372,7 +372,7 @@ describe("workbench thread viewer presence registry", () => {
 
     const stopBob = registerThreadViewer({
       threadId,
-      user: { id: "u-bob", name: "Bob Smith", email: "bob@example.test" },
+      user: { id: "u-bob", name: "Bob Smith" },
       onPresence: bobTab1,
     });
     cleanups.push(stopBob);
@@ -386,11 +386,7 @@ describe("workbench thread viewer presence registry", () => {
 
     const stopCharlie = registerThreadViewer({
       threadId: otherThreadId,
-      user: {
-        id: "u-charlie",
-        name: "Charlie Wu",
-        email: "charlie@example.test",
-      },
+      user: { id: "u-charlie", name: "Charlie Wu" },
       onPresence: charlieOtherThread,
     });
     cleanups.push(stopCharlie);
@@ -401,7 +397,7 @@ describe("workbench thread viewer presence registry", () => {
 
     const stopAlice2 = registerThreadViewer({
       threadId,
-      user: { id: "u-alice", name: "Alice Chen", email: "alice@example.test" },
+      user: { id: "u-alice", name: "Alice Chen" },
       onPresence: aliceTab2,
     });
     cleanups.push(stopAlice2);
@@ -441,14 +437,14 @@ describe("workbench thread viewer presence registry", () => {
     cleanups.push(
       registerThreadViewer({
         threadId,
-        user: { id: "u-1", name: "Broken", email: "broken@example.test" },
+        user: { id: "u-1", name: "Broken" },
         onPresence: broken,
       }),
     );
     cleanups.push(
       registerThreadViewer({
         threadId,
-        user: { id: "u-2", name: "Healthy", email: "healthy@example.test" },
+        user: { id: "u-2", name: "Healthy" },
         onPresence: healthy,
       }),
     );

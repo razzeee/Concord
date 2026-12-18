@@ -57,7 +57,7 @@ test("submits non-image file attachments with path prompt injection and clean tr
     await session.submit(
       "Analyze this CSV",
       "follow-up",
-      { id: "user-1", name: "Ada Lovelace", email: "ada@example.com" },
+      { id: "user-1", name: "Ada Lovelace" },
       undefined,
       undefined,
       [

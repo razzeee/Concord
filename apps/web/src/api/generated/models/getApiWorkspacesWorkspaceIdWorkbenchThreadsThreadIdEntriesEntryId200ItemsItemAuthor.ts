@@ -8,5 +8,4 @@
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemAuthor = {
   id: string;
   name: string;
-  email: string;
 };

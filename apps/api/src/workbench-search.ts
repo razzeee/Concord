@@ -90,7 +90,7 @@ function excerpt(text: string, terms: string[], phrase: RegExp) {
   return `${start ? "…" : ""}${passage}${start + passage.length < text.length ? "…" : ""}`;
 }
 
-export const ghost = { id: "ghost", name: "Ghost", email: "" };
+export const ghost = { id: "ghost", name: "Ghost" };
 
 export async function attributeTranscript<
   T extends {
@@ -136,7 +136,7 @@ export function legacyWorkbenchQuestionAttribution(
   return async (taskId: string) => {
     const [row] = await db
       .select({
-        author: { id: users.id, name: users.name, email: users.email },
+        author: { id: users.id, name: users.name },
         answeredAt: auditEvents.createdAt,
       })
       .from(auditEvents)

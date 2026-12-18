@@ -1365,7 +1365,7 @@ export async function createApp(options: AppOptions) {
       const authorId = draft.lastSavedByUserId ?? draft.createdByUserId;
       const [author] = authorId
         ? await db
-            .select({ email: users.email })
+            .select({ name: users.name })
             .from(users)
             .where(eq(users.id, authorId))
         : [];
@@ -1400,7 +1400,7 @@ export async function createApp(options: AppOptions) {
             .select({
               metadata: auditEvents.metadata,
               at: auditEvents.createdAt,
-              author: users.email,
+              author: users.name,
             })
             .from(auditEvents)
             .leftJoin(users, eq(users.id, auditEvents.actorId))
@@ -1426,7 +1426,7 @@ export async function createApp(options: AppOptions) {
           ),
         }),
         id: draft.id,
-        savedBy: author?.email ?? null,
+        savedBy: author?.name ?? null,
         existing: draft.baseContent !== null,
         ...(draft.reviewUpdate && { reviewUpdate: draft.reviewUpdate }),
         submitted: Boolean(draft.submissionHash),
@@ -3915,7 +3915,7 @@ export async function createApp(options: AppOptions) {
         .select({
           organizationId: organizationMemberships.organizationId,
           id: users.id,
-          email: users.email,
+          name: users.name,
           role: organizationMemberships.role,
           directAssignments: sql`coalesce((
             select json_agg(json_build_object('id',w.id,'name',w.name,'roles',m.roles) order by w.name)
@@ -3930,7 +3930,7 @@ export async function createApp(options: AppOptions) {
         .where(
           sql`exists (select 1 from organization_memberships mine where mine.organization_id = ${organizationMemberships.organizationId} and mine.user_id = ${user.id} and mine.role in ('owner','admin'))`,
         )
-        .orderBy(asc(users.email));
+        .orderBy(asc(users.name), asc(users.id));
       return {
         canCreate: canCreateWorkspaceOrOrganization(
           user.isAdministrator,
@@ -3940,9 +3940,9 @@ export async function createApp(options: AppOptions) {
           ...row,
           members: members
             .filter((m) => m.organizationId === row.id)
-            .map(({ id, email, role, directAssignments }) => ({
+            .map(({ id, name, role, directAssignments }) => ({
               id,
-              email,
+              name,
               role,
               directAssignments,
             })),
@@ -4070,6 +4070,7 @@ export async function createApp(options: AppOptions) {
         );
         const {
           email,
+          userId,
           role,
           expectedRole,
           retainWorkspaceIds = [],
@@ -4122,13 +4123,14 @@ export async function createApp(options: AppOptions) {
                 eq(organizationMemberships.organizationId, organizationId),
               ),
             )
-            .where(sql`lower(${users.email})=${email}`);
-          if (!target || (target.deactivatedAt && role))
-            throw new HttpError(
-              404,
-              "not_found",
-              "No active account matches this email",
+            .where(
+              and(
+                email ? sql`lower(${users.email})=${email}` : undefined,
+                userId ? eq(users.id, userId) : undefined,
+              ),
             );
+          if (!target || (target.deactivatedAt && role))
+            throw new HttpError(404, "not_found", "No matching active account");
           if (!canChangeOrganizationRole(actor.role, target.role, role))
             throw new HttpError(
               403,
@@ -5375,6 +5377,44 @@ export async function createApp(options: AppOptions) {
       return reply.send(workspace);
     });
 
+    app.get(
+      "/api/workspaces/:workspaceId/member-identities",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view", {
+          allowArchived: true,
+          organizationSettings: true,
+        });
+        const direct = db
+          .select({ id: workspaceMemberships.userId })
+          .from(workspaceMemberships)
+          .where(eq(workspaceMemberships.workspaceId, workspaceId));
+        const inherited = db
+          .select({ id: organizationMemberships.userId })
+          .from(organizationMemberships)
+          .innerJoin(
+            workspaceOwners,
+            eq(
+              workspaceOwners.organizationId,
+              organizationMemberships.organizationId,
+            ),
+          )
+          .where(eq(workspaceOwners.workspaceId, workspaceId));
+        return db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .where(
+            and(
+              isNull(users.deletedAt),
+              or(inArray(users.id, direct), inArray(users.id, inherited)),
+            ),
+          )
+          .orderBy(asc(users.name), asc(users.id));
+      },
+    );
+
     app.get("/api/workspaces/:workspaceId/members", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -5391,7 +5431,6 @@ export async function createApp(options: AppOptions) {
       const rows = await db
         .select({
           id: users.id,
-          email: users.email,
           name: users.name,
           avatarUrl: users.avatarDataUrl,
           roles: workspaceMemberships.roles,
@@ -5422,7 +5461,7 @@ export async function createApp(options: AppOptions) {
         .where(
           sql`${workspaceMemberships.userId} is not null or ${organizationMemberships.userId} is not null`,
         )
-        .orderBy(asc(users.name), asc(users.email));
+        .orderBy(asc(users.name), asc(users.id));
       return rows.map(
         ({
           isAdministrator,
@@ -5464,7 +5503,6 @@ export async function createApp(options: AppOptions) {
           .select({
             id: users.id,
             name: users.name,
-            email: users.email,
             pending,
           })
           .from(users)
@@ -5511,8 +5549,11 @@ export async function createApp(options: AppOptions) {
                   ),
               query
                 ? or(
-                    sql`strpos(lower(${users.name}), lower(${query})) > 0`,
-                    sql`strpos(lower(${users.email}), lower(${query})) > 0`,
+                    and(
+                      sql`lower(trim(${users.name})) <> lower(${users.email})`,
+                      sql`strpos(lower(${users.name}), lower(${query})) > 0`,
+                    ),
+                    exact,
                   )
                 : undefined,
             ),
@@ -5591,7 +5632,9 @@ export async function createApp(options: AppOptions) {
               .where(
                 and(
                   eq(workspaceInvitations.workspaceId, workspaceId),
-                  eq(workspaceInvitations.email, input.email),
+                  input.email
+                    ? eq(workspaceInvitations.email, input.email)
+                    : undefined,
                   input.userId
                     ? eq(workspaceInvitations.userId, input.userId)
                     : undefined,
@@ -5601,7 +5644,7 @@ export async function createApp(options: AppOptions) {
             let invitation = removed;
             if (input.roles) {
               const [target] = await tx
-                .select({ id: users.id })
+                .select({ id: users.id, email: users.email })
                 .from(users)
                 .leftJoin(
                   workspaceMemberships,
@@ -5612,7 +5655,9 @@ export async function createApp(options: AppOptions) {
                 )
                 .where(
                   and(
-                    eq(sql`lower(${users.email})`, input.email),
+                    input.email
+                      ? eq(sql`lower(${users.email})`, input.email)
+                      : undefined,
                     input.userId ? eq(users.id, input.userId) : undefined,
                     isNull(users.deactivatedAt),
                     isNull(workspaceMemberships.userId),
@@ -5628,7 +5673,8 @@ export async function createApp(options: AppOptions) {
               [invitation] = await tx
                 .insert(workspaceInvitations)
                 .values({
-                  ...input,
+                  email: target.email.toLowerCase(),
+                  roles: input.roles,
                   workspaceId,
                   userId: target.id,
                   invitedBy: user.id,
@@ -5794,7 +5840,9 @@ export async function createApp(options: AppOptions) {
           .from(users)
           .where(
             and(
-              eq(sql`lower(${users.email})`, input.email),
+              input.email
+                ? eq(sql`lower(${users.email})`, input.email)
+                : undefined,
               isNull(users.deactivatedAt),
               input.userId ? eq(users.id, input.userId) : undefined,
             ),
@@ -5804,7 +5852,7 @@ export async function createApp(options: AppOptions) {
           throw new HttpError(
             404,
             "user_not_found",
-            "No local account has that email address",
+            "No matching active account",
           );
         await addWorkspaceMembership(tx, {
           workspaceId,
@@ -5838,7 +5886,8 @@ export async function createApp(options: AppOptions) {
           );
         }
       }
-      return reply.code(201).send(member);
+      const { email: _email, ...publicMember } = member;
+      return reply.code(201).send(publicMember);
     });
 
     async function ensureAnotherAdminRemains(
@@ -5882,7 +5931,6 @@ export async function createApp(options: AppOptions) {
           const [current] = await tx
             .select({
               id: users.id,
-              email: users.email,
               name: users.name,
               avatarUrl: users.avatarDataUrl,
               roles: workspaceMemberships.roles,
@@ -12184,7 +12232,7 @@ export async function createApp(options: AppOptions) {
           },
           request.id,
           assistance
-            ? assistanceMetadata(user.email, assistance)
+            ? assistanceMetadata(user.name, assistance)
             : previous
               ? {
                   sourceDraftId: previous.id,
@@ -12250,8 +12298,9 @@ export async function createApp(options: AppOptions) {
         );
         if (!draft.independentlyAuthored) {
           const [assisted] = await db
-            .select({ metadata: auditEvents.metadata })
+            .select({ metadata: auditEvents.metadata, name: users.name })
             .from(auditEvents)
+            .leftJoin(users, eq(users.id, auditEvents.actorId))
             .where(
               and(
                 eq(auditEvents.workspaceId, workspaceId),
@@ -12269,7 +12318,12 @@ export async function createApp(options: AppOptions) {
           const history = contextDraftSchema.shape.assistance.safeParse(
             assisted?.metadata.assistance,
           );
-          if (history.success && history.data) result.assistance = history.data;
+          if (history.success && history.data) {
+            result.assistance = {
+              ...history.data,
+              requester: assisted?.name ?? "Former workspace member",
+            };
+          }
         }
         if (draft.findingSources.length) {
           const { filter } = await authorizeAnalysisRead(
@@ -12424,7 +12478,7 @@ export async function createApp(options: AppOptions) {
               targetId: draft.id,
               requestId: request.id,
               outcome: "succeeded",
-              metadata: assistanceMetadata(user.email, assistance),
+              metadata: assistanceMetadata(user.name, assistance),
             });
           }
           const findingSources = draft.findingSources;

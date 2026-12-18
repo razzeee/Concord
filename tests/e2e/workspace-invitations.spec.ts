@@ -54,6 +54,9 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
     },
   });
   expect(login.ok()).toBeTruthy();
+  const {
+    user: { name: ownerName },
+  } = await login.json();
   const credentials = { email, password: `writer-${suffix}-password` };
   expect(
     (
@@ -109,7 +112,7 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   const account = form.getByLabel("Account", { exact: true });
   await account.click();
   await page.getByLabel("Search accounts").fill(email);
-  await page.getByRole("option").filter({ hasText: email }).click();
+  await page.getByRole("option", { name: "Sam" }).click();
   await expect(account).toContainText("Sam");
   await form.getByText("Product owner", { exact: true }).click();
   await form.getByText("Viewer", { exact: true }).click();
@@ -128,7 +131,7 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   await page.reload();
   await account.click();
   await page.getByLabel("Search accounts").fill(email);
-  const pending = page.getByRole("option").filter({ hasText: email });
+  const pending = page.getByRole("option", { name: /Sam/ });
   await expect(pending).toContainText("Invited");
   await pending.click();
   await form.getByRole("button", { name: "Revoke invitation" }).click();
@@ -146,6 +149,7 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   await expect(writer.locator(`a[href="/${slug}"]`).first()).toBeVisible();
   await Promise.all([page.goto(path), writer.goto(path)]);
   const title = writer.getByLabel("Title", { exact: true });
+  await expect(title).toBeEditable();
   await writer.clock.install();
   await writer.clock.pauseAt(new Date(Date.now() + 1000));
   await title.fill("Show itemized receipts");
@@ -160,7 +164,7 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   const change = writer
     .getByRole("alert")
     .filter({ hasText: "The saved draft changed" });
-  await expect(change).toContainText(owner, { timeout: 12000 });
+  await expect(change).toContainText(ownerName, { timeout: 12000 });
   await expect(title).toBeFocused();
   await expect(title).toHaveValue("Show itemized receipts");
   await expect(change).toContainText("Show printable receipts");
@@ -181,12 +185,12 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
     { timeout: 12000 },
   );
   await expect(
-    page.getByText(`Last saved by ${email}`, { exact: false }),
+    page.getByText("Last saved by Sam", { exact: false }),
   ).toBeVisible();
   await page.goto(`/${slug}/members`);
   await page
     .getByRole("article")
-    .filter({ hasText: email })
+    .filter({ hasText: "Sam" })
     .getByRole("button", { name: "Remove" })
     .click();
   await page

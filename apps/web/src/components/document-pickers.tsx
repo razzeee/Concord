@@ -2,6 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { useMemo, useState } from "react";
 import {
   artifactRelationshipTypeSchema,
+  idSchema,
   type ArtifactCollection,
   type ArtifactRelationshipType,
 } from "@concord/contracts";
@@ -24,7 +25,7 @@ const relationshipTypes = artifactRelationshipTypeSchema.options;
 
 export function useWorkspaceMembersDirectory(workspaceId: string) {
   const session = concord.useGetApiSession(sessionOptions);
-  const membersQuery = concord.useGetApiWorkspacesWorkspaceIdMembers(
+  const membersQuery = concord.useGetApiWorkspacesWorkspaceIdMemberIdentities(
     workspaceId,
     {
       query: {
@@ -35,29 +36,30 @@ export function useWorkspaceMembersDirectory(workspaceId: string) {
   );
 
   return useMemo(() => {
-    const byEmail = new Map<
-      string,
-      { id: string; name: string; email: string }
-    >();
-    for (const member of membersQuery.data ?? []) {
-      byEmail.set(member.email.toLowerCase(), {
-        id: member.id,
-        name: member.name,
-        email: member.email,
-      });
-    }
+    const byId = new Map(
+      (membersQuery.data ?? []).map((member) => [member.id, member]),
+    );
     const me = session.data?.user;
-    if (me && !byEmail.has(me.email.toLowerCase())) {
-      byEmail.set(me.email.toLowerCase(), {
-        id: me.id,
-        name: me.name,
-        email: me.email,
-      });
-    }
-    const list = [...byEmail.values()].sort((a, b) =>
+    if (me) byId.set(me.id, { id: me.id, name: me.name });
+    const list = [...byId.values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     );
-    return { list, byEmail, currentUserEmail: me?.email ?? "" };
+    const ownerLabel = (owner: string) => {
+      if (me && owner.toLowerCase() === me.email.toLowerCase()) return me.name;
+      return (
+        byId.get(owner.toLowerCase())?.name ??
+        (idSchema.safeParse(owner).success || owner.includes("@")
+          ? "Workspace member"
+          : owner)
+      );
+    };
+    return {
+      list,
+      byId,
+      ownerLabel,
+      currentUserId: me?.id ?? "",
+      currentUserEmail: me?.email ?? "",
+    };
   }, [membersQuery.data, session.data?.user]);
 }
 
@@ -68,24 +70,22 @@ export function OwnerChips({
 }: {
   workspaceId: string;
   owners: string[];
-  onSelectOwner?: (email: string) => void;
+  onSelectOwner?: (owner: string) => void;
 }) {
-  const { byEmail } = useWorkspaceMembersDirectory(workspaceId);
+  const { ownerLabel } = useWorkspaceMembersDirectory(workspaceId);
   if (!owners.length) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
-      {owners.map((email) => {
-        const member = byEmail.get(email.toLowerCase());
-        const label = member?.name || email;
-        return onSelectOwner ? (
+      {owners.map((owner) => {
+        const label = ownerLabel(owner);
+        return onSelectOwner && !owner.includes("@") ? (
           <button
-            key={email}
+            key={owner}
             type="button"
-            title={email}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onSelectOwner(email);
+              onSelectOwner(owner);
             }}
             className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
           >
@@ -94,9 +94,8 @@ export function OwnerChips({
           </button>
         ) : (
           <Badge
-            key={email}
+            key={owner}
             variant="outline"
-            title={email}
             className="gap-1 font-normal text-2xs"
           >
             <UserIcon className="size-2.5 text-muted-foreground" />
@@ -119,39 +118,39 @@ export function OwnerPicker({
   onChange: (owners: string[]) => void;
   id?: string;
 }) {
-  const { list, byEmail } = useWorkspaceMembersDirectory(workspaceId);
-  const [customEmail, setCustomEmail] = useState("");
+  const { list, byId, ownerLabel } = useWorkspaceMembersDirectory(workspaceId);
+  const [customOwner, setCustomOwner] = useState("");
   const normalizedSelected = new Set(value.map((e) => e.toLowerCase()));
 
-  const toggle = (email: string) => {
-    if (normalizedSelected.has(email.toLowerCase())) {
+  const toggle = (owner: string) => {
+    if (normalizedSelected.has(owner.toLowerCase())) {
       onChange(
-        value.filter((item) => item.toLowerCase() !== email.toLowerCase()),
+        value.filter((item) => item.toLowerCase() !== owner.toLowerCase()),
       );
     } else {
-      onChange([...value, email]);
+      onChange([...value, owner]);
     }
   };
 
   const addCustom = () => {
-    const trimmed = customEmail.trim();
+    const trimmed = customOwner.trim();
     if (!trimmed) return;
     if (!normalizedSelected.has(trimmed.toLowerCase())) {
       onChange([...value, trimmed]);
     }
-    setCustomEmail("");
+    setCustomOwner("");
   };
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-1.5">
         {list.map((member) => {
-          const active = normalizedSelected.has(member.email.toLowerCase());
+          const active = normalizedSelected.has(member.id);
           return (
             <button
-              key={member.email}
+              key={member.id}
               type="button"
-              onClick={() => toggle(member.email)}
+              onClick={() => toggle(member.id)}
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${
                 active
                   ? "border-primary bg-primary/10 font-medium text-foreground"
@@ -160,19 +159,18 @@ export function OwnerPicker({
             >
               <UserIcon className="size-3" />
               <span>{member.name}</span>
-              <span className="text-2xs opacity-70">{member.email}</span>
             </button>
           );
         })}
         {value
-          .filter((email) => !byEmail.has(email.toLowerCase()))
-          .map((email) => (
-            <Badge key={email} variant="secondary" className="gap-1">
-              <span>{email}</span>
+          .filter((owner) => !byId.has(owner.toLowerCase()))
+          .map((owner) => (
+            <Badge key={owner} variant="secondary" className="gap-1">
+              <span>{ownerLabel(owner)}</span>
               <button
                 type="button"
-                aria-label={`Remove ${email}`}
-                onClick={() => toggle(email)}
+                aria-label={`Remove ${ownerLabel(owner)}`}
+                onClick={() => toggle(owner)}
                 className="ml-0.5 rounded hover:text-destructive"
               >
                 <XIcon className="size-3" />
@@ -183,9 +181,9 @@ export function OwnerPicker({
       <div className="flex gap-2">
         <Input
           id={id}
-          value={customEmail}
-          onChange={(e) => setCustomEmail(e.target.value)}
-          placeholder="Add another owner email (optional)..."
+          value={customOwner}
+          onChange={(e) => setCustomOwner(e.target.value)}
+          placeholder="Add another owner (optional)"
           className="h-8 text-xs"
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -198,7 +196,7 @@ export function OwnerPicker({
           type="button"
           size="sm"
           variant="outline"
-          disabled={!customEmail.trim()}
+          disabled={!customOwner.trim()}
           onClick={addCustom}
         >
           Add

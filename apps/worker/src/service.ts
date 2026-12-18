@@ -47,7 +47,10 @@ import {
   expireQueuedBrowserChecks,
   reconcileStaleCommands,
 } from "@concord/commands/execution";
-import { commandReviewExpiryJobSchema } from "@concord/contracts";
+import {
+  commandReviewExpiryJobSchema,
+  sharedDisplayNameSchema,
+} from "@concord/contracts";
 import { commandRequests } from "@concord/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
 import {
@@ -4575,7 +4578,7 @@ export async function processContextDraftPublication(
           .limit(1)
       : [];
     const [author] = await tx
-      .select({ name: users.name, email: users.email })
+      .select({ name: users.name })
       .from(users)
       .where(eq(users.id, data.requestedByUserId))
       .limit(1);
@@ -5019,8 +5022,8 @@ export async function processContextDraftPublication(
         path: prepared.draft.path,
         content: prepared.draft.renderedMarkdown,
         authoredAt: prepared.draft.publishRequestedAt!.toISOString(),
-        authorName: prepared.author.name,
-        authorEmail: prepared.author.email,
+        authorName: sharedDisplayNameSchema.parse(prepared.author.name),
+        authorEmail: "concord@concord.invalid",
         advanceSource: Boolean(update) || prepared.mode === "direct",
       });
       if (observedHead && result.revision !== observedHead)

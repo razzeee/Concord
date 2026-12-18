@@ -1598,7 +1598,7 @@ describe.skipIf(!url)(
             username: "x-access-token",
             branch,
             expectedBranchHead: "",
-            author: { email: engineerEmail },
+            author: { email: "concord@concord.invalid" },
           });
           const result = await localPush({
             ...input,
@@ -1662,7 +1662,7 @@ describe.skipIf(!url)(
         expect(head).toMatch(/^[a-f0-9]{40}$/);
         expect(await readHead()).toBe(`${head}\trefs/heads/${branch}`);
         expect(await git("show", "-s", "--format=%ae", head)).toBe(
-          engineerEmail,
+          "concord@concord.invalid",
         );
         expect(requests).toBe(0);
         writable = true;
@@ -4274,7 +4274,6 @@ describe.skipIf(!url)(
               initiator: {
                 id: engineerId,
                 name: "Engineer",
-                email: "engineer@example.test",
               },
             },
           ),
@@ -5702,7 +5701,10 @@ describe.skipIf(!url)(
             expect(pushed.statusCode, pushed.body).toBe(200);
             expect(push).toHaveBeenCalledExactlyOnceWith(
               expect.objectContaining({
-                author: { name: "PAT Teammate", email: teammateEmail },
+                author: {
+                  name: "PAT Teammate",
+                  email: "concord@concord.invalid",
+                },
                 branch: "proposed",
                 expectedBranchHead: proposed,
                 repositoryUrl: `${baseUrl}/${repo.fullName}.git`,

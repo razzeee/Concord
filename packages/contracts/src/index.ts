@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { sharedDisplayNameSchema } from "./shared-identity.js";
+export { sharedDisplayNameSchema } from "./shared-identity.js";
 export * from "./remote-catalog.js";
 export * from "./gaps.js";
 import { adminUserOidcIdentitySchema } from "./admin.js";
@@ -270,7 +272,13 @@ export const personalRunnerPreferenceSchema = z.strictObject({
   runnerId: idSchema.nullable(),
 });
 export const personalRunnerChoicesSchema = z.object({
-  grants: z.array(personalRunnerGrantSchema.extend({ id: idSchema })),
+  grants: z.array(
+    z.object({
+      id: idSchema,
+      runnerId: idSchema,
+      memberName: sharedDisplayNameSchema.nullable(),
+    }),
+  ),
   available: z.array(
     z.object({
       id: idSchema,
@@ -301,8 +309,7 @@ export const healthSchema = z.object({
 
 export const actorSchema = z.object({
   id: z.string(),
-  name: z.string(),
-  email: z.string(),
+  name: sharedDisplayNameSchema,
 });
 export type Actor = z.infer<typeof actorSchema>;
 export const userSchema = z.object({
@@ -721,12 +728,16 @@ const organizationRoleSchema = z.enum(["member", "admin", "owner"]);
 export type OrganizationRole = z.infer<typeof organizationRoleSchema>;
 export const changeOrganizationRoleSchema = z
   .object({
-    email: z.string().trim().email().toLowerCase(),
+    email: z.string().trim().email().toLowerCase().optional(),
+    userId: idSchema.optional(),
     role: organizationRoleSchema.nullable(),
     expectedRole: organizationRoleSchema.nullable(),
     retainWorkspaceIds: z.array(idSchema).optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.userId || value.email, {
+    message: "An account is required",
+  });
 export const createOrganizationSchema = z
   .object({ name: z.string().trim().min(2).max(100) })
   .strict();
@@ -741,7 +752,7 @@ export const organizationListSchema = z.object({
       members: z.array(
         z.object({
           id: idSchema,
-          email: z.string(),
+          name: sharedDisplayNameSchema,
           role: organizationRoleSchema,
           directAssignments: z.array(
             z.object({
@@ -810,8 +821,9 @@ export const updateWorkspaceSchema = z
   );
 
 export const workspaceMemberSchema = userSchema
-  .pick({ id: true, email: true, name: true, avatarUrl: true })
+  .pick({ id: true, avatarUrl: true })
   .extend({
+    name: sharedDisplayNameSchema,
     roles: workspaceRolesSchema,
     organizationRole: organizationRoleSchema.nullable().optional(),
     inheritedOnly: z.boolean().optional(),
@@ -823,17 +835,21 @@ export const memberSearchSchema = z.object({
   query: z.string().trim().max(320),
 });
 export const memberOptionSchema = userSchema
-  .pick({ id: true, name: true, email: true })
-  .extend({ pending: z.boolean() });
-export const addWorkspaceMemberSchema = z.object({
+  .pick({ id: true })
+  .extend({ name: sharedDisplayNameSchema, pending: z.boolean() });
+const workspaceMemberTarget = z.object({
   userId: idSchema.optional(),
-  email: z.string().trim().toLowerCase().email(),
-  roles: workspaceRolesSchema,
+  email: z.string().trim().toLowerCase().email().optional(),
 });
-export const revokeWorkspaceInvitationSchema = addWorkspaceMemberSchema.pick({
-  userId: true,
-  email: true,
-});
+const hasMemberTarget = (value: z.infer<typeof workspaceMemberTarget>) =>
+  Boolean(value.userId || value.email);
+export const addWorkspaceMemberSchema = workspaceMemberTarget
+  .extend({ roles: workspaceRolesSchema })
+  .refine(hasMemberTarget, { message: "An account is required" });
+export const revokeWorkspaceInvitationSchema = workspaceMemberTarget.refine(
+  hasMemberTarget,
+  { message: "An account is required" },
+);
 export const workspaceInvitationSchema = z.object({
   id: idSchema,
   workspaceId: idSchema,
@@ -1603,7 +1619,7 @@ export type CommentDecision = z.infer<typeof commentDecisionSchema>;
 export const storyCommentSchema = z.object({
   id: idSchema,
   replyTo: idSchema.optional(),
-  author: z.string(),
+  author: sharedDisplayNameSchema,
   text: z.string(),
   createdAt: z.string(),
 });
@@ -2161,7 +2177,7 @@ export const contextReviewSchema = z
         z.object({
           previous: contextReviewRevisionSchema,
           revision: contextReviewRevisionSchema,
-          author: z.string().nullable(),
+          author: sharedDisplayNameSchema.nullable(),
           at: z.string().datetime(),
         }),
       )
@@ -2224,7 +2240,9 @@ export const publicationFailureCodeSchema = z.enum([
 ]);
 export const contextDraftSchema = z
   .object({
-    assistance: storySourcesSchema.extend({ requester: z.string() }).optional(),
+    assistance: storySourcesSchema
+      .extend({ requester: sharedDisplayNameSchema })
+      .optional(),
     findingSources: z
       .array(
         findingSelectionSchema.extend({
@@ -2233,7 +2251,7 @@ export const contextDraftSchema = z
       )
       .optional(),
     mergeReceipt: draftMergeReceiptSchema.optional(),
-    savedBy: z.string().nullable().optional(),
+    savedBy: sharedDisplayNameSchema.nullable().optional(),
     existing: z.boolean().optional(),
     updatedReviewNumber: z.number().int().positive().optional(),
     reviewUpdate: reviewUpdateSchema.optional(),
@@ -3883,11 +3901,16 @@ export const questionDelegationSchema = z.object({
   source: z.string(),
 });
 export type QuestionDelegation = z.infer<typeof questionDelegationSchema>;
+const workbenchQuestionSignalV1ActorSchema = actorSchema.extend({
+  email: z.string(),
+});
 export const workbenchQuestionSignalSchema = z.discriminatedUnion("kind", [
   questionResponseSchema.options[0],
   questionResponseSchema.options[1].extend({
-    delegation: questionDelegationSchema.optional(),
-    author: actorSchema.optional(),
+    delegation: questionDelegationSchema
+      .extend({ initiator: workbenchQuestionSignalV1ActorSchema })
+      .optional(),
+    author: workbenchQuestionSignalV1ActorSchema.optional(),
     respondedAt: z.iso.datetime().optional(),
   }),
 ]);
@@ -3988,7 +4011,7 @@ export const workbenchSearchPageSchema = z.object({
       kind: z.enum(["user", "assistant", "question"]),
       passage: z.string(),
       prompt: z.string().optional(),
-      speaker: z.string(),
+      speaker: sharedDisplayNameSchema,
       timestamp: z.iso.datetime(),
       thread: workbenchThreadSchema
         .pick({ id: true, number: true, title: true, status: true })

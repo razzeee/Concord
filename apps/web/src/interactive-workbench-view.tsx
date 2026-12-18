@@ -145,7 +145,6 @@ import {
 import {
   Item,
   ItemContent,
-  ItemDescription,
   ItemGroup,
   ItemMedia,
   ItemSeparator,
@@ -240,12 +239,12 @@ type InteractiveThreadResponse = Awaited<
 >;
 type InteractiveThreadView = InteractiveThreadResponse["view"];
 type WorkbenchThreadViewer = InteractiveThreadResponse["viewers"][number];
-function initialsFor(name: string, email?: string): string {
+function initialsFor(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
   }
-  const source = parts[0] || email || "U";
+  const source = parts[0] || "U";
   return source.slice(0, 2).toUpperCase();
 }
 
@@ -255,7 +254,7 @@ function UserAvatar({
   avatarUrl,
 }: {
   workspaceId: string;
-  user: { id: string; name: string; email?: string };
+  user: { id: string; name: string };
   avatarUrl?: string | null | undefined;
 }) {
   return (
@@ -266,7 +265,7 @@ function UserAvatar({
         avatarUrl={avatarUrl}
       />
       <AvatarFallback className="bg-primary/10 text-4xs font-semibold text-primary">
-        {initialsFor(user.name, user.email)}
+        {initialsFor(user.name)}
       </AvatarFallback>
     </Avatar>
   );
@@ -322,9 +321,7 @@ function CoViewerPresenceStack({
                   workspaceId={workspaceId}
                   identity={viewer.id}
                 />
-                <AvatarFallback>
-                  {initialsFor(viewer.name, viewer.email)}
-                </AvatarFallback>
+                <AvatarFallback>{initialsFor(viewer.name)}</AvatarFallback>
               </Avatar>
             ))}
             {overflow > 0 ? (
@@ -350,18 +347,11 @@ function CoViewerPresenceStack({
                     workspaceId={workspaceId}
                     identity={viewer.id}
                   />
-                  <AvatarFallback>
-                    {initialsFor(viewer.name, viewer.email)}
-                  </AvatarFallback>
+                  <AvatarFallback>{initialsFor(viewer.name)}</AvatarFallback>
                 </Avatar>
               </ItemMedia>
               <ItemContent className="min-w-0">
                 <ItemTitle>{viewer.name}</ItemTitle>
-                {viewer.email ? (
-                  <ItemDescription className="truncate">
-                    {viewer.email}
-                  </ItemDescription>
-                ) : null}
               </ItemContent>
               <span
                 className="size-1.5 shrink-0 rounded-full bg-success"
@@ -2750,11 +2740,7 @@ export function InteractiveWorkbenchPanel({
                     {thread.createdBy ? (
                       <span
                         className="inline-flex items-center gap-1 text-muted-foreground"
-                        title={
-                          thread.createdBy.email
-                            ? `Started by ${thread.createdBy.name} (${thread.createdBy.email})`
-                            : `Started by ${thread.createdBy.name}`
-                        }
+                        title={`Started by ${thread.createdBy.name}`}
                       >
                         <span aria-hidden="true">·</span>
                         <UserAvatar

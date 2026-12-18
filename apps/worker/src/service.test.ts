@@ -10000,7 +10000,7 @@ integration("workspace worker durability", () => {
       );
       expect(
         git("--git-dir", remote, "show", "-s", "--format=%ae", nextHead),
-      ).toBe("worker@example.com");
+      ).toBe("concord@concord.invalid");
       expect(
         git("--git-dir", remote, "show", `${nextHead}:${fixture.path}`),
       ).toBe(candidate!.renderedMarkdown.trimEnd());

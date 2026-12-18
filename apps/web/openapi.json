@@ -21057,15 +21057,11 @@
                           },
                           "name": {
                             "type": "string"
-                          },
-                          "email": {
-                            "type": "string"
                           }
                         },
                         "required": [
                           "id",
-                          "name",
-                          "email"
+                          "name"
                         ],
                         "additionalProperties": false
                       },
@@ -21688,15 +21684,11 @@
                           },
                           "name": {
                             "type": "string"
-                          },
-                          "email": {
-                            "type": "string"
                           }
                         },
                         "required": [
                           "id",
-                          "name",
-                          "email"
+                          "name"
                         ],
                         "additionalProperties": false
                       }
@@ -22019,15 +22011,11 @@
                             },
                             "name": {
                               "type": "string"
-                            },
-                            "email": {
-                              "type": "string"
                             }
                           },
                           "required": [
                             "id",
-                            "name",
-                            "email"
+                            "name"
                           ],
                           "additionalProperties": false
                         },
@@ -22456,15 +22444,11 @@
                                   },
                                   "name": {
                                     "type": "string"
-                                  },
-                                  "email": {
-                                    "type": "string"
                                   }
                                 },
                                 "required": [
                                   "id",
-                                  "name",
-                                  "email"
+                                  "name"
                                 ],
                                 "additionalProperties": false
                               },
@@ -22525,15 +22509,11 @@
                                       },
                                       "name": {
                                         "type": "string"
-                                      },
-                                      "email": {
-                                        "type": "string"
                                       }
                                     },
                                     "required": [
                                       "id",
-                                      "name",
-                                      "email"
+                                      "name"
                                     ],
                                     "additionalProperties": false
                                   },
@@ -24764,9 +24744,6 @@
                           "name": {
                             "type": "string"
                           },
-                          "email": {
-                            "type": "string"
-                          },
                           "connectedAt": {
                             "type": "string"
                           }
@@ -24774,7 +24751,6 @@
                         "required": [
                           "id",
                           "name",
-                          "email",
                           "connectedAt"
                         ],
                         "additionalProperties": false
@@ -24985,15 +24961,11 @@
                               },
                               "name": {
                                 "type": "string"
-                              },
-                              "email": {
-                                "type": "string"
                               }
                             },
                             "required": [
                               "id",
-                              "name",
-                              "email"
+                              "name"
                             ],
                             "additionalProperties": false
                           },
@@ -27710,15 +27682,11 @@
                               },
                               "name": {
                                 "type": "string"
-                              },
-                              "email": {
-                                "type": "string"
                               }
                             },
                             "required": [
                               "id",
-                              "name",
-                              "email"
+                              "name"
                             ],
                             "additionalProperties": false
                           },
@@ -27779,15 +27747,11 @@
                                   },
                                   "name": {
                                     "type": "string"
-                                  },
-                                  "email": {
-                                    "type": "string"
                                   }
                                 },
                                 "required": [
                                   "id",
-                                  "name",
-                                  "email"
+                                  "name"
                                 ],
                                 "additionalProperties": false
                               },
@@ -28064,15 +28028,11 @@
                               },
                               "name": {
                                 "type": "string"
-                              },
-                              "email": {
-                                "type": "string"
                               }
                             },
                             "required": [
                               "id",
-                              "name",
-                              "email"
+                              "name"
                             ],
                             "additionalProperties": false
                           },
@@ -28133,15 +28093,11 @@
                                   },
                                   "name": {
                                     "type": "string"
-                                  },
-                                  "email": {
-                                    "type": "string"
                                   }
                                 },
                                 "required": [
                                   "id",
-                                  "name",
-                                  "email"
+                                  "name"
                                 ],
                                 "additionalProperties": false
                               },
@@ -32950,11 +32906,6 @@
                         "type": "string",
                         "minLength": 1
                       },
-                      "userEmail": {
-                        "type": "string",
-                        "format": "email",
-                        "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
-                      },
                       "name": {
                         "type": "string",
                         "minLength": 1,
@@ -33037,7 +32988,6 @@
                       "workspaceId",
                       "userId",
                       "userName",
-                      "userEmail",
                       "name",
                       "tokenPrefix",
                       "scopes",
@@ -33229,11 +33179,6 @@
                           "type": "string",
                           "minLength": 1
                         },
-                        "userEmail": {
-                          "type": "string",
-                          "format": "email",
-                          "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
-                        },
                         "name": {
                           "type": "string",
                           "minLength": 1,
@@ -33316,7 +33261,6 @@
                         "workspaceId",
                         "userId",
                         "userName",
-                        "userEmail",
                         "name",
                         "tokenPrefix",
                         "scopes",
@@ -44780,33 +44724,27 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
                           "runnerId": {
                             "type": "string",
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
-                          "email": {
-                            "anyOf": [
-                              {
-                                "type": "string",
-                                "format": "email",
-                                "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
-                              },
-                              {
-                                "type": "null"
-                              }
+                          "memberName": {
+                            "type": [
+                              "string",
+                              "null"
                             ]
-                          },
-                          "id": {
-                            "type": "string",
-                            "format": "uuid",
-                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           }
                         },
                         "required": [
+                          "id",
                           "runnerId",
-                          "email",
-                          "id"
+                          "memberName"
                         ],
                         "additionalProperties": false
                       }
@@ -49773,7 +49711,7 @@
                                   "format": "uuid",
                                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                                 },
-                                "email": {
+                                "name": {
                                   "type": "string"
                                 },
                                 "role": {
@@ -49824,7 +49762,7 @@
                               },
                               "required": [
                                 "id",
-                                "email",
+                                "name",
                                 "role",
                                 "directAssignments"
                               ],
@@ -50168,6 +50106,11 @@
                     "format": "email",
                     "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
+                  "userId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "role": {
                     "anyOf": [
                       {
@@ -50208,7 +50151,6 @@
                   }
                 },
                 "required": [
-                  "email",
                   "role",
                   "expectedRole"
                 ],
@@ -57068,6 +57010,133 @@
         }
       }
     },
+    "/api/workspaces/{workspaceId}/member-identities": {
+      "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspaceId}/members": {
       "get": {
         "parameters": [
@@ -57100,20 +57169,14 @@
                         "format": "uuid",
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       },
-                      "email": {
-                        "type": "string",
-                        "format": "email",
-                        "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
-                      },
-                      "name": {
-                        "type": "string",
-                        "minLength": 1
-                      },
                       "avatarUrl": {
                         "type": [
                           "string",
                           "null"
                         ]
+                      },
+                      "name": {
+                        "type": "string"
                       },
                       "roles": {
                         "minItems": 1,
@@ -57175,7 +57238,6 @@
                     },
                     "required": [
                       "id",
-                      "email",
                       "name",
                       "roles",
                       "aiValidationEnabled"
@@ -57303,7 +57365,6 @@
                   }
                 },
                 "required": [
-                  "email",
                   "roles"
                 ]
               }
@@ -57338,20 +57399,14 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
-                    "email": {
-                      "type": "string",
-                      "format": "email",
-                      "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
-                    },
-                    "name": {
-                      "type": "string",
-                      "minLength": 1
-                    },
                     "avatarUrl": {
                       "type": [
                         "string",
                         "null"
                       ]
+                    },
+                    "name": {
+                      "type": "string"
                     },
                     "roles": {
                       "minItems": 1,
@@ -57413,7 +57468,6 @@
                   },
                   "required": [
                     "id",
-                    "email",
                     "name",
                     "roles",
                     "aiValidationEnabled"
@@ -57558,13 +57612,7 @@
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       },
                       "name": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "email": {
-                        "type": "string",
-                        "format": "email",
-                        "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                        "type": "string"
                       },
                       "pending": {
                         "type": "boolean"
@@ -57573,7 +57621,6 @@
                     "required": [
                       "id",
                       "name",
-                      "email",
                       "pending"
                     ],
                     "additionalProperties": false
@@ -57701,7 +57748,6 @@
                   }
                 },
                 "required": [
-                  "email",
                   "roles"
                 ]
               }
@@ -57829,10 +57875,7 @@
                     "format": "email",
                     "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   }
-                },
-                "required": [
-                  "email"
-                ]
+                }
               }
             }
           }
@@ -58281,20 +58324,14 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
-                    "email": {
-                      "type": "string",
-                      "format": "email",
-                      "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
-                    },
-                    "name": {
-                      "type": "string",
-                      "minLength": 1
-                    },
                     "avatarUrl": {
                       "type": [
                         "string",
                         "null"
                       ]
+                    },
+                    "name": {
+                      "type": "string"
                     },
                     "roles": {
                       "minItems": 1,
@@ -58356,7 +58393,6 @@
                   },
                   "required": [
                     "id",
-                    "email",
                     "name",
                     "roles",
                     "aiValidationEnabled"

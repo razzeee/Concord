@@ -16,7 +16,6 @@ import * as pi from "./pi-durable.js";
 const authors = ["Alice", "Bob"].map((name, i) => ({
   id: `00000000-0000-4000-8000-00000000000${i}`,
   name,
-  email: `${name}@example.com`,
 }));
 const questions = [
   {

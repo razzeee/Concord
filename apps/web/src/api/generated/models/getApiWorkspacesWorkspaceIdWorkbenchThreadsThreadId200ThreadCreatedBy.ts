@@ -8,5 +8,4 @@
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadCreatedBy = {
   id: string;
   name: string;
-  email: string;
 };

@@ -8,5 +8,4 @@
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemDelegationInitiator = {
   id: string;
   name: string;
-  email: string;
 };
