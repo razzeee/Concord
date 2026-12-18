@@ -55,7 +55,6 @@ import {
   createRootRoute,
   createRoute,
   useLocation,
-  useMatchRoute,
   createRouter,
   Link,
   Navigate,
@@ -4194,21 +4193,20 @@ function WorkbenchThreadPage() {
   const { threadNumber } = workbenchThreadRoute.useParams();
   const { draft, findingDraft, findingRequest, message, diff } =
     workbenchThreadRoute.useSearch();
-  const matchRoute = useMatchRoute();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
   const handleClearDraftAndMessage = useCallback(() => {
     const to = "/$workspaceSlug/workbench/$threadNumber";
     const params = { workspaceSlug, threadNumber };
-    if (!matchRoute({ to, params })) return;
+    if (!router.matchRoute({ to, params })) return;
     void navigate({
       to,
       params,
       search: (previous: WorkbenchRouteSearch) => ({ diff: previous.diff }),
       replace: true,
     });
-  }, [matchRoute, navigate, workspaceSlug, threadNumber]);
+  }, [navigate, workspaceSlug, threadNumber]);
   return (
     <WorkspaceShell workspace={workspace} active="workbench">
       <AgentWorkbenchView
