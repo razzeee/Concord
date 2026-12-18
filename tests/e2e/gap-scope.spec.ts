@@ -338,7 +338,7 @@ test("Find gaps is available on Gaps and Documents and starts the chosen scope",
   await expect(view).toContainText("1 published story");
   await expect(
     view.getByRole("link", { name: /Lunar eclipse notification/ }),
-  ).toHaveAttribute("href", `/atlas/gaps?gap=${foundGapId}`);
+  ).toHaveAttribute("href", `/atlas/gaps/${foundGapId}`);
   status = "completed";
   await page.reload();
   await expect(view).toContainText("Scan complete");

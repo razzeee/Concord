@@ -227,6 +227,7 @@ import { projectStoryMarkdown } from "@concord/context/story";
 import { decideAnalysisRead, decideWorkspaceAction } from "@concord/policy";
 import {
   artifactNavigationSearch,
+  gapDestination,
   productNavigation,
   restoreEditSearch,
   authoringOrigin,
@@ -1057,7 +1058,15 @@ const gapsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/gaps",
   validateSearch: gapSearch,
+  beforeLoad: ({ search, params: { workspaceSlug } }) => {
+    const destination = gapDestination(workspaceSlug, search);
+    if (destination) throw redirect({ ...destination, replace: true });
+  },
   component: GapsPage,
+});
+const gapDetailRoute = createRoute({
+  getParentRoute: () => gapsRoute,
+  path: "$gapId",
 });
 const gapScanHistoryRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
@@ -1261,7 +1270,7 @@ const routeTree = rootRoute.addChildren([
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
       productModuleRoute,
-      gapsRoute,
+      gapsRoute.addChildren([gapDetailRoute]),
       gapScanHistoryRoute,
       newGapScanRoute,
       gapScanDetailsRoute,
