@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
+import { Group, Panel, usePanelRef } from "react-resizable-panels";
+import { ResizeHandle } from "@/components/ui/resize-handle";
 import { cn } from "@/lib/utils";
 
 const widthKey = "concord.diffSheetWidth";
@@ -68,10 +69,7 @@ export function WorkbenchLayout({
       </Panel>
       {open && (
         <>
-          <Separator
-            aria-label="Resize diff panel"
-            className="w-1.5 bg-border/60 hover:bg-primary/60 focus:bg-primary active:bg-primary"
-          />
+          <ResizeHandle aria-label="Resize diff panel" className="w-1.5" />
           <Panel
             panelRef={panel}
             defaultSize={width}
