@@ -1911,7 +1911,8 @@ async function readJournalTranscript(
             attribution
               ? {
                   ...recorded,
-                  author: recorded.author ?? attribution.author,
+                  author:
+                    recorded.author ?? actorSchema.parse(attribution.author),
                   timestamp:
                     typeof details.respondedAt === "string"
                       ? recorded.timestamp

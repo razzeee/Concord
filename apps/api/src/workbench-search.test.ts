@@ -193,6 +193,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         model: object[],
         timestamp = "2026-10-10T09:00:00.000Z",
         data: object = {},
+        byTaskId?: number,
       ) {
         const journal = new DatabaseSync(file);
         try {
@@ -201,6 +202,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
             JSON.stringify({
               id,
               kind,
+              byTaskId,
               model: model.map((message) => ({
                 timestamp: Date.parse(timestamp),
                 ...message,
@@ -237,6 +239,48 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       baseUrl,
     }));
   }
+
+  test("normalizes the author of a recorded legacy question answer", async () => {
+    const thread = await createThread();
+    const [account] = await database.db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.id, ownerId));
+    const respondedAt = "2026-10-10T09:10:00.000Z";
+    thread.append(
+      2,
+      "pi.tool-result",
+      [
+        {
+          role: "toolResult",
+          toolName: "question",
+          toolCallId: "question-1",
+          isError: false,
+          content: [{ type: "text", text: "Use compatibility mode" }],
+          details: {
+            concordQuestion: {
+              answers: [{ prompt: "Which mode?", answer: "Compatibility" }],
+            },
+          },
+        },
+      ],
+      respondedAt,
+      {},
+      7,
+    );
+    const result = await interactive.readInteractiveTranscriptPage(
+      thread.storagePath,
+      async (taskId) => {
+        expect(taskId).toBe("7");
+        return { author: { id: ownerId, name: account!.email }, respondedAt };
+      },
+    );
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.author).toEqual({
+      id: ownerId,
+      name: "Workspace member",
+    });
+  });
 
   test("thread and attachment IDs grant neither reads nor edits across workspaces", async () => {
     const thread = await createThread(
@@ -483,14 +527,15 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       url: `/api/workspaces/${workspaceId}/workbench/threads/${shared.id}/entries/${item.linkId}`,
       headers: { cookie: readerCookie },
     });
-    expect(opened.json()).toMatchObject({
+    const transcript = opened.json();
+    expect(transcript).toMatchObject({
       items: [
         {
           text: "Inspect the windmill",
-          author: { id: "ghost", name: "Ghost" },
         },
       ],
     });
+    expect(transcript.items[0].author).toEqual({ id: "ghost", name: "Ghost" });
     expect(opened.body).not.toContain(author.id);
     await database.db.delete(users).where(eq(users.id, author.id));
   }, 15000);
