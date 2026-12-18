@@ -5,7 +5,11 @@ import * as concord from "@/api/generated/concord";
 import { loadWorkbenchThreads } from "@/lib/workbench-threads";
 import { toast } from "@/components/ui/toast";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { omitUndefined, type PatchWorkbenchThread } from "@concord/contracts";
+import {
+  omitUndefined,
+  type Actor,
+  type PatchWorkbenchThread,
+} from "@concord/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
@@ -254,7 +258,7 @@ function UserAvatar({
   avatarUrl,
 }: {
   workspaceId: string;
-  user: { id: string; name: string };
+  user: Actor;
   avatarUrl?: string | null | undefined;
 }) {
   return (

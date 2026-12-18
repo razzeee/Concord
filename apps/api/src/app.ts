@@ -123,10 +123,12 @@ import {
   personalRunnerPreferenceSchema,
   claimRunnerWorktreeSchema,
   finishRunnerWorktreeSchema,
+  sharedDisplayNameSchema,
   requestRunnerWorktreeSchema,
   runnerPulseSchema,
 } from "@concord/contracts";
 import { isLastOrganizationOwner } from "./organization-owners.js";
+import { documentOwners, workspaceAccounts } from "./document-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import {
   changeRunnerAccess,
@@ -1361,7 +1363,15 @@ export async function createApp(options: AppOptions) {
     async function publicDraft(
       draft: typeof contextDrafts.$inferSelect,
       operationId?: string,
+      ownerRefs?: Awaited<ReturnType<typeof documentOwners>>,
     ) {
+      const ownerDirectory =
+        ownerRefs ??
+        (await documentOwners(
+          db,
+          draft.workspaceId,
+          options.repositoryEncryptionKey,
+        ));
       const authorId = draft.lastSavedByUserId ?? draft.createdByUserId;
       const [author] = authorId
         ? await db
@@ -1435,14 +1445,14 @@ export async function createApp(options: AppOptions) {
         path: draft.path,
         baseRevision: draft.baseRevision,
         status: draft.status,
-        artifact: draft.artifact,
+        artifact: ownerDirectory.artifact(draft.artifact),
         markdown: draft.renderedMarkdown,
         publicationOperationId: draft.publicationOperationId,
         ...(draft.status === "draft" && draft.publicationError
           ? { publicationError: draftPublicationError(draft) }
           : {}),
         conflictRevision: draft.conflictRevision,
-        conflicts: draft.conflicts,
+        conflicts: ownerDirectory.conflicts(draft.conflicts),
         branch: draft.branch,
         publishedRevision: draft.publishedRevision,
         publishedMarkdown: draft.publishedMarkdown,
@@ -5387,30 +5397,10 @@ export async function createApp(options: AppOptions) {
           allowArchived: true,
           organizationSettings: true,
         });
-        const direct = db
-          .select({ id: workspaceMemberships.userId })
-          .from(workspaceMemberships)
-          .where(eq(workspaceMemberships.workspaceId, workspaceId));
-        const inherited = db
-          .select({ id: organizationMemberships.userId })
-          .from(organizationMemberships)
-          .innerJoin(
-            workspaceOwners,
-            eq(
-              workspaceOwners.organizationId,
-              organizationMemberships.organizationId,
-            ),
-          )
-          .where(eq(workspaceOwners.workspaceId, workspaceId));
         return db
           .select({ id: users.id, name: users.name })
           .from(users)
-          .where(
-            and(
-              isNull(users.deletedAt),
-              or(inArray(users.id, direct), inArray(users.id, inherited)),
-            ),
-          )
+          .where(workspaceAccounts(db, workspaceId))
           .orderBy(asc(users.name), asc(users.id));
       },
     );
@@ -5496,7 +5486,8 @@ export async function createApp(options: AppOptions) {
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
         await authorizeWorkspace(db, user.id, workspaceId, "members.manage");
-        const { query } = memberSearchSchema.parse(request.body);
+        const { query, roster } = memberSearchSchema.parse(request.body);
+        if (roster && !query) return [];
         const exact = eq(sql`lower(${users.email})`, query.toLowerCase());
         const pending = sql<boolean>`${workspaceInvitations.id} is not null`;
         return db
@@ -5539,15 +5530,25 @@ export async function createApp(options: AppOptions) {
           .where(
             and(
               isNull(users.deactivatedAt),
-              isNull(workspaceMemberships.userId),
-              user.isAdministrator
-                ? undefined
-                : or(
+              roster
+                ? and(
                     exact,
-                    pending,
-                    sql`${organizationMemberships.userId} is not null`,
+                    or(
+                      isNotNull(workspaceMemberships.userId),
+                      isNotNull(organizationMemberships.userId),
+                    ),
+                  )
+                : and(
+                    isNull(workspaceMemberships.userId),
+                    user.isAdministrator
+                      ? undefined
+                      : or(
+                          exact,
+                          pending,
+                          isNotNull(organizationMemberships.userId),
+                        ),
                   ),
-              query
+              query && !roster
                 ? or(
                     and(
                       sql`lower(trim(${users.name})) <> lower(${users.email})`,
@@ -9584,6 +9585,12 @@ export async function createApp(options: AppOptions) {
           request.query as Record<string, unknown>,
           context.access.capabilities as Capability[],
         );
+        const owners = await documentOwners(
+          db,
+          workspaceId,
+          options.repositoryEncryptionKey,
+        );
+        const filterOwners: string[] = [];
         const conditions = [context.visibleArtifacts];
         if (filters.feature) {
           conditions.push(eq(indexedContextArtifacts.type, "story"));
@@ -9606,13 +9613,40 @@ export async function createApp(options: AppOptions) {
           conditions.push(
             inArray(indexedContextArtifacts.status, filters.statuses),
           );
-        if (filters.owners.length > 0)
-          conditions.push(
-            sql`${indexedContextArtifacts.owners} && ARRAY[${sql.join(
-              filters.owners.map((owner) => sql`${owner}`),
-              sql`, `,
-            )}]::text[]`,
+        if (filters.owners.length > 0) {
+          const refs = new Set(
+            filters.owners.filter((owner) => !owner.includes("@")),
           );
+          const legacyEmails = new Set(
+            filters.owners
+              .filter((owner) => owner.includes("@"))
+              .map((owner) => owner.toLowerCase()),
+          );
+          const stored = await db
+            .selectDistinct({
+              owner: sql<string>`unnest(${indexedContextArtifacts.owners})`,
+            })
+            .from(indexedContextArtifacts)
+            .where(and(...conditions));
+          const matchingOwners = stored
+            .map(({ owner }) => owner)
+            .filter(
+              (owner) =>
+                refs.has(owners.publicRef(owner)) ||
+                legacyEmails.has(owner.trim().toLowerCase()),
+            );
+          filterOwners.push(
+            ...new Set([...refs, ...owners.project(matchingOwners)]),
+          );
+          conditions.push(
+            matchingOwners.length
+              ? sql`${indexedContextArtifacts.owners} && ARRAY[${sql.join(
+                  matchingOwners.map((owner) => sql`${owner}`),
+                  sql`, `,
+                )}]::text[]`
+              : sql`false`,
+          );
+        }
         if (filters.capabilities.length > 0)
           conditions.push(
             sql`${indexedContextArtifacts.capabilities} && ARRAY[${sql.join(
@@ -9647,13 +9681,14 @@ export async function createApp(options: AppOptions) {
         );
         return artifactCollectionSchema.parse({
           ...context.metadata,
-          filters,
+          filters: { ...filters, owners: filterOwners },
           artifacts: artifacts.map((artifact) => ({
             ...publicIndexedArtifact(
               artifact,
               edges.links,
               edges.relationships,
             ),
+            owners: owners.project(artifact.owners),
             ...(artifact.storyCreatedAt &&
               artifact.storyUpdatedAt && {
                 storyDates: {
@@ -9795,11 +9830,19 @@ export async function createApp(options: AppOptions) {
         target: relationship.target,
         targetPath: relationship.targetPath,
       });
+      const owners = await documentOwners(
+        db,
+        workspaceId,
+        options.repositoryEncryptionKey,
+      );
       return artifactDetailSchema.parse({
         historical: !context.run.current,
         connectionId: context.run.connectionId,
         ...context.metadata,
-        artifact: publicIndexedArtifact(artifact, ownLinks, relationships),
+        artifact: {
+          ...publicIndexedArtifact(artifact, ownLinks, relationships),
+          owners: owners.project(artifact.owners),
+        },
         backlinks,
         incomingRelationships: relationships
           .filter(
@@ -10014,17 +10057,25 @@ export async function createApp(options: AppOptions) {
             depth,
             relationshipTypes: types.length > 0 ? types : undefined,
           });
+          const owners = await documentOwners(
+            db,
+            workspaceId,
+            options.repositoryEncryptionKey,
+          );
           return artifactNeighborhoodSchema.parse({
             ...context.metadata,
             rootArtifactId: artifactId,
             depth,
             relationshipTypes: types,
             nodes: neighborhood.nodes.map((node) => ({
-              artifact: publicIndexedArtifact(
-                artifactsById.get(node.artifact.key)!,
-                links,
-                relationships,
-              ),
+              artifact: {
+                ...publicIndexedArtifact(
+                  artifactsById.get(node.artifact.key)!,
+                  links,
+                  relationships,
+                ),
+                owners: owners.project(node.artifact.owners),
+              },
               distance: node.distance,
             })),
             edges: neighborhood.edges.map((relationship) => ({
@@ -10108,11 +10159,18 @@ export async function createApp(options: AppOptions) {
           .select()
           .from(repositoryConnections)
           .where(eq(repositoryConnections.workspaceId, workspaceId));
+        const ownerRefs = await documentOwners(
+          db,
+          workspaceId,
+          options.repositoryEncryptionKey,
+        );
         return storyDraftCollectionSchema.parse({
           drafts: await Promise.all(
             rows.map((draft) =>
               publicDraft(
                 independent ? draft : withDraftStaleness(draft, connections),
+                undefined,
+                ownerRefs,
               ),
             ),
           ),
@@ -10493,9 +10551,16 @@ export async function createApp(options: AppOptions) {
         statuses.length > 0
           ? effective.filter((draft) => statuses.includes(draft.status))
           : effective;
+      const ownerRefs = await documentOwners(
+        db,
+        workspaceId,
+        options.repositoryEncryptionKey,
+      );
       return contextDraftCollectionSchema.parse({
         drafts: await Promise.all(
-          filtered.slice(0, limit).map((draft) => publicDraft(draft)),
+          filtered
+            .slice(0, limit)
+            .map((draft) => publicDraft(draft, undefined, ownerRefs)),
         ),
       });
     });
@@ -10676,8 +10741,10 @@ export async function createApp(options: AppOptions) {
       const original = source.artifacts.find(
         (item) => item.path === input.path,
       );
-      if (input.savedDraft) {
-        const draft = await loadDraft(userId, workspaceId, input.savedDraft.id);
+      const draft = input.savedDraft
+        ? await loadDraft(userId, workspaceId, input.savedDraft.id)
+        : undefined;
+      if (input.savedDraft && draft) {
         if (
           draft.path !== input.path ||
           (input.mergeReceiptId &&
@@ -10704,6 +10771,18 @@ export async function createApp(options: AppOptions) {
           "artifact_identity_changed",
           "Keep the published document's ID and type.",
         );
+      const ownerRefs = await documentOwners(
+        db,
+        workspaceId,
+        options.repositoryEncryptionKey,
+      );
+      const artifact = {
+        ...input.artifact,
+        owners: ownerRefs.restore(
+          input.artifact.owners,
+          (draft ?? reviewDraft)?.artifact.owners ?? original?.owners ?? [],
+        ),
+      };
       const change = {
         workspaceId,
         connectionId: source.connection.id,
@@ -10711,12 +10790,9 @@ export async function createApp(options: AppOptions) {
         baseRevision: source.revision,
         baseGeneration: source.connection.generation,
         baseSourceGeneration: source.connection.sourceGeneration,
-        artifact: input.artifact,
+        artifact,
         baseContent: base?.content ?? null,
-        renderedMarkdown: renderContextArtifact(
-          base?.content ?? "",
-          input.artifact,
-        ),
+        renderedMarkdown: renderContextArtifact(base?.content ?? "", artifact),
         ...(input.mergeReceiptId && { mergeReceiptId: input.mergeReceiptId }),
       };
       const hash = createHash("sha256")
@@ -10755,6 +10831,11 @@ export async function createApp(options: AppOptions) {
           user.id,
           workspaceId,
           draftAction(input.path),
+        );
+        const ownerRefs = await documentOwners(
+          db,
+          workspaceId,
+          options.repositoryEncryptionKey,
         );
         if (input.reviewUpdate) {
           const {
@@ -10804,7 +10885,13 @@ export async function createApp(options: AppOptions) {
             const merged = mergeContextDraft(
               input.path,
               base.content,
-              input.artifact,
+              {
+                ...input.artifact,
+                owners: ownerRefs.restore(
+                  input.artifact.owners,
+                  reviewed.artifact.owners,
+                ),
+              },
               reviewed.renderedMarkdown,
               current.capabilities,
             );
@@ -10812,8 +10899,8 @@ export async function createApp(options: AppOptions) {
               baseRevision: reviewed.baseRevision,
               existing: reviewed.baseContent !== null,
               reviewUpdate: { draftId: reviewed.id, head },
-              artifact: merged.artifact,
-              conflicts: merged.conflicts,
+              artifact: merged.artifact && ownerRefs.artifact(merged.artifact),
+              conflicts: ownerRefs.conflicts(merged.conflicts),
             };
           }
         }
@@ -10892,15 +10979,21 @@ export async function createApp(options: AppOptions) {
         const merged = mergeContextDraft(
           input.path,
           baseContent,
-          input.artifact,
+          {
+            ...input.artifact,
+            owners: ownerRefs.restore(
+              input.artifact.owners,
+              savedBase?.artifact.owners ?? original?.owners ?? [],
+            ),
+          },
           currentFile?.content ?? null,
           current.capabilities,
         );
         return {
           baseRevision: current.revision,
           existing: Boolean(currentFile),
-          artifact: merged.artifact,
-          conflicts: merged.conflicts,
+          artifact: merged.artifact && ownerRefs.artifact(merged.artifact),
+          conflicts: ownerRefs.conflicts(merged.conflicts),
         };
       },
     );
@@ -10914,13 +11007,20 @@ export async function createApp(options: AppOptions) {
         const input = contextChangeSchema.parse(request.body);
         const { change, source, reviewDraft, preview } =
           await prepareUnsavedChange(user.id, workspaceId, input);
+        const previousArtifact =
+          reviewDraft?.artifact ??
+          editableArtifactFields(
+            source.artifacts.find((item) => item.path === change.path),
+          );
+        const ownerRefs = await documentOwners(
+          db,
+          workspaceId,
+          options.repositoryEncryptionKey,
+        );
         return {
           ...(await preview()),
           previousArtifact:
-            reviewDraft?.artifact ??
-            editableArtifactFields(
-              source.artifacts.find((item) => item.path === change.path),
-            ),
+            previousArtifact && ownerRefs.artifact(previousArtifact),
         };
       },
     );
@@ -10929,7 +11029,14 @@ export async function createApp(options: AppOptions) {
       requester: string,
       { runId, sources, revision }: StoryAssistance,
     ) {
-      return { assistance: { requester, runId, sources, revision } };
+      return {
+        assistance: {
+          requester: sharedDisplayNameSchema.parse(requester),
+          runId,
+          sources,
+          revision,
+        },
+      };
     }
 
     function assistanceSignature(
@@ -11951,11 +12058,22 @@ export async function createApp(options: AppOptions) {
           "artifact_required",
           "Canonical artifact fields are required for a new draft",
         );
-      const artifact: DraftArtifactInput =
-        input.artifact ??
-        (previous && (previous.status === "abandoned" || !baseFile)
+      const ownerRefs = await documentOwners(
+        db,
+        workspaceId,
+        options.repositoryEncryptionKey,
+      );
+      const artifact: DraftArtifactInput = input.artifact
+        ? {
+            ...input.artifact,
+            owners: ownerRefs.restore(
+              input.artifact.owners,
+              previous?.artifact.owners ?? parsed?.owners ?? [],
+            ),
+          }
+        : previous && (previous.status === "abandoned" || !baseFile)
           ? previous.artifact
-          : draftArtifactInputSchema.parse(editableArtifactFields(parsed)));
+          : draftArtifactInputSchema.parse(editableArtifactFields(parsed));
       const renderedMarkdown = renderContextArtifact(
         baseFile?.content ?? previous?.renderedMarkdown ?? "",
         artifact,
@@ -12367,7 +12485,7 @@ export async function createApp(options: AppOptions) {
           assistance,
           mergeReceiptId,
           rebase,
-          ...artifact
+          ...submittedArtifact
         } = updateContextDraftSchema.parse(request.body);
         let rebased:
           | Awaited<ReturnType<typeof prepareUnsavedChange>>["change"]
@@ -12375,7 +12493,7 @@ export async function createApp(options: AppOptions) {
         if (rebase) {
           const draft = await loadDraft(user.id, workspaceId, draftId);
           if (
-            artifact.type !== "story" ||
+            submittedArtifact.type !== "story" ||
             draft.artifact.type !== "story" ||
             draft.reviewUpdate ||
             findingSelection
@@ -12389,7 +12507,7 @@ export async function createApp(options: AppOptions) {
             ...rebase,
             requestId: draftId,
             path: draft.path,
-            artifact,
+            artifact: submittedArtifact,
             savedDraft: { id: draftId, updatedAt: expectedUpdatedAt },
           });
           rebased = change;
@@ -12420,6 +12538,18 @@ export async function createApp(options: AppOptions) {
               "draft_not_editable",
               "Only unpublished drafts can be edited",
             );
+          const ownerRefs = await documentOwners(
+            tx,
+            workspaceId,
+            options.repositoryEncryptionKey,
+          );
+          const artifact = rebased?.artifact ?? {
+            ...submittedArtifact,
+            owners: ownerRefs.restore(
+              submittedArtifact.owners,
+              draft.artifact.owners,
+            ),
+          };
           if (artifact.type === "story")
             await authorizeWorkspace(tx, user.id, workspaceId, "product.use", {
               independentDraft: independent,
@@ -13163,6 +13293,21 @@ export async function createApp(options: AppOptions) {
             "target_changed",
             "The context repository changed after this conflict was recorded",
           );
+        const ownerRefs = await documentOwners(
+          db,
+          workspaceId,
+          options.repositoryEncryptionKey,
+        );
+        const artifact = {
+          ...input.artifact,
+          owners: ownerRefs.restore(input.artifact.owners, [
+            ...new Set([
+              ...draft.artifact.owners,
+              ...(source.artifacts.find((item) => item.path === draft.path)
+                ?.owners ?? []),
+            ]),
+          ]),
+        };
         let renderedMarkdown: string;
         try {
           renderedMarkdown = renderContextArtifact(
@@ -13170,10 +13315,10 @@ export async function createApp(options: AppOptions) {
               (draft.artifact.type === "story" && input.restoreDeleted
                 ? draft.renderedMarkdown
                 : ""),
-            input.artifact,
+            artifact,
           );
         } catch {
-          renderedMarkdown = renderContextArtifact("", input.artifact);
+          renderedMarkdown = renderContextArtifact("", artifact);
         }
         if (
           validateContextDraft(
@@ -13226,7 +13371,7 @@ export async function createApp(options: AppOptions) {
               baseGeneration: source.connection.generation,
               baseSourceGeneration: source.connection.sourceGeneration,
               baseContent: draft.conflictContent,
-              artifact: input.artifact,
+              artifact,
               renderedMarkdown,
               conflictRevision: null,
               conflictContent: null,

@@ -4,6 +4,7 @@ import {
 } from "./code-review-recording.js";
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { lockActiveAccount } from "./account-lock.js";
+import { documentOwners } from "./document-owners.js";
 import { preferredRunner, runnerConnection } from "./personal-runner-access.js";
 import {
   confirmRunnerJournal,
@@ -452,6 +453,7 @@ import {
   piDurableVersion,
 } from "@concord/agents/pi-durable";
 import {
+  concordCommitAuthor,
   createGitForgeProvider,
   pullRequestAttribution,
   createGitForgeOperations,
@@ -1669,6 +1671,7 @@ export function registerPlatformExtensionRoutes(
         );
       let published;
       try {
+        const author = concordCommitAuthor(ctx.user.name);
         published = await publishBatch({
           url,
           ref,
@@ -1677,8 +1680,8 @@ export function registerPlatformExtensionRoutes(
           branch,
           advanceSource: !review,
           message,
-          authorName: sharedDisplayNameSchema.parse(ctx.user.name),
-          authorEmail: "concord@concord.invalid",
+          authorName: author.name,
+          authorEmail: author.email,
           ...auth,
           files,
           ...(removeSkills && { removeSkills }),
@@ -9997,16 +10000,7 @@ export function registerPlatformExtensionRoutes(
       targetType: row.targetType,
       targetId: row.targetId,
       outcome: row.outcome,
-      metadata: inheritedOnly
-        ? {}
-        : typeof row.metadata.author === "string"
-          ? {
-              ...row.metadata,
-              author: row.actorDeleted
-                ? ghost.name
-                : sharedDisplayNameSchema.parse(row.metadata.author),
-            }
-          : row.metadata,
+      metadata: inheritedOnly ? {} : publicActivityMetadata(row),
       createdAt: row.createdAt.toISOString(),
       actor: row.actorDeleted
         ? ghost
@@ -10018,6 +10012,31 @@ export function registerPlatformExtensionRoutes(
           : { id: "system", name: "Concord" },
     }));
   });
+
+  function publicActivityMetadata(row: {
+    metadata: Record<string, unknown>;
+    actorDeleted: Date | null;
+  }) {
+    const metadata = { ...row.metadata };
+    if (typeof metadata.author === "string")
+      metadata.author = row.actorDeleted
+        ? ghost.name
+        : sharedDisplayNameSchema.parse(metadata.author);
+    const assistance = metadata.assistance;
+    if (
+      assistance &&
+      typeof assistance === "object" &&
+      "requester" in assistance &&
+      typeof assistance.requester === "string"
+    )
+      metadata.assistance = {
+        ...assistance,
+        requester: row.actorDeleted
+          ? ghost.name
+          : sharedDisplayNameSchema.parse(assistance.requester),
+      };
+    return metadata;
+  }
 
   type WorkspaceActorContext = {
     user: { id: string; email: string; name: string };
@@ -15402,10 +15421,7 @@ export function registerPlatformExtensionRoutes(
                 await db.transaction(requirePushAccess);
               },
               commitMessage,
-              author: {
-                name: sharedDisplayNameSchema.parse(ctx.user.name),
-                email: "concord@concord.invalid",
-              },
+              author: concordCommitAuthor(ctx.user.name),
               username,
               token: forgejoToken,
             });
@@ -17789,6 +17805,11 @@ export function registerPlatformExtensionRoutes(
               eq(indexedContextRelationships.sourceArtifactId, artifact.id),
             ),
           );
+        const owners = await documentOwners(
+          db,
+          ctx.workspaceId,
+          options.encryptionKey,
+        );
         return respond({
           found: true,
           revision: run.revision,
@@ -17798,7 +17819,7 @@ export function registerPlatformExtensionRoutes(
             title: artifact.title,
             status: artifact.status,
             path: artifact.path,
-            owners: artifact.owners,
+            owners: owners.project(artifact.owners),
             markdown: artifact.markdown,
           },
           relationships: rels.map((r) => ({

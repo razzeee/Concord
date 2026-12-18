@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import {
   artifactRelationshipTypeSchema,
   idSchema,
+  sharedDisplayNameSchema,
   type ArtifactCollection,
   type ArtifactRelationshipType,
 } from "@concord/contracts";
@@ -30,7 +31,8 @@ export function useWorkspaceMembersDirectory(workspaceId: string) {
     {
       query: {
         retry: false,
-        staleTime: 60_000,
+        refetchInterval: 15_000,
+        staleTime: 15_000,
       },
     },
   );
@@ -40,23 +42,30 @@ export function useWorkspaceMembersDirectory(workspaceId: string) {
       (membersQuery.data ?? []).map((member) => [member.id, member]),
     );
     const me = session.data?.user;
-    if (me) byId.set(me.id, { id: me.id, name: me.name });
+    if (me && !byId.has(me.id))
+      byId.set(me.id, {
+        id: me.id,
+        name: sharedDisplayNameSchema.parse(me.name),
+      });
     const list = [...byId.values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     );
-    const ownerLabel = (owner: string) => {
-      if (me && owner.toLowerCase() === me.email.toLowerCase()) return me.name;
-      return (
-        byId.get(owner.toLowerCase())?.name ??
-        (idSchema.safeParse(owner).success || owner.includes("@")
+    const resolveOwner = (owner: string) => {
+      const email = owner.includes("@");
+      const ref =
+        me && owner.toLowerCase() === me.email.toLowerCase() ? me.id : owner;
+      const id = idSchema.safeParse(ref).success ? ref : undefined;
+      const label =
+        byId.get(ref.toLowerCase())?.name ??
+        (id || email || ref.startsWith("legacy-owner:")
           ? "Workspace member"
-          : owner)
-      );
+          : ref);
+      return { id, label, ref, filter: !email || id ? ref : undefined };
     };
     return {
       list,
-      byId,
-      ownerLabel,
+      resolveOwner,
+      ownerLabel: (owner: string) => resolveOwner(owner).label,
       currentUserId: me?.id ?? "",
       currentUserEmail: me?.email ?? "",
     };
@@ -72,20 +81,20 @@ export function OwnerChips({
   owners: string[];
   onSelectOwner?: (owner: string) => void;
 }) {
-  const { ownerLabel } = useWorkspaceMembersDirectory(workspaceId);
+  const { resolveOwner } = useWorkspaceMembersDirectory(workspaceId);
   if (!owners.length) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       {owners.map((owner) => {
-        const label = ownerLabel(owner);
-        return onSelectOwner && !owner.includes("@") ? (
+        const { label, filter } = resolveOwner(owner);
+        return onSelectOwner && filter ? (
           <button
             key={owner}
             type="button"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onSelectOwner(owner);
+              onSelectOwner(filter);
             }}
             className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
           >
@@ -118,15 +127,16 @@ export function OwnerPicker({
   onChange: (owners: string[]) => void;
   id?: string;
 }) {
-  const { list, byId, ownerLabel } = useWorkspaceMembersDirectory(workspaceId);
+  const { list, resolveOwner, ownerLabel } =
+    useWorkspaceMembersDirectory(workspaceId);
   const [customOwner, setCustomOwner] = useState("");
-  const normalizedSelected = new Set(value.map((e) => e.toLowerCase()));
+  const ownerKey = (owner: string) => resolveOwner(owner).ref.toLowerCase();
+  const normalizedSelected = new Set(value.map(ownerKey));
 
   const toggle = (owner: string) => {
-    if (normalizedSelected.has(owner.toLowerCase())) {
-      onChange(
-        value.filter((item) => item.toLowerCase() !== owner.toLowerCase()),
-      );
+    const key = ownerKey(owner);
+    if (normalizedSelected.has(key)) {
+      onChange(value.filter((item) => ownerKey(item) !== key));
     } else {
       onChange([...value, owner]);
     }
@@ -135,7 +145,7 @@ export function OwnerPicker({
   const addCustom = () => {
     const trimmed = customOwner.trim();
     if (!trimmed) return;
-    if (!normalizedSelected.has(trimmed.toLowerCase())) {
+    if (!normalizedSelected.has(ownerKey(trimmed))) {
       onChange([...value, trimmed]);
     }
     setCustomOwner("");
@@ -163,7 +173,9 @@ export function OwnerPicker({
           );
         })}
         {value
-          .filter((owner) => !byId.has(owner.toLowerCase()))
+          .filter(
+            (owner) => !list.some((member) => member.id === ownerKey(owner)),
+          )
           .map((owner) => (
             <Badge key={owner} variant="secondary" className="gap-1">
               <span>{ownerLabel(owner)}</span>

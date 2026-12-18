@@ -203,6 +203,35 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     ? [selected, ...(results ?? []).filter((item) => item.id !== selected.id)]
     : (results ?? []);
   const [searchQuery, setSearchQuery] = useState("");
+  const rosterEmail = searchQuery.trim().includes("@")
+    ? searchQuery.trim()
+    : "";
+  const {
+    mutate: searchRoster,
+    data: rosterMatches,
+    variables: rosterRequest,
+    error: rosterError,
+  } = concord.usePostApiWorkspacesWorkspaceIdMemberOptions({
+    mutation: { gcTime: 0 },
+  });
+  useEffect(() => {
+    if (!canManageMembers || !rosterEmail) return;
+    const timer = setTimeout(
+      () =>
+        searchRoster({
+          workspaceId,
+          data: { query: rosterEmail, roster: true },
+        }),
+      250,
+    );
+    return () => clearTimeout(timer);
+  }, [canManageMembers, rosterEmail, searchRoster, workspaceId]);
+  const rosterMatchId =
+    rosterEmail &&
+    rosterRequest?.workspaceId === workspaceId &&
+    rosterRequest.data.query === rosterEmail
+      ? rosterMatches?.[0]?.id
+      : undefined;
   const [roleFilter, setRoleFilter] = useState<
     WorkspaceRole | "all" | "inherited"
   >("all");
@@ -217,10 +246,18 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     : "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_100px]";
 
   const refreshMembers = () =>
-    client.invalidateQueries({
-      queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId),
-    });
+    Promise.all([
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId),
+      }),
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdMemberIdentitiesQueryKey(
+            workspaceId,
+          ),
+      }),
+    ]);
   const refreshAccess = () =>
     Promise.all([refreshMembers(), workspaces.refetch()]);
 
@@ -331,12 +368,15 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
       )
         return false;
       if (!q) return true;
-      return member.name.toLowerCase().includes(q);
+      return (
+        member.id === rosterMatchId || member.name.toLowerCase().includes(q)
+      );
     });
-  }, [memberList, searchQuery, roleFilter]);
+  }, [memberList, searchQuery, roleFilter, rosterMatchId]);
 
   const error =
     members.error ??
+    (rosterRequest?.data.query === rosterEmail ? rosterError : null) ??
     invite.error ??
     revoke.error ??
     add.error ??
@@ -604,7 +644,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     <InputGroupInput
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter by name or email"
+                      placeholder="Filter by name or exact email"
                       aria-label="Filter members"
                       type="search"
                     />

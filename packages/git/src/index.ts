@@ -10,6 +10,7 @@ import {
   runnerResolveResponseSchema,
   runnerSnapshotResponseSchema,
   runnerGuidanceResponseSchema,
+  sharedDisplayNameSchema,
   type ApplicationRepositorySnapshotResponse,
   type RepositoryCredential,
   type RepositorySnapshotFile,
@@ -22,6 +23,13 @@ import {
   type RunnerPublishBatchRequest,
   type RunnerPublishBatchResponse,
 } from "@concord/contracts";
+
+export function concordCommitAuthor(displayName: string) {
+  return {
+    name: sharedDisplayNameSchema.parse(displayName),
+    email: "concord@concord.invalid",
+  };
+}
 
 import { createForgejoProvider, forgejoWebhookAdapter } from "./forgejo.js";
 import { createGitHubProvider, gitHubWebhookAdapter } from "./github.js";

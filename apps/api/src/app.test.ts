@@ -4523,14 +4523,14 @@ integration("walking-skeleton API", () => {
     expect(identities.body).not.toContain("manager@example.com");
     await database.db
       .update(users)
-      .set({ isAdministrator: false })
+      .set({ isAdministrator: false, name: "manager@example.com" })
       .where(eq(users.email, "manager@example.com"));
-    const search = (headers: typeof owner, query: string) =>
+    const search = (headers: typeof owner, query: string, roster = false) =>
       app.inject({
         method: "POST",
         url: `${base}/member-options`,
         headers,
-        payload: { query },
+        payload: { query, roster },
       });
     expect((await search(writer, email)).statusCode).toBe(404);
     expect((await search(manager, "writer")).json()).toEqual([]);
@@ -4544,6 +4544,47 @@ integration("walking-skeleton API", () => {
       },
     ]);
     expect((await search(manager, email)).json()).toEqual(candidates);
+    expect((await search(manager, email, true)).json()).toEqual([]);
+    expect((await search(manager, "manager@", true)).json()).toEqual([]);
+    expect((await search(manager, "MANAGER@example.com", true)).json()).toEqual(
+      [{ id: added.json().id, name: "Workspace member", pending: false }],
+    );
+    expect((await search(writer, "manager@example.com", true)).statusCode).toBe(
+      404,
+    );
+    const assistance = {
+      requester: "manager@example.com",
+      runId: crypto.randomUUID(),
+      revision: pinnedRevision,
+      sources: ["context/product/features/refunds.md"],
+    };
+    const [historical] = await database.db
+      .insert(auditEvents)
+      .values({
+        workspaceId,
+        actorId: added.json().id,
+        action: "context_draft.assisted",
+        targetType: "context_draft",
+        targetId: crypto.randomUUID(),
+        outcome: "succeeded",
+        requestId: "historical-assistance",
+        metadata: { assistance },
+      })
+      .returning();
+    const activity = await app.inject({
+      url: `${base}/activity`,
+      headers: owner,
+    });
+    expect(activity.statusCode, activity.body).toBe(200);
+    expect(activity.body).not.toContain(assistance.requester);
+    expect(activity.json()).toContainEqual(
+      expect.objectContaining({
+        id: historical!.id,
+        metadata: {
+          assistance: { ...assistance, requester: "Workspace member" },
+        },
+      }),
+    );
     for (const [path, status] of [
       ["members", 404],
       ["invitations", 409],
@@ -4588,6 +4629,7 @@ integration("walking-skeleton API", () => {
       name: "Garden",
       slug: "garden",
       roles: ["product_owner"],
+      invitedBy: "Workspace member",
     });
     expect((await accept(preview.id, owner)).statusCode).toBe(404);
     expect(
@@ -13369,7 +13411,7 @@ export const requestRefundsAfterDays = 7;`,
         type: "requirement",
         title: "Checkout",
         status: "approved",
-        owners: ["alice@example.com"],
+        owners: ["VIEWER@example.com"],
         capabilities: ["product"],
         properties: {},
         markdown: "Checkout flow",
@@ -13413,7 +13455,7 @@ export const requestRefundsAfterDays = 7;`,
 
     const listed = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/artifacts?q=%20checkout%20&type=requirement&status=approved&owner=alice%40example.com&capability=product`,
+      url: `/api/workspaces/${workspaceId}/artifacts?q=%20checkout%20&type=requirement&status=approved&owner=${viewer!.id}&capability=product`,
       headers: { cookie: viewerCookie },
     });
     expect(listed.statusCode, listed.body).toBe(200);
@@ -13428,7 +13470,7 @@ export const requestRefundsAfterDays = 7;`,
         q: "checkout",
         types: ["requirement"],
         statuses: ["approved"],
-        owners: ["alice@example.com"],
+        owners: [viewer!.id],
         capabilities: ["product"],
       },
       artifacts: [
@@ -13436,11 +13478,21 @@ export const requestRefundsAfterDays = 7;`,
           path: "context/product/requirements/checkout.md",
           artifactId: expect.any(String),
           id: "requirement-checkout",
+          owners: [viewer!.id],
           links: [],
           relationships: [],
         },
       ],
     });
+    expect(listed.body).not.toContain("VIEWER@example.com");
+    const legacy = await app.inject({
+      url: `/api/workspaces/${workspaceId}/artifacts?owner=bob%40example.com`,
+      headers: { cookie: viewerCookie },
+    });
+    expect(legacy.statusCode, legacy.body).toBe(200);
+    expect(legacy.body).not.toContain("bob@example.com");
+    const [legacyRef] = legacy.json().artifacts[0].owners;
+    expect(legacyRef).toMatch(/^legacy-owner:[0-9a-f]{64}$/);
 
     const cases = [
       ["q=alternative", ["context/product/requirements/other.md"]],
@@ -13454,6 +13506,7 @@ export const requestRefundsAfterDays = 7;`,
         ],
       ],
       ["owner=bob%40example.com", ["context/product/requirements/other.md"]],
+      [`owner=${legacyRef}`, ["context/product/requirements/other.md"]],
       [
         "capability=product",
         [

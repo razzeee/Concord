@@ -50154,7 +50154,19 @@
                   "role",
                   "expectedRole"
                 ],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "required": [
+                      "email"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "userId"
+                    ]
+                  }
+                ]
               }
             }
           }
@@ -57366,6 +57378,18 @@
                 },
                 "required": [
                   "roles"
+                ],
+                "anyOf": [
+                  {
+                    "required": [
+                      "email"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "userId"
+                    ]
+                  }
                 ]
               }
             }
@@ -57572,6 +57596,9 @@
                   "query": {
                     "type": "string",
                     "maxLength": 320
+                  },
+                  "roster": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -57749,6 +57776,18 @@
                 },
                 "required": [
                   "roles"
+                ],
+                "anyOf": [
+                  {
+                    "required": [
+                      "email"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "userId"
+                    ]
+                  }
                 ]
               }
             }
@@ -57875,7 +57914,19 @@
                     "format": "email",
                     "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   }
-                }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "email"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "userId"
+                    ]
+                  }
+                ]
               }
             }
           }

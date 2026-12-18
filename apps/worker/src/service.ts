@@ -47,10 +47,7 @@ import {
   expireQueuedBrowserChecks,
   reconcileStaleCommands,
 } from "@concord/commands/execution";
-import {
-  commandReviewExpiryJobSchema,
-  sharedDisplayNameSchema,
-} from "@concord/contracts";
+import { commandReviewExpiryJobSchema } from "@concord/contracts";
 import { commandRequests } from "@concord/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
 import {
@@ -174,6 +171,7 @@ import {
   GitForgeError,
   getGitForgeWebhookAdapter,
   parseGitForgeType,
+  concordCommitAuthor,
   pullRequestAttribution,
   RepositoryPublicationError,
   ApplicationSnapshotError,
@@ -5007,6 +5005,7 @@ export async function processContextDraftPublication(
         ))
       )
         throw new RepositoryPublicationError("repository_unavailable");
+      const author = concordCommitAuthor(prepared.author.name);
       const result = await publisher({
         url: connection.url!,
         ref: reviewToUpdate?.headBranch ?? connection.ref!,
@@ -5022,8 +5021,8 @@ export async function processContextDraftPublication(
         path: prepared.draft.path,
         content: prepared.draft.renderedMarkdown,
         authoredAt: prepared.draft.publishRequestedAt!.toISOString(),
-        authorName: sharedDisplayNameSchema.parse(prepared.author.name),
-        authorEmail: "concord@concord.invalid",
+        authorName: author.name,
+        authorEmail: author.email,
         advanceSource: Boolean(update) || prepared.mode === "direct",
       });
       if (observedHead && result.revision !== observedHead)

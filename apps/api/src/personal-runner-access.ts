@@ -1,4 +1,5 @@
 import { recordAudit } from "@concord/audit";
+import { sharedDisplayNameSchema } from "@concord/contracts";
 import {
   type createDatabase,
   personalRunnerGrants as grants,
@@ -92,13 +93,15 @@ export async function runnerChoices(
     )
     .orderBy(users.name, grants.id);
   const choices = await eligible(db, workspaceId, actorId);
-  const available = choices.map(({ id, name, owner, worktree, online }) => ({
-    id,
-    name,
-    owner,
-    worktree,
-    online,
-  }));
+  const available = choices.map(
+    ({ id, name, owner, worktree, online, organizationId }) => ({
+      id,
+      name,
+      owner: organizationId ? owner : sharedDisplayNameSchema.parse(owner),
+      worktree,
+      online,
+    }),
+  );
   const preferred = await preferredRunner(db, workspaceId, actorId);
   const selected = choices.find((r) => r.id === preferred);
   const blocked = !preferred

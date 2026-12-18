@@ -16,4 +16,4 @@ export type PostApiWorkspacesWorkspaceIdMembersBody = {
      * @maxItems 5
      */
   roles: PostApiWorkspacesWorkspaceIdMembersBodyRolesItem[];
-};
+} & ({ email: string; } | { userId: string; });

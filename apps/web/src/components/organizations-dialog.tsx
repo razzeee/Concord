@@ -281,6 +281,13 @@ export function OrganizationsDialog() {
       client.invalidateQueries({
         queryKey: concord.getGetApiWorkspacesQueryKey(),
       }),
+      client.invalidateQueries({
+        predicate: ({ queryKey }) =>
+          typeof queryKey[2] === "string" &&
+          concord
+            .getGetApiWorkspacesWorkspaceIdMemberIdentitiesQueryKey(queryKey[2])
+            .every((part, index) => queryKey[index] === part),
+      }),
     ]);
   };
   const create = concord.usePostApiOrganizations({

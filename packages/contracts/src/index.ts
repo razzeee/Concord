@@ -725,6 +725,9 @@ export type WorkbenchThreadSummary = z.infer<
 >;
 
 const organizationRoleSchema = z.enum(["member", "admin", "owner"]);
+const memberTargetJsonSchema = {
+  anyOf: [{ required: ["email"] }, { required: ["userId"] }],
+};
 export type OrganizationRole = z.infer<typeof organizationRoleSchema>;
 export const changeOrganizationRoleSchema = z
   .object({
@@ -737,7 +740,8 @@ export const changeOrganizationRoleSchema = z
   .strict()
   .refine((value) => value.userId || value.email, {
     message: "An account is required",
-  });
+  })
+  .meta(memberTargetJsonSchema);
 export const createOrganizationSchema = z
   .object({ name: z.string().trim().min(2).max(100) })
   .strict();
@@ -833,6 +837,7 @@ export const workspaceMemberSchema = userSchema
   });
 export const memberSearchSchema = z.object({
   query: z.string().trim().max(320),
+  roster: z.boolean().optional(),
 });
 export const memberOptionSchema = userSchema
   .pick({ id: true })
@@ -845,18 +850,18 @@ const hasMemberTarget = (value: z.infer<typeof workspaceMemberTarget>) =>
   Boolean(value.userId || value.email);
 export const addWorkspaceMemberSchema = workspaceMemberTarget
   .extend({ roles: workspaceRolesSchema })
-  .refine(hasMemberTarget, { message: "An account is required" });
-export const revokeWorkspaceInvitationSchema = workspaceMemberTarget.refine(
-  hasMemberTarget,
-  { message: "An account is required" },
-);
+  .refine(hasMemberTarget, { message: "An account is required" })
+  .meta(memberTargetJsonSchema);
+export const revokeWorkspaceInvitationSchema = workspaceMemberTarget
+  .refine(hasMemberTarget, { message: "An account is required" })
+  .meta(memberTargetJsonSchema);
 export const workspaceInvitationSchema = z.object({
   id: idSchema,
   workspaceId: idSchema,
   name: z.string(),
   slug: z.string(),
   roles: workspaceRolesSchema,
-  invitedBy: z.string(),
+  invitedBy: sharedDisplayNameSchema,
 });
 export const changeWorkspaceMemberRoleSchema = z.object({
   expectedRoles: workspaceRolesSchema,
@@ -2109,9 +2114,9 @@ export const reviewSuggestionSchema = proposalSchema.extend({
   title: z.string(),
   original: z.string(),
   latest: z.string(),
-  contributor: z.string(),
-  reviewer: z.string().nullable(),
-  publisher: z.string().nullable(),
+  contributor: sharedDisplayNameSchema,
+  reviewer: sharedDisplayNameSchema.nullable(),
+  publisher: sharedDisplayNameSchema.nullable(),
   publication: draftStatusSchema.nullable(),
   change: contextChangeSchema.nullable(),
   stale: z.boolean(),

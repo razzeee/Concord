@@ -181,6 +181,7 @@ export function DocumentsPage({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const { ownerLabel } = useWorkspaceMembersDirectory(workspaceId);
   const {
     workspace,
     ready: canStartDocument,
@@ -475,14 +476,14 @@ export function DocumentsPage({
             {search.owner.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span>Filtered by owner:</span>
-                {search.owner.map((email) => (
-                  <Badge key={email} variant="secondary" className="gap-1">
-                    {email}
+                {search.owner.map((owner) => (
+                  <Badge key={owner} variant="secondary" className="gap-1">
+                    {ownerLabel(owner)}
                     <button
                       type="button"
                       onClick={() =>
                         updateSearch({
-                          owner: search.owner.filter((o) => o !== email),
+                          owner: search.owner.filter((o) => o !== owner),
                         })
                       }
                     >
@@ -902,8 +903,13 @@ export function NewDocumentDraftPage({
   const [status, setStatus] = useState<ArtifactStatus>(
     initial?.artifact.status ?? "proposed",
   );
-  const [owners, setOwners] = useState<string[]>(
-    initial?.artifact.owners ?? [],
+  const [selectedOwners, setOwners] = useState<string[]>();
+  const owners = useMemo(
+    () =>
+      selectedOwners ??
+      initial?.artifact.owners ??
+      (currentUserId ? [currentUserId] : []),
+    [selectedOwners, initial?.artifact.owners, currentUserId],
   );
   const [relationships, setRelationships] = useState<
     Array<{ type: ArtifactRelationshipType; target: string }>
@@ -925,14 +931,6 @@ export function NewDocumentDraftPage({
       initial?.artifact.capabilities.join(", ") ??
       "",
   );
-
-  const [ownerInitialized, setOwnerInitialized] = useState(Boolean(initial));
-  useEffect(() => {
-    if (currentUserId && !ownerInitialized) {
-      setOwnerInitialized(true);
-      setOwners([currentUserId]);
-    }
-  }, [currentUserId, ownerInitialized]);
 
   const derivedSlug = slugify(title) || "untitled";
   const effectiveId = customId.trim() || `${docType}-${derivedSlug}`;

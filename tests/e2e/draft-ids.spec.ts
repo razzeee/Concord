@@ -1783,7 +1783,7 @@ test("drafts each document type without changing metadata and restores notes on 
         title: "Refund amount",
         markdown: template,
         status: "proposed",
-        owners: ["author@example.com"],
+        owners: [authorId],
       },
     });
     await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));

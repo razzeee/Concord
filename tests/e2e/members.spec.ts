@@ -106,9 +106,13 @@ test("the members page refreshes its prefetched list after each change", async (
           ],
         });
       if (path === `/api/workspaces/${workspaceId}/member-options`) {
-        const { query } = request.postDataJSON();
+        const { query, roster } = request.postDataJSON();
         return route.fulfill({
-          json: query === "guest@example.com" ? [account] : [],
+          json:
+            query === "guest@example.com" &&
+            (!roster || members.some((member) => member.id === account.id))
+              ? [account]
+              : [],
         });
       }
       if (path === base && request.method() === "GET") {
@@ -154,6 +158,12 @@ test("the members page refreshes its prefetched list after each change", async (
   await page.getByRole("button", { name: "Add member" }).click();
   const guest = page.getByRole("article").filter({ hasText: "Guest" });
   await expect(guest.getByText("guest@example.com")).toHaveCount(0);
+  const filter = page.getByRole("searchbox", { name: "Filter members" });
+  await filter.fill("guest@example.com");
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(guest).toBeVisible();
+  await filter.clear();
+  await expect(page.getByRole("article")).toHaveCount(2);
   const viewer = guest.getByRole("checkbox", { name: "Viewer" });
   const engineer = guest.getByRole("checkbox", { name: "Engineer" });
   await expect(viewer).toBeChecked();

@@ -10842,7 +10842,8 @@ function ProductStories({
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
-  const { ownerLabel } = useWorkspaceMembersDirectory(workspaceId);
+  const { ownerLabel, resolveOwner } =
+    useWorkspaceMembersDirectory(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const hasDeliveryCapability = Boolean(
     workspace?.capabilities.includes("delivery"),
@@ -11449,7 +11450,8 @@ function ProductStories({
                 );
                 const openPr = storyPrs.find((pr) => pr.state === "open");
                 const owner = story.owners[0];
-                const primaryOwner = owner ? ownerLabel(owner) : "Unassigned";
+                const ownerIdentity = owner ? resolveOwner(owner) : undefined;
+                const primaryOwner = ownerIdentity?.label ?? "Unassigned";
                 const me = session.data?.user;
                 const ownerInitials =
                   primaryOwner
@@ -11508,13 +11510,9 @@ function ProductStories({
                         <Avatar className="size-4">
                           <WorkspaceAvatarImage
                             workspaceId={workspaceId}
-                            identity={
-                              owner && !owner.includes("@") ? owner : undefined
-                            }
+                            identity={ownerIdentity?.id}
                             avatarUrl={
-                              me &&
-                              (owner === me.id ||
-                                owner?.toLowerCase() === me.email.toLowerCase())
+                              me && ownerIdentity?.id === me.id
                                 ? (me.avatarUrl ?? null)
                                 : undefined
                             }
