@@ -138,7 +138,6 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
       workspaceId,
       userId: engineerId,
       userName: "PAT Engineer",
-      userEmail: engineerEmail,
       name: "T3 Code Laptop",
       tokenPrefix: created.secret.slice(0, 18),
       scopes: ["workbench:read", "workbench:write"],
@@ -147,6 +146,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
       revokedAt: null,
       revokedByUserId: null,
     });
+    expect(created.token).not.toHaveProperty("userEmail");
 
     const listRes = await app.inject({
       method: "GET",
@@ -158,6 +158,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
     expect(listed).toHaveLength(1);
     expect(listed[0].id).toBe(created.token.id);
     expect(listed[0].secret).toBeUndefined();
+    expect(listed[0]).not.toHaveProperty("userEmail");
 
     const revokeRes = await app.inject({
       method: "DELETE",

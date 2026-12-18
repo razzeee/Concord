@@ -325,9 +325,12 @@ test("records and recovers multiplayer user author metadata in the Workbench jou
     expect(userItems).toEqual([
       expect.objectContaining({
         text: "Can you check the build?",
-        author: alice,
+        author: { id: alice.id, name: alice.name },
       }),
-      expect.objectContaining({ text: "Now update the test too", author: bob }),
+      expect.objectContaining({
+        text: "Now update the test too",
+        author: { id: bob.id, name: bob.name },
+      }),
     ]);
   } finally {
     await session?.close();

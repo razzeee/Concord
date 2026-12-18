@@ -146,8 +146,8 @@ function RoleChoices({
   );
 }
 
-function initialsFor(name: string, email: string): string {
-  const source = name.trim() || email;
+function initialsFor(name: string): string {
+  const source = name.trim() || "Member";
   const parts = source.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
   return source.slice(0, 2).toUpperCase();
@@ -203,11 +203,42 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     ? [selected, ...(results ?? []).filter((item) => item.id !== selected.id)]
     : (results ?? []);
   const [searchQuery, setSearchQuery] = useState("");
+  const rosterEmail = searchQuery.trim().includes("@")
+    ? searchQuery.trim()
+    : "";
+  const {
+    mutate: searchRoster,
+    data: rosterMatches,
+    variables: rosterRequest,
+    error: rosterError,
+  } = concord.usePostApiWorkspacesWorkspaceIdMemberOptions({
+    mutation: { gcTime: 0 },
+  });
+  useEffect(() => {
+    if (!canManageMembers || !rosterEmail) return;
+    const timer = setTimeout(
+      () =>
+        searchRoster({
+          workspaceId,
+          data: { query: rosterEmail, roster: true },
+        }),
+      250,
+    );
+    return () => clearTimeout(timer);
+  }, [canManageMembers, rosterEmail, searchRoster, workspaceId]);
+  const rosterMatchId =
+    rosterEmail &&
+    rosterRequest?.workspaceId === workspaceId &&
+    rosterRequest.data.query === rosterEmail
+      ? rosterMatches?.[0]?.id
+      : undefined;
   const [roleFilter, setRoleFilter] = useState<
     WorkspaceRole | "all" | "inherited"
   >("all");
-  const [impersonateTarget, setImpersonateTarget] =
-    useState<ImpersonationActor | null>(null);
+  const [impersonateTarget, setImpersonateTarget] = useState<Pick<
+    ImpersonationActor,
+    "id" | "name"
+  > | null>(null);
   const canImpersonate =
     Boolean(session.data?.user.isAdministrator) && !session.data?.impersonation;
   const memberGridColumns = canImpersonate
@@ -215,17 +246,25 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     : "@2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_100px]";
 
   const refreshMembers = () =>
-    client.invalidateQueries({
-      queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId),
-    });
+    Promise.all([
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId),
+      }),
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdMemberIdentitiesQueryKey(
+            workspaceId,
+          ),
+      }),
+    ]);
   const refreshAccess = () =>
     Promise.all([refreshMembers(), workspaces.refetch()]);
 
   const add = concord.usePostApiWorkspacesWorkspaceIdMembers({
     mutation: {
-      onSuccess: async (_result, input) => {
-        toast({ title: `Added ${input.data.email}` });
+      onSuccess: async (member) => {
+        toast({ title: `Added ${member.name}` });
         await refreshAccess();
       },
     },
@@ -274,7 +313,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const [pendingRemoveMember, setPendingRemoveMember] = useState<{
     id: string;
     name: string;
-    email: string;
     isSelf: boolean;
     inherited: boolean;
   } | null>(null);
@@ -331,14 +369,14 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
         return false;
       if (!q) return true;
       return (
-        member.name.toLowerCase().includes(q) ||
-        member.email.toLowerCase().includes(q)
+        member.id === rosterMatchId || member.name.toLowerCase().includes(q)
       );
     });
-  }, [memberList, searchQuery, roleFilter]);
+  }, [memberList, searchQuery, roleFilter, rosterMatchId]);
 
   const error =
     members.error ??
+    (rosterRequest?.data.query === rosterEmail ? rosterError : null) ??
     invite.error ??
     revoke.error ??
     add.error ??
@@ -453,7 +491,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   event.preventDefault();
                   if (!selected || sending) return;
                   const account = {
-                    email: selected.email,
                     userId: selected.id,
                   };
                   const action = (
@@ -528,7 +565,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       options={choices.map((item) => ({
                         value: item.id,
                         label: item.name,
-                        subtitle: item.email,
+                        ...(query &&
+                        results?.some((result) => result.id === item.id)
+                          ? { keywords: query }
+                          : {}),
                         ...(item.pending && { badge: "Invited" }),
                       }))}
                     />
@@ -604,7 +644,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     <InputGroupInput
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter by name or email"
+                      placeholder="Filter by name or exact email"
                       aria-label="Filter members"
                       type="search"
                     />
@@ -668,7 +708,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                 />
                               ) : null}
                               <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
-                                {initialsFor(member.name, member.email)}
+                                {initialsFor(member.name)}
                               </AvatarFallback>
                             </Avatar>
                             <div className="min-w-0">
@@ -682,9 +722,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                   </span>
                                 ) : null}
                               </div>
-                              <p className="text-xs wrap-anywhere text-muted-foreground">
-                                {member.email}
-                              </p>
                               {member.actions && (
                                 <p className="mt-1 text-sm font-medium">
                                   {member.organizationRole
@@ -763,7 +800,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                   setPendingRemoveMember({
                                     id: member.id,
                                     name: member.name,
-                                    email: member.email,
                                     isSelf,
                                     inherited: Boolean(member.organizationRole),
                                   });
@@ -807,7 +843,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                 ? `${pendingRemoveMember.name} will keep inherited access through ${workspace?.organizationName}.`
                 : pendingRemoveMember.isSelf
                   ? "You will immediately lose access to this workspace and its repositories, stories, and threads unless another workspace admin adds you back."
-                  : `${pendingRemoveMember.name} (${pendingRemoveMember.email}) will immediately lose access to this workspace.`
+                  : `${pendingRemoveMember.name} will immediately lose access to this workspace.`
               : ""
           }
           confirmLabel={

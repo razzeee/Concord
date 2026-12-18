@@ -4,6 +4,7 @@ import {
 } from "./code-review-recording.js";
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { lockActiveAccount } from "./account-lock.js";
+import { documentOwners } from "./document-owners.js";
 import { preferredRunner, runnerConnection } from "./personal-runner-access.js";
 import {
   confirmRunnerJournal,
@@ -231,6 +232,7 @@ import {
   retryWorkbenchThreadSchema,
   sessionAnalyticsSchema,
   sessionAnalyticsSearchHitSchema,
+  sharedDisplayNameSchema,
   syncSkillsLockSchema,
   updateAgentProfileSchema,
   updateAgentSkillSchema,
@@ -451,6 +453,7 @@ import {
   piDurableVersion,
 } from "@concord/agents/pi-durable";
 import {
+  concordCommitAuthor,
   createGitForgeProvider,
   pullRequestAttribution,
   createGitForgeOperations,
@@ -828,14 +831,13 @@ function publicMcpToken(row: typeof mcpTokens.$inferSelect) {
 
 function publicWorkspaceAccessToken(
   row: typeof workspaceAccessTokens.$inferSelect,
-  owner: { name: string; email: string },
+  ownerName: string,
 ) {
   return workspaceAccessTokenSchema.parse({
     id: row.id,
     workspaceId: row.workspaceId,
     userId: row.userId,
-    userName: owner.name,
-    userEmail: owner.email,
+    userName: ownerName,
     name: row.name,
     tokenPrefix: row.tokenPrefix,
     scopes: row.scopes,
@@ -1669,6 +1671,7 @@ export function registerPlatformExtensionRoutes(
         );
       let published;
       try {
+        const author = concordCommitAuthor(ctx.user.name);
         published = await publishBatch({
           url,
           ref,
@@ -1677,8 +1680,8 @@ export function registerPlatformExtensionRoutes(
           branch,
           advanceSource: !review,
           message,
-          authorName: ctx.user.name,
-          authorEmail: ctx.user.email,
+          authorName: author.name,
+          authorEmail: author.email,
           ...auth,
           files,
           ...(removeSkills && { removeSkills }),
@@ -9616,8 +9619,8 @@ export function registerPlatformExtensionRoutes(
     return counts;
   }
 
-  function actorFromUser(user: { id: string; name: string; email: string }) {
-    return { id: user.id, name: user.name, email: user.email };
+  function actorFromUser(user: { id: string; name: string }) {
+    return { id: user.id, name: sharedDisplayNameSchema.parse(user.name) };
   }
 
   app.get(
@@ -9731,7 +9734,6 @@ export function registerPlatformExtensionRoutes(
             thread: interactiveThreads,
             cursorTime: sql<string>`to_char(${interactiveThreads.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
             creatorName: users.name,
-            creatorEmail: users.email,
             creatorDeleted: users.deletedAt,
             profileProvider: workspaceAgentProfiles.provider,
             profileModel: workspaceAgentProfiles.model,
@@ -9808,7 +9810,6 @@ export function registerPlatformExtensionRoutes(
         ({
           thread: r,
           creatorName,
-          creatorEmail,
           creatorDeleted,
           profileProvider,
           profileModel,
@@ -9857,7 +9858,6 @@ export function registerPlatformExtensionRoutes(
             : {
                 id: r.createdByUserId,
                 name: creatorName ?? "Member",
-                email: creatorEmail ?? "",
               },
           createdAt: r.createdAt.toISOString(),
           updatedAt: r.updatedAt.toISOString(),
@@ -9971,7 +9971,6 @@ export function registerPlatformExtensionRoutes(
         createdAt: auditEvents.createdAt,
         actorId: auditEvents.actorId,
         actorName: users.name,
-        actorEmail: users.email,
         actorDeleted: users.deletedAt,
       })
       .from(auditEvents)
@@ -10001,11 +10000,7 @@ export function registerPlatformExtensionRoutes(
       targetType: row.targetType,
       targetId: row.targetId,
       outcome: row.outcome,
-      metadata: inheritedOnly
-        ? {}
-        : row.actorDeleted && Object.hasOwn(row.metadata, "author")
-          ? { ...row.metadata, author: ghost.name }
-          : row.metadata,
+      metadata: inheritedOnly ? {} : publicActivityMetadata(row),
       createdAt: row.createdAt.toISOString(),
       actor: row.actorDeleted
         ? ghost
@@ -10013,11 +10008,35 @@ export function registerPlatformExtensionRoutes(
           ? {
               id: row.actorId,
               name: row.actorName ?? "Workspace member",
-              email: inheritedOnly ? "" : (row.actorEmail ?? ""),
             }
-          : { id: "system", name: "Concord", email: "" },
+          : { id: "system", name: "Concord" },
     }));
   });
+
+  function publicActivityMetadata(row: {
+    metadata: Record<string, unknown>;
+    actorDeleted: Date | null;
+  }) {
+    const metadata = { ...row.metadata };
+    if (typeof metadata.author === "string")
+      metadata.author = row.actorDeleted
+        ? ghost.name
+        : sharedDisplayNameSchema.parse(metadata.author);
+    const assistance = metadata.assistance;
+    if (
+      assistance &&
+      typeof assistance === "object" &&
+      "requester" in assistance &&
+      typeof assistance.requester === "string"
+    )
+      metadata.assistance = {
+        ...assistance,
+        requester: row.actorDeleted
+          ? ghost.name
+          : sharedDisplayNameSchema.parse(assistance.requester),
+      };
+    return metadata;
+  }
 
   type WorkspaceActorContext = {
     user: { id: string; email: string; name: string };
@@ -10613,7 +10632,6 @@ export function registerPlatformExtensionRoutes(
         db
           .select({
             name: users.name,
-            email: users.email,
             deletedAt: users.deletedAt,
           })
           .from(users)
@@ -10785,7 +10803,6 @@ export function registerPlatformExtensionRoutes(
             : {
                 id: thread.createdByUserId,
                 name: creatorRow?.name ?? "Member",
-                email: creatorRow?.email ?? "",
               },
           createdAt: thread.createdAt.toISOString(),
           updatedAt: thread.updatedAt.toISOString(),
@@ -11864,11 +11881,7 @@ export function registerPlatformExtensionRoutes(
 
       const stopViewer = registerThreadViewer({
         threadId: thread.id,
-        user: {
-          id: ctx.user.id,
-          name: ctx.user.name,
-          email: ctx.user.email,
-        },
+        user: actorFromUser(ctx.user),
         onPresence: (viewers) => {
           sendEvent(
             "presence",
@@ -15408,7 +15421,7 @@ export function registerPlatformExtensionRoutes(
                 await db.transaction(requirePushAccess);
               },
               commitMessage,
-              author: { name: ctx.user.name, email: ctx.user.email },
+              author: concordCommitAuthor(ctx.user.name),
               username,
               token: forgejoToken,
             });
@@ -15948,7 +15961,6 @@ export function registerPlatformExtensionRoutes(
         .select({
           token: workspaceAccessTokens,
           ownerName: users.name,
-          ownerEmail: users.email,
         })
         .from(workspaceAccessTokens)
         .innerJoin(users, eq(workspaceAccessTokens.userId, users.id))
@@ -15962,10 +15974,7 @@ export function registerPlatformExtensionRoutes(
         )
         .orderBy(desc(workspaceAccessTokens.createdAt));
       return rows.map((row) =>
-        publicWorkspaceAccessToken(row.token, {
-          name: row.ownerName,
-          email: row.ownerEmail,
-        }),
+        publicWorkspaceAccessToken(row.token, row.ownerName),
       );
     },
   );
@@ -16027,10 +16036,7 @@ export function registerPlatformExtensionRoutes(
       });
       return reply.code(201).send(
         createdWorkspaceAccessTokenSchema.parse({
-          token: publicWorkspaceAccessToken(created, {
-            name: ctx.user.name,
-            email: ctx.user.email,
-          }),
+          token: publicWorkspaceAccessToken(created, ctx.user.name),
           secret,
         }),
       );
@@ -17799,6 +17805,11 @@ export function registerPlatformExtensionRoutes(
               eq(indexedContextRelationships.sourceArtifactId, artifact.id),
             ),
           );
+        const owners = await documentOwners(
+          db,
+          ctx.workspaceId,
+          options.encryptionKey,
+        );
         return respond({
           found: true,
           revision: run.revision,
@@ -17808,7 +17819,7 @@ export function registerPlatformExtensionRoutes(
             title: artifact.title,
             status: artifact.status,
             path: artifact.path,
-            owners: artifact.owners,
+            owners: owners.project(artifact.owners),
             markdown: artifact.markdown,
           },
           relationships: rels.map((r) => ({

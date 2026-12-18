@@ -22,7 +22,7 @@ export function ImpersonateUserDialog({
   user,
   onOpenChange,
 }: {
-  user: ImpersonationActor | null;
+  user: (Pick<ImpersonationActor, "id" | "name"> & { email?: string }) | null;
   onOpenChange: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
@@ -69,8 +69,8 @@ export function ImpersonateUserDialog({
           <DialogTitle>Impersonate user</DialogTitle>
           <DialogDescription>
             Sign in temporarily as{" "}
-            <span className="font-medium text-foreground">{user?.name}</span> (
-            {user?.email}).
+            <span className="font-medium text-foreground">{user?.name}</span>
+            {user?.email ? ` (${user.email})` : ""}.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">

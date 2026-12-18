@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { workbenchThreadStatusSchema } from "./delivery.js";
 import { scheduleRunStatusSchema } from "./schedules.js";
+import { sharedDisplayNameSchema } from "./shared-identity.js";
 
 const idSchema = z.string().uuid();
 
@@ -53,8 +54,7 @@ export const workspaceAccessTokenSchema = z
     id: idSchema,
     workspaceId: idSchema,
     userId: idSchema,
-    userName: z.string().min(1),
-    userEmail: z.string().email(),
+    userName: sharedDisplayNameSchema.min(1),
     name: z.string().trim().min(1).max(120),
     tokenPrefix: z.string().min(8).max(24),
     scopes: z.array(workspaceAccessTokenScopeSchema).min(1),

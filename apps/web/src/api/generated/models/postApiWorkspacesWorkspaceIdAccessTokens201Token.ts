@@ -15,8 +15,6 @@ export type PostApiWorkspacesWorkspaceIdAccessTokens201Token = {
   userId: string;
   /** @minLength 1 */
   userName: string;
-  /** @pattern ^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$ */
-  userEmail: string;
   /**
      * @minLength 1
      * @maxLength 120

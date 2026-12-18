@@ -515,6 +515,7 @@ export * from './getApiWorkspacesWorkspaceIdImports200ImportsItemWarningsItem';
 export * from './getApiWorkspacesWorkspaceIdImportsCodePreflight200';
 export * from './getApiWorkspacesWorkspaceIdImportsCodePreflight200State';
 export * from './getApiWorkspacesWorkspaceIdMcpTokens200Item';
+export * from './getApiWorkspacesWorkspaceIdMemberIdentities200Item';
 export * from './getApiWorkspacesWorkspaceIdMembers200Item';
 export * from './getApiWorkspacesWorkspaceIdMembers200ItemActionsItem';
 export * from './getApiWorkspacesWorkspaceIdMembers200ItemOrganizationRole';

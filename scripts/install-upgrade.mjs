@@ -320,10 +320,10 @@ if (phase === "compare") {
   assert.equal(stale.error.code, "draft_changed");
   const latest = await outsider(path);
   assert.equal(latest.artifact.title, title);
-  assert.equal(latest.savedBy, owner.email);
+  assert.equal(latest.savedBy, owner.name);
   await edit(outsider, latest, change);
   const resolved = await admin(path);
-  assert.equal(resolved.savedBy, recipient.email);
+  assert.equal(resolved.savedBy, recipient.name);
   assert.equal(resolved.artifact.title, title);
   assert.equal(resolved.artifact.markdown, change.markdown);
   saved.story = { id: story.id, artifact: resolved.artifact };

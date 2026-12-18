@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("shows saved photos for other Workbench participants and falls back to initials", async ({
   page,
-}) => {
+}, testInfo) => {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const base = `/api/workspaces/${workspaceId}`;
   const threadId = "04fbd4a1-9fd9-46e1-a763-9199692081d7";
@@ -41,7 +41,7 @@ test("shows saved photos for other Workbench participants and falls back to init
       { id: "u2", kind: "user", text: "Check the fallback too", author },
     ],
   };
-  await page.route("**/api/**", async (route) => {
+  await page.route("/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (
       path === `${base}/avatars/${creator.id}` ||
@@ -97,6 +97,12 @@ test("shows saved photos for other Workbench participants and falls back to init
   });
 
   await page.goto("/billing/workbench/1");
+  await expect(page.getByRole("heading", { name: thread.title })).toBeVisible();
+  const details = page.getByRole("button", { name: "Thread details" });
+  if (await details.isVisible()) await details.click();
+  await expect(
+    page.getByTitle(`Started by ${creator.name}`, { exact: true }),
+  ).toBeVisible();
   await expect(
     page.locator(
       `[data-slot="avatar"][data-loading-status="loaded"] img[src$="/avatars/${creator.id}"]`,
@@ -109,6 +115,10 @@ test("shows saved photos for other Workbench participants and falls back to init
     presence.locator('[data-slot="avatar"][data-loading-status="loaded"] img'),
   ).toBeVisible();
   await presence.click();
+  const viewers = page.getByRole("dialog");
+  await expect(viewers.getByText(viewer.name, { exact: true })).toBeVisible();
+  await expect(viewers.getByText(viewer.email)).toHaveCount(0);
+  await viewers.screenshot({ path: testInfo.outputPath("viewers.png") });
   await expect(
     page
       .getByRole("dialog")

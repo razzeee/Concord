@@ -621,7 +621,7 @@ export function WorkspaceAccessTokensSection({
 
                     {canManageMembers ? (
                       <p className="text-xs text-muted-foreground">
-                        {tok.userName} ({tok.userEmail})
+                        {tok.userName}
                       </p>
                     ) : null}
 

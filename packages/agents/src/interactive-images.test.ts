@@ -46,7 +46,7 @@ test("submits user images with and without text and retrieves image bytes by ent
     await session.submit(
       "Look at this bug",
       "follow-up",
-      { id: "user-1", name: "Ada Lovelace", email: "ada@example.com" },
+      { id: "user-1", name: "Ada Lovelace" },
       [{ mimeType: "image/png", data: TINY_PNG_BASE64, name: "bug.png" }],
     );
 

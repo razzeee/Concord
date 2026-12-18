@@ -281,6 +281,7 @@ import {
   OwnerChips,
   OwnerPicker,
   RelationshipPicker,
+  useWorkspaceMembersDirectory,
 } from "@/components/document-pickers";
 import { WorkspaceAvatarImage } from "@/components/workspace-avatar-image";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -6965,6 +6966,7 @@ function LocalChangeEditor({
   const { data: workspace } = useWorkspace(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
   const user = session.data?.user.email;
+  const ownerId = session.data?.user.id;
   const [initialRouteId] = useState(routeId);
   const [mappedId] = useState(() => {
     try {
@@ -7095,14 +7097,14 @@ function LocalChangeEditor({
           }),
         }
       : initial ||
-        (path || !user
+        (path || !ownerId
           ? null
           : {
               id: `story-${editId}`,
               type: "story",
               title: idea?.title ?? "",
               status: "proposed",
-              owners: [user],
+              owners: [ownerId],
               capabilities: ["product"],
               relationships: [],
               markdown: `## Description\n\n${idea ? `${idea.description}\n\n` : ""}## Acceptance criteria\n`,
@@ -10415,9 +10417,14 @@ function AbandonedDraftView({
             <div>
               <dt className="text-muted-foreground">Owners</dt>
               <dd className="mt-0.5 text-foreground">
-                {draft.artifact.owners.length
-                  ? draft.artifact.owners.join(", ")
-                  : "None"}
+                {draft.artifact.owners.length ? (
+                  <OwnerChips
+                    workspaceId={draft.workspaceId}
+                    owners={draft.artifact.owners}
+                  />
+                ) : (
+                  "None"
+                )}
               </dd>
             </div>
           </dl>
@@ -10835,6 +10842,8 @@ function ProductStories({
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
+  const { ownerLabel, resolveOwner } =
+    useWorkspaceMembersDirectory(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const hasDeliveryCapability = Boolean(
     workspace?.capabilities.includes("delivery"),
@@ -11379,7 +11388,10 @@ function ProductStories({
                       dateLabel={dateLabel}
                       date={showCreated ? story.createdAt : story.updatedAt}
                       status={story.existing ? null : story.artifact.status}
-                      owner={story.artifact.owners.join(", ") || "Unassigned"}
+                      owner={
+                        story.artifact.owners.map(ownerLabel).join(", ") ||
+                        "Unassigned"
+                      }
                       title={
                         <Link
                           to="/$workspaceSlug/drafts/$draftNumber"
@@ -11437,7 +11449,10 @@ function ProductStories({
                   }),
                 );
                 const openPr = storyPrs.find((pr) => pr.state === "open");
-                const primaryOwner = story.owners[0] ?? "Unassigned";
+                const owner = story.owners[0];
+                const ownerIdentity = owner ? resolveOwner(owner) : undefined;
+                const primaryOwner = ownerIdentity?.label ?? "Unassigned";
+                const me = session.data?.user;
                 const ownerInitials =
                   primaryOwner
                     .split(/[@.\s]+/)
@@ -11495,11 +11510,10 @@ function ProductStories({
                         <Avatar className="size-4">
                           <WorkspaceAvatarImage
                             workspaceId={workspaceId}
-                            identity={story.owners[0]}
+                            identity={ownerIdentity?.id}
                             avatarUrl={
-                              session.data?.user.email.toLowerCase() ===
-                              primaryOwner.trim().toLowerCase()
-                                ? (session.data.user.avatarUrl ?? null)
+                              me && ownerIdentity?.id === me.id
+                                ? (me.avatarUrl ?? null)
                                 : undefined
                             }
                           />

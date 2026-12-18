@@ -8,5 +8,4 @@
 export type GetApiWorkspacesWorkspaceIdActivity200ItemActor = {
   id: string;
   name: string;
-  email: string;
 };

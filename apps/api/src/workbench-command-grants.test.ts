@@ -2681,7 +2681,7 @@ describe.skipIf(!url)(
         expect(
           (await call("get_context_draft", { draftId: saved.draftId })).draft,
         ).toMatchObject({
-          assistance: { requester: engineerEmail, sources: [receipt!.path] },
+          assistance: { requester: "Grant Engineer", sources: [receipt!.path] },
         });
         expect((await call("list_gaps", {})).items).toMatchObject([
           {
@@ -3241,6 +3241,7 @@ describe.skipIf(!url)(
       expect(afterGrantRes.statusCode).toBe(200);
       const grants = afterGrantRes.json().commandGrants;
       expect(grants).toHaveLength(1);
+      expect(grants[0].grantedBy).not.toHaveProperty("email");
       expect(grants[0]).toMatchObject({
         threadId,
         executable: "pnpm",
@@ -3249,7 +3250,6 @@ describe.skipIf(!url)(
         grantedBy: {
           id: engineerId,
           name: "Grant Engineer",
-          email: engineerEmail,
         },
       });
       const grantId = grants[0].id as string;

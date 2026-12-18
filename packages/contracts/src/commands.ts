@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sharedDisplayNameSchema } from "./shared-identity.js";
 
 const encoder = new TextEncoder();
 const boundedString = (bytes: number) =>
@@ -285,8 +286,7 @@ export const workbenchCommandGrantSchema = z
     grantedBy: z
       .object({
         id: z.string().uuid(),
-        name: z.string(),
-        email: z.string(),
+        name: sharedDisplayNameSchema,
       })
       .strict(),
     createdAt: z.string(),

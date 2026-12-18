@@ -922,7 +922,6 @@ export async function listThreadCommandGrants(
       createdAt: workbenchCommandGrants.createdAt,
       grantedById: users.id,
       grantedByName: users.name,
-      grantedByEmail: users.email,
     })
     .from(workbenchCommandGrants)
     .innerJoin(users, eq(workbenchCommandGrants.grantedByUserId, users.id))
@@ -944,7 +943,6 @@ export async function listThreadCommandGrants(
     grantedBy: {
       id: row.grantedById,
       name: row.grantedByName,
-      email: row.grantedByEmail,
     },
     createdAt: row.createdAt.toISOString(),
   }));

@@ -660,7 +660,7 @@ export function AccountRunnersSection() {
                     className="flex w-full flex-wrap items-center justify-between gap-2 text-xs"
                   >
                     <span className="wrap-anywhere">
-                      Shared with {g.email ?? "the entire workspace"}
+                      Shared with {g.memberName ?? "the entire workspace"}
                     </span>
                     <Button
                       size="sm"

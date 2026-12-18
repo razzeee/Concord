@@ -721,7 +721,9 @@ integration("walking-skeleton API", () => {
 
   test("organization creation gives only the creator ownership", async () => {
     const cookie = await signIn();
-    await database.db.update(users).set({ isAdministrator: false });
+    await database.db
+      .update(users)
+      .set({ name: "Organization Owner", isAdministrator: false });
     const id = await createOrganization(cookie);
     expect((await organizations(cookie)).json()).toMatchObject({
       organizations: [
@@ -729,13 +731,30 @@ integration("walking-skeleton API", () => {
           id,
           name: "Acme",
           role: "owner",
-          members: [{ email: "admin@example.com", role: "owner" }],
+          members: [
+            {
+              name: "Organization Owner",
+              role: "owner",
+            },
+          ],
         },
       ],
     });
+    expect((await organizations(cookie)).body).not.toContain(
+      "admin@example.com",
+    );
     expect(
       (await organizations(await signIn("outsider@example.com"))).json(),
     ).toMatchObject({ organizations: [] });
+    await database.db
+      .update(users)
+      .set({ name: "admin@example.com" })
+      .where(eq(users.email, "admin@example.com"));
+    const shared = await organizations(cookie);
+    expect(shared.json().organizations[0].members[0].name).toBe(
+      "Workspace member",
+    );
+    expect(shared.body).not.toContain("admin@example.com");
   });
 
   const setRole = (
@@ -863,7 +882,7 @@ integration("walking-skeleton API", () => {
     expect((await change({ deactivated: false })).statusCode).toBe(404);
     expect(await event()).toEqual({
       ...original,
-      actor: { id: "ghost", name: "Ghost", email: "" },
+      actor: { id: "ghost", name: "Ghost" },
     });
     expect((await read(outsider)).statusCode).toBe(404);
     expect((await read(await signIn(email))).statusCode).toBe(404);
@@ -1046,6 +1065,9 @@ integration("walking-skeleton API", () => {
     const first = await signIn();
     const second = await signIn("second@example.com");
     const operator = await signIn("operator@example.com");
+    const firstId = (
+      await app.inject({ url: "/api/session", headers: { cookie: first } })
+    ).json().user.id;
     const id = await createOrganization(first);
     expect(
       (await setRole(first, id, "second@example.com", "owner")).statusCode,
@@ -1057,7 +1079,7 @@ integration("walking-skeleton API", () => {
     expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
     const [{ members }] = (await organizations(second)).json().organizations;
     const owner = members.find((m: { role: string }) => m.role === "owner");
-    const admin = owner.email === "admin@example.com" ? second : first;
+    const admin = owner.id === firstId ? second : first;
     expect(
       (
         await app.inject({
@@ -1071,7 +1093,14 @@ integration("walking-skeleton API", () => {
       ).statusCode,
     ).toBe(409);
     expect(
-      (await setRole(admin, id, owner.email, null, "owner")).statusCode,
+      (
+        await app.inject({
+          method: "PUT",
+          url: `/api/organizations/${id}/members`,
+          headers: { cookie: admin, origin },
+          payload: { userId: owner.id, role: null, expectedRole: "owner" },
+        })
+      ).statusCode,
     ).toBe(403);
     expect(
       (await setRole(admin, id, "operator@example.com", "owner")).statusCode,
@@ -1163,19 +1192,19 @@ integration("walking-skeleton API", () => {
     expect(members.json()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          email: "reader@example.com",
           organizationRole: "member",
           inheritedOnly: true,
           actions: ["workspace.view"],
         }),
         expect.objectContaining({
-          email: "manager@example.com",
           organizationRole: "admin",
           inheritedOnly: true,
           actions: expect.arrayContaining(["members.manage"]),
         }),
       ]),
     );
+    expect(members.body).not.toContain("reader@example.com");
+    expect(members.body).not.toContain("manager@example.com");
     for (const cookie of [owner, admin, member]) {
       for (const path of [
         "repositories",
@@ -4454,6 +4483,10 @@ integration("walking-skeleton API", () => {
     const owner = { origin, cookie: await signIn() };
     const email = "writer@example.com";
     const writer = { origin, cookie: await signIn(email) };
+    await database.db
+      .update(users)
+      .set({ name: "Writer" })
+      .where(eq(users.email, email));
     const manager = { origin, cookie: await signIn("manager@example.com") };
     const created = await app.inject({
       method: "POST",
@@ -4473,16 +4506,31 @@ integration("walking-skeleton API", () => {
       headers: owner,
       payload: { email: "manager@example.com", roles: ["admin"] },
     });
+    expect(added.statusCode, added.body).toBe(201);
+    expect(added.json()).not.toHaveProperty("email");
+    const roster = await app.inject({ url: `${base}/members`, headers: owner });
+    expect(roster.statusCode).toBe(200);
+    expect(roster.body).not.toContain("manager@example.com");
+    const identities = await app.inject({
+      url: `${base}/member-identities`,
+      headers: owner,
+    });
+    expect(identities.statusCode, identities.body).toBe(200);
+    expect(identities.json()).toContainEqual({
+      id: added.json().id,
+      name: added.json().name,
+    });
+    expect(identities.body).not.toContain("manager@example.com");
     await database.db
       .update(users)
-      .set({ isAdministrator: false })
+      .set({ isAdministrator: false, name: "manager@example.com" })
       .where(eq(users.email, "manager@example.com"));
-    const search = (headers: typeof owner, query: string) =>
+    const search = (headers: typeof owner, query: string, roster = false) =>
       app.inject({
         method: "POST",
         url: `${base}/member-options`,
         headers,
-        payload: { query },
+        payload: { query, roster },
       });
     expect((await search(writer, email)).statusCode).toBe(404);
     expect((await search(manager, "writer")).json()).toEqual([]);
@@ -4491,12 +4539,52 @@ integration("walking-skeleton API", () => {
     expect(candidates).toEqual([
       {
         id: expect.any(String),
-        email,
-        name: expect.any(String),
+        name: "Writer",
         pending: false,
       },
     ]);
     expect((await search(manager, email)).json()).toEqual(candidates);
+    expect((await search(manager, email, true)).json()).toEqual([]);
+    expect((await search(manager, "manager@", true)).json()).toEqual([]);
+    expect((await search(manager, "MANAGER@example.com", true)).json()).toEqual(
+      [{ id: added.json().id, name: "Workspace member", pending: false }],
+    );
+    expect((await search(writer, "manager@example.com", true)).statusCode).toBe(
+      404,
+    );
+    const assistance = {
+      requester: "manager@example.com",
+      runId: crypto.randomUUID(),
+      revision: pinnedRevision,
+      sources: ["context/product/features/refunds.md"],
+    };
+    const [historical] = await database.db
+      .insert(auditEvents)
+      .values({
+        workspaceId,
+        actorId: added.json().id,
+        action: "context_draft.assisted",
+        targetType: "context_draft",
+        targetId: crypto.randomUUID(),
+        outcome: "succeeded",
+        requestId: "historical-assistance",
+        metadata: { assistance },
+      })
+      .returning();
+    const activity = await app.inject({
+      url: `${base}/activity`,
+      headers: owner,
+    });
+    expect(activity.statusCode, activity.body).toBe(200);
+    expect(activity.body).not.toContain(assistance.requester);
+    expect(activity.json()).toContainEqual(
+      expect.objectContaining({
+        id: historical!.id,
+        metadata: {
+          assistance: { ...assistance, requester: "Workspace member" },
+        },
+      }),
+    );
     for (const [path, status] of [
       ["members", 404],
       ["invitations", 409],
@@ -4514,7 +4602,7 @@ integration("walking-skeleton API", () => {
         method: "POST",
         url: `${base}/invitations`,
         headers,
-        payload: { email, roles: ["product_owner"] },
+        payload: { userId: candidates[0].id, roles: ["product_owner"] },
       });
     const list = async (headers: typeof owner) =>
       (
@@ -4541,6 +4629,7 @@ integration("walking-skeleton API", () => {
       name: "Garden",
       slug: "garden",
       roles: ["product_owner"],
+      invitedBy: "Workspace member",
     });
     expect((await accept(preview.id, owner)).statusCode).toBe(404);
     expect(
@@ -13322,7 +13411,7 @@ export const requestRefundsAfterDays = 7;`,
         type: "requirement",
         title: "Checkout",
         status: "approved",
-        owners: ["alice@example.com"],
+        owners: ["VIEWER@example.com"],
         capabilities: ["product"],
         properties: {},
         markdown: "Checkout flow",
@@ -13366,7 +13455,7 @@ export const requestRefundsAfterDays = 7;`,
 
     const listed = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/artifacts?q=%20checkout%20&type=requirement&status=approved&owner=alice%40example.com&capability=product`,
+      url: `/api/workspaces/${workspaceId}/artifacts?q=%20checkout%20&type=requirement&status=approved&owner=${viewer!.id}&capability=product`,
       headers: { cookie: viewerCookie },
     });
     expect(listed.statusCode, listed.body).toBe(200);
@@ -13381,7 +13470,7 @@ export const requestRefundsAfterDays = 7;`,
         q: "checkout",
         types: ["requirement"],
         statuses: ["approved"],
-        owners: ["alice@example.com"],
+        owners: [viewer!.id],
         capabilities: ["product"],
       },
       artifacts: [
@@ -13389,11 +13478,21 @@ export const requestRefundsAfterDays = 7;`,
           path: "context/product/requirements/checkout.md",
           artifactId: expect.any(String),
           id: "requirement-checkout",
+          owners: [viewer!.id],
           links: [],
           relationships: [],
         },
       ],
     });
+    expect(listed.body).not.toContain("VIEWER@example.com");
+    const legacy = await app.inject({
+      url: `/api/workspaces/${workspaceId}/artifacts?owner=bob%40example.com`,
+      headers: { cookie: viewerCookie },
+    });
+    expect(legacy.statusCode, legacy.body).toBe(200);
+    expect(legacy.body).not.toContain("bob@example.com");
+    const [legacyRef] = legacy.json().artifacts[0].owners;
+    expect(legacyRef).toMatch(/^legacy-owner:[0-9a-f]{64}$/);
 
     const cases = [
       ["q=alternative", ["context/product/requirements/other.md"]],
@@ -13407,6 +13506,7 @@ export const requestRefundsAfterDays = 7;`,
         ],
       ],
       ["owner=bob%40example.com", ["context/product/requirements/other.md"]],
+      [`owner=${legacyRef}`, ["context/product/requirements/other.md"]],
       [
         "capability=product",
         [
@@ -14678,7 +14778,10 @@ export const requestRefundsAfterDays = 7;`,
       artifact: {
         id: "story-imported",
         status: "approved",
-        owners: ["one@example.com", "two@example.com"],
+        owners: [
+          expect.stringMatching(/^legacy-owner:[0-9a-f]{64}$/),
+          expect.stringMatching(/^legacy-owner:[0-9a-f]{64}$/),
+        ],
       },
     });
     expect(rebase.json().markdown).toContain("upstream: preserved");
@@ -14844,6 +14947,14 @@ export const requestRefundsAfterDays = 7;`,
     expect(rebasedRestoration.json().markdown).toContain(
       "# keep relation comment",
     );
+    const [persisted] = await database.db
+      .select({ artifact: contextDrafts.artifact })
+      .from(contextDrafts)
+      .where(eq(contextDrafts.id, draft.id));
+    expect(persisted?.artifact.owners).toEqual([
+      "one@example.com",
+      "two@example.com",
+    ]);
   });
 
   test("an incomplete story can rebase after another publication, finish, and publish", async () => {
@@ -15049,7 +15160,7 @@ export const requestRefundsAfterDays = 7;`,
       ...draft.artifact,
       title: "Retained outcome",
       targetRepositoryId: crypto.randomUUID(),
-      owners: ["po@example.com", "second@example.com"],
+      owners: [crypto.randomUUID(), crypto.randomUUID()],
       markdown:
         "## Description\nA retained outcome.\n\n## Acceptance criteria\n- A retained condition.\n",
     };
@@ -15508,6 +15619,14 @@ export const requestRefundsAfterDays = 7;`,
   test("replaying a saved draft submission returns that attempt after another editor retries", async () => {
     const cookie = await signIn();
     const editor = await signIn("editor@example.com");
+    await database.db
+      .update(users)
+      .set({ name: "First Editor" })
+      .where(eq(users.email, "admin@example.com"));
+    await database.db
+      .update(users)
+      .set({ name: "Second Editor" })
+      .where(eq(users.email, "editor@example.com"));
     const workspace = await app.inject({
       method: "POST",
       url: "/api/workspaces",
@@ -15552,7 +15671,7 @@ export const requestRefundsAfterDays = 7;`,
       type: "feature",
       title: "Refunds",
       status: "proposed",
-      owners: ["product@example.com"],
+      owners: [crypto.randomUUID()],
       capabilities: ["product"],
       relationships: [],
       markdown: "Refund policy.",
@@ -15606,7 +15725,7 @@ export const requestRefundsAfterDays = 7;`,
     expect(repeated.statusCode, repeated.body).toBe(202);
     expect(repeated.json()).toEqual(retry.json());
     expect(retry.json()).toMatchObject({
-      savedBy: "editor@example.com",
+      savedBy: "Second Editor",
       publicationOperationId: second.requestId,
     });
     const replay = await post("changes/submit", first);
@@ -15621,7 +15740,7 @@ export const requestRefundsAfterDays = 7;`,
     });
     expect(replay.json()).toMatchObject({
       id: draftId,
-      savedBy: "admin@example.com",
+      savedBy: "First Editor",
       artifact: first.artifact,
       publicationOperationId: first.requestId,
       status: "draft",
@@ -15976,10 +16095,31 @@ export const requestRefundsAfterDays = 7;`,
       expect(saved.statusCode, saved.body).toBe(201);
       expect(await get(`drafts/${requestId}`)).toMatchObject({
         assistance: {
-          requester: "admin@example.com",
+          requester: "Administrator",
           sources: [path],
           revision: pinnedRevision,
         },
+      });
+      await database.db
+        .update(auditEvents)
+        .set({
+          metadata: {
+            assistance: {
+              requester: "admin@example.com",
+              runId: assistance.runId,
+              sources: [path],
+              revision: pinnedRevision,
+            },
+          },
+        })
+        .where(
+          and(
+            eq(auditEvents.targetId, requestId),
+            eq(auditEvents.action, "context_draft.created"),
+          ),
+        );
+      expect(await get(`drafts/${requestId}`)).toMatchObject({
+        assistance: { requester: "Administrator" },
       });
       suggestion.citations = ["context/design/private.md"];
       expect((await generate()).statusCode).toBe(502);
@@ -16165,7 +16305,7 @@ export const requestRefundsAfterDays = 7;`,
       });
       expect(saveDocument.statusCode, saveDocument.body).toBe(201);
       expect(await get(`drafts/${documentId}`)).toMatchObject({
-        assistance: { requester: "admin@example.com", sources: [path] },
+        assistance: { requester: "Administrator", sources: [path] },
         artifact: { type: "decision", markdown: decision.json().markdown },
       });
       const check = () =>
@@ -16339,7 +16479,7 @@ export const requestRefundsAfterDays = 7;`,
       );
       expect(await get(`drafts/${child.requestId}`)).toMatchObject({
         artifact: { relationships: [{ type: "part-of", target }] },
-        assistance: { requester: "admin@example.com", sources: [path] },
+        assistance: { requester: "Administrator", sources: [path] },
       });
       await database.db
         .update(contextDrafts)

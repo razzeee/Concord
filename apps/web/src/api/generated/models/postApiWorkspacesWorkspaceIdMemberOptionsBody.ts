@@ -8,4 +8,5 @@
 export type PostApiWorkspacesWorkspaceIdMemberOptionsBody = {
   /** @maxLength 320 */
   query: string;
+  roster?: boolean;
 };

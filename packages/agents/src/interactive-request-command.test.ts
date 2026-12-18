@@ -445,7 +445,6 @@ test("concurrent reset or submit after abort(userB) does not wipe userB's cancel
     await session.submit("Run tests", undefined, {
       id: userA,
       name: "User A",
-      email: "a@example.com",
     });
 
     await waitUntil(async () => {
@@ -461,7 +460,6 @@ test("concurrent reset or submit after abort(userB) does not wipe userB's cancel
       .submit("Follow-up from C", "follow-up", {
         id: userC,
         name: "User C",
-        email: "c@example.com",
       })
       .catch(() => {});
     await Promise.all([abortPromise, resetPromise, submitPromise]);
