@@ -6,6 +6,7 @@ test("searches Workbench messages from the rail and command palette", async ({
   page,
   context,
   browser,
+  isMobile,
 }) => {
   test.setTimeout(60_000);
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
@@ -443,16 +444,30 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(linked).not.toContainText("Remove the importer");
 
   const composer = page.getByPlaceholder(/Ask a follow-up/);
+  const toggleDiff = page.getByRole("button", { name: "Diff", exact: true });
+  const closeDiff = page.getByRole("button", { name: "Close diff" });
   await composer.fill("Preserve this draft.");
+  if (!isMobile) await toggleDiff.click();
   await page.getByRole("link", { name: "Jump to latest" }).click();
+  await expect(linked).toHaveCount(0);
+  if (!isMobile) await expect(closeDiff).toBeVisible();
   await expect(composer).toHaveValue("Preserve this draft.");
 
   await page.goto(
     `/platform/workbench/${thread.number}?message=${linkId("4")}`,
   );
   await expect(linked).toContainText(passage);
+  if (!isMobile) {
+    await toggleDiff.click();
+    await expect(closeDiff).toBeVisible();
+  }
   await composer.fill(followUp);
   await composer.press("Enter");
   await expect(linked).toHaveCount(0);
   await expect(page.getByText(followUp, { exact: true })).toBeVisible();
+  if (!isMobile) {
+    await expect(closeDiff).toBeVisible();
+    await closeDiff.click();
+    await expect(page).toHaveURL(`/platform/workbench/${thread.number}`);
+  }
 });

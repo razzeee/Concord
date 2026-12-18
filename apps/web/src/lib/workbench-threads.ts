@@ -2,6 +2,10 @@ import { workbenchThreadNextCursorHeader } from "@concord/contracts";
 import { getApiWorkspacesWorkspaceIdWorkbenchThreads } from "@/api/generated/concord";
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams } from "@/api/generated/models";
 
+export function parseDiffMode(value: unknown) {
+  return value === "split" || value === "full" ? value : undefined;
+}
+
 export async function loadWorkbenchThreads(
   workspaceId: string,
   params: GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams,

@@ -265,7 +265,18 @@ for (const theme of ["light", "dark"] as const)
         [`/api/workspaces/${workspaceId}/analysis-sessions`]: {
           sessions: [],
         },
-        [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],
+        [`/api/workspaces/${workspaceId}/workbench/threads`]: [
+          thread,
+          ...Array.from({ length: 30 }, (_, index) => ({
+            ...thread,
+            id: `thread-${index}`,
+            number: index + 10,
+            title: `Invoice ${index}`,
+            updatedAt: new Date(
+              Date.parse(thread.updatedAt) - (index + 1) * 1000,
+            ).toISOString(),
+          })),
+        ],
         [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]: {
           thread,
           activeWaits: waiting
@@ -452,13 +463,15 @@ for (const theme of ["light", "dark"] as const)
     ).toBeVisible();
     await page.getByRole("button", { name: "Diff (2)" }).click();
     await expect(page.locator("diffs-container")).toHaveCount(2);
+    await expect(page).toHaveURL(/diff=split/);
+    const changes = page.getByRole("region", { name: "Changes (2)" });
     const resize = page.getByRole("separator", { name: "Resize diff panel" });
-    if (page.viewportSize()!.width >= 640) {
-      const width = () =>
-        page
-          .getByRole("dialog", { name: "Changes (2)" })
-          .locator('[data-slot="sheet-header"]')
-          .evaluate((el) => el.clientWidth);
+    const toggle = page.getByRole("button", { name: "Diff (2)" });
+    const width = () => changes.evaluate((el) => el.clientWidth);
+    const workspaceWidth = await page
+      .getByRole("main")
+      .evaluate((el) => el.clientWidth);
+    if (page.viewportSize()!.width >= 1280) {
       const initial = await width();
       await resize.press("ArrowRight");
       await expect.poll(width).toBeLessThan(initial);
@@ -477,13 +490,28 @@ for (const theme of ["light", "dark"] as const)
         .poll(() =>
           page.evaluate(() => localStorage.getItem("concord.diffSheetWidth")),
         )
-        .toBe("880");
-      await page.mouse.click(100, 200);
+        .toBe(String(initial - 100));
+      await changes.getByRole("button", { name: "Expand diff" }).click();
+      await expect(page).toHaveURL(/diff=full/);
+      await page.reload();
+      await expect.poll(width).toBeGreaterThan(workspaceWidth * 0.98);
+      await expect(toggle).toBeHidden();
+      await changes.getByRole("button", { name: "Show conversation" }).click();
+      await expect(toggle).toBeVisible();
+      await toggle.click();
       await expect(resize).toBeHidden();
-      await page.getByRole("button", { name: "Diff (2)" }).click();
+      const lastThread = page.getByText("Invoice 29", { exact: true });
+      await lastThread.scrollIntoViewIfNeeded();
+      await expect(lastThread).toBeInViewport();
+      await toggle.click();
+      await expect(lastThread).toBeHidden();
+      await toggle.click();
+      await expect(lastThread).toBeInViewport();
+      await toggle.click();
       await expect.poll(width).toBe(initial - 100);
     } else {
       await expect(resize).toHaveCount(0);
+      await expect.poll(width).toBeGreaterThan(workspaceWidth * 0.98);
     }
     for (const [index, keyword] of ["const", "defvar"].entries()) {
       const tokens = page
@@ -514,8 +542,9 @@ for (const theme of ["light", "dark"] as const)
       .click();
     await expect(layout).toHaveAttribute("data-diff-type", "single");
     await page.keyboard.press("Escape");
-    const changes = page.getByRole("dialog", { name: "Changes (2)" });
-    await changes.getByRole("button", { name: "Close", exact: true }).click();
+    await changes.getByRole("button", { name: "Close diff" }).click();
+    await expect(toggle).toBeFocused();
+    await expect(page).not.toHaveURL(/diff=/);
     await expect(changes).toBeHidden();
   });
 
@@ -1220,7 +1249,6 @@ test("workbench docks command approvals above the composer and collapses queued 
   ).toBeVisible();
   await trace.click();
 
-  // Details button opens the receipt sheet without stretching the dock.
   await approvalBanner.getByRole("button", { name: "Details" }).click();
   await expect(page.getByRole("dialog")).toContainText("Isolated command");
   await page.keyboard.press("Escape");

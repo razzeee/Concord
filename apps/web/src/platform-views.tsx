@@ -540,13 +540,13 @@ export function AgentWorkbenchView({
   workspaceId,
   search,
   onSelect,
-  onClearDraft,
+  onClearDraftAndMessage,
 }: {
   workspace: Workspace | undefined;
   workspaceId: string;
   search: WorkbenchRouteSearch;
   onSelect: SelectWorkbenchThread;
-  onClearDraft: () => void;
+  onClearDraftAndMessage: () => void;
 }) {
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:rounded-lg">
@@ -555,7 +555,7 @@ export function AgentWorkbenchView({
         workspaceId={workspaceId}
         search={search}
         onSelect={onSelect}
-        onClearDraft={onClearDraft}
+        onClearDraftAndMessage={onClearDraftAndMessage}
         canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
         canManageSchedules={Boolean(
           workspace?.actions.includes("schedules.manage"),

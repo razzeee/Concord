@@ -6,9 +6,12 @@ import {
 } from "@/lib/code-navigation";
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
-import { loadWorkbenchThreads } from "@/lib/workbench-threads";
+import { loadWorkbenchThreads, parseDiffMode } from "@/lib/workbench-threads";
 import { OrganizationsDialog } from "@/components/organizations-dialog";
-import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
+import type {
+  SelectWorkbenchThread,
+  WorkbenchRouteSearch,
+} from "@/interactive-workbench-view";
 import { WorkbenchSearchView } from "@/workbench-search-view";
 import { canReadTranscript } from "@/lib/workbench-transcript";
 import { reactErrorOptions } from "@/lib/reporting";
@@ -52,6 +55,7 @@ import {
   createRootRoute,
   createRoute,
   useLocation,
+  useMatchRoute,
   createRouter,
   Link,
   Navigate,
@@ -1180,6 +1184,7 @@ const workbenchThreadRoute = createRoute({
       search.findingRequest,
     );
     return {
+      diff: parseDiffMode(search.diff),
       ...(typeof search.draft === "string" && search.draft
         ? { draft: search.draft }
         : {}),
@@ -1318,6 +1323,7 @@ declare module "@tanstack/react-router" {
     signInDestination?: string;
     productIdea?: concord.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["ideas"][number];
     browserCheckDraft?: string;
+    diffFromThread?: boolean;
     openPublishedStory?: boolean;
     storySubmissionId?: string;
     savedStoryNumber?: number;
@@ -4159,7 +4165,7 @@ function WorkbenchPage() {
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
-  const handleClearDraft = useCallback(() => {
+  const handleClearDraftAndMessage = useCallback(() => {
     void navigate({
       to: "/$workspaceSlug/workbench",
       params: { workspaceSlug },
@@ -4174,7 +4180,7 @@ function WorkbenchPage() {
         workspaceId={workspaceId}
         search={{ draft, title, newThread }}
         onSelect={handleSelect}
-        onClearDraft={handleClearDraft}
+        onClearDraftAndMessage={handleClearDraftAndMessage}
       />
     </WorkspaceShell>
   );
@@ -4186,19 +4192,23 @@ function WorkbenchThreadPage() {
     select: (location) => location.state.browserCheckDraft,
   });
   const { threadNumber } = workbenchThreadRoute.useParams();
-  const { draft, findingDraft, findingRequest, message } =
+  const { draft, findingDraft, findingRequest, message, diff } =
     workbenchThreadRoute.useSearch();
+  const matchRoute = useMatchRoute();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
-  const handleClearDraft = useCallback(() => {
+  const handleClearDraftAndMessage = useCallback(() => {
+    const to = "/$workspaceSlug/workbench/$threadNumber";
+    const params = { workspaceSlug, threadNumber };
+    if (!matchRoute({ to, params })) return;
     void navigate({
-      to: "/$workspaceSlug/workbench/$threadNumber",
-      params: { workspaceSlug, threadNumber },
-      search: {},
+      to,
+      params,
+      search: (previous: WorkbenchRouteSearch) => ({ diff: previous.diff }),
       replace: true,
     });
-  }, [navigate, workspaceSlug, threadNumber]);
+  }, [matchRoute, navigate, workspaceSlug, threadNumber]);
   return (
     <WorkspaceShell workspace={workspace} active="workbench">
       <AgentWorkbenchView
@@ -4207,13 +4217,14 @@ function WorkbenchThreadPage() {
         workspaceId={workspaceId}
         search={{
           thread: threadNumber,
+          diff,
           draft: checkDraft ?? draft,
           findingDraft,
           findingRequest,
           message,
         }}
         onSelect={handleSelect}
-        onClearDraft={handleClearDraft}
+        onClearDraftAndMessage={handleClearDraftAndMessage}
       />
     </WorkspaceShell>
   );

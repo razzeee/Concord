@@ -84,6 +84,8 @@ for (const theme of ["light", "dark"] as const) {
     let editedRequest = "";
     let canReadRequest = true;
     let checkoutCurrent = true;
+    const retryReview = Promise.withResolvers<void>();
+    let eligibilityGate: Promise<void> | undefined;
     const retryResponse = Promise.withResolvers<void>();
     const message = `17.${"a".repeat(64)}`;
     let historyUnavailable = true;
@@ -183,7 +185,9 @@ for (const theme of ["light", "dark"] as const) {
       mergeAdvice:
         "Address the negative balance clamp and mailer error handling before merging.",
       summary:
-        "Verified against cumulative refund rules. Two open issues remain across balance calculation and receipt dispatch.",
+        "Verified against cumulative refund rules. Two open issues remain across balance calculation and receipt dispatch. ".repeat(
+          theme === "dark" ? 40 : 1,
+        ),
       model: "claude-sonnet-4.5",
       verifierModel: "gpt-5",
       status: "completed",
@@ -288,6 +292,7 @@ for (const theme of ["light", "dark"] as const) {
           expect(route.request().postDataJSON().retryRequestId).toBe(
             SESSION_ID,
           );
+          await retryReview.promise;
           findings[0]!.rechecks = [
             {
               runId: SESSION_ID,
@@ -341,6 +346,7 @@ for (const theme of ["light", "dark"] as const) {
         }
         const findingId = /\/code-reviews\/findings\/([^/]+)$/.exec(path)?.[1];
         if (findingId && method === "GET") {
+          await eligibilityGate;
           const owner = [...applicationReviews, contextReview].find(
             ({ findings }) => findings.some(({ id }) => id === findingId),
           );
@@ -689,7 +695,18 @@ for (const theme of ["light", "dark"] as const) {
       page.getByText("Unchecked mailer response and missing request timeout"),
     ).toBeVisible();
 
-    // Filter to Open (2) and step through open findings
+    if (theme === "dark") {
+      const summary = page.getByRole("button", {
+        name: "Summary",
+        exact: true,
+      });
+      await summary.click();
+      const settings = page.getByRole("button", { name: "Diff settings" });
+      await settings.scrollIntoViewIfNeeded();
+      await expect(settings).toBeInViewport();
+      await summary.click();
+    }
+
     await page.getByRole("button", { name: "Open (2)" }).click();
     await expect(page.getByText("1 / 2")).toBeVisible();
     await page.getByRole("button", { name: "Next review finding" }).click();
@@ -759,13 +776,20 @@ for (const theme of ["light", "dark"] as const) {
     await page
       .getByRole("button", { name: "Retry with original revisions" })
       .click();
-    await expect(firstFinding).toContainText(
-      "partly fixed. The retry path still returns a negative balance.",
-    );
+    await page.getByRole("button", { name: "Close diff" }).click();
+    await expect(page).toHaveURL(/\/workbench\/42$/);
+    retryReview.resolve();
     await expect(observedFinding).toContainText("partly fixed", {
       timeout: 12_000,
     });
     await observerContext.close();
+    await expect(page).toHaveURL(/\/workbench\/42$/);
+    await page
+      .getByRole("button", { name: /open findings at bbbbbbbb/ })
+      .click();
+    await expect(firstFinding).toContainText(
+      "partly fixed. The retry path still returns a negative balance.",
+    );
     await test.info().attach("Recheck in Workbench", {
       body: await firstFinding.screenshot(),
       contentType: "image/png",
@@ -969,10 +993,30 @@ for (const theme of ["light", "dark"] as const) {
       ),
     ).toBeVisible();
     checkoutCurrent = true;
+    const composer = page.getByPlaceholder(/^Ask a follow-up/);
+    if (await composer.isVisible()) {
+      const gate = Promise.withResolvers<void>();
+      eligibilityGate = gate.promise;
+      const check = page.waitForRequest((request) =>
+        new URL(request.url()).pathname.endsWith(
+          `/code-reviews/findings/${findings[0]!.id}`,
+        ),
+      );
+      await firstFinding
+        .getByRole("button", { name: "Ask agent to fix" })
+        .click();
+      await check;
+      await composer.fill("Keep my unsent question.");
+      gate.resolve();
+      await expect(
+        page.getByText("Your message changed. Ask again when you're ready."),
+      ).toBeVisible();
+      await expect(composer).toHaveValue("Keep my unsent question.");
+      await composer.clear();
+    }
     await firstFinding
       .getByRole("button", { name: "Ask agent to fix" })
       .click();
-    const composer = page.getByPlaceholder(/^Ask a follow-up/);
     await expect(
       page.getByRole("link", { name: "Linked review finding" }),
     ).toBeVisible();
