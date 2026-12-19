@@ -1,9 +1,0 @@
-services:
-  api:
-    image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-api:${CONCORD_IMAGE_TAG:-latest}
-  worker:
-    image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-worker:${CONCORD_IMAGE_TAG:-latest}
-  runner:
-    image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-runner:${CONCORD_IMAGE_TAG:-latest}
-  web:
-    image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-web:${CONCORD_IMAGE_TAG:-latest}

@@ -1,7 +1,5 @@
 services:
   runner:
-    build:
-      target: runner-kvm
     devices:
       - /dev/kvm:/dev/kvm:rw
     group_add:

@@ -22,20 +22,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Build and push Concord services
-        env:
-          # Compose validates runtime settings even when Bake only reads build targets.
-          REPOSITORY_ENCRYPTION_KEY: unused-during-build
-          RUNNER_TOKEN: unused-during-build
         run: |
-          export CONCORD_IMAGE_PREFIX="ghcr.io/${GITHUB_REPOSITORY,,}"
-          export CONCORD_IMAGE_TAG="$GITHUB_SHA"
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
           export CONCORD_BUILD_COMMIT="$GITHUB_SHA"
           services=(api worker runner web)
-          latest_tags=()
+          tags=()
           for service in "${services[@]}"; do
-            latest_tags+=(--set "$service.tags+=$CONCORD_IMAGE_PREFIX-$service:latest")
+            tags+=(--set "$service.tags=$prefix-$service:$GITHUB_SHA" --set "$service.tags+=$prefix-$service:latest")
           done
-          docker buildx bake -f compose.yaml -f compose.ghcr.yaml \
+          docker buildx bake -f compose.build.yaml \
             --set "*.labels.org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --set "*.labels.org.opencontainers.image.revision=$GITHUB_SHA" \
-            "${latest_tags[@]}" --push "${services[@]}"
+            "${tags[@]}" --push "${services[@]}"

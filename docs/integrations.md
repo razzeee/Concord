@@ -31,6 +31,8 @@ The old endpoint always used the primary application. To keep that behavior, inc
 
 ## Penpot
 
+For the bundled instance, download [penpot-security-headers.conf](../scripts/penpot-security-headers.conf) from the same commit as `compose.yaml`. Save it under `scripts/` next to `compose.yaml` before starting the profile.
+
 1. Enable the workspace's Design capability.
 2. For the bundled Penpot 2.19.5 instance, run `docker compose --profile penpot up -d`. Compose sets `PENPOT_BASE_URL` to `http://penpot-frontend:8080`. In **Design**, choose **Connect built-in Penpot** to provision a project and starter file. For an external instance, open **Sources** and find **Penpot connection** under **Design studio**. Enter the connection details, personal access token, and file UUIDs.
 3. Use a callback address that Penpot can reach. The bundled instance already allows `api`, the host in the default `PUBLIC_API_URL`. For a custom address, set `PUBLIC_API_URL` in Concord and allow its exact hostname in the Penpot backend's `PENPOT_SSRF_ALLOWED_HOSTS`. For bundled Penpot, change that setting on `penpot-backend` in a Compose override. Compose sets it directly, so changing `.env` alone has no effect. Recreate `api`, `worker`, and `penpot-backend` with the override and the `penpot` profile.

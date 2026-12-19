@@ -1,0 +1,25 @@
+services:
+  api:
+    image: !reset null
+    build:
+      context: .
+      target: api
+  worker:
+    image: !reset null
+    build:
+      context: .
+      target: worker
+  runner:
+    image: !reset null
+    build:
+      context: .
+      target: runner
+  web:
+    image: !reset null
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        CONCORD_BUILD_COMMIT: ${CONCORD_BUILD_COMMIT:-}
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        VITE_SENTRY_RELEASE: ${SENTRY_RELEASE:-}

@@ -21,4 +21,4 @@ Local checks on 2026-12-14 used Linux, Node 24 and disposable PostgreSQL 19 with
 
 `pnpm test:e2e personal-runner` initially found no Personal runners section. Desktop and narrow Chromium now pair the Linux CLI, show the connected device, cancel revocation and then revoke it. A local proxy refused WebSocket upgrades. The CLI used the HTTPS fallback protocol over loopback HTTP, reconnected from a mode `0600` file and stopped after revocation. These checks did not exercise a live TLS deployment or a desktop keyring.
 
-For recovery, [reconnect with the original device ID](../../../docs/runner-host.md#pair-a-personal-runner-on-linux). Revoke a lost device before pairing a replacement. Pairing grants no workspace or command access.
+For recovery, [reconnect with the original device ID](../../../docs/runner-devices.md). Revoke a lost device before pairing a replacement. Pairing grants no workspace or command access.

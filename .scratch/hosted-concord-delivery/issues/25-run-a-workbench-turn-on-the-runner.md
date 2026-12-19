@@ -23,4 +23,4 @@ The scoped ACP prompt initially bypassed the preferred device. It now reads a re
 
 All 21 ACP, Personal runner and OpenAPI tests and 49 selected interactive agent tests passed. API type checking, UI lint and focused formatting and lint checks passed.
 
-For recovery, [reconnect the original device with the matching model](../../../docs/runner-host.md#run-a-read-only-workbench-turn). The API keeps the Pi Durable journal and resolves file mentions. The device runs text inference. This check did not cover disconnected delivery, live providers or command execution.
+For recovery, [reconnect the original device with the matching model](../../../docs/runner-devices.md#run-a-read-only-workbench-turn). The API keeps the Pi Durable journal and resolves file mentions. The device runs text inference. This check did not cover disconnected delivery, live providers or command execution.

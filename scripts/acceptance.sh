@@ -3,7 +3,7 @@ set -euo pipefail
 
 pnpm test:isolation
 export KVM_GID=$(stat -c %g /dev/kvm)
-export COMPOSE_FILE=compose.yaml:compose.runner-kvm.yaml:compose.command-acceptance.yaml
+export COMPOSE_FILE=compose.yaml:compose.build.yaml:compose.runner-kvm.yaml:compose.command-acceptance.yaml
 export ACCEPTANCE_PROXY_TOKEN="${ACCEPTANCE_PROXY_TOKEN:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')}"
 export COMMAND_PROXY_URL="http://127.0.0.1:${COMMAND_PROXY_PORT:-4103}"
 

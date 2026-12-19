@@ -25,7 +25,7 @@ record so validation states are visible. The application fixture includes
 
 ## Start, stop, and inspect
 
-Run from the repository root:
+Set `COMPOSE_FILE=compose.yaml:compose.build.yaml` in `.env.local` to keep using local builds. Run from the repository root:
 
 ```sh
 docker compose --env-file .env.local -p concord-demo up -d
