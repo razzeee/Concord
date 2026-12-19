@@ -6,12 +6,13 @@ import {
 } from "@/lib/code-navigation";
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
-import { loadWorkbenchThreads, parseDiffMode } from "@/lib/workbench-threads";
+import {
+  latestThreadSearch,
+  loadWorkbenchThreads,
+  parseDiffMode,
+} from "@/lib/workbench-threads";
 import { OrganizationsDialog } from "@/components/organizations-dialog";
-import type {
-  SelectWorkbenchThread,
-  WorkbenchRouteSearch,
-} from "@/interactive-workbench-view";
+import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
 import { WorkbenchSearchView } from "@/workbench-search-view";
 import { canReadTranscript } from "@/lib/workbench-transcript";
 import { reactErrorOptions } from "@/lib/reporting";
@@ -4203,7 +4204,7 @@ function WorkbenchThreadPage() {
     void navigate({
       to,
       params,
-      search: (previous: WorkbenchRouteSearch) => ({ diff: previous.diff }),
+      search: latestThreadSearch,
       replace: true,
     });
   }, [navigate, workspaceSlug, threadNumber]);

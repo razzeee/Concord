@@ -3,6 +3,7 @@ import { groupTranscriptItems } from "@/lib/workbench-tool-trace";
 import { formatExactTime, formatThreadAge } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import {
+  latestThreadSearch,
   loadWorkbenchThreads,
   type parseDiffMode,
 } from "@/lib/workbench-threads";
@@ -1771,6 +1772,28 @@ export function InteractiveWorkbenchPanel({
       },
     });
 
+  function leaveDeletedThread() {
+    if (
+      !search.thread ||
+      !router.matchRoute({
+        to: "/$workspaceSlug/workbench/$threadNumber",
+        params: { workspaceSlug, threadNumber: search.thread },
+      })
+    )
+      return;
+    const { history } = router;
+    const { pathname, state } = history.location;
+    onSelect(null, { replace: true });
+    if (!state.diffFromThread || !history.canGoBack()) return;
+    const unsubscribe = history.subscribe(({ action, location }) => {
+      if (action.type === "REPLACE") return;
+      unsubscribe();
+      if (action.type === "BACK" && location.pathname === pathname)
+        onSelect(null, { replace: true });
+    });
+    history.back();
+  }
+
   const deleteThread =
     concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
       mutation: {
@@ -1784,7 +1807,7 @@ export function InteractiveWorkbenchPanel({
           setDeleteDialogOpen(false);
           toast({ title: "Thread deleted." });
           await client.invalidateQueries({ queryKey: threadsKey });
-          onSelect(null, { replace: true });
+          leaveDeletedThread();
         },
       },
     });
@@ -3810,7 +3833,7 @@ export function InteractiveWorkbenchPanel({
                                   workspaceSlug,
                                   threadNumber: String(thread.number),
                                 }}
-                                search={{ diff: search.diff }}
+                                search={latestThreadSearch}
                                 replace
                                 className={buttonVariants({
                                   size: "sm",
@@ -4647,7 +4670,11 @@ export function InteractiveWorkbenchPanel({
   };
   return (
     <>
-      <WorkbenchLayout {...panes} fullscreen={fullscreen}>
+      <WorkbenchLayout
+        {...panes}
+        fullscreen={fullscreen}
+        onCloseDiff={() => setDiffMode(undefined)}
+      >
         {diffVisible ? (
           <section
             ref={changes}

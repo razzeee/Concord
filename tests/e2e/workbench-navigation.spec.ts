@@ -491,6 +491,11 @@ for (const theme of ["light", "dark"] as const)
           page.evaluate(() => localStorage.getItem("concord.diffSheetWidth")),
         )
         .toBe(String(initial - 100));
+      await resize.press("Escape");
+      await expect(changes).toBeHidden();
+      await expect(toggle).toBeFocused();
+      await toggle.click();
+      await expect.poll(width).toBe(initial - 100);
       await changes.getByRole("button", { name: "Expand diff" }).click();
       await expect(page).toHaveURL(/diff=full/);
       await page.reload();
@@ -546,6 +551,32 @@ for (const theme of ["light", "dark"] as const)
     await expect(toggle).toBeFocused();
     await expect(page).not.toHaveURL(/diff=/);
     await expect(changes).toBeHidden();
+    if (page.viewportSize()!.width >= 1280) {
+      await page.goto("/billing/artifacts");
+      await expect(
+        page.getByRole("button", { name: "Search or jump to" }),
+      ).toBeVisible();
+      await page.goto("/billing/workbench/1");
+      await toggle.click();
+      await expect(changes).toBeVisible();
+      await page.route("**/workbench/threads*", (route) =>
+        route.fulfill({ json: [] }),
+      );
+      await page.route(`**/threads/${thread.id}`, (route) =>
+        route.request().method() === "DELETE"
+          ? route.fulfill({ status: 204 })
+          : route.fallback(),
+      );
+      await page.getByRole("button", { name: "Thread actions" }).click();
+      await page.getByRole("menuitem", { name: "Delete thread" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Delete thread" })
+        .click();
+      await expect(page).toHaveURL("/billing/workbench");
+      await page.goBack();
+      await expect(page).toHaveURL(/\/billing\/artifacts(?:\?|$)/);
+    }
   });
 
 test("workbench rail groups finished threads in Settled and reopens threads", async ({

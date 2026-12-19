@@ -28,21 +28,23 @@ export function WorkbenchLayout({
   rail,
   conversation,
   fullscreen,
+  onCloseDiff,
   children,
 }: {
   rail: ReactNode;
   conversation: ReactNode;
   fullscreen: boolean;
+  onCloseDiff: () => void;
   children: ReactNode;
 }) {
   const panel = usePanelRef();
   const [width, setWidth] = useState(savedWidth);
-  const open = Boolean(children);
+  const diffOpen = Boolean(children);
   return (
     <Group
       className={cn(
         "min-h-0 flex-1 [contain:size]",
-        open &&
+        diffOpen &&
           fullscreen &&
           "[&>:not(:last-child)]:hidden! [&>:last-child]:flex-1!",
       )}
@@ -59,7 +61,7 @@ export function WorkbenchLayout({
         minSize={440}
         className={cn(
           "grid min-h-0 grid-cols-1 overflow-hidden",
-          open
+          diffOpen
             ? "grid-rows-1 [&>aside]:hidden"
             : "grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[17rem_minmax(0,1fr)] lg:grid-rows-1",
         )}
@@ -67,9 +69,16 @@ export function WorkbenchLayout({
         {rail}
         {conversation}
       </Panel>
-      {open && (
+      {diffOpen && (
         <>
-          <ResizeHandle aria-label="Resize diff panel" className="w-1.5" />
+          <ResizeHandle
+            aria-label="Resize diff panel"
+            className="w-1.5"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.defaultPrevented)
+                onCloseDiff();
+            }}
+          />
           <Panel
             panelRef={panel}
             defaultSize={width}

@@ -6,6 +6,14 @@ export function parseDiffMode(value: unknown) {
   return value === "split" || value === "full" ? value : undefined;
 }
 
+export function latestThreadSearch({
+  diff,
+}: {
+  diff?: ReturnType<typeof parseDiffMode>;
+}) {
+  return { diff };
+}
+
 export async function loadWorkbenchThreads(
   workspaceId: string,
   params: GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams,
