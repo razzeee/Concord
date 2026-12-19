@@ -10,14 +10,20 @@ export type GapReturn = ReturnType<typeof gapSearch> & {
   scroll?: number | undefined;
 };
 
+export function gapDetail(workspaceSlug: string, gapId: string) {
+  return {
+    to: "/$workspaceSlug/gaps/$gapId" as const,
+    params: { workspaceSlug, gapId },
+  };
+}
+
 export function gapDestination(
   workspaceSlug: string,
   { gap, scroll, ...search }: GapReturn,
 ) {
   if (!gap) return;
   return {
-    to: "/$workspaceSlug/gaps/$gapId" as const,
-    params: { workspaceSlug, gapId: gap },
+    ...gapDetail(workspaceSlug, gap),
     search,
     state: { gapListScroll: scroll },
   };

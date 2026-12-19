@@ -18,6 +18,7 @@ import {
   ScanSearchIcon,
 } from "lucide-react";
 import * as concord from "@/api/generated/concord";
+import { gapDetail } from "@/lib/artifact-navigation";
 import {
   canScanGaps,
   gapScanStatusLabels,
@@ -893,8 +894,7 @@ function ScanFindings({ scanId }: { scanId: string }) {
           {findings.data.items.map((gap) => (
             <li key={gap.id}>
               <Link
-                to="/$workspaceSlug/gaps/$gapId"
-                params={{ workspaceSlug, gapId: gap.id }}
+                {...gapDetail(workspaceSlug, gap.id)}
                 className="flex items-center justify-between gap-2 rounded-md px-4 py-3 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
               >
                 <span className="min-w-0 wrap-anywhere">

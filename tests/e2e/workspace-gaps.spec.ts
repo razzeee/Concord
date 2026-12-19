@@ -753,7 +753,12 @@ test("report a gap and review another member's changes before deciding", async (
     page.getByRole("combobox", { name }).selectOption({ label });
   await page.goto("/atlas");
   await page.getByRole("link", { name: "Triage gaps" }).click();
-  await page.getByRole("button", { name: "Report a gap" }).click();
+  const report = page.getByRole("button", { name: "Report a gap" });
+  await report.focus();
+  await page.evaluate(() => window.scrollTo(0, 300));
+  const listTop = await page.evaluate(() => window.scrollY);
+  expect(listTop).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
   const form = page.getByRole("dialog");
   await form.getByLabel("What is missing or incorrect?").fill(manual.reason);
   await form.getByLabel("Why this impact?").fill(manual.impactReason);
@@ -761,6 +766,11 @@ test("report a gap and review another member's changes before deciding", async (
   await expect(submit).toBeDisabled();
   await form.getByLabel("Evidence quote").fill(evidence.quote);
   await submit.click();
+  await expect(detail).toContainText("Sam Lee reported the gap");
+  await page.getByRole("link", { name: "Back to gaps" }).click();
+  await expect(report).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(listTop);
+  await page.goForward();
   await expect(detail).toContainText("Sam Lee reported the gap");
   await detail
     .getByRole("combobox", { name: "Assignee" })

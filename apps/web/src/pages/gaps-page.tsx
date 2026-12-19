@@ -14,6 +14,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { createUuid } from "@/lib/uuid";
+import { gapDetail } from "@/lib/artifact-navigation";
 import * as concord from "@/api/generated/concord";
 import { canScanGaps, FindGaps } from "@/components/find-gaps";
 import { EvidenceExcerpt } from "@/components/evidence-excerpt";
@@ -292,6 +293,14 @@ export function GapsPage() {
   const selected = items.find((item) => item.id === gapId);
   const term = search.q?.trim().toLowerCase();
   const filtered = search.q || filters.some(([key]) => search[key]);
+  function detailFromList(id: string) {
+    return {
+      ...gapDetail(workspaceSlug, id),
+      search,
+      resetScroll: false,
+      state: () => ({ fromGapList: true, gapListScroll: window.scrollY }),
+    };
+  }
   function updateFilters(next: Search) {
     setSelection([]);
     void navigate({ search: next, replace: true });
@@ -422,13 +431,7 @@ export function GapsPage() {
                 !workspace.archivedAt && (
                   <ReportGapDialog
                     workspaceId={workspaceId}
-                    onReported={(gap) =>
-                      void navigate({
-                        to: "/$workspaceSlug/gaps/$gapId",
-                        params: { workspaceSlug, gapId: gap },
-                        search,
-                      })
-                    }
+                    onReported={(gap) => void navigate(detailFromList(gap))}
                   />
                 )}
             </div>
@@ -572,15 +575,8 @@ export function GapsPage() {
                         )}
                       <Link
                         id={`gap-${gap.id}`}
-                        to="/$workspaceSlug/gaps/$gapId"
-                        params={{ workspaceSlug, gapId: gap.id }}
-                        search={search}
-                        resetScroll={false}
+                        {...detailFromList(gap.id)}
                         className="flex min-w-0 flex-1 items-center gap-2 py-3 text-start text-sm focus-visible:outline-2 focus-visible:outline-ring"
-                        state={() => ({
-                          fromGapList: true,
-                          gapListScroll: window.scrollY,
-                        })}
                       >
                         <span className="grid min-w-0 flex-1 grid-cols-[1fr_auto] gap-x-4 gap-y-1 [overflow-wrap:anywhere] @3xl:grid-cols-[1fr_18rem_5rem] @3xl:items-center">
                           <span className="font-semibold">
