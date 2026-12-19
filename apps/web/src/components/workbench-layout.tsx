@@ -1,4 +1,9 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Group, Panel, usePanelRef } from "react-resizable-panels";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { cn } from "@/lib/utils";
@@ -28,13 +33,13 @@ export function WorkbenchLayout({
   rail,
   conversation,
   fullscreen,
-  onCloseDiff,
+  resizeHandle,
   children,
 }: {
   rail: ReactNode;
   conversation: ReactNode;
   fullscreen: boolean;
-  onCloseDiff: () => void;
+  resizeHandle: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   const panel = usePanelRef();
@@ -74,10 +79,7 @@ export function WorkbenchLayout({
           <ResizeHandle
             aria-label="Resize diff panel"
             className="w-1.5"
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && !event.defaultPrevented)
-                onCloseDiff();
-            }}
+            elementRef={resizeHandle}
           />
           <Panel
             panelRef={panel}

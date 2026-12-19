@@ -64,7 +64,10 @@ const SAMPLE_STORY_DIFF = [
   "+- Retrying a timed-out refund request submits a fresh refund call to the processor.",
 ].join("\n");
 
-for (const theme of ["light", "dark"] as const) {
+for (const { theme, longSummary } of [
+  { theme: "light", longSummary: false },
+  { theme: "dark", longSummary: true },
+] as const) {
   test(`integrated code review findings in workbench diff and delivery hub (${theme})`, async ({
     page,
     browser,
@@ -186,7 +189,7 @@ for (const theme of ["light", "dark"] as const) {
         "Address the negative balance clamp and mailer error handling before merging.",
       summary:
         "Verified against cumulative refund rules. Two open issues remain across balance calculation and receipt dispatch. ".repeat(
-          theme === "dark" ? 40 : 1,
+          longSummary ? 40 : 1,
         ),
       model: "claude-sonnet-4.5",
       verifierModel: "gpt-5",
@@ -695,7 +698,7 @@ for (const theme of ["light", "dark"] as const) {
       page.getByText("Unchecked mailer response and missing request timeout"),
     ).toBeVisible();
 
-    if (theme === "dark") {
+    if (longSummary) {
       const summary = page.getByRole("button", {
         name: "Summary",
         exact: true,

@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { join } from "node:path";
 import { issueStream } from "./issue-stream";
+import { deleteThreadAndGoBack } from "./workbench-history";
 
-for (const theme of ["light", "dark"] as const)
+for (const { theme, closedDiff } of [
+  { theme: "light", closedDiff: false },
+  { theme: "dark", closedDiff: true },
+] as const)
   test(`open a thread from global search, read streaming Markdown and switch its diff layout in ${theme} mode`, async ({
     page,
   }) => {
@@ -461,17 +465,19 @@ for (const theme of ["light", "dark"] as const)
         .locator('[data-slot="code-block"]')
         .getByRole("button", { name: "Copy", exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Diff (2)" }).click();
-    await expect(page.locator("diffs-container")).toHaveCount(2);
+    const toggle = page.getByRole("button", { name: "Diff (2)" });
+    const diffs = page.locator("diffs-container");
+    const canSplit = page.viewportSize()!.width >= 1280;
+    await toggle.click();
+    await expect(diffs).toHaveCount(2);
     await expect(page).toHaveURL(/diff=split/);
     const changes = page.getByRole("region", { name: "Changes (2)" });
     const resize = page.getByRole("separator", { name: "Resize diff panel" });
-    const toggle = page.getByRole("button", { name: "Diff (2)" });
     const width = () => changes.evaluate((el) => el.clientWidth);
     const workspaceWidth = await page
       .getByRole("main")
       .evaluate((el) => el.clientWidth);
-    if (page.viewportSize()!.width >= 1280) {
+    if (canSplit) {
       const initial = await width();
       await resize.press("ArrowRight");
       await expect.poll(width).toBeLessThan(initial);
@@ -519,10 +525,7 @@ for (const theme of ["light", "dark"] as const)
       await expect.poll(width).toBeGreaterThan(workspaceWidth * 0.98);
     }
     for (const [index, keyword] of ["const", "defvar"].entries()) {
-      const tokens = page
-        .locator("diffs-container")
-        .nth(index)
-        .locator("span[style]");
+      const tokens = diffs.nth(index).locator("span[style]");
       await expect(
         tokens.filter({ hasText: new RegExp(`^${keyword}$`) }).first(),
       ).toBeVisible();
@@ -531,17 +534,15 @@ for (const theme of ["light", "dark"] as const)
       .getByRole("button", { name: /round\.cpp/ })
       .first()
       .click();
-    await expect(page.locator("diffs-container")).toHaveCount(1);
+    await expect(diffs).toHaveCount(1);
     const settings = page.getByRole("button", { name: "Diff settings" });
-    const layout = page.locator("diffs-container pre[data-diff-type]");
+    const layout = diffs.locator("pre[data-diff-type]");
     await settings.click();
     await page
       .getByRole("menuitemradio", { name: "Split", exact: true })
       .click();
     await expect(layout).toHaveAttribute("data-diff-type", "split");
-    await expect(page.locator("diffs-container")).toContainText(
-      "const int amount",
-    );
+    await expect(diffs).toContainText("const int amount");
     await page
       .getByRole("menuitemradio", { name: "Unified", exact: true })
       .click();
@@ -551,7 +552,7 @@ for (const theme of ["light", "dark"] as const)
     await expect(toggle).toBeFocused();
     await expect(page).not.toHaveURL(/diff=/);
     await expect(changes).toBeHidden();
-    if (page.viewportSize()!.width >= 1280) {
+    if (canSplit) {
       await page.goto("/billing/artifacts");
       await expect(
         page.getByRole("button", { name: "Search or jump to" }),
@@ -559,23 +560,11 @@ for (const theme of ["light", "dark"] as const)
       await page.goto("/billing/workbench/1");
       await toggle.click();
       await expect(changes).toBeVisible();
-      await page.route("**/workbench/threads*", (route) =>
-        route.fulfill({ json: [] }),
-      );
-      await page.route(`**/threads/${thread.id}`, (route) =>
-        route.request().method() === "DELETE"
-          ? route.fulfill({ status: 204 })
-          : route.fallback(),
-      );
-      await page.getByRole("button", { name: "Thread actions" }).click();
-      await page.getByRole("menuitem", { name: "Delete thread" }).click();
-      await page
-        .getByRole("dialog")
-        .getByRole("button", { name: "Delete thread" })
-        .click();
-      await expect(page).toHaveURL("/billing/workbench");
-      await page.goBack();
-      await expect(page).toHaveURL(/\/billing\/artifacts(?:\?|$)/);
+      if (closedDiff) {
+        await toggle.click();
+        await expect(changes).toBeHidden();
+      }
+      await deleteThreadAndGoBack(page, "billing", thread, { closedDiff });
     }
   });
 

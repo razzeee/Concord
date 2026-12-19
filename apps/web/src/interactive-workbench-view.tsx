@@ -3,9 +3,10 @@ import { groupTranscriptItems } from "@/lib/workbench-tool-trace";
 import { formatExactTime, formatThreadAge } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import {
-  latestThreadSearch,
+  latestThreadNavigation,
   loadWorkbenchThreads,
   type parseDiffMode,
+  watchDiffReturn,
 } from "@/lib/workbench-threads";
 import { toast } from "@/components/ui/toast";
 import {
@@ -763,7 +764,15 @@ export function InteractiveWorkbenchPanel({
   const canSplit = useCanSplitWorkbench();
   const fullscreen = !canSplit || search.diff === "full";
   const changes = useRef<HTMLElement>(null);
+  const resizeHandle = useRef<HTMLDivElement>(null);
   const diffButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!search.diff || search.message) return;
+    return watchDiffReturn(router.history, () => {
+      if (new URLSearchParams(router.history.location.search).has("message"))
+        onClearDraftAndMessage();
+    });
+  }, [router, search.diff, search.message, onClearDraftAndMessage]);
   function setDiffMode(diff: WorkbenchRouteSearch["diff"]) {
     if (!search.thread) return;
     if (
@@ -926,6 +935,13 @@ export function InteractiveWorkbenchPanel({
     matchedThread?.id ??
     detailQuery.data?.thread.id ??
     (rawActiveId && isUuid(rawActiveId) ? rawActiveId : null);
+  useEffect(() => {
+    if (
+      router.history.location.state.diffFromThread &&
+      detailQuery.error?.code === "thread_not_found"
+    )
+      onSelect(null, { replace: true });
+  }, [router, detailQuery.error, onSelect]);
   const profileUnavailable = Boolean(
     !transcriptReadable ||
     (detailQuery.isError &&
@@ -1010,16 +1026,17 @@ export function InteractiveWorkbenchPanel({
     !linkedMessageQuery.isError && !profileUnavailable
       ? linkedMessageQuery.data
       : undefined;
+  const conversationHidden = Boolean(search.diff) && fullscreen;
   const scrollToLinkedMessage = useCallback(
     (element: HTMLDivElement | null) => {
-      if (!element) return;
+      if (!element || conversationHidden) return;
       const frame = requestAnimationFrame(() => {
         element.scrollIntoView({ block: "center" });
         element.focus({ preventScroll: true });
       });
       return () => cancelAnimationFrame(frame);
     },
-    [],
+    [conversationHidden],
   );
   function linkedMessageProps(entryId: string) {
     if (entryId !== linkedMessageId) return {};
@@ -1203,6 +1220,7 @@ export function InteractiveWorkbenchPanel({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (
         event.target === document.body ||
+        event.target === resizeHandle.current ||
         (event.target instanceof Node &&
           changes.current?.contains(event.target))
       )
@@ -1781,17 +1799,10 @@ export function InteractiveWorkbenchPanel({
       })
     )
       return;
-    const { history } = router;
-    const { pathname, state } = history.location;
-    onSelect(null, { replace: true });
-    if (!state.diffFromThread || !history.canGoBack()) return;
-    const unsubscribe = history.subscribe(({ action, location }) => {
-      if (action.type === "REPLACE") return;
-      unsubscribe();
-      if (action.type === "BACK" && location.pathname === pathname)
-        onSelect(null, { replace: true });
-    });
-    history.back();
+    const showWorkbench = () => onSelect(null, { replace: true });
+    const watching = watchDiffReturn(router.history, showWorkbench);
+    showWorkbench();
+    if (watching) router.history.back();
   }
 
   const deleteThread =
@@ -3833,8 +3844,7 @@ export function InteractiveWorkbenchPanel({
                                   workspaceSlug,
                                   threadNumber: String(thread.number),
                                 }}
-                                search={latestThreadSearch}
-                                replace
+                                {...latestThreadNavigation}
                                 className={buttonVariants({
                                   size: "sm",
                                   variant: "outline",
@@ -4673,7 +4683,7 @@ export function InteractiveWorkbenchPanel({
       <WorkbenchLayout
         {...panes}
         fullscreen={fullscreen}
-        onCloseDiff={() => setDiffMode(undefined)}
+        resizeHandle={resizeHandle}
       >
         {diffVisible ? (
           <section

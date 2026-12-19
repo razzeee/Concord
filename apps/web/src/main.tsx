@@ -7,7 +7,7 @@ import {
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import {
-  latestThreadSearch,
+  latestThreadNavigation,
   loadWorkbenchThreads,
   parseDiffMode,
 } from "@/lib/workbench-threads";
@@ -4204,8 +4204,7 @@ function WorkbenchThreadPage() {
     void navigate({
       to,
       params,
-      search: latestThreadSearch,
-      replace: true,
+      ...latestThreadNavigation,
     });
   }, [navigate, workspaceSlug, threadNumber]);
   return (

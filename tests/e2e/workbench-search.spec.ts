@@ -1,6 +1,7 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Route } from "@playwright/test";
+import { deleteThreadAndGoBack } from "./workbench-history";
 
 test("searches Workbench messages from the rail and command palette", async ({
   page,
@@ -265,7 +266,11 @@ test("searches Workbench messages from the rail and command palette", async ({
       [`${root}/threads/${thread.id}/skills`]: [],
       [`${root}/threads/${thread.id}/entries/4`]: {
         items: [
-          { id: "3", kind: "assistant", text: "What does the importer use?" },
+          {
+            id: "3",
+            kind: "assistant",
+            text: "What does the importer use? ".repeat(350),
+          },
           {
             id: "4",
             kind: "user",
@@ -443,6 +448,7 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(linked).toContainText(question.answer);
   await expect(linked).not.toContainText("Remove the importer");
 
+  const threadPath = `/platform/workbench/${thread.number}`;
   const composer = page.getByPlaceholder(/Ask a follow-up/);
   const toggleDiff = page.getByRole("button", { name: "Diff", exact: true });
   const closeDiff = page.getByRole("button", { name: "Close diff" });
@@ -453,9 +459,19 @@ test("searches Workbench messages from the rail and command palette", async ({
   if (!isMobile) await expect(closeDiff).toBeVisible();
   await expect(composer).toHaveValue("Preserve this draft.");
 
-  await page.goto(
-    `/platform/workbench/${thread.number}?message=${linkId("4")}`,
-  );
+  if (!isMobile) {
+    await page.goBack();
+    await expect(page).toHaveURL(threadPath);
+  }
+  const messagePath = `${threadPath}?message=${linkId("4")}`;
+  await page.goto(`${messagePath}&diff=${isMobile ? "split" : "full"}`);
+  await expect(
+    page.getByRole("region", { name: "Linked message", includeHidden: true }),
+  ).toBeAttached();
+  if (isMobile) await closeDiff.click();
+  else await page.getByRole("button", { name: "Show conversation" }).click();
+  await expect(linked).toBeInViewport();
+  await page.goto(messagePath);
   await expect(linked).toContainText(passage);
   if (!isMobile) {
     await toggleDiff.click();
@@ -467,7 +483,29 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(page.getByText(followUp, { exact: true })).toBeVisible();
   if (!isMobile) {
     await expect(closeDiff).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(threadPath);
+    await page.goForward();
     await closeDiff.click();
-    await expect(page).toHaveURL(`/platform/workbench/${thread.number}`);
+    await expect(page).toHaveURL(threadPath);
+
+    for (const action of ["jump", "reply"]) {
+      await page.goto("/platform/artifacts");
+      await expect(
+        page.getByRole("button", { name: "Search or jump to" }),
+      ).toBeVisible();
+      await page.goto(messagePath);
+      await expect(linked).toBeVisible();
+      await toggleDiff.click();
+      await expect(closeDiff).toBeVisible();
+      if (action === "jump") {
+        await page.getByRole("link", { name: "Jump to latest" }).click();
+      } else {
+        await composer.fill(followUp);
+        await composer.press("Enter");
+      }
+      await expect(page).toHaveURL(`${threadPath}?diff=split`);
+      await deleteThreadAndGoBack(page, workspace.slug, thread);
+    }
   }
 });
