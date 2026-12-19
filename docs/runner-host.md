@@ -1,76 +1,26 @@
 # Runner host operations
 
-Approved commands run in fresh QEMU/KVM guests. The runner never executes an approved command on the host. Repository imports still work without command execution.
+For first-time setup, [enable sandboxed commands](runner-setup.md) on the Instance runner or [pair a Personal or Organization runner](runner-devices.md).
 
-## Pair a Personal runner on Linux
+## Upgrade an older Compose installation
 
-Configured Instance runners need no pairing. To register a separate device, run these commands from a Concord checkout with dependencies installed:
+If the `runner` target at your pinned commit lacks `qemu-system-x86_64`, complete the [Compose upgrade](reference-recovery.md#upgrade-and-rollback) before enabling KVM. Choose a [published build](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml) that installs QEMU in the `runner` target.
 
-```sh
-pnpm --filter @concord/agents... build
-node scripts/personal-runner.mjs pair https://concord.example.org "Linux laptop"
-```
+After the cold backup, select the new images:
 
-Use your installation's HTTPS origin. Open the link printed by the CLI or choose **Account settings** then **Runners**. Enter the pairing code within five minutes. Check the device ID against the CLI output. The CLI connects outbound over WebSocket and falls back to HTTPS if the proxy blocks upgrades. Pairing establishes connectivity only.
+1. Download `compose.yaml` from the new commit. If `compose.override.yaml` is a copy of the old `compose.ghcr.yaml`, move it aside. Preserve any custom settings.
+2. Keep your `.env` and set `CONCORD_IMAGE_TAG` to the new full commit SHA. Remove the old image override from `COMPOSE_FILE` if present. For an existing KVM deployment, replace `compose.runner-kvm.yaml` with the matching version. Keep the guest settings, credentials and journals.
+3. Run `docker compose pull api worker runner web` to fetch all four matching images. Finish the upgrade and verify the standard installation.
 
-For an Organization runner, an Admin or Owner selects the organization under **Runner owner** before pairing. Select **Grant access** beside each workspace that can use the device. Other Admins and Owners can manage it after the registrant leaves. Before you remove access, check the listed Schedules with active Runs. You can only see Schedule names in workspaces you can read.
+## Stop Compose services before changing KVM access
 
-To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the same Linux user. The CLI uses `secret-tool` with the session keyring when available. On a headless machine without a session bus or `secret-tool`, it stores the key in a private file under `$XDG_STATE_HOME/concord/runners` or `~/.local/state/concord/runners`. Keep the key on that device. If you lose the key, revoke the device in Account settings and pair again.
+Block traffic and drain jobs. Wait for cancellations and cleanup to finish. Stop the worker with `docker compose stop worker`, then run `docker compose stop web api runner`. Restarting `web` after the API lets Nginx resolve the new API address. Keep the runner volume, both journals, credentials and guest settings.
 
-### Upgrade the Linux CLI
+## Disable sandboxed commands
 
-For Structured questions, upgrade the API, contracts, agents and CLI together. Stop new turns and let the CLI finish sending results. Stop the CLI and API. Back up PostgreSQL, the API's Workbench journals and each device's state directory at the same recovery point. Keep the SQLite outbox and the device's Pi Durable journals together.
+[Stop the Compose services](#stop-compose-services-before-changing-kvm-access). Remove `:compose.runner-kvm.yaml` from `COMPOSE_FILE` in `.env`. Run `docker compose up --no-build --wait runner api web` to recreate the runner without KVM access. Check that `docker compose exec api node scripts/runner-status.mjs` prints `Instance runner: runtime_not_provisioned`. Start the remaining services with `docker compose up --no-build --wait` before reopening traffic.
 
-Apply migration `0061_runner_questions` on the server. On each device, install the matching checkout and dependencies, then run `pnpm --filter @concord/agents... build`. This builds the contracts too. A signed script upgrade alone cannot update those packages. Start the API and reconnect the same device with its original model. If you need to roll back the coordinated upgrade, stop both processes and restore the matching software and backups together. Check for work since the backup before restoring. Never replay a turn with an uncertain outcome.
-
-Stop the CLI and keep a copy of the working `scripts/personal-runner.mjs`. Obtain the release publisher's Ed25519 public key through a trusted channel independent of the download. Save it as `scripts/personal-runner.pub` in PEM format. Keep the checkout writable only by trusted operators.
-
-Run `node scripts/personal-runner.mjs --version` to see the installed release number and protocol. To pin that release, put its integer version alone in `scripts/personal-runner.pin`. Change the pin to the intended release number before upgrading, or remove the file to allow any newer compatible release. The CLI never checks for updates on its own.
-
-Keep the downloaded script outside the checkout with its raw Ed25519 signature alongside it. For `release.mjs`, the publisher signs the exact script bytes and names the signature `release.mjs.sig`.
-
-```sh
-node scripts/personal-runner.mjs upgrade /path/to/release.mjs
-node scripts/personal-runner.mjs connect RUNNER_ID
-```
-
-The CLI verifies the signature before it runs the staged script with `--version`. It replaces the installed file in one rename only if the new Linux Personal runner starts, speaks the installed protocol and passes the version checks. If an interruption leaves `scripts/.personal-runner-next.mjs`, confirm no upgrade is running before removing that file. After a rejection, reconnect with the existing CLI. To undo a completed upgrade, stop the CLI, restore the saved script and any previous pin, then reconnect with the same device ID.
-
-### Limit new work
-
-Apply migration `0063_runner_capacity` and update the API first. Finish any checkouts started with an older CLI. Install the matching checkout and dependencies on the device and run `pnpm --filter @concord/agents... build` before you save limits or pause the device. Older clients cannot confirm when a checkout finishes, so Concord refuses their checkout requests once you set limits.
-
-In Account settings, select **Edit limits** on a Personal or Organization runner. Set the daily window in UTC. For example, 22 to 6 allows new work overnight. **Pause** stops new work until you select **Resume**. Active jobs can still finish and report results.
-
-Concord reserves CPU, memory and disk for each active checkout or model turn. The CLI checks local resources before it starts. These checks govern admission. They do not cap a running process or account for disk space that completed checkouts still occupy.
-
-If a result cannot reach Concord, reconnect the same device with its original state directory. The CLI resends saved results. A disconnect alone never frees a slot. If the device lost its state, check the original work before retiring the device. Do not retry an uncertain operation.
-
-### Prepare a local worktree
-
-In Account settings, choose a workspace under Runners. For a Personal runner, select **Share** on your device and grant access to one member by email or to the entire workspace. Grant yourself access if you plan to use your own device. Participants still need Workbench and repository access.
-
-Choose **Prefer** on a trusted device, then **Request worktree**. Give the displayed command to the device owner. The owner keeps the CLI connected and runs the command in another terminal with the path to a local checkout. The request expires after five minutes. A new request replaces the previous one.
-
-The CLI prints the path to a separate, shallow checkout of the committed `HEAD` under the device's state directory. Staged edits, unstaged changes and untracked files stay in the original checkout. The owner supplies the path locally. Concord receives neither the path nor the files. This step prepares a working copy without starting a Workbench turn.
-
-**Remove access** cancels pending requests for that grant. **Clear preference** clears your choice for that workspace. Neither deletes local copies. If preparation fails, check Git and free space, inspect any partial copy and request a new worktree. If the device lacks worktree support, follow the [upgrade instructions](#upgrade-the-linux-cli) and reconnect with the same device ID.
-
-### Run a read-only Workbench turn
-
-On the device, choose an OpenAI-compatible Chat Completions endpoint and the model name used by the enabled Workbench agent profile. For example:
-
-```sh
-CONCORD_RUNNER_MODEL=local-code \
-CONCORD_RUNNER_MODEL_URL=http://127.0.0.1:8080/v1 \
-node scripts/personal-runner.mjs connect RUNNER_ID
-```
-
-For a provider, use an HTTPS base URL and supply `CONCORD_RUNNER_MODEL_KEY` through the device's secret manager. Leave it unset for a local model that needs no key. The CLI sends the key only to the configured endpoint and refuses redirects. The profile needs no provider credential in Concord for these turns.
-
-Grant access and choose **Prefer** before starting a new Workbench thread in supervised mode. The device receives conversation text, including files you mention with `@`, and sends it to the model you configured. Grant access only to participants who may use that model and incur its costs. A Personal runner can return text or ask a Structured question. An Organization runner returns text only. Neither can edit files, run commands or launch previews. ACP uses the same Workbench API and permissions.
-
-Migration `0057_runner_turns` leaves existing threads on their original executor. Clearing a preference affects new threads only. If the device goes offline, reconnect the same ID with the matching model. Check access before continuing. Keep the API process that owns the Workbench session and the device connection together. The API host keeps its own Workbench journal and the repository copy used for mentions. Answering a Structured question also requires the original grant and matching journal on the Personal runner. If the journal is missing, you can still read synchronized history. The separate checkout from **Request worktree** stays private to the device.
+To re-enable sandboxed commands, [stop the Compose services](#stop-compose-services-before-changing-kvm-access) again. Restore the KVM override in `COMPOSE_FILE` and run `docker compose up --no-build --wait runner api web`. Check for `Instance runner: ready` before starting the worker and reopening traffic. Reuse the journals. Never run `fresh` again.
 
 ## Storage and deployment
 
@@ -78,14 +28,7 @@ Use one non-root runner on x86-64 Linux. It needs read/write access to `/dev/kvm
 
 Reserve 4 GiB free for each active command. Before boot the runner allocates a 1 GiB writable disk, a 1 GiB read-only base and, for commands with a context pin, a separate 1 GiB read-only context disk. Source preparation checks for another 8 GiB per target, 4 GiB per repository and 2 GiB free beyond reservations. The guest limits commands to one CPU, 512 MiB of memory, 128 processes and five minutes. Allow 1344 MiB of guest RAM for the browser image.
 
-Set these variables on the runner:
-
-| Variable                         | Value                                                                                                     |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `CONCORD_WORKBENCH_GUEST_DIR`    | Absolute path to a directory with a trusted `kernel` and `boot.cpio`.                                     |
-| `CONCORD_WORKBENCH_GUEST_SHA256` | Lowercase SHA-256 digest of `kernel` followed by the lowercase digest of `boot.cpio`, without separators. |
-
-Supply the digests independently of the files. The runner checks private copies before boot. Use a kernel with built-in virtio PCI, block and console drivers, ext4, devtmpfs and cgroup v2 controllers. Build the initramfs with [guest init](../tests/guest/init), the [command launcher](../tests/guest/command), the pinned Pi daemon and the executables you approve. Rebuild images that predate the writable checkout and `/inputs/context` mounts.
+Supply the [guest directory and digests](runner-setup.md) on the runner. Obtain the digests independently of the files. The runner checks private copies before boot. Use a kernel with built-in virtio PCI, block and console drivers, ext4, devtmpfs and cgroup v2 controllers. Build the initramfs with [guest init](../tests/guest/init), the [command launcher](../tests/guest/command), the pinned Pi daemon and the executables you approve. Rebuild images that predate the writable checkout and `/inputs/context` mounts.
 
 ## Command service configuration
 
@@ -96,27 +39,13 @@ Supply the digests independently of the files. The runner checks private copies 
 
 ## Fresh installation
 
+For Compose, follow [Initialize and verify](runner-setup.md#initialize-and-verify). The status command reads `GET /capabilities`. If the runner reports `runtime_unavailable`, check the signing keys, journal binding, guest image, tools, capacity and KVM access.
+
 After migrating PostgreSQL, run `node scripts/command-journal.mjs fresh` once as the runner user with `DATABASE_URL` and `RUNNER_CHECKOUT_ROOT` set. Only the offline journal command needs database access. A restart uses the existing journals. If initialization stops before the runner starts, run `verify`. If the runtime directory has not appeared yet, rerun `fresh` to finish publishing the journal. Keep any staged directories until verification succeeds.
-
-For Compose, configure the [environment](../.env.example) and set `KVM_GID` to the group number from `stat -c %g /dev/kvm`. The following commands use the reference database credentials on the internal network:
-
-```sh
-export COMPOSE_FILE=compose.yaml:compose.runner-kvm.yaml
-docker compose up --wait postgres
-docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
-docker compose run --rm --build --no-deps \
-  -e DATABASE_URL=postgres://concord:concord@postgres:5432/concord \
-  runner node scripts/command-journal.mjs fresh
-docker compose up --build --wait
-```
-
-Run `docker compose exec api node scripts/runner-status.mjs` to check the Instance runner. It uses the API's existing `RUNNER_URL` and `RUNNER_TOKEN`. No pairing is required. The check reads `GET /capabilities` and reports `Instance runner: ready` when `execution` is true. It does not check grants or move Workbench threads.
-
-Missing keys, journal binding, image, tools, capacity or KVM access disable execution. Approval alone cannot start a guest.
 
 ## Upgrade or restore
 
-1. Stop new requests. Drain jobs, finish cancellations and verify cleanup on the old runner. Stop the worker, API and runner. Keep PostgreSQL available for the offline check.
+1. [Stop the Compose services](#stop-compose-services-before-changing-kvm-access). For other deployments, block traffic, drain jobs and verify cleanup before stopping the worker, API and runner. Keep PostgreSQL available for the offline check.
 2. [Back up](reference-recovery.md) PostgreSQL, artifacts and the whole runner root together. For a former Podman deployment, copy the private bind-mounted runner root and source store into the new runner volume while stopped. Preserve file permissions, `command-runtime/identity`, both SQLite databases, their sidecars and locks. Put the original source store at `command-sources`.
 3. Use the journal command above with `upgrade` instead of `fresh` for the old pool. It checks PostgreSQL, the original store binding, outstanding requests, executions and leases before enabling guests. If it refuses, resolve the outstanding work on the original deployment. Do not delete rows or abandon a quarantined slot.
 4. For a restored guest deployment use `verify` instead. Keep the trusted image digests, signing keys and the matching journals. Historical receipts keep their original runtime. Reuse an operation only with its original body and a fresh signed nonce.

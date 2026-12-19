@@ -19,4 +19,4 @@ On Linux with Node 24, `pnpm test:runner-host` passed all six tests. The origina
 
 The local fixture used disposable Ed25519 keys, a copy of the CLI and no hosted credentials. A failed upgrade left the working file intact. After rejection and after a manual upgrade from version 1 to 2, the device file and both journal fixtures matched their original bytes. A loopback server captured a reconnect signed by the original device and returned 403 to end the test. The tests used journal markers, not live workloads or production releases.
 
-No migration or access change is required. [Upgrade and recovery](../../../docs/runner-host.md#upgrade-the-linux-cli) cover the independent public key, version pin and rollback. Reconnect with the existing device ID.
+No migration or access change is required. [Upgrade and recovery](../../../docs/runner-devices.md#upgrade-the-linux-cli) cover the independent public key, version pin and rollback. Reconnect with the existing device ID.

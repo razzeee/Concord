@@ -4,34 +4,25 @@ Concord is a self-hosted workspace for teams that write product specs in Git. Li
 
 ## Run with Compose
 
-On a Linux x86-64 host with Docker Compose, choose a successful [Publish container images run](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml). Download [`compose.yaml`](compose.yaml), [`compose.ghcr.yaml`](compose.ghcr.yaml), and [`.env.example`](.env.example) from that run's commit into one directory. Copy `.env.example` to `.env` and configure these values:
+On x86-64 Linux, download [`compose.yaml`](compose.yaml) and [`.env.example`](.env.example) from the same successful [image build](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml). Save `.env.example` as `.env` next to `compose.yaml`.
 
-- Set `CONCORD_IMAGE_TAG` to the full commit SHA from the run. This selects the same build for all four Concord services.
-- Generate `REPOSITORY_ENCRYPTION_KEY` with `openssl rand -base64 32`.
-- Generate `RUNNER_TOKEN` with `openssl rand -hex 32`.
+Set `CONCORD_IMAGE_TAG` to the build's full commit SHA. Generate `REPOSITORY_ENCRYPTION_KEY` with `openssl rand -base64 32` and `RUNNER_TOKEN` with `openssl rand -hex 32`. For private images, run `docker login ghcr.io` with a classic GitHub token that has `read:packages` access.
 
-For private images, run `docker login ghcr.io`. Enter a GitHub username with package access and use a classic personal access token with `read:packages` as the password.
+Start Concord and create the first admin account. Replace the example email and password:
 
 ```sh
-cp compose.ghcr.yaml compose.override.yaml
-docker compose up -d --pull always --no-build
-docker compose ps
-```
-
-Once the services are healthy, create the first admin account. Replace the example email and password:
-
-```sh
+docker compose up -d --wait
 docker compose run --rm \
   -e BOOTSTRAP_EMAIL=admin@example.com \
   -e BOOTSTRAP_PASSWORD='replace-with-a-long-password' \
   api node packages/auth/dist/bootstrap.js
 ```
 
-Sign in at <http://localhost:4180>. If you change `WEB_PORT`, update `WEB_ORIGIN` to match.
+Sign in at <http://localhost:4180>. If you change `WEB_PORT`, update `WEB_ORIGIN` to match. For the optional Penpot profile, follow [Penpot setup](docs/integrations.md#penpot).
 
-If you enable the Penpot profile, download [`scripts/penpot-security-headers.conf`](scripts/penpot-security-headers.conf) from the same commit and keep it under `scripts/`. To build Concord from a source checkout, omit the override and run `CONCORD_BUILD_COMMIT="$(git rev-parse HEAD)" docker compose up -d --build`.
+### Optional runner setup
 
-**Admin > System settings** shows the web version and commit. Published images include the commit automatically. Source container builds show `Unknown` if you omit `CONCORD_BUILD_COMMIT`. A checkout's hash identifies its commit and does not account for uncommitted changes.
+The included Instance runner handles Git checkouts without KVM or pairing. [Enable sandboxed commands](docs/runner-setup.md) on that runner or [connect another device](docs/runner-devices.md) for local checkouts and read-only Workbench turns.
 
 ### Create your first workspace
 
@@ -42,6 +33,8 @@ For automatic Git setup, [configure Forgejo](docs/integrations.md#automatic-work
 3. When the context repository shows **Current** and a pinned revision, open **Stories**. Follow the [product owner guide](docs/product-owner-guide.md) to save and publish your first story.
 
 ## Develop locally
+
+To build containers from a checkout, add `COMPOSE_FILE=compose.yaml:compose.build.yaml` to `.env`. Run `CONCORD_BUILD_COMMIT="$(git rev-parse HEAD)" docker compose up -d --build`. **Admin > System settings** shows the web commit, or `Unknown` if you omit `CONCORD_BUILD_COMMIT`. The commit excludes uncommitted edits.
 
 Install Node.js 26, pnpm 10, and Docker with Compose. Prepare `.env` as described above. In `.env`, replace `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` with your admin email and a password of at least 12 characters. Quote shell metacharacters because the commands below load `.env` in your shell.
 
@@ -75,7 +68,7 @@ The web image includes the `concord-acp` downloads under workspace **Settings > 
 
 ## Architecture and state ownership
 
-The React app calls the Fastify API. The worker runs repository sync, indexing, Penpot imports, and agent analysis through `pg-boss`. The runner manages isolated Git checkouts. To execute approved commands, [configure a Linux runner with KVM](docs/runner-host.md). The default Compose stack refuses those commands.
+The React app calls the Fastify API. The worker runs repository sync, indexing, Penpot imports, and agent analysis through `pg-boss`. The Instance runner manages isolated Git checkouts.
 
 | Where                   | What to keep                                                                                             |
 | ----------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -105,6 +98,6 @@ Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, `pnpm lint`, a
 - Follow the [product owner guide](docs/product-owner-guide.md) to write a story or request review.
 - [Configure integrations](docs/integrations.md) for Git hosting, design, authentication, and monitoring.
 - Check the [V1 host requirements and deployment limits](docs/v1-release-notes.md).
-- [Set up a runner host](docs/runner-host.md) for sandboxed commands.
+- [Manage runner upgrades, recovery and guest images](docs/runner-host.md).
 - [Back up the Compose volumes and rehearse a restore](docs/reference-recovery.md).
 - [Test a live Penpot import](docs/penpot.md) or inspect the [retained demo stories](docs/local-demo.md).

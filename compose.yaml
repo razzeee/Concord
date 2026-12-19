@@ -36,9 +36,7 @@ services:
       - forgejo-data:/data
 
   api:
-    build:
-      context: .
-      target: api
+    image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-api:${CONCORD_IMAGE_TAG:-latest}
     environment:
       DATABASE_URL: postgres://concord:concord@postgres:5432/concord
       API_PORT: 4100
@@ -96,9 +94,7 @@ services:
       retries: 20
 
   worker:
-    build:
-      context: .
-      target: worker
+    image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-worker:${CONCORD_IMAGE_TAG:-latest}
     environment:
       DATABASE_URL: postgres://concord:concord@postgres:5432/concord
       WORKER_PORT: 4101
@@ -135,9 +131,7 @@ services:
       retries: 20
 
   runner:
-    build:
-      context: .
-      target: runner
+    image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-runner:${CONCORD_IMAGE_TAG:-latest}
     environment:
       RUNNER_HOST: 0.0.0.0
       RUNNER_PORT: 4102
@@ -171,13 +165,7 @@ services:
       retries: 20
 
   web:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-      args:
-        CONCORD_BUILD_COMMIT: ${CONCORD_BUILD_COMMIT:-}
-        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
-        VITE_SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+    image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-web:${CONCORD_IMAGE_TAG:-latest}
     ports:
       - "${WEB_PORT:-4180}:8080"
     environment:

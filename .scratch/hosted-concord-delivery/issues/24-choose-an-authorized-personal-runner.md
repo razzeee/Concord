@@ -21,4 +21,4 @@ The first workspace request returned 404. Four Personal runner tests and two Ope
 
 The browser initially lacked a workspace selector. `pnpm test:e2e personal-runner` passed on desktop and narrow Chromium. Both runs prepared two isolated copies of the committed revision. Changes in the first copy stayed there. Staged, unstaged and untracked files stayed in the active checkout. Removing access blocked an outstanding request. The API and web type checks, UI lint and focused formatting checks passed.
 
-For recovery, [reconnect and request a new worktree](../../../docs/runner-host.md#prepare-a-local-worktree). Removing a grant leaves local copies intact. This check covered preparation only. Workbench turns on the selected device belong to the next issue.
+For recovery, [reconnect and request a new worktree](../../../docs/runner-devices.md#prepare-a-local-worktree). Removing a grant leaves local copies intact. This check covered preparation only. Workbench turns on the selected device belong to the next issue.

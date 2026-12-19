@@ -20,7 +20,7 @@ project=install-$(openssl rand -hex 12)
 compose() {
   env -i PATH="$PATH" HOME="$HOME" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
     PODMAN_COMPOSE_WARNING_LOGS=false CONCORD_IMAGE_TAG="$revision" "$engine" compose -p "$project" \
-    --env-file "$dir/settings" -f "$dir/compose.yaml" -f "$dir/compose.ghcr.yaml" \
+    --env-file "$dir/settings" -f "$dir/compose.yaml" "${image_files[@]}" \
     -f "$dir/private.yaml" -f "$dir/worker.yaml" "$@"
 }
 cleanup() {
@@ -63,7 +63,11 @@ EOF
 release() {
   revision=$1
   git show "$revision:compose.yaml" >"$dir/compose.yaml"
-  git show "$revision:compose.ghcr.yaml" >"$dir/compose.ghcr.yaml"
+  image_files=()
+  if git cat-file -e "$revision:compose.ghcr.yaml" 2>/dev/null; then
+    git show "$revision:compose.ghcr.yaml" >"$dir/compose.ghcr.yaml"
+    image_files=(-f "$dir/compose.ghcr.yaml")
+  fi
   echo 'services: {}' >"$dir/worker.yaml"
   if git grep -q RUNNER_VERIFICATION_TOKEN "$revision" -- apps/worker/src/worker.ts; then
     cat >"$dir/worker.yaml" <<'YAML'
