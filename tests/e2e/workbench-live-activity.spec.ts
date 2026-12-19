@@ -444,6 +444,6 @@ test("keeps Workbench tool details stable through live updates", async ({
     page.getByRole("button", { name: "Edited one.ts" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Thought process/ }),
+    page.getByRole("button", { name: /Thought process.*18 characters/ }),
   ).toBeVisible();
 });

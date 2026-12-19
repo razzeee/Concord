@@ -178,7 +178,7 @@ function TraceStepDetails({ step }: { step: TraceStep }) {
             <TraceTitle>Thought process</TraceTitle>
             <TraceDescription>
               {lineCount === 1
-                ? `${step.thought.length} chars`
+                ? `${step.thought.length} ${step.thought.length === 1 ? "character" : "characters"}`
                 : `${lineCount} lines`}
             </TraceDescription>
           </TraceLine>
