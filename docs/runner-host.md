@@ -1,8 +1,53 @@
 # Runner host operations
 
-Approved commands run in fresh QEMU/KVM guests. The runner never executes an approved command on the host. Repository imports still work without command execution.
+The [standard Compose installation](../README.md#run-with-compose) includes an Instance runner. It can import repositories without KVM. Approved commands run only in fresh QEMU/KVM guests.
 
-## Pair a Personal runner on Linux
+## Enable sandboxed commands with Compose
+
+The published runner container includes QEMU and the host tools. You supply a separate [trusted guest image](#storage-and-deployment) with the programs that approved commands can use. The KVM override gives only the runner access to `/dev/kvm`. [Workbench editing guests](#workbench-editing-guests) require separate API configuration.
+
+If you already run approved commands, follow [Upgrade or restore](#upgrade-or-restore). Preserve your signing keys, verification token and journals. Skip first-time initialization.
+
+### Check the published build
+
+Check the Dockerfile at your pinned commit. If the `runner` target installs `qemu-system-x86_64`, [configure KVM](#configure-kvm-for-the-first-time). Otherwise, complete the [Compose upgrade](reference-recovery.md#upgrade-and-rollback) before enabling KVM. Choose a [published build](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml) that installs QEMU in the `runner` target.
+
+After the cold backup, select the new images:
+
+1. Download `compose.yaml` and `compose.ghcr.yaml` from the new commit. Copy `compose.ghcr.yaml` to `compose.override.yaml`.
+2. Keep your `.env` and set `CONCORD_IMAGE_TAG` to the new full commit SHA.
+3. Run `docker compose pull api worker runner web` to fetch all four matching images. Finish the upgrade and verify the standard installation.
+
+### Configure KVM for the first time
+
+For published images, download [compose.runner-kvm.yaml](../compose.runner-kvm.yaml) from the same commit as the other Compose files. Set these values in `.env` so subsequent Compose commands use the same files:
+
+| Variable                         | Value                                                                                                     |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_FILE`                   | Use `compose.yaml:compose.override.yaml:compose.runner-kvm.yaml` for published images.                    |
+| `KVM_GID`                        | Use the output of `stat -c %g /dev/kvm` on the host.                                                      |
+| `CONCORD_WORKBENCH_GUEST_DIR`    | Use the absolute host path to the directory containing `kernel` and `boot.cpio`.                          |
+| `CONCORD_WORKBENCH_GUEST_SHA256` | Join the trusted lowercase SHA-256 digests of `kernel` and `boot.cpio` in that order without a separator. |
+| `RUNNER_SIGNING_KEY`             | For first-time setup only, generate with `openssl rand -base64 32`.                                       |
+| `RUNNER_VERIFICATION_TOKEN`      | For first-time setup only, generate separately with `openssl rand -hex 32`.                               |
+
+For a source checkout, set `COMPOSE_FILE=compose.yaml:compose.runner-kvm.yaml` instead and run `docker compose build` before startup.
+
+Follow [first-time initialization](#fresh-installation) only if the runner has no command history.
+
+### Stop Compose services before changing KVM access
+
+Block traffic and drain jobs. Wait for cancellations and cleanup to finish. Stop the worker with `docker compose stop worker`, then run `docker compose stop web api runner`. Restarting `web` after the API lets Nginx resolve the new API address. Keep the runner volume, both journals, credentials and guest settings.
+
+### Disable sandboxed commands
+
+[Stop the Compose services](#stop-compose-services-before-changing-kvm-access). Remove `:compose.runner-kvm.yaml` from `COMPOSE_FILE` in `.env`. Run `docker compose up --no-build --wait runner api web` to recreate the runner without KVM access. Check that `docker compose exec api node scripts/runner-status.mjs` prints `Instance runner: runtime_not_provisioned`. Start the remaining services with `docker compose up --no-build --wait` before reopening traffic.
+
+To re-enable sandboxed commands, [stop the Compose services](#stop-compose-services-before-changing-kvm-access) again. Restore the KVM override in `COMPOSE_FILE` and run `docker compose up --no-build --wait runner api web`. Check for `Instance runner: ready` before starting the worker and reopening traffic. Reuse the journals. Never run `fresh` again.
+
+<a id="pair-a-personal-runner-on-linux"></a>
+
+## Pair a Personal or Organization runner on Linux
 
 Configured Instance runners need no pairing. To register a separate device, run these commands from a Concord checkout with dependencies installed:
 
@@ -78,14 +123,7 @@ Use one non-root runner on x86-64 Linux. It needs read/write access to `/dev/kvm
 
 Reserve 4 GiB free for each active command. Before boot the runner allocates a 1 GiB writable disk, a 1 GiB read-only base and, for commands with a context pin, a separate 1 GiB read-only context disk. Source preparation checks for another 8 GiB per target, 4 GiB per repository and 2 GiB free beyond reservations. The guest limits commands to one CPU, 512 MiB of memory, 128 processes and five minutes. Allow 1344 MiB of guest RAM for the browser image.
 
-Set these variables on the runner:
-
-| Variable                         | Value                                                                                                     |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `CONCORD_WORKBENCH_GUEST_DIR`    | Absolute path to a directory with a trusted `kernel` and `boot.cpio`.                                     |
-| `CONCORD_WORKBENCH_GUEST_SHA256` | Lowercase SHA-256 digest of `kernel` followed by the lowercase digest of `boot.cpio`, without separators. |
-
-Supply the digests independently of the files. The runner checks private copies before boot. Use a kernel with built-in virtio PCI, block and console drivers, ext4, devtmpfs and cgroup v2 controllers. Build the initramfs with [guest init](../tests/guest/init), the [command launcher](../tests/guest/command), the pinned Pi daemon and the executables you approve. Rebuild images that predate the writable checkout and `/inputs/context` mounts.
+Supply the [guest directory and digests](#configure-kvm-for-the-first-time) on the runner. Obtain the digests independently of the files. The runner checks private copies before boot. Use a kernel with built-in virtio PCI, block and console drivers, ext4, devtmpfs and cgroup v2 controllers. Build the initramfs with [guest init](../tests/guest/init), the [command launcher](../tests/guest/command), the pinned Pi daemon and the executables you approve. Rebuild images that predate the writable checkout and `/inputs/context` mounts.
 
 ## Command service configuration
 
@@ -98,25 +136,24 @@ Supply the digests independently of the files. The runner checks private copies 
 
 After migrating PostgreSQL, run `node scripts/command-journal.mjs fresh` once as the runner user with `DATABASE_URL` and `RUNNER_CHECKOUT_ROOT` set. Only the offline journal command needs database access. A restart uses the existing journals. If initialization stops before the runner starts, run `verify`. If the runtime directory has not appeared yet, rerun `fresh` to finish publishing the journal. Keep any staged directories until verification succeeds.
 
-For Compose, configure the [environment](../.env.example) and set `KVM_GID` to the group number from `stat -c %g /dev/kvm`. The following commands use the reference database credentials on the internal network:
+For Compose, [configure KVM](#enable-sandboxed-commands-with-compose) first. If the standard stack is running, [stop the Compose services](#stop-compose-services-before-changing-kvm-access) before initialization. The following commands use the reference database credentials on the internal network:
 
 ```sh
-export COMPOSE_FILE=compose.yaml:compose.runner-kvm.yaml
 docker compose up --wait postgres
-docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
-docker compose run --rm --build --no-deps \
+docker compose run --rm --no-deps api node packages/database/dist/migrate.js
+docker compose run --rm --no-deps \
   -e DATABASE_URL=postgres://concord:concord@postgres:5432/concord \
   runner node scripts/command-journal.mjs fresh
-docker compose up --build --wait
+docker compose up --no-build --wait runner api web
 ```
 
 Run `docker compose exec api node scripts/runner-status.mjs` to check the Instance runner. It uses the API's existing `RUNNER_URL` and `RUNNER_TOKEN`. No pairing is required. The check reads `GET /capabilities` and reports `Instance runner: ready` when `execution` is true. It does not check grants or move Workbench threads.
 
-Missing keys, journal binding, image, tools, capacity or KVM access disable execution. Approval alone cannot start a guest.
+Once the runner reports `ready`, run `docker compose up --no-build --wait` to start the worker and remaining services. Reopen traffic after the services pass their health checks. If the runner reports that execution is unavailable, check the keys, journal binding, guest image, tools, capacity and KVM access before starting the worker.
 
 ## Upgrade or restore
 
-1. Stop new requests. Drain jobs, finish cancellations and verify cleanup on the old runner. Stop the worker, API and runner. Keep PostgreSQL available for the offline check.
+1. [Stop the Compose services](#stop-compose-services-before-changing-kvm-access). For other deployments, block traffic, drain jobs and verify cleanup before stopping the worker, API and runner. Keep PostgreSQL available for the offline check.
 2. [Back up](reference-recovery.md) PostgreSQL, artifacts and the whole runner root together. For a former Podman deployment, copy the private bind-mounted runner root and source store into the new runner volume while stopped. Preserve file permissions, `command-runtime/identity`, both SQLite databases, their sidecars and locks. Put the original source store at `command-sources`.
 3. Use the journal command above with `upgrade` instead of `fresh` for the old pool. It checks PostgreSQL, the original store binding, outstanding requests, executions and leases before enabling guests. If it refuses, resolve the outstanding work on the original deployment. Do not delete rows or abandon a quarantined slot.
 4. For a restored guest deployment use `verify` instead. Keep the trusted image digests, signing keys and the matching journals. Historical receipts keep their original runtime. Reuse an operation only with its original body and a fresh signed nonce.

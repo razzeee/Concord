@@ -4,6 +4,12 @@ Concord is a self-hosted workspace for teams that write product specs in Git. Li
 
 ## Run with Compose
 
+- [Host Concord](#standard-installation) with the included Instance runner for Git checkouts. It needs no pairing or KVM access.
+- [Enable sandboxed commands](docs/runner-host.md#enable-sandboxed-commands-with-compose) on the same runner. It runs approved commands in KVM guests using a trusted guest image.
+- [Connect another device](docs/runner-host.md#pair-a-personal-or-organization-runner-on-linux) as a Personal or Organization runner for local checkouts and read-only Workbench turns.
+
+### Standard installation
+
 On a Linux x86-64 host with Docker Compose, choose a successful [Publish container images run](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml). Download [`compose.yaml`](compose.yaml), [`compose.ghcr.yaml`](compose.ghcr.yaml), and [`.env.example`](.env.example) from that run's commit into one directory. Copy `.env.example` to `.env` and configure these values:
 
 - Set `CONCORD_IMAGE_TAG` to the full commit SHA from the run. This selects the same build for all four Concord services.
@@ -75,7 +81,7 @@ The web image includes the `concord-acp` downloads under workspace **Settings > 
 
 ## Architecture and state ownership
 
-The React app calls the Fastify API. The worker runs repository sync, indexing, Penpot imports, and agent analysis through `pg-boss`. The runner manages isolated Git checkouts. To execute approved commands, [configure a Linux runner with KVM](docs/runner-host.md). The default Compose stack refuses those commands.
+The React app calls the Fastify API. The worker runs repository sync, indexing, Penpot imports, and agent analysis through `pg-boss`. The Instance runner manages isolated Git checkouts.
 
 | Where                   | What to keep                                                                                             |
 | ----------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -105,6 +111,6 @@ Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, `pnpm lint`, a
 - Follow the [product owner guide](docs/product-owner-guide.md) to write a story or request review.
 - [Configure integrations](docs/integrations.md) for Git hosting, design, authentication, and monitoring.
 - Check the [V1 host requirements and deployment limits](docs/v1-release-notes.md).
-- [Set up a runner host](docs/runner-host.md) for sandboxed commands.
+- [Set up a runner host](docs/runner-host.md) for approved commands.
 - [Back up the Compose volumes and rehearse a restore](docs/reference-recovery.md).
 - [Test a live Penpot import](docs/penpot.md) or inspect the [retained demo stories](docs/local-demo.md).
