@@ -360,7 +360,10 @@ test("keeps Workbench tool details stable through live updates", async ({
     ...thinkingView,
     items: [prompt, ...calls.slice(0, 2)],
   });
-  const firstTool = page.getByRole("button", { name: "Read one.ts" });
+  const firstTool = page.getByRole("button", {
+    name: "Read one.ts",
+    exact: true,
+  });
   await expect(firstTool).toBeHidden();
   await page.getByRole("button", { name: "Read 2 files" }).click();
   await firstTool.click();
@@ -400,8 +403,15 @@ test("keeps Workbench tool details stable through live updates", async ({
 
   await firstTool.click();
   await firstTool.click();
-  await expect(page.getByRole("dialog", { name: "Read one.ts" })).toBeVisible();
+  const expand = page.getByRole("button", { name: "Expand Read one.ts" });
+  await expect(firstTool).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expand.click();
+  const output = page.getByRole("dialog", { name: "Read one.ts", exact: true });
+  await expect(output).toContainText("Result line 25");
   await page.keyboard.press("Escape");
+  await expect(output).toBeHidden();
+  await expect(firstTool).toHaveAttribute("aria-expanded", "true");
   await publishView({
     items: [
       prompt,
@@ -428,10 +438,12 @@ test("keeps Workbench tool details stable through live updates", async ({
   await summary.click();
   await expect(firstTool).toBeHidden();
   await summary.press("Enter");
+  await expect(firstTool).toHaveAttribute("aria-expanded", "true");
+  await expect(expand).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Edited one.ts" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Thought process/ }),
+    page.getByRole("button", { name: /Thought process.*18 characters/ }),
   ).toBeVisible();
 });

@@ -64,9 +64,8 @@ export function FindGaps({ workspaceId, documents }: Props) {
   const latest = history.data?.[0];
   return (
     <Button
-      variant="ghost"
-      size="sm"
-      className="h-auto flex-col gap-0.5"
+      size={documents ? "default" : "sm"}
+      className={latest ? "h-auto flex-col gap-0.5 py-1" : ""}
       onClick={() =>
         void navigate({
           to: "/$workspaceSlug/gaps/scans/new",
@@ -84,10 +83,7 @@ export function FindGaps({ workspaceId, documents }: Props) {
       }
     >
       Find gaps
-      <span
-        role="status"
-        className="text-xs text-muted-foreground empty:hidden"
-      >
+      <span role="status" className="text-xs font-normal empty:hidden">
         {latest && gapScanStatusLabels[latest.status]}
       </span>
     </Button>

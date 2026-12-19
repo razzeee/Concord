@@ -4,6 +4,30 @@ import {
   capabilitySchema,
 } from "@concord/contracts";
 import { productSearch } from "@/story-order";
+import type { gapSearch } from "@/pages/gaps-page";
+
+export type GapReturn = ReturnType<typeof gapSearch> & {
+  scroll?: number | undefined;
+};
+
+export function gapDetail(workspaceSlug: string, gapId: string) {
+  return {
+    to: "/$workspaceSlug/gaps/$gapId" as const,
+    params: { workspaceSlug, gapId },
+  };
+}
+
+export function gapDestination(
+  workspaceSlug: string,
+  { gap, scroll, ...search }: GapReturn,
+) {
+  if (!gap) return;
+  return {
+    ...gapDetail(workspaceSlug, gap),
+    search,
+    state: { gapListScroll: scroll },
+  };
+}
 
 function normalizedSearchValues(value: unknown) {
   const values = Array.isArray(value)

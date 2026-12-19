@@ -149,6 +149,49 @@ function DialogDescription({
   );
 }
 
+function CodeDialogContent({
+  title,
+  description,
+  badge,
+  fullscreen = false,
+  children,
+}: {
+  title: string;
+  description: React.ReactNode;
+  badge?: React.ReactNode;
+  fullscreen?: boolean;
+  children: React.ReactNode;
+}) {
+  const heading = (
+    <div className="flex flex-wrap items-center gap-2">
+      <DialogTitle className="line-clamp-2 wrap-anywhere font-mono text-sm">
+        {title}
+      </DialogTitle>
+      {badge}
+    </div>
+  );
+  if (fullscreen) {
+    return (
+      <DialogContent className="flex h-dvh max-h-dvh max-w-full flex-col rounded-none sm:max-w-full">
+        <DialogHeader className="pe-10">
+          {heading}
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    );
+  }
+  return (
+    <DialogContent className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+      <DialogHeader className="shrink-0 border-b px-5 py-3.5 pe-12">
+        {heading}
+        <DialogDescription className="text-xs">{description}</DialogDescription>
+      </DialogHeader>
+      <div className="min-h-0 overflow-y-auto p-4">{children}</div>
+    </DialogContent>
+  );
+}
+
 function FormDialogContent({
   title,
   description,
@@ -175,6 +218,7 @@ function FormDialogContent({
 }
 
 export {
+  CodeDialogContent,
   Dialog,
   DialogClose,
   DialogContent,

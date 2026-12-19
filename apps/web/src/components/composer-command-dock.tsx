@@ -26,13 +26,7 @@ import {
   ItemGroup,
   ItemMedia,
 } from "@/components/ui/item";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Dialog, CodeDialogContent } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import {
@@ -910,61 +904,48 @@ export function ComposerCommandDock({
         ) : null}
       </div>
 
-      <Sheet
+      <Dialog
         open={Boolean(inspectedCommand)}
         onOpenChange={(open) => {
           if (!open) setInspectCommandId(null);
         }}
       >
-        <SheetContent className="flex flex-col gap-0 p-0 data-[side=right]:w-[92vw] data-[side=right]:sm:max-w-xl">
-          {inspectedCommand ? (
-            <>
-              <SheetHeader className="shrink-0 border-b px-5 py-3.5">
-                <div className="flex flex-wrap items-center gap-2 pr-8">
-                  <SheetTitle className="truncate font-mono text-sm">
-                    {formatCommandLine(inspectedCommand)}
-                  </SheetTitle>
-                  <Badge
-                    variant="secondary"
-                    className="h-5 shrink-0 px-1.5 text-3xs capitalize"
-                  >
-                    {formatStatusLabel(
-                      effectiveCommandStatus(inspectedCommand, now),
-                      inspectedCommand.execution?.result?.exitCode,
-                    )}
-                  </Badge>
-                </div>
-                <SheetDescription className="text-xs">
-                  Review policy details, frozen worktree diff, output receipts,
-                  and audit trail.
-                </SheetDescription>
-              </SheetHeader>
-              <div className="flex-1 overflow-y-auto p-4">
-                <CommandReceiptCard
-                  receipt={inspectedCommand}
-                  onCancel={
-                    canUseEngineering && canAlwaysAllow
-                      ? (target) => onCancel(inspectedCommand, target)
-                      : undefined
-                  }
-                  userId={userId}
-                  canReview={canReviewCommand(inspectedCommand, permissions)}
-                  stale={stale}
-                  cancelled={cancelled}
-                  onReview={(_commandId, action, note) =>
-                    runDecision(inspectedCommand, action, note)
-                  }
-                  onAccessRequest={
-                    onAccessRequest
-                      ? (scope) => onAccessRequest(inspectedCommand, scope)
-                      : undefined
-                  }
-                />
-              </div>
-            </>
-          ) : null}
-        </SheetContent>
-      </Sheet>
+        {inspectedCommand ? (
+          <CodeDialogContent
+            title={formatCommandLine(inspectedCommand)}
+            description="Review policy details, frozen worktree diff, output receipts, and audit trail."
+            badge={
+              <Badge variant="secondary">
+                {formatStatusLabel(
+                  effectiveCommandStatus(inspectedCommand, now),
+                  inspectedCommand.execution?.result?.exitCode,
+                )}
+              </Badge>
+            }
+          >
+            <CommandReceiptCard
+              receipt={inspectedCommand}
+              onCancel={
+                canUseEngineering && canAlwaysAllow
+                  ? (target) => onCancel(inspectedCommand, target)
+                  : undefined
+              }
+              userId={userId}
+              canReview={canReviewCommand(inspectedCommand, permissions)}
+              stale={stale}
+              cancelled={cancelled}
+              onReview={(_commandId, action, note) =>
+                runDecision(inspectedCommand, action, note)
+              }
+              onAccessRequest={
+                onAccessRequest
+                  ? (scope) => onAccessRequest(inspectedCommand, scope)
+                  : undefined
+              }
+            />
+          </CodeDialogContent>
+        ) : null}
+      </Dialog>
     </>
   );
 }

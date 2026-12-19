@@ -1,14 +1,19 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import type { ConnectedRepositoryKind } from "@concord/contracts";
-import type { ProductNavigationContext } from "@/lib/artifact-navigation";
+import {
+  gapDestination,
+  type GapReturn,
+  type ProductNavigationContext,
+} from "@/lib/artifact-navigation";
 import type { deliveryPullRequestSearch } from "@/lib/story-pull-requests";
 import { useWorkspaceRoute } from "@/lib/workspace-route";
-import type { gapSearch } from "@/pages/gaps-page";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
-    returnToGap?: ReturnType<typeof gapSearch> | undefined;
+    returnToGap?: GapReturn | undefined;
+    gapListScroll?: number | undefined;
+    fromGapList?: boolean;
     returnToThread?: number;
     returnToReview?: ReturnType<typeof deliveryPullRequestSearch> & {
       repositoryKind?: ConnectedRepositoryKind;
@@ -29,17 +34,14 @@ export function ArtifactReturnLink() {
   const arrow = (
     <ArrowLeftIcon aria-hidden="true" className="size-4 rtl:rotate-180" />
   );
-  if (returnToGap)
+  const destination = returnToGap && gapDestination(workspaceSlug, returnToGap);
+  if (destination) {
     return (
-      <Link
-        to="/$workspaceSlug/gaps"
-        params={{ workspaceSlug }}
-        search={returnToGap}
-        className={style}
-      >
+      <Link {...destination} className={style}>
         {arrow} Back to gap
       </Link>
     );
+  }
   if (returnToThread)
     return (
       <Link

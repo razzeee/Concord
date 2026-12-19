@@ -1,19 +1,20 @@
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
-  Fragment,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useRouter,
+  useSearch,
+} from "@tanstack/react-router";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeftIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { createUuid } from "@/lib/uuid";
+import { gapDetail } from "@/lib/artifact-navigation";
 import * as concord from "@/api/generated/concord";
 import { canScanGaps, FindGaps } from "@/components/find-gaps";
 import { EvidenceExcerpt } from "@/components/evidence-excerpt";
@@ -112,15 +113,13 @@ function matchesGap(gap: Gap, term: string) {
   ].some((text) => text?.toLowerCase().includes(term));
 }
 
-const narrow = window.matchMedia("(width < 640px)");
-function watchWidth(update: () => void) {
-  narrow.addEventListener("change", update);
-  return () => narrow.removeEventListener("change", update);
-}
-
 function GapDetails({ gap }: { gap: Gap }) {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const search = useSearch({ from: "/app/$workspaceSlug/gaps" });
+  const scroll = useLocation({
+    select: (location) => location.state.gapListScroll,
+  });
+  const returnToGap = { ...search, gap: gap.id, scroll };
   const design = gap.designEvidence;
   const citations: Gap["relatedEvidence"][] = [
     gap.evidence,
@@ -142,7 +141,7 @@ function GapDetails({ gap }: { gap: Gap }) {
                 workspaceSlug,
                 draftNumber: String(gap.proposal.draftNumber),
               }}
-              state={{ returnToGap: search }}
+              state={{ returnToGap }}
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
             >
               Open {gap.proposal.kind} #{gap.proposal.draftNumber}
@@ -181,7 +180,7 @@ function GapDetails({ gap }: { gap: Gap }) {
                     to="/$workspaceSlug/artifacts/$"
                     params={{ workspaceSlug, _splat: citation.path }}
                     search={{ rev: citation.revision }}
-                    state={{ returnToGap: search }}
+                    state={{ returnToGap }}
                     className="w-fit font-medium text-primary underline-offset-4 hover:underline"
                   >
                     {citation.title}
@@ -287,41 +286,46 @@ export function GapsPage() {
     workspace?.actions.includes("product.use") && !workspace.archivedAt;
   const search = useSearch({ from: "/app/$workspaceSlug/gaps" });
   const navigate = useNavigate({ from: "/$workspaceSlug/gaps" });
+  const router = useRouter();
   const items =
     query.isEnabled && !query.isError ? (query.data?.items ?? []) : [];
-  const selected = items.find((item) => item.id === search.gap);
+  const { gapId } = useParams({ strict: false });
+  const selected = items.find((item) => item.id === gapId);
   const term = search.q?.trim().toLowerCase();
   const filtered = search.q || filters.some(([key]) => search[key]);
+  function detailFromList(id: string) {
+    return {
+      ...gapDetail(workspaceSlug, id),
+      search,
+      resetScroll: false,
+      state: () => ({ fromGapList: true, gapListScroll: window.scrollY }),
+    };
+  }
   function updateFilters(next: Search) {
     setSelection([]);
     void navigate({ search: next, replace: true });
   }
-  const mobile = useSyncExternalStore(watchWidth, () => narrow.matches);
-  const origin = useRef<{ button: HTMLButtonElement; scroll: number } | null>(
+  const origin = useRef<{ id: string; scroll: number | undefined } | null>(
     null,
   );
-  const back = useRef<HTMLButtonElement>(null);
-  const selectedRow = useRef<HTMLButtonElement>(null);
+  const back = useRef<HTMLAnchorElement>(null);
   useLayoutEffect(() => {
-    if (search.gap && selected?.id && mobile) {
+    if (gapId) {
+      origin.current = {
+        id: gapId,
+        scroll: router.state.location.state.gapListScroll,
+      };
       window.scrollTo(0, 0);
       back.current?.focus({ preventScroll: true });
-    } else if (!search.gap && origin.current) {
-      window.scrollTo(0, origin.current.scroll);
-      origin.current.button.focus({ preventScroll: true });
+    } else if (origin.current && !query.isPending) {
+      const { id, scroll } = origin.current;
+      if (scroll !== undefined) window.scrollTo(0, scroll);
+      document
+        .getElementById(`gap-${id}`)
+        ?.focus({ preventScroll: scroll !== undefined });
       origin.current = null;
     }
-  }, [search.gap, selected?.id, mobile]);
-  function close() {
-    if (origin.current) window.history.back();
-    else {
-      const { gap: _gap, ...filters } = search;
-      const row = selectedRow.current;
-      void navigate({ search: filters, replace: true }).then(() =>
-        row?.focus(),
-      );
-    }
-  }
+  }, [gapId, router, query.isPending]);
   const groups = new Map<
     string,
     { feature: Gap["feature"]; findings: Gap[] }
@@ -352,19 +356,61 @@ export function GapsPage() {
     0,
   );
   return (
-    <WorkspaceShell workspace={workspace} active="gaps" title="Gaps">
-      {selected && mobile && (
-        <article className={`${pagePad} @container`}>
-          <Button ref={back} variant="ghost" size="sm" onClick={close}>
-            <ArrowLeftIcon data-icon="inline-start" /> Back to gaps
-          </Button>
-          <h1 className="my-4 text-xl font-semibold [overflow-wrap:anywhere]">
-            {selected.evidence.title}
-          </h1>
-          <GapDetails gap={selected} />
+    <WorkspaceShell
+      workspace={workspace}
+      active="gaps"
+      title={selected?.evidence.title ?? "Gaps"}
+    >
+      {gapId && (
+        <article
+          className={`${pagePad} @container w-full max-w-6xl mx-auto motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150`}
+        >
+          <Link
+            ref={back}
+            to="/$workspaceSlug/gaps"
+            params={{ workspaceSlug }}
+            search={search}
+            replace
+            resetScroll={false}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              if (
+                router.state.location.state.fromGapList &&
+                router.history.canGoBack()
+              ) {
+                event.preventDefault();
+                router.history.back();
+              }
+            }}
+          >
+            <ArrowLeftIcon className="size-4 rtl:rotate-180" /> Back to gaps
+          </Link>
+          {selected ? (
+            <>
+              <h1 className="my-4 text-xl font-semibold [overflow-wrap:anywhere]">
+                {selected.evidence.title}
+              </h1>
+              <GapDetails gap={selected} />
+            </>
+          ) : query.isError ? (
+            <RequestErrorAlert error={query.error} />
+          ) : (
+            <p role="status" className="mt-4">
+              {!workspace || (query.isEnabled && query.isPending)
+                ? "Loading gap…"
+                : "This gap is unavailable."}
+            </p>
+          )}
         </article>
       )}
-      <section className={pagePad} hidden={!!selected && mobile}>
+      <section className={pagePad} hidden={!!gapId}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className={pageTitle}>Gaps</h1>
           {query.isEnabled && (
@@ -385,9 +431,7 @@ export function GapsPage() {
                 !workspace.archivedAt && (
                   <ReportGapDialog
                     workspaceId={workspaceId}
-                    onReported={(gap) =>
-                      void navigate({ search: { ...search, gap } })
-                    }
+                    onReported={(gap) => void navigate(detailFromList(gap))}
                   />
                 )}
             </div>
@@ -529,20 +573,10 @@ export function GapsPage() {
                             }}
                           />
                         )}
-                      <button
-                        ref={gap === selected ? selectedRow : undefined}
-                        type="button"
+                      <Link
+                        id={`gap-${gap.id}`}
+                        {...detailFromList(gap.id)}
                         className="flex min-w-0 flex-1 items-center gap-2 py-3 text-start text-sm focus-visible:outline-2 focus-visible:outline-ring"
-                        onClick={(event) => {
-                          origin.current = {
-                            button: event.currentTarget,
-                            scroll: window.scrollY,
-                          };
-                          void navigate({
-                            search: { ...search, gap: gap.id },
-                            resetScroll: false,
-                          });
-                        }}
                       >
                         <span className="grid min-w-0 flex-1 grid-cols-[1fr_auto] gap-x-4 gap-y-1 [overflow-wrap:anywhere] @3xl:grid-cols-[1fr_18rem_5rem] @3xl:items-center">
                           <span className="font-semibold">
@@ -576,7 +610,7 @@ export function GapsPage() {
                           </span>
                         </span>
                         <ChevronRightIcon className="size-4 text-muted-foreground" />
-                      </button>
+                      </Link>
                     </div>
                   ))}
                 </div>
@@ -586,21 +620,6 @@ export function GapsPage() {
           </>
         )}
       </section>
-      {!mobile && selected && (
-        <Sheet
-          open
-          onOpenChange={(open) => {
-            if (!open) close();
-          }}
-        >
-          <SheetContent className="@container overflow-y-auto p-6 data-[side=right]:sm:max-w-2xl">
-            <SheetTitle className="pe-8 [overflow-wrap:anywhere]">
-              {selected.evidence.title}
-            </SheetTitle>
-            <GapDetails gap={selected} />
-          </SheetContent>
-        </Sheet>
-      )}
     </WorkspaceShell>
   );
 }

@@ -4,7 +4,7 @@ import {
   BookOpenIcon,
   BotIcon,
   BrainIcon,
-  ChevronRightIcon,
+  Maximize2Icon,
   FilePenIcon,
   FileTextIcon,
   FolderOpenIcon,
@@ -17,16 +17,15 @@ import {
   CodeBlockActions,
   CodeBlockContent,
   CodeBlockCopyButton,
+  CodeBlockHeader,
 } from "@/components/ui/code-block";
 import { MessageScrollerItem } from "@/components/ui/message-scroller";
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
+  Dialog,
+  CodeDialogContent,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import {
   Trace,
   TraceCollapsible,
@@ -78,9 +77,7 @@ export function WorkbenchToolTrace({
   live?: LiveTools | undefined;
 }) {
   const [groupOpen, setGroupOpen] = useState(false);
-  const [openSteps, setOpenSteps] = useState(
-    () => new Map<string, "inline" | "sheet">(),
-  );
+  const [expanded, setExpanded] = useState(() => new Set<string>());
   const { summary, failures, lastTool } = useMemo(() => {
     const tools = steps.filter((step) => "toolName" in step);
     return {
@@ -105,121 +102,22 @@ export function WorkbenchToolTrace({
   );
 
   const renderTraceStep = (step: TraceStep) => {
-    if ("thought" in step) {
-      const lineCount = step.thought.split("\n").length;
-      return (
-        <TraceCollapsible
-          key={step.id}
-          onOpenChange={(open) => {
-            if (open) setGroupOpen(true);
-          }}
-        >
-          <TraceCollapsibleTrigger>
-            <TraceLine size="xs">
-              <TraceIcon>
-                <BrainIcon />
-              </TraceIcon>
-              <TraceTitle>Thought process</TraceTitle>
-              <TraceDescription>
-                {lineCount === 1
-                  ? `${step.thought.length} chars`
-                  : `${lineCount} lines`}
-              </TraceDescription>
-            </TraceLine>
-          </TraceCollapsibleTrigger>
-          <TraceCollapsibleContent>
-            <div className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-              {step.thought}
-            </div>
-          </TraceCollapsibleContent>
-        </TraceCollapsible>
-      );
-    }
-    const icon = toolIcons.get(step.toolName) ?? <WrenchIcon />;
-    const cleanedResult =
-      step.resultText !== undefined
-        ? cleanToolOutput(step.resultText) || "(empty output)"
-        : null;
-    const combinedOutput = [
-      step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
-      cleanedResult,
-    ]
-      .filter(Boolean)
-      .join("\n\n---\n\n");
-    const isLongOutput =
-      combinedOutput.length > 900 || combinedOutput.split("\n").length > 24;
-    const openAs = openSteps.get(step.id);
-    const presentation = openAs ?? (isLongOutput ? "sheet" : "inline");
-    const setStepOpen = (open: boolean) => {
+    const onOpenChange = (open: boolean) => {
       if (open) setGroupOpen(true);
-      setOpenSteps((previous) => {
-        const next = new Map(previous);
-        if (open) next.set(step.id, presentation);
+      setExpanded((previous) => {
+        const next = new Set(previous);
+        if (open) next.add(step.id);
         else next.delete(step.id);
         return next;
       });
     };
-    if (presentation === "sheet") {
-      return (
-        <Sheet
-          key={step.id}
-          open={openAs !== undefined}
-          onOpenChange={setStepOpen}
-        >
-          <SheetTrigger>
-            <TraceLine size="xs">
-              <TraceIcon>{icon}</TraceIcon>
-              <TraceTitle>{step.label}</TraceTitle>
-              <TraceIcon>
-                <ChevronRightIcon />
-              </TraceIcon>
-            </TraceLine>
-          </SheetTrigger>
-          <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
-            <SheetHeader>
-              <SheetTitle variant="code">{step.label}</SheetTitle>
-              <SheetDescription>
-                {combinedOutput.split("\n").length} lines · {step.toolName}
-              </SheetDescription>
-            </SheetHeader>
-            <CodeBlock size="sm" className="mx-4 mb-4 w-auto">
-              <CodeBlockActions>
-                <CodeBlockCopyButton
-                  value={cleanedResult ?? step.argsText ?? ""}
-                />
-              </CodeBlockActions>
-              <CodeBlockContent lineNumbers wrap className="max-h-[75dvh]">
-                {combinedOutput}
-              </CodeBlockContent>
-            </CodeBlock>
-          </SheetContent>
-        </Sheet>
-      );
-    }
     return (
       <TraceCollapsible
         key={step.id}
-        open={openAs !== undefined}
-        onOpenChange={setStepOpen}
+        open={expanded.has(step.id)}
+        onOpenChange={onOpenChange}
       >
-        <TraceCollapsibleTrigger>
-          <TraceLine size="xs">
-            <TraceIcon>{icon}</TraceIcon>
-            <TraceTitle>{step.label}</TraceTitle>
-          </TraceLine>
-        </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent>
-          <CodeBlock size="sm">
-            <CodeBlockActions>
-              <CodeBlockCopyButton
-                value={cleanedResult ?? step.argsText ?? ""}
-              />
-            </CodeBlockActions>
-            <CodeBlockContent wrap className="max-h-64">
-              {combinedOutput || "(no details)"}
-            </CodeBlockContent>
-          </CodeBlock>
-        </TraceCollapsibleContent>
+        <TraceStepDetails step={step} />
       </TraceCollapsible>
     );
   };
@@ -264,5 +162,98 @@ export function WorkbenchToolTrace({
         </TraceCollapsible>
       </Trace>
     </MessageScrollerItem>
+  );
+}
+
+function TraceStepDetails({ step }: { step: TraceStep }) {
+  if ("thought" in step) {
+    const lineCount = step.thought.split("\n").length;
+    return (
+      <>
+        <TraceCollapsibleTrigger>
+          <TraceLine size="xs">
+            <TraceIcon>
+              <BrainIcon />
+            </TraceIcon>
+            <TraceTitle>Thought process</TraceTitle>
+            <TraceDescription>
+              {lineCount === 1
+                ? `${step.thought.length} ${step.thought.length === 1 ? "character" : "characters"}`
+                : `${lineCount} lines`}
+            </TraceDescription>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <div className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            {step.thought}
+          </div>
+        </TraceCollapsibleContent>
+      </>
+    );
+  }
+  const icon = toolIcons.get(step.toolName) ?? <WrenchIcon />;
+  const cleanedResult =
+    step.resultText !== undefined
+      ? cleanToolOutput(step.resultText) || "(empty output)"
+      : null;
+  const combinedOutput =
+    [
+      step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
+      cleanedResult,
+    ]
+      .filter(Boolean)
+      .join("\n\n---\n\n") || "(no details)";
+  const copyValue = cleanedResult ?? step.argsText ?? "";
+  const lines = combinedOutput.split("\n").length;
+  const lineCountLabel = lines === 1 ? "1 line" : `${lines} lines`;
+  return (
+    <>
+      <TraceCollapsibleTrigger>
+        <TraceLine size="xs">
+          <TraceIcon>{icon}</TraceIcon>
+          <TraceTitle>{step.label}</TraceTitle>
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        <CodeBlock size="sm">
+          <CodeBlockHeader>
+            <span>{lineCountLabel}</span>
+            <CodeBlockActions>
+              <Dialog>
+                <DialogTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Expand ${step.label}`}
+                    />
+                  }
+                >
+                  <Maximize2Icon />
+                </DialogTrigger>
+                <CodeDialogContent
+                  fullscreen
+                  title={step.label}
+                  description={`${lineCountLabel} · ${step.toolName}`}
+                >
+                  <CodeBlock className="min-h-0 flex-1">
+                    <CodeBlockActions>
+                      <CodeBlockCopyButton value={copyValue} />
+                    </CodeBlockActions>
+                    <CodeBlockContent lineNumbers wrap>
+                      {combinedOutput}
+                    </CodeBlockContent>
+                  </CodeBlock>
+                </CodeDialogContent>
+              </Dialog>
+              <CodeBlockCopyButton value={copyValue} />
+            </CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent wrap className="max-h-64">
+            {combinedOutput}
+          </CodeBlockContent>
+        </CodeBlock>
+      </TraceCollapsibleContent>
+    </>
   );
 }

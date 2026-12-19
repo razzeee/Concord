@@ -2,16 +2,34 @@ import { WorkbenchToolTrace } from "@/components/workbench-tool-trace";
 import { groupTranscriptItems } from "@/lib/workbench-tool-trace";
 import { formatExactTime, formatThreadAge } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
-import { loadWorkbenchThreads } from "@/lib/workbench-threads";
+import {
+  latestThreadNavigation,
+  loadWorkbenchThreads,
+  type parseDiffMode,
+  watchDiffReturn,
+} from "@/lib/workbench-threads";
 import { toast } from "@/components/ui/toast";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   omitUndefined,
   type Actor,
   type PatchWorkbenchThread,
 } from "@concord/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 import {
   useWorkbenchReadiness,
   WorkspaceSetupHint,
@@ -50,7 +68,10 @@ import {
 import { RelativeTime } from "@/components/relative-time";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { ForgeIssueLinks } from "./forge-issue-links";
-import { ResizableSheetContent } from "@/components/ui/resizable-sheet";
+import {
+  WorkbenchLayout,
+  useCanSplitWorkbench,
+} from "@/components/workbench-layout";
 import { WorkbenchPrStack } from "./workbench-pr-stack";
 import {
   formatFindingFixPrompt,
@@ -87,6 +108,8 @@ import {
   ShieldIcon,
   Trash2Icon,
   WifiOffIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   XIcon,
   SquareTerminalIcon,
 } from "lucide-react";
@@ -175,12 +198,6 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-  Sheet,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -520,6 +537,7 @@ function LoadErrorAlert({
 }
 
 export type WorkbenchRouteSearch = {
+  diff?: ReturnType<typeof parseDiffMode>;
   thread?: string;
   message?: string | undefined;
   draft?: string | undefined;
@@ -704,14 +722,14 @@ export function InteractiveWorkbenchPanel({
   workspaceId,
   search,
   onSelect,
-  onClearDraft,
+  onClearDraftAndMessage,
   canEdit,
   canManageSchedules = false,
 }: {
   workspaceId: string;
   search: WorkbenchRouteSearch;
   onSelect: SelectWorkbenchThread;
-  onClearDraft: () => void;
+  onClearDraftAndMessage: () => void;
   canEdit: boolean;
   canManageSchedules?: boolean;
 }) {
@@ -741,7 +759,44 @@ export function InteractiveWorkbenchPanel({
   } | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [threadDetailsOpen, setThreadDetailsOpen] = useState(false);
-  const [diffOpen, setDiffOpen] = useState(false);
+  const navigate = useNavigate();
+  const router = useRouter();
+  const canSplit = useCanSplitWorkbench();
+  const fullscreen = !canSplit || search.diff === "full";
+  const changes = useRef<HTMLElement>(null);
+  const resizeHandle = useRef<HTMLDivElement>(null);
+  const diffButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!search.diff || search.message) return;
+    return watchDiffReturn(router.history, () => {
+      if (new URLSearchParams(router.history.location.search).has("message"))
+        onClearDraftAndMessage();
+    });
+  }, [router, search.diff, search.message, onClearDraftAndMessage]);
+  function setDiffMode(diff: WorkbenchRouteSearch["diff"]) {
+    if (!search.thread) return;
+    if (
+      !diff &&
+      router.history.location.state.diffFromThread &&
+      router.history.canGoBack()
+    ) {
+      router.history.back();
+      return;
+    }
+    void navigate({
+      to: "/$workspaceSlug/workbench/$threadNumber",
+      params: { workspaceSlug, threadNumber: search.thread },
+      search: (previous: WorkbenchRouteSearch) => ({
+        ...previous,
+        diff,
+      }),
+      state: search.diff
+        ? true
+        : (previous) => ({ ...previous, diffFromThread: true }),
+      replace: Boolean(search.diff),
+      resetScroll: false,
+    });
+  }
   const [reviewDialog, setReviewDialog] = useState<{
     threadId: string;
     kind: "evidence" | "pullRequests";
@@ -880,6 +935,13 @@ export function InteractiveWorkbenchPanel({
     matchedThread?.id ??
     detailQuery.data?.thread.id ??
     (rawActiveId && isUuid(rawActiveId) ? rawActiveId : null);
+  useEffect(() => {
+    if (
+      router.history.location.state.diffFromThread &&
+      detailQuery.error?.code === "thread_not_found"
+    )
+      onSelect(null, { replace: true });
+  }, [router, detailQuery.error, onSelect]);
   const profileUnavailable = Boolean(
     !transcriptReadable ||
     (detailQuery.isError &&
@@ -964,16 +1026,17 @@ export function InteractiveWorkbenchPanel({
     !linkedMessageQuery.isError && !profileUnavailable
       ? linkedMessageQuery.data
       : undefined;
+  const conversationHidden = Boolean(search.diff) && fullscreen;
   const scrollToLinkedMessage = useCallback(
     (element: HTMLDivElement | null) => {
-      if (!element) return;
+      if (!element || conversationHidden) return;
       const frame = requestAnimationFrame(() => {
         element.scrollIntoView({ block: "center" });
         element.focus({ preventScroll: true });
       });
       return () => cancelAnimationFrame(frame);
     },
-    [],
+    [conversationHidden],
   );
   function linkedMessageProps(entryId: string) {
     if (entryId !== linkedMessageId) return {};
@@ -1136,6 +1199,39 @@ export function InteractiveWorkbenchPanel({
         : undefined,
   });
   const thread = accessibleDetail?.thread ?? matchedThread ?? null;
+  const diffVisible = thread !== null && search.diff !== undefined;
+  const closeDiff = useEffectEvent(() => setDiffMode(undefined));
+  useEffect(() => {
+    if (
+      diffVisible &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      changes.current?.animate([{ opacity: 0.65 }, { opacity: 1 }], {
+        duration: 150,
+        easing: "ease-out",
+      });
+    }
+  }, [diffVisible, fullscreen]);
+  useEffect(() => {
+    if (!diffVisible) return;
+    changes.current?.focus({ preventScroll: true });
+    const trigger = diffButton.current;
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        event.target === document.body ||
+        event.target === resizeHandle.current ||
+        (event.target instanceof Node &&
+          changes.current?.contains(event.target))
+      )
+        closeDiff();
+    }
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      trigger?.focus();
+    };
+  }, [diffVisible]);
   const parentThread = thread?.parentThreadId
     ? threads.find(
         (candidate) =>
@@ -1305,7 +1401,7 @@ export function InteractiveWorkbenchPanel({
         title: search.title ?? "",
         prompt: search.draft ?? "",
       });
-      onClearDraft();
+      onClearDraftAndMessage();
       return;
     }
     const draft = search.findingDraft ?? search.draft;
@@ -1323,12 +1419,12 @@ export function InteractiveWorkbenchPanel({
       } else if (canEdit) {
         openNewThreadDialog({ title: thread.title, prompt: draft });
       }
-      onClearDraft();
+      onClearDraftAndMessage();
       return;
     }
     setComposer(draft);
     setComposerFinding(null);
-    onClearDraft();
+    onClearDraftAndMessage();
   }, [
     search.draft,
     search.findingDraft,
@@ -1338,7 +1434,7 @@ export function InteractiveWorkbenchPanel({
     search.thread,
     thread,
     canEdit,
-    onClearDraft,
+    onClearDraftAndMessage,
   ]);
 
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
@@ -1543,6 +1639,7 @@ export function InteractiveWorkbenchPanel({
       findingComposerCheck.isPending
     )
       return;
+    const targetDiff = changes.current;
     const targetThread = thread;
     const head = pushedHead;
     try {
@@ -1550,7 +1647,12 @@ export function InteractiveWorkbenchPanel({
         findingId: finding.id,
         head,
       });
-      if (composerScope.current.threadId !== targetThread.id) return;
+      if (
+        !targetDiff ||
+        targetDiff !== changes.current ||
+        composerScope.current.threadId !== targetThread.id
+      )
+        return;
       const current = eligibility.review.findings[0];
       if (
         !current ||
@@ -1584,13 +1686,21 @@ export function InteractiveWorkbenchPanel({
       });
       return;
     }
+    const draft = composerScope.current;
+    if (draft.composer !== composer || draft.finding !== composerFinding) {
+      toast({
+        type: "error",
+        title: "Your message changed. Ask again when you're ready.",
+      });
+      return;
+    }
     setComposer(formatFindingFixPrompt(finding));
     setComposerFinding({
       findingId: finding.id,
       expectedHeadRevision: head,
       expectedDecisionVersion: finding.decisionHistory?.length ?? 0,
     });
-    setDiffOpen(false);
+    setDiffMode(undefined);
   }
 
   const reviewPr = concord.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
@@ -1605,7 +1715,6 @@ export function InteractiveWorkbenchPanel({
         });
         setFindingFilter("open");
         setShowInlineFindings(true);
-        setDiffOpen(true);
       },
     },
   });
@@ -1681,6 +1790,21 @@ export function InteractiveWorkbenchPanel({
       },
     });
 
+  function leaveDeletedThread() {
+    if (
+      !search.thread ||
+      !router.matchRoute({
+        to: "/$workspaceSlug/workbench/$threadNumber",
+        params: { workspaceSlug, threadNumber: search.thread },
+      })
+    )
+      return;
+    const showWorkbench = () => onSelect(null, { replace: true });
+    const watching = watchDiffReturn(router.history, showWorkbench);
+    showWorkbench();
+    if (watching) router.history.back();
+  }
+
   const deleteThread =
     concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
       mutation: {
@@ -1692,10 +1816,9 @@ export function InteractiveWorkbenchPanel({
           }),
         onSuccess: async () => {
           setDeleteDialogOpen(false);
-          setDiffOpen(false);
           toast({ title: "Thread deleted." });
           await client.invalidateQueries({ queryKey: threadsKey });
-          onSelect(null, { replace: true });
+          leaveDeletedThread();
         },
       },
     });
@@ -1931,12 +2054,8 @@ export function InteractiveWorkbenchPanel({
             setComposer("");
             setComposerFinding(null);
             attachments.clearAfterSend(variables.threadId);
-            if (linkedMessageId && thread?.id === variables.threadId) {
-              onSelect(
-                { id: thread.id, number: thread.number },
-                { replace: true },
-              );
-            }
+            if (linkedMessageId && thread?.id === variables.threadId)
+              onClearDraftAndMessage();
           }
           await Promise.all([
             client.invalidateQueries({ queryKey: detailKey }),
@@ -2299,8 +2418,8 @@ export function InteractiveWorkbenchPanel({
   const showMobileRailBody = mobileRailOpen || !effectiveSelection;
   const totalRailItems = workingCount + settledCount;
 
-  return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden [contain:size] lg:grid-cols-[17rem_minmax(0,1fr)] lg:grid-rows-1">
+  const panes = {
+    rail: (
       <aside
         className="flex min-w-0 flex-col border-b bg-card/30 lg:overflow-hidden lg:border-e lg:border-b-0"
         aria-label="Stories and threads"
@@ -2655,7 +2774,8 @@ export function InteractiveWorkbenchPanel({
           />
         ) : null}
       </aside>
-
+    ),
+    conversation: (
       <div className="flex min-h-0 min-w-0 flex-col overflow-y-auto bg-background">
         {thread ? (
           <div className="flex min-h-0 flex-1 flex-col bg-background">
@@ -2812,9 +2932,11 @@ export function InteractiveWorkbenchPanel({
                 />
                 <Button
                   size="compact"
-                  variant={diffOpen ? "secondary" : "ghost"}
+                  variant={diffVisible ? "secondary" : "ghost"}
 
-                  onClick={() => setDiffOpen((open) => !open)}
+                  ref={diffButton}
+                  aria-expanded={diffVisible}
+                  onClick={() => setDiffMode(diffVisible ? undefined : "split")}
                 >
                   <FileDiffIcon data-icon="inline-start" />
                   Diff
@@ -2978,16 +3100,15 @@ export function InteractiveWorkbenchPanel({
 
                     disabled={reviewsQuery.isPending || reviewPr.isPending}
                     onClick={() => {
-                      if (reviewsQuery.isError) {
-                        setDiffOpen(true);
-                      } else if (selectedPrReview) {
+                      setDiffMode(search.diff ?? "split");
+                      if (reviewsQuery.isError) return;
+                      if (selectedPrReview) {
                         setShowInlineFindings(true);
                         const firstOpen =
                           selectedPrReview.findings.find(
                             (f) => f.decision === "open",
                           ) ?? selectedPrReview.findings[0];
                         if (firstOpen) focusReviewFinding(firstOpen);
-                        setDiffOpen(true);
                       } else {
                         submitReviewPr();
                       }
@@ -3723,7 +3844,7 @@ export function InteractiveWorkbenchPanel({
                                   workspaceSlug,
                                   threadNumber: String(thread.number),
                                 }}
-                                replace
+                                {...latestThreadNavigation}
                                 className={buttonVariants({
                                   size: "sm",
                                   variant: "outline",
@@ -4555,23 +4676,32 @@ export function InteractiveWorkbenchPanel({
           </Empty>
         )}
       </div>
-
-      {thread ? (
-        <Sheet open={diffOpen} onOpenChange={setDiffOpen}>
-          <ResizableSheetContent
-            widthKey="concord.diffSheetWidth"
-            resizeLabel="Resize diff panel"
+    ),
+  };
+  return (
+    <>
+      <WorkbenchLayout
+        {...panes}
+        fullscreen={fullscreen}
+        resizeHandle={resizeHandle}
+      >
+        {diffVisible ? (
+          <section
+            ref={changes}
+            aria-labelledby="changes-title"
+            tabIndex={-1}
+            className="@container flex h-full min-w-0 flex-col overflow-y-auto bg-background text-sm outline-none"
           >
-            <SheetHeader className="flex shrink-0 flex-col items-start gap-2.5 border-b ps-4 pe-12 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:ps-5 sm:py-3.5">
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card/60 px-4 py-2">
               <div className="flex min-w-0 flex-col gap-0.5">
-                <SheetTitle className="text-sm font-semibold">
+                <h2 id="changes-title" className="text-sm font-semibold">
                   {profileUnavailable
                     ? "Changes"
                     : `Changes (${diff?.changedFiles.length ?? 0})`}
-                </SheetTitle>
-                <SheetDescription className="truncate font-mono text-xs">
+                </h2>
+                <p className="truncate font-mono text-xs">
                   {thread.branch} into {thread.baseBranch}
-                </SheetDescription>
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {selectedDiffFile ? (
@@ -4622,8 +4752,28 @@ export function InteractiveWorkbenchPanel({
                     Refresh
                   </Button>
                 ) : null}
+                {canSplit && (
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={
+                      fullscreen ? "Show conversation" : "Expand diff"
+                    }
+                    onClick={() => setDiffMode(fullscreen ? "split" : "full")}
+                  >
+                    {fullscreen ? <Minimize2Icon /> : <Maximize2Icon />}
+                  </Button>
+                )}
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Close diff"
+                  onClick={() => setDiffMode(undefined)}
+                >
+                  <XIcon />
+                </Button>
               </div>
-            </SheetHeader>
+            </header>
 
             {reviewPr.isError ? (
               <div className="shrink-0 border-b px-5 py-3">
@@ -4689,6 +4839,7 @@ export function InteractiveWorkbenchPanel({
             )}
             {selectedPrReview ? (
               <ReviewFindingsBar
+                className="max-h-[45%] overflow-y-auto"
                 mergeAdvice={selectedPrReview.mergeAdvice}
                 summary={selectedPrReview.summary}
                 model={selectedPrReview.model}
@@ -4724,8 +4875,8 @@ export function InteractiveWorkbenchPanel({
                 The diff is unavailable for this agent profile.
               </p>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[232px_minmax(0,1fr)]">
-                <div className="max-h-44 shrink-0 overflow-y-auto border-b p-3 md:max-h-none md:border-r md:border-b-0">
+              <div className="flex min-h-80 flex-1 flex-col overflow-hidden @3xl:grid @3xl:grid-cols-[13rem_minmax(0,1fr)]">
+                <div className="max-h-44 shrink-0 overflow-y-auto border-b p-3 @3xl:max-h-none @3xl:border-e @3xl:border-b-0">
                   {diff?.changedFiles.length ? (
                     <ChangedFilesTree
                       files={diff.changedFiles}
@@ -4799,9 +4950,9 @@ export function InteractiveWorkbenchPanel({
                 </div>
               </div>
             )}
-          </ResizableSheetContent>
-        </Sheet>
-      ) : null}
+          </section>
+        ) : null}
+      </WorkbenchLayout>
 
       {canEdit && thread ? (
         <>
@@ -4972,6 +5123,6 @@ export function InteractiveWorkbenchPanel({
         }
         onClose={() => setTranscriptLightbox(null)}
       />
-    </div>
+    </>
   );
 }
