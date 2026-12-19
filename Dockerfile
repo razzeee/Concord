@@ -41,12 +41,10 @@ CMD ["node", "--enable-source-maps", "apps/worker/dist/worker.js"]
 
 FROM runtime AS runner
 USER root
-RUN apk add --no-cache git util-linux && mkdir -p /var/lib/concord-runner && chown node:node /var/lib/concord-runner
+RUN apk add --no-cache git util-linux qemu-system-x86_64 util-linux-misc e2fsprogs coreutils tar \
+    && mkdir -p /var/lib/concord-runner \
+    && chown node:node /var/lib/concord-runner
 USER node
+RUN node --input-type=module -e 'import { requireCommandHostTools } from "./apps/runner/dist/command-host-tools.js"; await requireCommandHostTools()'
 EXPOSE 4102
 CMD ["node", "--enable-source-maps", "apps/runner/dist/server.js"]
-
-FROM runner AS runner-kvm
-USER root
-RUN apk add --no-cache qemu-system-x86_64 util-linux-misc e2fsprogs coreutils tar
-USER node

@@ -10,6 +10,7 @@ import {
   verifyCommandStore,
 } from "./command-admission.js";
 import { createDestinationReader } from "./command-destination.js";
+import { requireCommandHostTools } from "./command-host-tools.js";
 import { createSecretDelivery } from "./command-secret.js";
 import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 import type { CommandRuntime } from "./commands.js";
@@ -106,20 +107,7 @@ export async function createHostCommandRuntime({
           constants.R_OK | constants.W_OK | constants.X_OK,
         );
         await access("/dev/kvm", constants.R_OK | constants.W_OK);
-        for (const tool of [
-          "qemu-system-x86_64",
-          "setpriv",
-          "prlimit",
-          "flock",
-          "tar",
-          "git",
-          "fallocate",
-          "chmod",
-        ])
-          await access(join("/usr/bin", tool), constants.X_OK);
-        await access("/usr/sbin/mkfs.ext4", constants.X_OK).catch(() =>
-          access("/usr/bin/mkfs.ext4", constants.X_OK),
-        );
+        await requireCommandHostTools();
         const storage = await statfs(root);
         return (
           storage.bavail * storage.bsize >= 4 * 1024 ** 3 &&
