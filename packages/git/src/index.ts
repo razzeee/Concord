@@ -56,6 +56,12 @@ export * from "./github.js";
 export * from "./import-security.js";
 export * from "./gitlab.js";
 
+export function isDraftReviewBranch(branch: string) {
+  return (
+    branch.startsWith("werkli/drafts/") || branch.startsWith("concord/drafts/")
+  );
+}
+
 const gitForgeRegistry: Record<
   GitForgeProviderType,
   {

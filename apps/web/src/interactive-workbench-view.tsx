@@ -580,7 +580,7 @@ const ThreadRow = memo(function ThreadRow({
   onSelect: (thread: RailThread) => void;
 }) {
   const formatBranchLabel = (branch: string) =>
-    branch.replace(/^concord\/(?:impl-)?/, "");
+    branch.replace(/^(?:werkli|concord)\/(?:impl-)?/, "");
   const statusHints = [
     unreadReason
       ? unreadReason === "blocked"

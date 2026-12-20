@@ -2078,7 +2078,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       data: { run: { id: run.id }, threadId },
     });
     expect(run.branch).toMatch(
-      /^concord\/schedule-nightly-test-cleanup-[a-f0-9]{6}$/,
+      /^werkli\/schedule-nightly-test-cleanup-[a-f0-9]{6}$/,
     );
 
     const threadsUrl = `/api/workspaces/${workspaceId}/workbench/threads`;

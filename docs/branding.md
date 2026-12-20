@@ -29,6 +29,12 @@ On the [error pages](../apps/web/src/components/error-page.tsx), the sparrow [ch
 
 Edit the [animation source](../scripts/werkli-error-art.py) to change the chase in `getaway` or the tumble in `unplug`. Both functions take time in seconds. Run `python3 scripts/werkli-error-art.py` from the repository root to regenerate both WebPs and their final SVG poses. The script needs Pycairo, PyGObject with librsvg 2.0 and Pillow with animated WebP support.
 
+## Architecture diagram
+
+Edit the [overview SVG](werkli-overview.svg) with Liberation Sans and Liberation Serif installed. Export the full page at 2400 by 1560 pixels to update the [PNG in the README](werkli-overview.png).
+
 ## Existing installations
 
 Werkli was previously called Concord. Keep the `CONCORD_` environment variables, `@concord` package names, `concord-acp` command, image names and `X-Concord-` headers when configuring an installation. Existing theme files still import.
+
+New branches use `werkli/`. Keep existing `concord/` branches in place for open reviews and retries. If your Git host has rules for `concord/*`, apply the same rules to `werkli/*`.

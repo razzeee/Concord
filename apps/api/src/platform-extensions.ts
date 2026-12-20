@@ -1606,7 +1606,7 @@ export function registerPlatformExtensionRoutes(
         `Connect a Git forge to submit ${subject} for review.`,
       );
     const operationId = crypto.randomUUID();
-    const branch = `concord/${subject}-${operationId}`;
+    const branch = `werkli/${subject}-${operationId}`;
     return db.transaction(async (tx) => {
       if (!skills) {
         const access = await loadWorkspaceAccess(
@@ -1832,7 +1832,11 @@ export function registerPlatformExtensionRoutes(
           const pr = await provider
             .getPullRequest(repo.fullName, number)
             .catch(() => null);
-          if (!pr || pr.headRef !== `concord/skills-${metadata.operationId}`) {
+          if (
+            !pr ||
+            (pr.headRef !== `werkli/skills-${metadata.operationId}` &&
+              pr.headRef !== `concord/skills-${metadata.operationId}`)
+          ) {
             return typeof metadata.pullRequestUrl === "string"
               ? { number, url: metadata.pullRequestUrl, state: "unavailable" }
               : null;
@@ -6115,7 +6119,10 @@ export function registerPlatformExtensionRoutes(
             ),
             inArray(
               sql<string>`regexp_replace(${branch}, '-[0-9a-f]{6}$', '')`,
-              slugs.map((slug) => `concord/impl-${slug}`),
+              slugs.flatMap((slug) => [
+                `werkli/impl-${slug}`,
+                `concord/impl-${slug}`,
+              ]),
             ),
           ),
         ),
@@ -10364,7 +10371,7 @@ export function registerPlatformExtensionRoutes(
         .replace(/^-+|-+$/g, "")
         .slice(0, 36) || "task";
     const branch =
-      body.branch?.trim() || `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+      body.branch?.trim() || `werkli/impl-${slug}-${threadId.slice(0, 6)}`;
 
     const forgejoToken = decryptRepositoryCredential(
       forgejo.apiTokenEncrypted,
@@ -14501,7 +14508,7 @@ export function registerPlatformExtensionRoutes(
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 32) || "session";
-    const branch = `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+    const branch = `werkli/impl-${slug}-${threadId.slice(0, 6)}`;
 
     const forgejoToken = decryptRepositoryCredential(
       forgejo.apiTokenEncrypted,

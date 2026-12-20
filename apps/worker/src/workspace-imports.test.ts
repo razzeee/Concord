@@ -582,7 +582,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       expect(ensurePullRequest).toHaveBeenCalledTimes(1);
       expect(findOperationPullRequest).toHaveBeenCalledExactlyOnceWith({
         fullName: "concord/context",
-        head: `concord/imports/${imp!.id}`,
+        head: `werkli/imports/${imp!.id}`,
         base: "main",
         operationId: imp!.id,
       });

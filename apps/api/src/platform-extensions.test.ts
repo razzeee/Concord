@@ -357,7 +357,7 @@ describe.skipIf(!url)(
       const oldRevision = "b".repeat(40);
       const otherPath = "context/product/stories/other.md";
       const branch = (number: number, slug = "checkout") =>
-        `concord/impl-${slug}-${number.toString(16).padStart(6, "0")}`;
+        `${number === 11 ? "concord" : "werkli"}/impl-${slug}-${number.toString(16).padStart(6, "0")}`;
       const requested: number[] = [];
       const makePr = (number: number) => ({
         number,
@@ -3977,6 +3977,7 @@ describe.skipIf(!url)(
           },
         });
         expect(bulk.statusCode, bulk.body).toBe(202);
+        expect(reviewBranch).toMatch(/^werkli\/skills-/);
         const history = await skillApp.inject({
           url: `${path}/reviews`,
           headers,
@@ -3985,6 +3986,12 @@ describe.skipIf(!url)(
         expect(history.json().reviews).toEqual([
           { number: 3, url: reviewResult.reviewUrl, state: "open" },
         ]);
+        reviewBranch = reviewBranch.replace(/^werkli\//, "concord/");
+        const legacyHistory = await skillApp.inject({
+          url: `${path}/reviews`,
+          headers,
+        });
+        expect(legacyHistory.json().reviews).toEqual(history.json().reviews);
         expect(bulk.json()).toEqual({
           ...reviewResult,
           source: "team/skills",

@@ -661,18 +661,15 @@ describe("repository runner", () => {
       authorName: "Product Author",
       authorEmail: "author@example.com",
     };
-    const first = await app.inject({
-      method: "POST",
-      url: "/repositories/publish-draft",
-      headers,
-      payload,
-    });
-    const retry = await app.inject({
-      method: "POST",
-      url: "/repositories/publish-draft",
-      headers,
-      payload,
-    });
+    const publish = () =>
+      app!.inject({
+        method: "POST",
+        url: "/repositories/publish-draft",
+        headers,
+        payload,
+      });
+    const first = await publish();
+    const retry = await publish();
 
     expect(first.statusCode, first.body).toBe(201);
     expect(retry.statusCode, retry.body).toBe(201);
@@ -683,7 +680,7 @@ describe("repository runner", () => {
       content: string;
     }>();
     expect(published).toMatchObject({
-      branch: `concord/drafts/${payload.draftId}-${payload.operationId}`,
+      branch: `werkli/drafts/${payload.draftId}-${payload.operationId}`,
       content,
     });
     expect(
@@ -709,6 +706,25 @@ describe("repository runner", () => {
         })
       ).stdout.trim(),
     ).toBe("2");
+    const legacyBranch = `concord/drafts/${payload.draftId}-${payload.operationId}`;
+    await exec("git", ["branch", "-m", published.branch, legacyBranch], {
+      cwd: fixture.directory,
+    });
+    const recovered = await publish();
+    expect(recovered.json()).toEqual({ ...published, branch: legacyBranch });
+    expect(
+      (
+        await exec("git", ["branch", "--list", published.branch], {
+          cwd: fixture.directory,
+        })
+      ).stdout,
+    ).toBe("");
+    await exec("git", ["branch", published.branch, legacyBranch], {
+      cwd: fixture.directory,
+    });
+    const ambiguous = await publish();
+    expect(ambiguous.statusCode).toBe(409);
+    expect(ambiguous.json().error.code).toBe("publication_conflict");
   });
 
   test("direct story publication advances the pinned source once with exact Git read-back", async () => {
@@ -1003,6 +1019,7 @@ describe("repository runner", () => {
     await writeFile(join(fixture.directory, "artifact.md"), "advanced\n");
     await exec("git", ["commit", "-am", "advance"], { cwd: fixture.directory });
     const draftId = crypto.randomUUID();
+    const operationId = crypto.randomUUID();
 
     const response = await app.inject({
       method: "POST",
@@ -1013,7 +1030,7 @@ describe("repository runner", () => {
         ref: "main",
         revision: fixture.revision,
         draftId,
-        operationId: crypto.randomUUID(),
+        operationId,
         path: "context/product/features/checkout.md",
         content: "stale\n",
         authoredAt: "2026-09-03T09:00:00.000Z",
@@ -1025,7 +1042,7 @@ describe("repository runner", () => {
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ error: { code: "stale_base" } });
     await expect(
-      exec("git", ["rev-parse", `concord/drafts/${draftId}`], {
+      exec("git", ["rev-parse", `werkli/drafts/${draftId}-${operationId}`], {
         cwd: fixture.directory,
       }),
     ).rejects.toThrow();

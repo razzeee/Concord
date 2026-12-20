@@ -70,7 +70,7 @@ The web image includes the `concord-acp` downloads under workspace **Settings > 
 
 ## Architecture and state ownership
 
-The React app calls the Fastify API. The worker runs repository sync, indexing, Penpot imports, and agent analysis through `pg-boss`. The Instance runner manages isolated Git checkouts.
+The [architecture diagram](docs/werkli-overview.png) shows how the React app, Fastify API and worker fit together. The worker runs repository sync, indexing, Penpot imports and agent analysis through `pg-boss`. The Instance runner manages isolated Git checkouts.
 
 | Where                   | What to keep                                                                                             |
 | ----------------------- | -------------------------------------------------------------------------------------------------------- |

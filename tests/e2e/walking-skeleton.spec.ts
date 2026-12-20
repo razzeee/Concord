@@ -727,9 +727,7 @@ test("owner publishes a context draft through Forgejo review", async ({
   );
   expect(pullRequestNumber).toBeGreaterThan(0);
   await page.getByText("Review version details", { exact: true }).click();
-  const branchRow = page
-    .locator("dd")
-    .filter({ hasText: /^concord\/drafts\// });
+  const branchRow = page.locator("dd").filter({ hasText: /^werkli\/drafts\// });
   await expect(branchRow).toBeVisible();
   const branch = await branchRow.textContent();
   expect(branch).toBeTruthy();

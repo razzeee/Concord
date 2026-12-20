@@ -172,6 +172,7 @@ import {
   getGitForgeWebhookAdapter,
   parseGitForgeType,
   concordCommitAuthor,
+  isDraftReviewBranch,
   pullRequestAttribution,
   RepositoryPublicationError,
   ApplicationSnapshotError,
@@ -4957,7 +4958,7 @@ export async function processContextDraftPublication(
           reviewToUpdate.gitForgeConnectionId !== forgejoConnection?.id ||
           reviewToUpdate.headRevision !== update.head ||
           previous.renderedMarkdown === draft.renderedMarkdown ||
-          !reviewToUpdate.headBranch.startsWith("concord/drafts/") ||
+          !isDraftReviewBranch(reviewToUpdate.headBranch) ||
           reviewToUpdate.headBranch === reviewToUpdate.targetBranch)
       )
         throw new RepositoryPublicationError("publication_conflict");
