@@ -244,7 +244,7 @@ export async function connectPenpotAuthoring(options: {
   )
     throw new PenpotAuthoringError("penpot_invalid_connection");
   const client = new Client({
-    name: "concord-design-authoring",
+    name: "werkli-design-authoring",
     version: "1.0.0",
   });
   const transport = new StreamableHTTPClientTransport(url, {

@@ -1,3 +1,4 @@
+import { configuredWorktreeRoot } from "./worktree-root.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -55,8 +56,7 @@ import {
 const execFileAsync = promisify(execFile);
 
 export function resolveWorktreeRoot(): string {
-  const configured =
-    process.env.WERKLI_WORKTREE_ROOT || "/var/lib/concord-worktrees";
+  const configured = configuredWorktreeRoot();
   try {
     mkdirSync(configured, { recursive: true });
     accessSync(configured, constants.W_OK);

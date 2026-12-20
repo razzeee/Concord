@@ -15,9 +15,19 @@ import {
   workspaces,
 } from "@werkli/database";
 import {
+  artifactRoot,
   loadWorkspaceDesignContext,
   readPenpotSnapshotDocument,
 } from "./design-context.js";
+
+test.each([undefined, "", "   "])(
+  "uses the artifact volume for an unset or blank root: %s",
+  (value) => {
+    expect(artifactRoot({ WERKLI_ARTIFACT_DIR: value })).toBe(
+      "/var/lib/concord-artifacts",
+    );
+  },
+);
 
 describe("readPenpotSnapshotDocument", () => {
   test("reads and verifies a local Penpot snapshot document under WERKLI_ARTIFACT_DIR", async () => {

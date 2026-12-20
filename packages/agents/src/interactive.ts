@@ -137,6 +137,8 @@ import {
   type InteractiveNestedToolSummary,
   type InteractiveRunFailure,
   type InteractiveTranscriptItem,
+  type BuiltInToolSource,
+  workspaceTokenPrefixPattern,
   type Actor,
   type PendingQuestion,
   type QuestionResponse,
@@ -2578,7 +2580,7 @@ export async function readInteractiveModelContext(conversation: Conversation) {
 
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
-  readonly tools?: readonly { name: string; source: "Werkli" | "Workbench" }[];
+  readonly tools?: readonly { name: string; source: BuiltInToolSource }[];
   respond(
     taskId: string,
     response: QuestionResponse,
@@ -2802,7 +2804,7 @@ export const MAX_MCP_TOOL_OUTPUT_BYTES = 20_480;
 
 const TOOL_SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   {
-    pattern: /(?:werkli|concord)_(?:pat|mcp)_[A-Za-z0-9._~-]+/gi,
+    pattern: new RegExp(`${workspaceTokenPrefixPattern}[A-Za-z0-9._~-]+`, "gi"),
     replacement: "[REDACTED]",
   },
   {

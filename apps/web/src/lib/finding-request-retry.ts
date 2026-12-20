@@ -20,7 +20,11 @@ export function findingSendKey(
 ) {
   const tabKey = "werkli.finding-request-tab";
   try {
-    const tabId = sessionStorage.getItem(tabKey) ?? createUuid();
+    const stored =
+      sessionStorage.getItem(tabKey) ??
+      sessionStorage.getItem("concord.finding-request-tab");
+    if (stored) return JSON.stringify([stored, workspaceId, userId, threadId]);
+    const tabId = createUuid();
     sessionStorage.setItem(tabKey, tabId);
     return JSON.stringify([tabId, workspaceId, userId, threadId]);
   } catch {

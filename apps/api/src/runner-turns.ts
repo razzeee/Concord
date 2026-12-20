@@ -1,3 +1,4 @@
+import { configuredWorktreeRoot } from "./worktree-root.js";
 import {
   runnerTurnSchema,
   runnerQuestionSchema,
@@ -22,10 +23,7 @@ import { and, desc, eq, exists, gt, isNull, lt } from "drizzle-orm";
 import { loadWorkspaceAccess } from "@werkli/auth";
 import { decideWorkspaceAction } from "@werkli/policy";
 import { runnerConnection } from "./personal-runner-access.js";
-import {
-  agentsViewArchiveRoot,
-  syncRunnerTranscripts,
-} from "./agentsview-archive.js";
+import { syncRunnerTranscripts } from "./agentsview-archive.js";
 import { isDeepStrictEqual } from "node:util";
 import { EventEmitter, once } from "node:events";
 import { getCachedInteractiveSession } from "./interactive-workbench.js";
@@ -51,7 +49,7 @@ async function publish(db: Database, workspaceId: string, threadId: string) {
   if (workspaceId !== process.env.AGENTSVIEW_WORKSPACE_ID) return;
   await syncRunnerTranscripts(
     db,
-    agentsViewArchiveRoot(),
+    configuredWorktreeRoot(),
     workspaceId,
     threadId,
   ).catch(() => {

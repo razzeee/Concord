@@ -10,11 +10,11 @@ brand() {
   if git grep -q WERKLI_IMAGE_TAG "$1" -- compose.yaml; then echo werkli; else echo concord; fi
 }
 for revision in "$previous" "$candidate"; do
-  name=$(brand "$revision")
+  release_brand=$(brand "$revision")
   for service in api worker runner web; do
-    image="ghcr.io/razzeee/$name-$service:$revision"
+    image="ghcr.io/razzeee/$release_brand-$service:$revision"
     actual=$("$engine" image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}:{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
-    [[ $actual == "https://github.com/razzeee/Werkli:$revision" || ( $name == concord && $actual == "https://github.com/razzeee/Concord:$revision" ) ]]
+    [[ $actual == "https://github.com/razzeee/Werkli:$revision" || ( $release_brand == concord && $actual == "https://github.com/razzeee/Concord:$revision" ) ]]
     echo "$image $("$engine" image inspect --format '{{.Id}} {{.RepoDigests}}' "$image")"
   done
 done
@@ -23,7 +23,7 @@ dir=$(mktemp -d)
 project=install-$(openssl rand -hex 12)
 compose() {
   env -i PATH="$PATH" HOME="$HOME" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
-    PODMAN_COMPOSE_WARNING_LOGS=false "${name^^}_IMAGE_TAG=$revision" "$engine" compose -p "$project" \
+    PODMAN_COMPOSE_WARNING_LOGS=false "${release_brand^^}_IMAGE_TAG=$revision" "$engine" compose -p "$project" \
     --env-file "$dir/settings" -f "$dir/compose.yaml" "${image_files[@]}" \
     -f "$dir/private.yaml" -f "$dir/worker.yaml" "$@"
 }
@@ -68,8 +68,8 @@ RUNNER_ALLOW_LOCAL_REPOSITORIES=true
 EOF
 release() {
   revision=$1
-  name=$(brand "$revision")
-  sed -e "s/WERKLI_/${name^^}_/g" -e "s/-U werkli -d werkli/-U $name -d $name/" "$dir/template.yaml" >"$dir/private.yaml"
+  release_brand=$(brand "$revision")
+  sed -e "s/WERKLI_/${release_brand^^}_/g" -e "s/-U werkli -d werkli/-U $release_brand -d $release_brand/" "$dir/template.yaml" >"$dir/private.yaml"
   git show "$revision:compose.yaml" >"$dir/compose.yaml"
   image_files=()
   if git cat-file -e "$revision:compose.ghcr.yaml" 2>/dev/null; then
@@ -130,7 +130,7 @@ release "$previous"
 trap cleanup EXIT
 start
 compose stop web api runner
-if [[ $name == concord && $(brand "$candidate") == werkli ]]; then
+if [[ $release_brand == concord && $(brand "$candidate") == werkli ]]; then
   compose exec -T postgres psql -X -U concord -d postgres <scripts/rename-concord.sql
   if ! grep -q CONCORD_DB_PASSWORD "$dir/compose.yaml"; then
     sed -i 's/^CONCORD_DB_PASSWORD=.*/CONCORD_DB_PASSWORD=concord/' "$dir/settings"

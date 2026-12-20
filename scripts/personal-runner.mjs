@@ -36,7 +36,7 @@ import {
   sanitizeRunnerText,
 } from "../packages/contracts/dist/index.js";
 
-const version = 1;
+const version = 2;
 const protocol = 1;
 const release = {
   name: "concord-personal-runner",

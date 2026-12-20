@@ -34,9 +34,15 @@ for (const tab of ["Stories", "Documents"]) {
             key,
             JSON.stringify({ edit, savedAt: Date.now() }),
           );
+          const setItem = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (name, value) {
+            if (name === key.replace("concord:", "werkli:"))
+              throw new DOMException("Storage full", "QuotaExceededError");
+            setItem.call(this, name, value);
+          };
         },
         {
-          key: `werkli:context-edit:1:${workspaceId}:${encodeURIComponent(email)}:${id}`,
+          key: `concord:context-edit:1:${workspaceId}:${encodeURIComponent(email)}:${id}`,
           edit,
         },
       );

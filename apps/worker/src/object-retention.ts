@@ -1,3 +1,4 @@
+import { artifactRoot } from "@werkli/penpot/design-context";
 import { readdir, rm, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 
@@ -19,9 +20,7 @@ async function* walkFiles(dir: string): AsyncGenerator<string> {
 }
 
 export function createObjectRetention(env: NodeJS.ProcessEnv, prefix: string) {
-  const rootDir = resolve(
-    (env.WERKLI_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim(),
-  );
+  const rootDir = artifactRoot(env);
   const cleanPrefix = prefix.replace(/^\/+|\/+$/g, "");
   const startDir = cleanPrefix ? resolve(rootDir, cleanPrefix) : rootDir;
   return {

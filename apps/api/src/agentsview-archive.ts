@@ -26,10 +26,6 @@ import {
   workspaces,
 } from "@werkli/database";
 
-export function agentsViewArchiveRoot() {
-  return process.env.WERKLI_WORKTREE_ROOT || "/var/lib/concord-worktrees";
-}
-
 export function piUsage(
   report: Pick<
     ProviderUsageReport,

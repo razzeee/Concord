@@ -1,3 +1,4 @@
+import { configuredWorktreeRoot } from "./worktree-root.js";
 import { initReporting, flushReporting } from "@werkli/reporting/node";
 import { createApp } from "./app.js";
 import { resolveWorktreeRoot } from "./interactive-workbench.js";
@@ -29,7 +30,7 @@ if (process.env.AGENTSVIEW_WORKSPACE_ID) {
   const workspaceId = idSchema.parse(process.env.AGENTSVIEW_WORKSPACE_ID);
   await prepareAgentsViewArchive(
     databaseUrl,
-    process.env.WERKLI_WORKTREE_ROOT || "/var/lib/concord-worktrees",
+    configuredWorktreeRoot(),
     workspaceId,
   );
 }

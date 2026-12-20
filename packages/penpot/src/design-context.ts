@@ -142,6 +142,12 @@ export function storyDesignLinkForArtifact(
 
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 
+export function artifactRoot(env: NodeJS.ProcessEnv = process.env) {
+  return resolve(
+    env.WERKLI_ARTIFACT_DIR?.trim() || "/var/lib/concord-artifacts",
+  );
+}
+
 export async function readPenpotSnapshotDocument(
   snapshot: Pick<
     typeof penpotSnapshots.$inferSelect,
@@ -151,10 +157,7 @@ export async function readPenpotSnapshotDocument(
 ): Promise<Record<string, unknown> | null> {
   if (snapshot.documentBytes < 0 || snapshot.documentBytes > MAX_SNAPSHOT_BYTES)
     return null;
-  const rootDir = resolve(
-    (env.WERKLI_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim() ||
-      "/var/lib/concord-artifacts",
-  );
+  const rootDir = artifactRoot(env);
   const relativeKey = snapshot.documentKey.replace(/^\/+/, "");
   if (!relativeKey) return null;
   const targetPath = resolve(rootDir, relativeKey);

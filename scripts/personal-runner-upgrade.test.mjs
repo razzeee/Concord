@@ -27,10 +27,11 @@ function installation(t) {
     join(root, "node_modules"),
   );
   const cli = join(scripts, "personal-runner.mjs");
-  const original = readFileSync(
+  const next = readFileSync(
     new URL("./personal-runner.mjs", import.meta.url),
     "utf8",
   );
+  const original = next.replace("version = 2;", "version = 1;");
   writeFileSync(cli, original);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   writeFileSync(
@@ -38,7 +39,6 @@ function installation(t) {
     publicKey.export({ type: "spki", format: "pem" }),
   );
   const candidate = join(root, "release.mjs");
-  const next = original.replace("version = 1;", "version = 2;");
   function publish(source) {
     writeFileSync(candidate, source);
     writeFileSync(

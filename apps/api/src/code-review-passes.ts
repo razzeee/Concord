@@ -1,3 +1,4 @@
+import { configuredWorktreeRoot } from "./worktree-root.js";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,6 @@ import { redactToolSecrets } from "@werkli/agents/interactive";
 import type { reviewRunRequestSchema } from "./http-contracts.js";
 import { z } from "zod";
 import {
-  agentsViewArchiveRoot,
   piUsage,
   publishReviewTranscript,
   reviewArchiveDirectory,
@@ -128,7 +128,7 @@ export function reviewTranscript(
     async track<T>(execute: () => Promise<T>) {
       if (input.workspaceId !== process.env.AGENTSVIEW_WORKSPACE_ID)
         return execute();
-      const root = agentsViewArchiveRoot();
+      const root = configuredWorktreeRoot();
       const directory = reviewArchiveDirectory(root, input.workspaceId);
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       path = join(directory, `${idSchema.parse(input.runId)}.jsonl`);

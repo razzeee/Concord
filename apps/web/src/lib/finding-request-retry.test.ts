@@ -1,13 +1,31 @@
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   clearFindingSend,
   FindingSendPendingError,
+  findingSendKey,
   findingSendLifetimeMs,
   readFindingSend,
   writeFindingSend,
 } from "./finding-request-retry";
+
+test("keeps the original tab identity when session storage cannot copy it", () => {
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) =>
+      key === "concord.finding-request-tab" ? "original" : null,
+    setItem() {
+      throw new DOMException("full", "QuotaExceededError");
+    },
+  });
+  try {
+    expect(findingSendKey("workspace", "user", "thread")).toBe(
+      JSON.stringify(["original", "workspace", "user", "thread"]),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 function request(expiresAt = Date.now() + findingSendLifetimeMs) {
   return {

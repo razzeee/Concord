@@ -1,3 +1,4 @@
+import { configuredWorktreeRoot } from "./worktree-root.js";
 import {
   canRecordCodeReview,
   insertCodeReview,
@@ -134,7 +135,6 @@ import {
   reviewPullRequestBody,
 } from "./implementation-mismatches.js";
 import {
-  agentsViewArchiveRoot,
   syncRunnerTranscripts,
   syncReviewTranscripts,
 } from "./agentsview-archive.js";
@@ -520,6 +520,10 @@ type WorkspaceAccess = NonNullable<
   Awaited<ReturnType<typeof loadWorkspaceAccess>>
 >;
 type Database = ReturnType<typeof createDatabase>["db"];
+
+function implementationBranch(slug: string, threadId: string) {
+  return `werkli/impl-${slug}-${threadId.slice(0, 6)}`;
+}
 
 function implementationSlug(value: string) {
   return (
@@ -10371,8 +10375,7 @@ export function registerPlatformExtensionRoutes(
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 36) || "task";
-    const branch =
-      body.branch?.trim() || `werkli/impl-${slug}-${threadId.slice(0, 6)}`;
+    const branch = body.branch?.trim() || implementationBranch(slug, threadId);
 
     const forgejoToken = decryptRepositoryCredential(
       forgejo.apiTokenEncrypted,
@@ -14509,7 +14512,7 @@ export function registerPlatformExtensionRoutes(
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 32) || "session";
-    const branch = `werkli/impl-${slug}-${threadId.slice(0, 6)}`;
+    const branch = implementationBranch(slug, threadId);
 
     const forgejoToken = decryptRepositoryCredential(
       forgejo.apiTokenEncrypted,
@@ -14647,10 +14650,10 @@ export function registerPlatformExtensionRoutes(
           sessions.length +
           (await syncRunnerTranscripts(
             db,
-            agentsViewArchiveRoot(),
+            configuredWorktreeRoot(),
             ctx.workspaceId,
           )) +
-          syncReviewTranscripts(agentsViewArchiveRoot(), ctx.workspaceId),
+          syncReviewTranscripts(configuredWorktreeRoot(), ctx.workspaceId),
       };
     },
   );

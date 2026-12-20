@@ -1,3 +1,4 @@
+import { artifactRoot } from "@werkli/penpot/design-context";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, mkdir, open, rm, writeFile } from "node:fs/promises";
@@ -8,9 +9,7 @@ import type { PenpotDocumentStorage } from "./penpot.js";
 export async function createPenpotDocumentStorage(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<PenpotDocumentStorage> {
-  const rootDir = resolve(
-    (env.WERKLI_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim(),
-  );
+  const rootDir = artifactRoot(env);
   return {
     retention: createObjectRetention(env, "penpot/"),
     async put(key, document) {

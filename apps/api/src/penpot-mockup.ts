@@ -25,6 +25,7 @@ import {
   type DesignBoard,
 } from "@werkli/penpot";
 import {
+  artifactRoot,
   storyDesignLinkForArtifact,
   loadWorkspaceDesignContext,
 } from "@werkli/penpot/design-context";
@@ -367,9 +368,7 @@ async function savePenpotDocumentLocally(
   key: string,
   document: string,
 ): Promise<void> {
-  const rootDir = resolve(
-    (process.env.WERKLI_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim(),
-  );
+  const rootDir = artifactRoot(process.env);
   const targetPath = resolve(rootDir, key.replace(/^\/+/, ""));
   if (!targetPath.startsWith(`${rootDir}${sep}`))
     throw new Error("Invalid snapshot path");

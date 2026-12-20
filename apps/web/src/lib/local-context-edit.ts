@@ -67,7 +67,9 @@ export function retainedInputs(
       .parse(
         JSON.parse(
           localStorage.getItem(
-            `werkli:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
+            storedKey(
+              `werkli:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
+            ),
           ) ?? "[]",
         ),
       );
@@ -90,7 +92,9 @@ export function retainInput(
   ];
   try {
     localStorage.setItem(
-      `werkli:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
+      storedKey(
+        `werkli:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
+      ),
       JSON.stringify(inputs),
     );
   } catch {
@@ -107,6 +111,32 @@ function receiptPrefix(workspaceId: string, user: string) {
   return `werkli:submission:${workspaceId}:${encodeURIComponent(user)}:`;
 }
 
+function storedKey(key: string) {
+  const legacy = key.replace(/^werkli:/, "concord:");
+  return localStorage.getItem(key) === null &&
+    localStorage.getItem(legacy) !== null
+    ? legacy
+    : key;
+}
+
+function editStorageKey(workspaceId: string, user: string, id: string) {
+  return storedKey(prefix(workspaceId, user) + id);
+}
+
+function submissionStorageKey(workspaceId: string, user: string, id: string) {
+  return storedKey(receiptPrefix(workspaceId, user) + id);
+}
+
+function storedIds(start: string) {
+  const legacy = start.replace(/^werkli:/, "concord:");
+  const ids = new Set<string>();
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(start)) ids.add(key.slice(start.length));
+    else if (key.startsWith(legacy)) ids.add(key.slice(legacy.length));
+  }
+  return ids;
+}
+
 function validTimestamp(value: unknown): value is number {
   return (
     typeof value === "number" && Number.isFinite(new Date(value).getTime())
@@ -120,18 +150,16 @@ export function recoverableEdits(workspaceId: string, user: string) {
       submissionPending(workspaceId, user, entry.edit.requestId),
   );
   const start = receiptPrefix(workspaceId, user);
-  let keys: string[];
+  let ids: Set<string>;
   try {
-    keys = Object.keys(localStorage);
+    ids = storedIds(start);
   } catch {
     return entries;
   }
-  for (const key of keys) {
-    if (!key.startsWith(start)) continue;
-    const requestId = key.slice(start.length);
+  for (const requestId of ids) {
     if (entries.some((entry) => entry.edit.requestId === requestId)) continue;
     try {
-      const marker = localStorage.getItem(key);
+      const marker = localStorage.getItem(storedKey(start + requestId));
       if (!marker) continue;
       const {
         attemptId,
@@ -184,16 +212,15 @@ export function localEdits(workspaceId: string, user: string) {
     origin: "product" | "artifacts" | undefined;
   }[] = [];
   const start = prefix(workspaceId, user);
-  let keys: string[];
+  let ids: Set<string>;
   try {
-    keys = Object.keys(localStorage);
+    ids = storedIds(start);
   } catch {
     return entries;
   }
-  for (const key of keys) {
-    if (!key.startsWith(start)) continue;
+  for (const storageId of ids) {
     try {
-      const snapshot = localStorage.getItem(key);
+      const snapshot = localStorage.getItem(storedKey(start + storageId));
       if (!snapshot) continue;
       const { edit, savedAt, origin, reverted, navigation } =
         JSON.parse(snapshot);
@@ -203,7 +230,7 @@ export function localEdits(workspaceId: string, user: string) {
           edit: parsed.data,
           reverted: reverted === true,
           savedAt,
-          storageId: key.slice(start.length),
+          storageId,
           snapshot,
           navigation: navigation && productNavigation(navigation),
           origin:
@@ -263,7 +290,7 @@ export function useDocumentRecoveryGuard(
     if (!user || !lastSnapshot.current) return true;
     try {
       return (
-        localStorage.getItem(prefix(workspaceId, user) + id) !==
+        localStorage.getItem(editStorageKey(workspaceId, user, id)) !==
         lastSnapshot.current
       );
     } catch {
@@ -309,7 +336,8 @@ export function useDocumentRequestId(
       if (
         !user ||
         !lastSnapshot.current ||
-        event.key !== prefix(workspaceId, user) + id ||
+        event.key?.replace(/^concord:/, "werkli:") !==
+          prefix(workspaceId, user) + id ||
         event.oldValue !== lastSnapshot.current ||
         !event.newValue
       )
@@ -503,8 +531,8 @@ export function rememberEdit(
 ) {
   if (lastSnapshot) lastSnapshot.reverted = Boolean(reverted);
   try {
-    const key = prefix(workspaceId, user) + storageId;
-    const receiptKey = receiptPrefix(workspaceId, user) + edit.requestId;
+    const key = editStorageKey(workspaceId, user, storageId);
+    const receiptKey = submissionStorageKey(workspaceId, user, edit.requestId);
     const marker = localStorage.getItem(receiptKey);
     const missing = marker && JSON.parse(marker).missing;
     if (
@@ -632,11 +660,11 @@ export function forgetEdit(
     snapshot.checkRecovery = false;
   }
   try {
-    const key = prefix(workspaceId, user) + id;
+    const key = editStorageKey(workspaceId, user, id);
     const current = localStorage.getItem(key);
     if (current !== null && snapshotChanged(current, expected)) return false;
     const requestId = expected ? JSON.parse(expected).edit.requestId : id;
-    const receiptKey = receiptPrefix(workspaceId, user) + requestId;
+    const receiptKey = submissionStorageKey(workspaceId, user, requestId);
     const marker = localStorage.getItem(receiptKey);
     if (
       expected &&
@@ -748,7 +776,9 @@ export function submissionRecord(
   id: string,
 ) {
   try {
-    const raw = localStorage.getItem(receiptPrefix(workspaceId, user) + id);
+    const raw = localStorage.getItem(
+      submissionStorageKey(workspaceId, user, id),
+    );
     return raw && JSON.parse(raw) ? raw : null;
   } catch {
     return null;
@@ -782,7 +812,7 @@ export function beginPublication(id: string) {
 
 export function clearSubmission(workspaceId: string, user: string, id: string) {
   try {
-    localStorage.removeItem(receiptPrefix(workspaceId, user) + id);
+    localStorage.removeItem(submissionStorageKey(workspaceId, user, id));
     window.dispatchEvent(new Event("context-receipt-changed"));
     return true;
   } catch {
@@ -799,8 +829,8 @@ export function submissionPending(
   id: string,
   pending?: string | false,
 ) {
-  const key = receiptPrefix(workspaceId, user) + id;
   try {
+    const key = submissionStorageKey(workspaceId, user, id);
     if (typeof pending === "string") localStorage.setItem(key, pending);
     if (pending === false) localStorage.removeItem(key);
     if (pending !== undefined)
@@ -822,7 +852,7 @@ export function retainMissingSubmission(
 ) {
   const record = JSON.parse(marker);
   try {
-    const key = receiptPrefix(workspaceId, user) + record.edit.requestId;
+    const key = submissionStorageKey(workspaceId, user, record.edit.requestId);
     if (localStorage.getItem(key) !== marker) return;
     const next = JSON.stringify({ ...record, missing: true });
     localStorage.setItem(key, next);
@@ -867,7 +897,7 @@ export function trackSubmission(
   if (previous && !JSON.parse(previous).attemptId) {
     if (!lastSnapshot.conflicted) return;
     try {
-      const key = prefix(workspaceId, user) + id;
+      const key = editStorageKey(workspaceId, user, id);
       if (localStorage.getItem(key) !== previous) return;
       localStorage.removeItem(key);
       window.dispatchEvent(new Event("context-edits-changed"));
@@ -1016,7 +1046,7 @@ export function discardEdit(
     if (renderedMarker !== undefined) {
       try {
         const current = localStorage.getItem(
-          receiptPrefix(workspaceId, user) + record.edit.requestId,
+          submissionStorageKey(workspaceId, user, record.edit.requestId),
         );
         if (
           snapshotChanged(
@@ -1035,11 +1065,11 @@ export function discardEdit(
     if (record.attemptId && !editor?.conflicted) {
       const requestId = record.edit.requestId;
       try {
-        const key = receiptPrefix(workspaceId, user) + requestId;
+        const key = submissionStorageKey(workspaceId, user, requestId);
         if (snapshotChanged(localStorage.getItem(key), expected)) return false;
         if (
           snapshotChanged(
-            localStorage.getItem(prefix(workspaceId, user) + id),
+            localStorage.getItem(editStorageKey(workspaceId, user, id)),
             undefined,
           )
         )
@@ -1072,14 +1102,14 @@ export function discardEdit(
               if (
                 snapshotChanged(
                   localStorage.getItem(
-                    receiptPrefix(workspaceId, user) + requestId,
+                    submissionStorageKey(workspaceId, user, requestId),
                   ),
                   undefined,
                 )
               )
                 return;
               localStorage.setItem(
-                receiptPrefix(workspaceId, user) + requestId,
+                submissionStorageKey(workspaceId, user, requestId),
                 expected,
               );
               window.dispatchEvent(new Event("context-receipt-changed"));
@@ -1143,6 +1173,11 @@ export function discardEdit(
   return true;
 }
 
+export function separateDraftSnapshot(snapshot: string, id: string) {
+  const record = JSON.parse(snapshot);
+  return JSON.stringify({ ...record, edit: separateCopy(record.edit, id) });
+}
+
 function separateCopy(
   edit: LocalContextEdit,
   requestId: string,
@@ -1173,7 +1208,7 @@ function offerUndo(
     let currentPending;
     try {
       currentPending = localStorage.getItem(
-        receiptPrefix(workspaceId, user) + entry.edit.requestId,
+        submissionStorageKey(workspaceId, user, entry.edit.requestId),
       );
     } catch {
       return retry();
@@ -1190,7 +1225,8 @@ function offerUndo(
     }
     let occupied;
     try {
-      occupied = localStorage.getItem(prefix(workspaceId, user) + id) !== null;
+      occupied =
+        localStorage.getItem(editStorageKey(workspaceId, user, id)) !== null;
     } catch {
       return retry();
     }

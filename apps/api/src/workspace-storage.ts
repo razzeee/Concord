@@ -1,3 +1,4 @@
+import { artifactRoot } from "@werkli/penpot/design-context";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -20,8 +21,7 @@ async function retainedBytes(path: string): Promise<number> {
 }
 
 export async function workspaceStorage(workspaceId: string) {
-  const root =
-    process.env.WERKLI_ARTIFACT_DIR?.trim() || "/var/lib/concord-artifacts";
+  const root = artifactRoot();
   const bytes =
     (await retainedBytes(join(root, "workspaces", workspaceId))) +
     (await retainedBytes(join(root, "penpot", workspaceId)));
