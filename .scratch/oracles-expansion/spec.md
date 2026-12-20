@@ -1,6 +1,6 @@
 # Expand TanStack Oracles coverage for recovery, publication and Schedules
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem Statement
 
