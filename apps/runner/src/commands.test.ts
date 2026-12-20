@@ -1066,7 +1066,7 @@ oracleProperty({
       "One operation launches at most once. Retries preserve the first terminal outcome even after a lost response, cancellation or runner restart.",
     authority: "Signed retries and cancellation in commands.test.ts",
     limits:
-      "One signed execution with simulated verification and a recoverable runtime receipt.",
+      "One signed execution with simulated verification. The runtime can report a launch before its receipt is available.",
   },
   histories: {
     arbitrary: fc.array(
@@ -1074,12 +1074,30 @@ oracleProperty({
         "approve" as const,
         "deny" as const,
         "interrupt" as const,
+        "pending" as const,
+        "receipt" as const,
         "cancel" as const,
         "restart" as const,
       ),
       { minLength: 1, maxLength: 7 },
     ),
     fixed: [
+      {
+        name: "retry and cancel after launch before the receipt is available",
+        history: [
+          "pending",
+          "restart",
+          "approve",
+          "cancel",
+          "restart",
+          "approve",
+          "receipt",
+        ],
+      },
+      {
+        name: "denial after a launch cannot replace its pending receipt",
+        history: ["pending", "deny", "restart", "receipt", "deny"],
+      },
       {
         name: "lost reply before restart",
         history: ["interrupt", "restart", "cancel", "approve", "approve"],
@@ -1103,23 +1121,23 @@ oracleProperty({
     let launches = 0;
     let receipt: CommandResult | null = null;
     let approved = true;
-    let interrupt = false;
+    let delivery: "interrupt" | "pending" | "normal" = "normal";
     const runtime: CommandRuntime = {
       available: async () => true,
       reconcile: async () => ({
-        state: receipt ? "existing" : "safe_to_create",
+        state: launches ? "existing" : "safe_to_create",
       }),
       recover: async () => receipt,
-      fenceStart: async () => ({ state: receipt ? "started" : "not_started" }),
-      cancel: async () => ({ state: receipt ? "started" : "not_started" }),
+      fenceStart: async () => ({ state: launches ? "started" : "not_started" }),
+      cancel: async () => ({ state: launches ? "started" : "not_started" }),
       execute: async (_request, _digest, _sources, launch) => {
-        const result = await launch(async () => {
+        await launch(async () => {
           launches++;
-          receipt = completedReceipt(fixture);
-          return receipt;
         });
-        if (interrupt) throw new Error("Lost runtime reply");
-        return result;
+        if (delivery === "pending") throw new Error("Runtime receipt pending");
+        receipt = completedReceipt(fixture);
+        if (delivery === "interrupt") throw new Error("Lost runtime reply");
+        return receipt;
       },
     };
     const open = () =>
@@ -1144,8 +1162,12 @@ oracleProperty({
           app = await open();
           continue;
         }
+        if (step === "receipt") {
+          if (launches && !receipt) receipt = completedReceipt(fixture);
+          continue;
+        }
         approved = step !== "deny";
-        interrupt = step === "interrupt";
+        delivery = step === "pending" || step === "interrupt" ? step : "normal";
         const response = await app.inject(
           step === "cancel" ? cancel() : fixture.post(),
         );
@@ -1166,7 +1188,8 @@ oracleProperty({
     const requests = [...history, "approve", "approve"].filter(
       (step) => step !== "restart",
     );
-    const first = requests[0];
+    const firstRequest = requests.findIndex((step) => step !== "receipt");
+    const first = requests[firstRequest];
     const outcome =
       first === "cancel"
         ? "cancelled"
@@ -1174,14 +1197,20 @@ oracleProperty({
           ? "verification_denied"
           : "completed";
     const started = outcome === "completed";
-    return requests.map((step, i) => {
-      const lost = i === 0 && first === "interrupt";
+    const ready = requests.indexOf("receipt", firstRequest);
+    return requests.flatMap((step, i) => {
+      if (step === "receipt") return [];
+      const pending = first === "pending" && (ready < 0 || i < ready);
+      const unavailable =
+        (i === firstRequest && first === "interrupt") ||
+        (pending && step !== "cancel");
       return {
         checkpoint: step,
         value: {
           launches: Number(started),
-          status: lost ? 503 : 200,
-          outcome: step === "cancel" ? started : lost ? undefined : outcome,
+          status: unavailable ? 503 : 200,
+          outcome:
+            step === "cancel" ? started : unavailable ? undefined : outcome,
         },
       };
     });
