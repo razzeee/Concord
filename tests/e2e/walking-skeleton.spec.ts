@@ -60,7 +60,7 @@ test("account theme persists, follows the system, and resets on sign-out", async
   );
   await expect(page.locator("#theme-color")).toHaveAttribute(
     "content",
-    "#141415",
+    "#0b1917",
   );
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute(
@@ -99,7 +99,7 @@ test("account theme persists, follows the system, and resets on sign-out", async
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await expect(page.locator("#theme-color")).toHaveAttribute(
     "content",
-    "#f7f7f6",
+    "#eef5f1",
   );
 
   await dark.click();

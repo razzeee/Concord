@@ -184,8 +184,8 @@ export function createThemeController(
       themeColor.content = activeColors
         ? activeColors.sidebar
         : dark
-          ? "#141415"
-          : "#f7f7f6";
+          ? "#0b1917"
+          : "#eef5f1";
     }
   };
 

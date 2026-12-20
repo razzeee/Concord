@@ -115,7 +115,7 @@ function EditUserDialog({
         <DialogHeader>
           <DialogTitle>Edit user</DialogTitle>
           <DialogDescription>
-            Update the display name or email address for this Concord account.
+            Update the display name or email address for this Werkli account.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -223,7 +223,7 @@ function SuspensionDialog({
             <KeyRoundIcon />
             {target.suspended
               ? "They must reconnect personal Git accounts and get new tokens and command grants."
-              : "Concord disconnects personal Git accounts and revokes tokens and command grants."}
+              : "Werkli disconnects personal Git accounts and revokes tokens and command grants."}
           </li>
           <li>
             <CirclePauseIcon />
@@ -371,7 +371,7 @@ function CreateUserDialog({
         <DialogHeader>
           <DialogTitle>New local user</DialogTitle>
           <DialogDescription>
-            Create a local Concord account. You can add them to workspaces from
+            Create a local Werkli account. You can add them to workspaces from
             each workspace&apos;s Members page.
           </DialogDescription>
         </DialogHeader>
@@ -1076,7 +1076,7 @@ export function AdminUsersPage() {
                                 }
                                 title={
                                   isLastActiveAdmin
-                                    ? "Concord must retain at least one active administrator"
+                                    ? "Werkli must retain at least one active administrator"
                                     : undefined
                                 }
                                 onSelect={() =>

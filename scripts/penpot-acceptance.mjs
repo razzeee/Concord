@@ -81,12 +81,12 @@ const password = `Acceptance!1-${randomUUID()}`;
 const prepared = await rpc("prepare-register-profile", {
   email,
   password,
-  fullname: "Concord Acceptance",
+  fullname: "Werkli Acceptance",
 });
 await rpc("register-profile", { token: prepared.token });
 const profile = await rpc("login-with-password", { email, password });
 const pat = await rpc("create-access-token", {
-  name: "Concord disposable qualification",
+  name: "Werkli disposable qualification",
 });
 token = pat.token;
 assert(token);

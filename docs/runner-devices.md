@@ -1,10 +1,10 @@
 # Pair a Personal or Organization runner on Linux
 
-Configured Instance runners need no pairing. To register a separate device, run these commands from a Concord checkout with dependencies installed:
+Configured Instance runners need no pairing. To register a separate device, run these commands from a Werkli checkout with dependencies installed:
 
 ```sh
 pnpm --filter @concord/agents... build
-node scripts/personal-runner.mjs pair https://concord.example.org "Linux laptop"
+node scripts/personal-runner.mjs pair https://werkli.example.org "Linux laptop"
 ```
 
 Use your installation's HTTPS origin. Open the link printed by the CLI or choose **Account settings** then **Runners**. Enter the pairing code within five minutes. Check the device ID against the CLI output. The CLI connects outbound over WebSocket and falls back to HTTPS if the proxy blocks upgrades. Pairing establishes connectivity only.
@@ -34,13 +34,13 @@ The CLI verifies the signature before it runs the staged script with `--version`
 
 ## Limit new work
 
-Apply migration `0063_runner_capacity` and update the API first. Finish any checkouts started with an older CLI. Install the matching checkout and dependencies on the device and run `pnpm --filter @concord/agents... build` before you save limits or pause the device. Older clients cannot confirm when a checkout finishes, so Concord refuses their checkout requests once you set limits.
+Apply migration `0063_runner_capacity` and update the API first. Finish any checkouts started with an older CLI. Install the matching checkout and dependencies on the device and run `pnpm --filter @concord/agents... build` before you save limits or pause the device. Older clients cannot confirm when a checkout finishes, so Werkli refuses their checkout requests once you set limits.
 
 In Account settings, select **Edit limits** on a Personal or Organization runner. Set the daily window in UTC. For example, 22 to 6 allows new work overnight. **Pause** stops new work until you select **Resume**. Active jobs can still finish and report results.
 
-Concord reserves CPU, memory and disk for each active checkout or model turn. The CLI checks local resources before it starts. These checks govern admission. They do not cap a running process or account for disk space that completed checkouts still occupy.
+Werkli reserves CPU, memory and disk for each active checkout or model turn. The CLI checks local resources before it starts. These checks govern admission. They do not cap a running process or account for disk space that completed checkouts still occupy.
 
-If a result cannot reach Concord, reconnect the same device with its original state directory. The CLI resends saved results. A disconnect alone never frees a slot. If the device lost its state, check the original work before retiring the device. Do not retry an uncertain operation.
+If a result cannot reach Werkli, reconnect the same device with its original state directory. The CLI resends saved results. A disconnect alone never frees a slot. If the device lost its state, check the original work before retiring the device. Do not retry an uncertain operation.
 
 ## Prepare a local worktree
 
@@ -48,7 +48,7 @@ In Account settings, choose a workspace under Runners. For a Personal runner, se
 
 Choose **Prefer** on a trusted device, then **Request worktree**. Give the displayed command to the device owner. The owner keeps the CLI connected and runs the command in another terminal with the path to a local checkout. The request expires after five minutes. A new request replaces the previous one.
 
-The CLI prints the path to a separate, shallow checkout of the committed `HEAD` under the device's state directory. Staged edits, unstaged changes and untracked files stay in the original checkout. The owner supplies the path locally. Concord receives neither the path nor the files. This step prepares a working copy without starting a Workbench turn.
+The CLI prints the path to a separate, shallow checkout of the committed `HEAD` under the device's state directory. Staged edits, unstaged changes and untracked files stay in the original checkout. The owner supplies the path locally. Werkli receives neither the path nor the files. This step prepares a working copy without starting a Workbench turn.
 
 **Remove access** cancels pending requests for that grant. **Clear preference** clears your choice for that workspace. Neither deletes local copies. If preparation fails, check Git and free space, inspect any partial copy and request a new worktree. If the device lacks worktree support, follow the [upgrade instructions](#upgrade-the-linux-cli) and reconnect with the same device ID.
 
@@ -62,7 +62,7 @@ CONCORD_RUNNER_MODEL_URL=http://127.0.0.1:8080/v1 \
 node scripts/personal-runner.mjs connect RUNNER_ID
 ```
 
-For a provider, use an HTTPS base URL and supply `CONCORD_RUNNER_MODEL_KEY` through the device's secret manager. Leave it unset for a local model that needs no key. The CLI sends the key only to the configured endpoint and refuses redirects. The profile needs no provider credential in Concord for these turns.
+For a provider, use an HTTPS base URL and supply `CONCORD_RUNNER_MODEL_KEY` through the device's secret manager. Leave it unset for a local model that needs no key. The CLI sends the key only to the configured endpoint and refuses redirects. The profile needs no provider credential in Werkli for these turns.
 
 Grant access and choose **Prefer** before starting a new Workbench thread in supervised mode. The device receives conversation text, including files you mention with `@`, and sends it to the model you configured. Grant access only to participants who may use that model and incur its costs. A Personal runner can return text or ask a Structured question. An Organization runner returns text only. Neither can edit files, run commands or launch previews. ACP uses the same Workbench API and permissions.
 

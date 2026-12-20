@@ -1364,7 +1364,7 @@ export async function connectBuiltInPenpotForWorkspace(
     const starterProject = await provisionWorkspacePenpotProject({
       baseUrl,
       token,
-      workspaceName: ws?.name ?? "Concord workspace",
+      workspaceName: ws?.name ?? "Werkli workspace",
     }).catch(() => null);
     if (starterProject) {
       await db.transaction(async (tx) => {

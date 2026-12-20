@@ -188,7 +188,7 @@ function withAdmissionAttemptTimeout(signal?: AbortSignal) {
 
 async function parseApiError(response: Response): Promise<ConcordApiError> {
   let code = "http_error";
-  let message = `Concord API request failed with status ${response.status}`;
+  let message = `Werkli API request failed with status ${response.status}`;
   try {
     const body = (await response.json()) as {
       error?: { code?: unknown; message?: unknown };
@@ -588,7 +588,7 @@ export class ConcordClient {
       throw new ConcordApiError(
         502,
         "empty_stream",
-        "Concord SSE stream returned an empty response body",
+        "Werkli SSE stream returned an empty response body",
       );
     }
 

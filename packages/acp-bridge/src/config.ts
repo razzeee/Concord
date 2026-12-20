@@ -17,11 +17,11 @@ export const BRIDGE_VERSION = "0.0.0";
 
 const USAGE = `Usage: concord-acp [options]
 
-Connect an ACP v1 client to a Concord workspace over stdio.
+Connect an ACP v1 client to a Werkli workspace over stdio.
 
 Options:
-  --url <url>                Concord base URL (or CONCORD_URL)
-  --workspace-id <id>        Concord workspace ID (or CONCORD_WORKSPACE_ID)
+  --url <url>                Werkli base URL (or CONCORD_URL)
+  --workspace-id <id>        Werkli workspace ID (or CONCORD_WORKSPACE_ID)
   --token <token>            Workspace Access Token (or CONCORD_TOKEN)
   -h, --help                 Show this help message
   -v, --version              Show version

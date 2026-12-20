@@ -36,9 +36,9 @@ export async function stageWorkbenchDiff(
   await git(
     base,
     "-c",
-    "user.name=Concord",
+    "user.name=Werkli",
     "-c",
-    "user.email=guest@concord.invalid",
+    "user.email=guest@werkli.invalid",
     "commit",
     "-qm",
     "Base",

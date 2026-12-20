@@ -1024,7 +1024,7 @@ export function createForgejoProvider(
           Do: input.strategy,
           delete_branch_after_merge: input.deleteBranch ?? false,
           merge_message_field:
-            input.message ?? `Merged via Concord (#${number})`,
+            input.message ?? `Merged via Werkli (#${number})`,
         },
         timeoutMs: 15_000,
       });

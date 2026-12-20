@@ -120,7 +120,7 @@ test("theme choices and account screens have readable text, controls, and keyboa
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
     await expectContrast(
-      page.getByText("Use your Concord account to open your workspaces."),
+      page.getByText("Use your Werkli account to open your workspaces."),
     );
     await expectContrast(page.getByRole("button", { name: "Sign in" }));
     await page.getByLabel("Email").focus();
@@ -344,7 +344,7 @@ test("navigation does not replace a pending theme choice with the cached session
     const dark = page.getByRole("button", { name: "Use dark theme" });
     await dark.click();
     await expect(dark).toBeDisabled();
-    await page.getByRole("link", { name: "Concord", exact: true }).click();
+    await page.getByRole("link", { name: "Werkli", exact: true }).click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     pending.resolve();
     await openAppearance(page);

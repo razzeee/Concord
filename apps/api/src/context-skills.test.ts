@@ -249,7 +249,7 @@ test("import and removal update the matching lock entry alongside its Markdown",
   );
 });
 
-test("deleting an installed skill removes its lock entry without Concord frontmatter", () => {
+test("deleting an installed skill removes its lock entry without Werkli frontmatter", () => {
   const path = ".agents/skills/ship/SKILL.md";
   const upstream = {
     source: "team/skills",

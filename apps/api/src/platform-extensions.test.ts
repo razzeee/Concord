@@ -3020,6 +3020,7 @@ describe.skipIf(!url)(
       });
       expect(mcpInit.statusCode).toBe(200);
       expect(mcpInit.json().result.serverInfo.name).toBe("concord-mcp");
+      expect(mcpInit.json().result.serverInfo.title).toBe("Werkli MCP");
 
       const mcpTools = await app.inject({
         method: "POST",
@@ -3897,9 +3898,9 @@ describe.skipIf(!url)(
             payload: { enabled: false, expectedContentHash },
           });
         expect((await toggle()).statusCode).toBe(409);
-        mainFiles.set(externalPath, "Revised outside Concord.");
+        mainFiles.set(externalPath, "Revised outside Werkli.");
         expect((await toggle(external.contentHash)).statusCode).toBe(409);
-        expect(mainFiles.get(externalPath)).toBe("Revised outside Concord.");
+        expect(mainFiles.get(externalPath)).toBe("Revised outside Werkli.");
         const current = (await listSkills())
           .json()
           .find((skill: { id: string }) => skill.id === external.id);

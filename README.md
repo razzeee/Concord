@@ -1,10 +1,12 @@
-# Concord
+# <picture><source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/werkli-on-dark.svg"><img src="apps/web/public/brand/werkli-on-light.svg" alt="Werkli" width="260"></picture>
 
-Concord is a self-hosted workspace for teams that write product specs in Git. Link a story to a Penpot board, inspect the application code at a recorded revision, and ask an agent to review the story against that evidence. The team decides which edits to publish.
+Werkli is a self-hosted workspace for teams that write product specs in Git. Link a story to a Penpot board, inspect the application code at a recorded revision, and ask an agent to review the story against that evidence. The team decides which edits to publish.
+
+See the [brand guide](docs/branding.md) for the logo, mascot and editable SVGs.
 
 ## Run with Compose
 
-For an invite-only site, follow [Host Concord with HTTPS](docs/hosting.md). For an existing installation, [keep your environment and volumes](docs/hosting.md#upgrade-an-existing-installation).
+For an invite-only site, follow [Host Werkli with HTTPS](docs/hosting.md). For an existing installation, [keep your environment and volumes](docs/hosting.md#upgrade-an-existing-installation).
 
 For local use on x86-64 Linux, download [`compose.yaml`](compose.yaml) and [`init-env.sh`](scripts/init-env.sh) from the same successful [image build](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml). In a new directory, run these commands with the build's full commit SHA and your email. For private images, first run `docker login ghcr.io` with a classic GitHub token with `read:packages`.
 

@@ -83,7 +83,7 @@ export function FindingWorkbench({
       );
       toast({ title: "You copied the finding." });
     } catch {
-      toast({ type: "error", title: "Concord could not copy the finding." });
+      toast({ type: "error", title: "Werkli could not copy the finding." });
     }
   }
   if (copyOnly)

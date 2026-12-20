@@ -260,9 +260,7 @@ function GapDetails({ gap }: { gap: Gap }) {
               : "Needs review"}
           </h2>
           {!gap.verification.confirmed && (
-            <p>
-              Concord could not confirm that publication addressed this gap.
-            </p>
+            <p>Werkli could not confirm that publication addressed this gap.</p>
           )}
           <Revision value={gap.verification.revision} />
         </section>

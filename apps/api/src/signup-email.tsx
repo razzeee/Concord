@@ -30,7 +30,7 @@ export async function renderSignupEmail(webOrigin: string, token?: string) {
         <Container style={{ maxWidth: "520px", padding: "36px 24px" }}>
           <Text style={{ margin: 0, fontSize: "20px", fontWeight: 700 }}>
             <Img
-              src={`${link.origin}/concord.png`}
+              src={`${link.origin}/brand/werkli-icon-64.png`}
               alt=""
               width="32"
               height="32"
@@ -40,7 +40,7 @@ export async function renderSignupEmail(webOrigin: string, token?: string) {
                 marginRight: "8px",
               }}
             />
-            Concord
+            Werkli
           </Text>
           <Heading
             style={{
@@ -67,7 +67,7 @@ export async function renderSignupEmail(webOrigin: string, token?: string) {
           <Button
             href={link.href}
             style={{
-              backgroundColor: "#1d4ed8",
+              backgroundColor: "#0b463d",
               borderRadius: "6px",
               color: "#ffffff",
               fontSize: "16px",
@@ -75,7 +75,7 @@ export async function renderSignupEmail(webOrigin: string, token?: string) {
               padding: "14px 22px",
             }}
           >
-            {token ? "Verify email address" : "Sign in to Concord"}
+            {token ? "Verify email address" : "Sign in to Werkli"}
           </Button>
           <Hr style={{ margin: "32px 0 16px", borderColor: "#dce1e9" }} />
           <Text style={{ margin: 0, color: "#526075", lineHeight: "21px" }}>
@@ -86,5 +86,5 @@ export async function renderSignupEmail(webOrigin: string, token?: string) {
       </Body>
     </Html>,
   );
-  return { subject: "Your Concord account", html, text: toPlainText(html) };
+  return { subject: "Your Werkli account", html, text: toPlainText(html) };
 }

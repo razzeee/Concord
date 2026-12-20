@@ -205,7 +205,7 @@ describe.skipIf(!databaseUrl)("Remote MCP catalog", () => {
       (await app.inject({ url, headers: { cookie: engineer } })).statusCode,
     ).toBe(403);
   });
-  test("Concord access tokens cannot be used as remote credentials", async () => {
+  test("Werkli access tokens cannot be used as remote credentials", async () => {
     for (const prefix of ["concord_pat_", "concord_mcp_"]) {
       const credential = `${prefix}${"a".repeat(48)}`;
       const result = await app.inject({

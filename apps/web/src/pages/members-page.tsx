@@ -274,7 +274,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
       onSuccess: () => {
         setSelected((account) => account && { ...account, pending: true });
         toast({
-          title: "Invitation sent in Concord",
+          title: "Invitation sent in Werkli",
         });
       },
     },
@@ -459,7 +459,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
               <Alert variant="destructive">
                 <AlertTitle>User not found</AlertTitle>
                 <AlertDescription>
-                  No Concord account exists for that email address yet. Ask a
+                  No Werkli account exists for that email address yet. Ask a
                   system administrator to create an account for them, or have
                   them sign in with single sign-on first, then add them to this
                   workspace.
@@ -534,9 +534,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     <RichCombobox
                       id="member-account"
                       aria-label="Account"
-                      popupLabel="Concord accounts"
+                      popupLabel="Werkli accounts"
                       className="w-full"
-                      placeholder="Select a Concord account"
+                      placeholder="Select a Werkli account"
                       searchLabel="Search accounts"
                       searchPlaceholder={
                         session.data?.user.isAdministrator

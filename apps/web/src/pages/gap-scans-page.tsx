@@ -454,7 +454,7 @@ function GapScanScopeForm({
             What the scan checks
           </summary>
           <p className="max-w-prose ps-5 text-xs leading-relaxed">
-            The scan also checks for missing documents. Concord suggests links
+            The scan also checks for missing documents. Werkli suggests links
             when story and screen titles match Penpot object names. In indexed
             JavaScript and TypeScript, the scan compares static JSX control
             labels and duration constants with published text.

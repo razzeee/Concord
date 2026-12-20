@@ -269,7 +269,7 @@ function Connection({
       </details>
       {row.status === "unreachable" ? (
         <p role="status">
-          Concord could not reach the server or verify its catalog. Check the
+          Werkli could not reach the server or verify its catalog. Check the
           endpoint and try again.
         </p>
       ) : row.status === "unauthenticated" ? (

@@ -1598,7 +1598,7 @@ describe.skipIf(!url)(
             username: "x-access-token",
             branch,
             expectedBranchHead: "",
-            author: { email: "concord@concord.invalid" },
+            author: { email: "werkli@werkli.invalid" },
           });
           const result = await localPush({
             ...input,
@@ -1662,7 +1662,7 @@ describe.skipIf(!url)(
         expect(head).toMatch(/^[a-f0-9]{40}$/);
         expect(await readHead()).toBe(`${head}\trefs/heads/${branch}`);
         expect(await git("show", "-s", "--format=%ae", head)).toBe(
-          "concord@concord.invalid",
+          "werkli@werkli.invalid",
         );
         expect(requests).toBe(0);
         writable = true;
@@ -1670,7 +1670,7 @@ describe.skipIf(!url)(
         expect((await post("", retry)).statusCode).toBe(502);
         expect(requests).toBe(1);
         expect(body).toContain("Review\n\n---");
-        expect(body).toContain("Created by Concord.");
+        expect(body).toContain("Created by Werkli.");
         const issued = writeTokens;
         expect((await post("", digest)).statusCode).toBe(409);
         const recovered = await post("", retry);
@@ -2067,7 +2067,7 @@ describe.skipIf(!url)(
         expect(stale.json().error).toMatchObject({
           code: "commit_changed",
           message:
-            "The working copy changed while Concord prepared the commit. Try pushing again.",
+            "The working copy changed while Werkli prepared the commit. Try pushing again.",
         });
         expect(await localGit("status", "--short")).toBe("?? retry.txt");
         expect(await remoteGit("rev-parse", branch)).toBe(first.json().headSha);
@@ -2818,7 +2818,7 @@ describe.skipIf(!url)(
       const name = "workspace_overview";
       const inherited = {
         name,
-        source: "Concord",
+        source: "Werkli",
         reason: null,
         disabled: false,
       };
@@ -5703,7 +5703,7 @@ describe.skipIf(!url)(
               expect.objectContaining({
                 author: {
                   name: "PAT Teammate",
-                  email: "concord@concord.invalid",
+                  email: "werkli@werkli.invalid",
                 },
                 branch: "proposed",
                 expectedBranchHead: proposed,

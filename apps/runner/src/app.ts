@@ -74,10 +74,10 @@ async function diffDraft(
   const directory = await mkdtemp(join(tmpdir(), "concord-draft-preview-"));
   try {
     await git(["init", "--initial-branch=preview", directory]);
-    await git(["config", "user.email", "preview@concord.invalid"], {
+    await git(["config", "user.email", "preview@werkli.invalid"], {
       cwd: directory,
     });
-    await git(["config", "user.name", "Concord Preview"], { cwd: directory });
+    await git(["config", "user.name", "Werkli Preview"], { cwd: directory });
     const target = join(directory, path);
     await mkdir(dirname(target), { recursive: true });
     if (baseContent !== null) {

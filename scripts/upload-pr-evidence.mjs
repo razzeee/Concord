@@ -16,7 +16,7 @@ const GIST_ID_PATTERN = /^[a-f0-9]{20,64}$/i;
 
 export function parseArgs(argv) {
   let gistId = null;
-  let description = "Concord PR evidence";
+  let description = "Werkli PR evidence";
   let json = false;
   let help = false;
   const files = [];
@@ -103,7 +103,7 @@ export function usageText() {
     "",
     "Options:",
     "  --gist <id>           Append files to an existing gist instead of creating a new one",
-    '  --description <text>  Gist description (default: "Concord PR evidence")',
+    '  --description <text>  Gist description (default: "Werkli PR evidence")',
     "  --json                Emit machine-readable JSON output",
     "  -h, --help            Show this help",
   ].join("\n");
@@ -152,7 +152,7 @@ function uploadToGist({ gistId, description, entries }) {
         "-f",
         `description=${description}`,
         "-f",
-        "files[README.md][content]=PR evidence uploaded for Concord.",
+        "files[README.md][content]=PR evidence uploaded for Werkli.",
       ]),
     );
     targetGistId = created.id;

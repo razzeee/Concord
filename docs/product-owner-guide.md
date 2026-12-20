@@ -4,14 +4,14 @@ Open **Stories** in a workspace with the Product capability. You need a product 
 
 ## Write a story
 
-1. Choose **New story**. Concord assigns a stable ID and repository path.
+1. Choose **New story**. Werkli assigns a stable ID and repository path.
 2. Enter a title and description. Write acceptance criteria that someone can check, such as "The receipt remains available after reload." The description and acceptance criteria accept Markdown.
 3. Set the owner and artifact status. Select a parent feature or leave the story **Unlinked**.
-4. Wait for **Saved** before leaving. Concord saves changes automatically, even if the story is incomplete. Other workspace editors can open the story from **Stories** and continue editing. If another editor changes the same story, compare the two versions before choosing what to keep.
+4. Wait for **Saved** before leaving. Werkli saves changes automatically, even if the story is incomplete. Other workspace editors can open the story from **Stories** and continue editing. If another editor changes the same story, compare the two versions before choosing what to keep.
 
 If a save fails, choose **Retry** or use **Restore unsaved edits** on the same device after leaving the editor. **Discard changes** removes unpublished changes for everyone and permanently deletes your unsaved edits. To restore the last saved version, open **Discarded changes** in the story list, select the story and choose **Restore changes**.
 
-A story describes a user outcome. A feature groups related stories. A requirement records a constraint that can apply to several features or stories. New stories start as `proposed`. The story list shows the published status for existing stories. If Concord can't find the published version in the results, it shows **Unavailable**.
+A story describes a user outcome. A feature groups related stories. A requirement records a constraint that can apply to several features or stories. New stories start as `proposed`. The story list shows the published status for existing stories. If Werkli can't find the published version in the results, it shows **Unavailable**.
 
 ## Preview and publish
 
@@ -41,14 +41,14 @@ On a published story, open **Story validation** to start a validation or read pa
 
 ## Resolve a stale draft or review
 
-Concord checks the context branch after Git rejects a publication and about every 15 minutes in active workspaces. If the branch moved, update the draft and review the changes before publishing again. If the branch still matches, the draft stays editable and shows why publication failed. If Concord cannot reach Git, select **Retry branch check** to check again without publishing.
+Werkli checks the context branch after Git rejects a publication and about every 15 minutes in active workspaces. If the branch moved, update the draft and review the changes before publishing again. If the branch still matches, the draft stays editable and shows why publication failed. If Werkli cannot reach Git, select **Retry branch check** to check again without publishing.
 
 | What you see                                                  | What to do                                                                                                                                                                                                                                          |
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The source changed after you saved                            | Reload and choose **Update draft to latest version**. Check the new preview. For overlapping edits, compare **Base**, **Your draft**, and **Current source**, then submit your resolution. Restore a deleted story explicitly if you still want it. |
-| The review is closed or stale                                 | Choose **Revise changes** to start with the earlier wording. Concord keeps the earlier review and receipt.                                                                                                                                          |
-| The review is unavailable                                     | Check the workspace's connection to its Git host. Concord cannot verify the merge.                                                                                                                                                                  |
-| Merge processing exhausted its retries after the branch moved | Moving the branch back does not restart processing. Start a new draft if Concord cannot reconcile the review after another notification from the Git host.                                                                                          |
+| The review is closed or stale                                 | Choose **Revise changes** to start with the earlier wording. Werkli keeps the earlier review and receipt.                                                                                                                                           |
+| The review is unavailable                                     | Check the workspace's connection to its Git host. Werkli cannot verify the merge.                                                                                                                                                                   |
+| Merge processing exhausted its retries after the branch moved | Moving the branch back does not restart processing. Start a new draft if Werkli cannot reconcile the review after another notification from the Git host.                                                                                           |
 | The preview failed                                            | Retry the publication action after a network error. If the submission outcome is uncertain, choose **Check submission status**.                                                                                                                     |
 
 ## Review a proposal with AI
@@ -57,7 +57,7 @@ For a saved story draft, open **AI story review** and choose **Review with AI**.
 
 For unsaved edits, choose **Review inputs for AI**, then **Review with AI**. This reviews a snapshot of your edits. To reopen it, choose **View snapshot review**. You need an enabled agent profile with Product access. Workspace admins can change an individual contributor's **AI validation** permission under **Members**. Turning it off prevents new reviews and retries. The contributor can still edit and save drafts.
 
-Read **Review inputs** to see the proposal, context commit, and indexed revisions the model used. For a linked story, check the parent feature excerpt. Concord reports a parent it cannot resolve. **Evidence coverage** lists sources the profile cannot read, including application code for a Product-only profile.
+Read **Review inputs** to see the proposal, context commit, and indexed revisions the model used. For a linked story, check the parent feature excerpt. Werkli reports a parent it cannot resolve. **Evidence coverage** lists sources the profile cannot read, including application code for a Product-only profile.
 
 Use the evidence beside each finding:
 
@@ -72,7 +72,7 @@ You can close the draft while a review runs. **Cancel review** stops that sessio
 
 Open a feature draft under `context/product/features/`. In **Relationships**, select the relationship type and target document, then choose **Link**. If the editor shows **Target artifact ID** instead of a document picker, enter the target's ID. For example, link a refund feature to `decision-refund-policy` with `depends-on`, or to `journey-return-purchase` with `implements`.
 
-Personas belong under `context/product/personas/` and journeys under `context/product/journeys/`. Check **Sources for this review** for the saved hash, model, revisions, excerpts, and available Penpot snapshots. Missing optional sources do not block review. If the draft or evidence changes before you start, Concord asks you to check the sources again.
+Personas belong under `context/product/personas/` and journeys under `context/product/journeys/`. Check **Sources for this review** for the saved hash, model, revisions, excerpts, and available Penpot snapshots. Missing optional sources do not block review. If the draft or evidence changes before you start, Werkli asks you to check the sources again.
 
 For a revision of a published feature, **Change impact** compares the proposal with its base revision. It uses accepted Penpot mappings and flags newer snapshots separately. Inspect the excerpt behind a finding before choosing **Add to proposal**.
 

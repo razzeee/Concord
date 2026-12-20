@@ -3,8 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta id="theme-color" name="theme-color" content="#f7f7f6" />
+    <link rel="icon" sizes="16x16 24x24 32x32 48x48" href="/favicon.ico" />
+    <link rel="icon" type="image/svg+xml" href="/brand/werkli-favicon.svg" />
+    <link rel="apple-touch-icon" href="/brand/werkli-icon-180.png" />
+    <meta id="theme-color" name="theme-color" content="#eef5f1" />
     <script>
       window.concordThemeReady = (async () => {
         const isLogin = location.pathname === "/login";
@@ -47,7 +49,7 @@
           }
           meta.content =
             root.style.getPropertyValue("--sidebar") ||
-            (dark ? "#141415" : "#f7f7f6");
+            (dark ? "#0b1917" : "#eef5f1");
         }
         apply(cached?.themePreference);
         if (isLogin) return;
@@ -61,7 +63,7 @@
         apply(account?.themePreference, account?.themeConfig);
       })();
     </script>
-    <title>Concord</title>
+    <title>Werkli</title>
   </head>
   <body>
     <div id="root"></div>

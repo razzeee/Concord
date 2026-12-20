@@ -239,7 +239,7 @@ function CreateAccountPage({
             </h1>
           </CardTitle>
           <CardDescription>
-            Create a Concord account on {window.location.host}. You won&apos;t
+            Create a Werkli account on {window.location.host}. You won&apos;t
             join any workspaces or gain repository access.
           </CardDescription>
         </CardHeader>
@@ -261,7 +261,7 @@ function CreateAccountPage({
               setError(
                 cause instanceof Error
                   ? cause.message
-                  : "Concord could not create your account.",
+                  : "Werkli could not create your account.",
               );
             }
           }}
@@ -424,7 +424,7 @@ export function LoginPage({
               <CardDescription>
                 {new URLSearchParams(location.search).get("oidc") === "created"
                   ? "Account created. Sign in with single sign-on to continue."
-                  : "Use your Concord account to open your workspaces."}
+                  : "Use your Werkli account to open your workspaces."}
               </CardDescription>
             </CardHeader>
             <CardContent>

@@ -1143,7 +1143,7 @@ test("recovers local edits, autosaves them and waits for publication confirmatio
     .getByRole("link", { name: "Restore unsaved edits: Find a refund receipt" })
     .click();
   await expect(
-    page.getByText(/Concord restored your edits from this device/),
+    page.getByText(/Werkli restored your edits from this device/),
   ).toBeVisible();
   await expect(
     page.getByLabel("Acceptance criteria", { exact: true }),
@@ -2296,7 +2296,7 @@ test("discard keeps the story open when its saved local copy becomes inaccessibl
     .getByRole("button", { name: "Discard changes" })
     .click();
   await expect(
-    page.getByText("Concord could not remove the local copy of your edits."),
+    page.getByText("Werkli could not remove the local copy of your edits."),
   ).toBeVisible();
   await expect(title).toHaveValue("Print receipts");
 });
@@ -2313,7 +2313,7 @@ test("failed local discard keeps the document editor open", async ({
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Discard unsaved edits" }).click();
   await expect(
-    page.getByText("Concord could not remove the local copy of your edits."),
+    page.getByText("Werkli could not remove the local copy of your edits."),
   ).toBeVisible();
   await expect(title).toHaveValue("Card refunds");
 });
@@ -2325,7 +2325,7 @@ test("reverting a document still works when local storage is blocked", async ({
   await blockLocalStorage(page);
   await title.clear();
   await expect(
-    page.getByText("Concord could not remove the local copy of your edits."),
+    page.getByText("Werkli could not remove the local copy of your edits."),
   ).toBeVisible();
   await expect(title).toHaveValue("");
   await expect(page.getByText("Unsaved edits", { exact: true })).toBeHidden();

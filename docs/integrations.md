@@ -9,9 +9,9 @@ To give each new workspace private context and application repositories:
 3. Set `PUBLIC_API_URL` to an address Forgejo can reach. Allow that host in Forgejo's webhook settings.
 4. Apply the settings before creating the workspace. In Compose, run `docker compose up -d --force-recreate api worker`. Older workspaces keep their existing setup.
 
-If provisioning fails, restore Forgejo access and restart the worker. A signed-in admin can then send `POST /api/system/workspaces/:workspaceId/provisioning/retry`. Concord resumes setup with the same repositories.
+If provisioning fails, restore Forgejo access and restart the worker. A signed-in admin can then send `POST /api/system/workspaces/:workspaceId/provisioning/retry`. Werkli resumes setup with the same repositories.
 
-Concord keeps ownership of the repositories it creates. A workspace owner can connect one additional Git host account and select multiple repositories from that account. When an owner replaces a repository, Concord switches the active source after a successful sync. Supply a credential for a private replacement even if its URL matches the original.
+Werkli keeps ownership of the repositories it creates. A workspace owner can connect one additional Git host account and select multiple repositories from that account. When an owner replaces a repository, Werkli switches the active source after a successful sync. Supply a credential for a private replacement even if its URL matches the original.
 
 In Sources, use **Add application repository** to connect another codebase. Each repository has its own description and pinned revision. Workbench threads share one context repository. Each thread uses one application repository. Schedules and the Code and Delivery views use the primary application.
 
@@ -37,28 +37,28 @@ The installer generates `PENPOT_DB_PASSWORD` and `PENPOT_SECRET_KEY`. For a new 
 
 1. Enable the workspace's Design capability.
 2. For the bundled Penpot 2.19.5 instance, run `docker compose --profile penpot up -d`. Compose sets `PENPOT_BASE_URL` to `http://penpot-frontend:8080`. In **Design**, choose **Connect built-in Penpot** to provision a project and starter file. For an external instance, open **Sources** and find **Penpot connection** under **Design studio**. Enter the connection details, personal access token, and file UUIDs.
-3. Use a callback address that Penpot can reach. The bundled instance already allows `api`, the host in the default `PUBLIC_API_URL`. For a custom address, set `PUBLIC_API_URL` in Concord and allow its exact hostname in the Penpot backend's `PENPOT_SSRF_ALLOWED_HOSTS`. For bundled Penpot, change that setting on `penpot-backend` in a Compose override. Compose sets it directly, so changing `.env` alone has no effect. Recreate `api`, `worker`, and `penpot-backend` with the override and the `penpot` profile.
+3. Use a callback address that Penpot can reach. The bundled instance already allows `api`, the host in the default `PUBLIC_API_URL`. For a custom address, set `PUBLIC_API_URL` in Werkli and allow its exact hostname in the Penpot backend's `PENPOT_SSRF_ALLOWED_HOSTS`. For bundled Penpot, change that setting on `penpot-backend` in a Compose override. Compose sets it directly, so changing `.env` alone has no effect. Recreate `api`, `worker`, and `penpot-backend` with the override and the `penpot` profile.
 4. To receive updates between five-minute polls, open **Penpot connection** in **Sources** and choose **Generate new callback URL**. Add the URL as an active JSON webhook in Penpot's team settings.
 
-Treat the callback URL as a bearer secret. Penpot sends neither signatures nor delivery IDs. Rotating the URL or saving the connection invalidates the previous URL. Use HTTPS outside a local network. Concord and the bundled Nginx redact callback paths from access logs. Nginx also suppresses error logs for callback locations. Configure external proxies and log collectors to do the same.
+Treat the callback URL as a bearer secret. Penpot sends neither signatures nor delivery IDs. Rotating the URL or saving the connection invalidates the previous URL. Use HTTPS outside a local network. Werkli and the bundled Nginx redact callback paths from access logs. Nginx also suppresses error logs for callback locations. Configure external proxies and log collectors to do the same.
 
-Concord imports files, boards, flows, local components, and saved versions. You can link boards to stories and generate or revise story mockups. Imports exclude linked libraries and PNG or SVG previews. See [Penpot live acceptance](penpot.md) for the import and recovery checks.
+Werkli imports files, boards, flows, local components, and saved versions. You can link boards to stories and generate or revise story mockups. Imports exclude linked libraries and PNG or SVG previews. See [Penpot live acceptance](penpot.md) for the import and recovery checks.
 
 ## GitHub sign-in
 
 Register a dedicated GitHub OAuth app with the callback `https://<concord-host>/api/auth/github/callback`. Exclude callback query strings from proxy logs. Set `WEB_ORIGIN` to the public HTTPS origin, set `COOKIE_SECURE=true` and supply `GITHUB_SIGN_IN_CLIENT_ID` and `GITHUB_SIGN_IN_CLIENT_SECRET` to the API. Apply migrations and restart the API.
 
-Sign in to Concord first. In **Account settings**, choose **Link GitHub** and confirm the GitHub account to use. Concord requests only `read:user` and matches the numeric GitHub ID. It does not create accounts, match email addresses or authorize repositories. To unlink GitHub, keep a local password or a linked identity with the active OpenID Connect provider.
+Sign in to Werkli first. In **Account settings**, choose **Link GitHub** and confirm the GitHub account to use. Werkli requests only `read:user` and matches the numeric GitHub ID. It does not create accounts, match email addresses or authorize repositories. To unlink GitHub, keep a local password or a linked identity with the active OpenID Connect provider.
 
 ## Single sign-on
 
-Register Concord as a confidential OpenID Connect client. Use authorization code flow, S256 PKCE, `client_secret_basic`, and RS256 ID tokens. Set the redirect URI to `https://<concord-host>/api/auth/oidc/callback`. Exclude callback query strings from reverse proxy logs.
+Register Werkli as a confidential OpenID Connect client. Use authorization code flow, S256 PKCE, `client_secret_basic`, and RS256 ID tokens. Set the redirect URI to `https://<concord-host>/api/auth/oidc/callback`. Exclude callback query strings from reverse proxy logs.
 
 Set `WEB_ORIGIN` to the public HTTPS origin and `COOKIE_SECURE=true`. Configure the provider in **Admin > Authentication**. Alternatively, set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` in the API environment, apply migrations, and restart the API.
 
 Choose how users get access:
 
-- **Existing account.** In **Admin > Users**, link the provider's exact issuer and client-specific subject to the Concord user. Environment-configured providers require this link. Concord never matches existing users by email. You can also create the link in `psql`:
+- **Existing account.** In **Admin > Users**, link the provider's exact issuer and client-specific subject to the Werkli user. Environment-configured providers require this link. Werkli never matches existing users by email. You can also create the link in `psql`:
 
   ```sql
   INSERT INTO oidc_identities (issuer, subject, user_id)
@@ -67,7 +67,7 @@ Choose how users get access:
 
 - **New account at first sign-in.** Enable just-in-time creation in **Authentication**. You can restrict email domains. The provider must return `email_verified: true`. New users have no admin privileges. A workspace admin must grant workspace access.
 
-Delete the identity link to prevent future sign-ins with that identity. Password login stays available. Signing out ends only the Concord session.
+Delete the identity link to prevent future sign-ins with that identity. Password login stays available. Signing out ends only the Werkli session.
 
 ## AgentsView
 

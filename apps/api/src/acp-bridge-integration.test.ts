@@ -1017,7 +1017,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     ).toBe(204);
   });
 
-  test("initialize, session/list, and session/load work end-to-end over stdio against live Concord API", async () => {
+  test("initialize, session/list, and session/load work end-to-end over stdio against live Werkli API", async () => {
     const driver = createBridgeDriver({
       url: serverUrl,
       workspaceId,
@@ -1296,7 +1296,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     },
   );
 
-  test("session/new, session/set_config_option, session/prompt (idle & busy follow-up), session/cancel, and read-only rejection work end-to-end against live Concord API", async () => {
+  test("session/new, session/set_config_option, session/prompt (idle & busy follow-up), session/cancel, and read-only rejection work end-to-end against live Werkli API", async () => {
     const readDriver = createBridgeDriver({
       url: serverUrl,
       workspaceId,
@@ -1436,7 +1436,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         method: "session/prompt",
         params: {
           sessionId: newSessionId,
-          prompt: [{ type: "text", text: "Hello live Concord ACP" }],
+          prompt: [{ type: "text", text: "Hello live Werkli ACP" }],
         },
       });
       const promptRes = await driver.waitForMessage((m) => m.id === 12, 10_000);
@@ -1465,7 +1465,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         .select()
         .from(interactiveThreads)
         .where(eq(interactiveThreads.id, newSessionId));
-      expect(dbThread?.title).toBe("Hello live Concord ACP");
+      expect(dbThread?.title).toBe("Hello live Werkli ACP");
 
       llmMode = "hold";
       llmRequests = [];
@@ -1534,7 +1534,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     }
   }, 15_000);
 
-  test("verifies end-to-end command approval (allow_always) and no-approve fallback through concord-acp against live Concord API", async () => {
+  test("verifies end-to-end command approval (allow_always) and no-approve fallback through concord-acp against live Werkli API", async () => {
     const sha256 = (value: string) =>
       createHash("sha256").update(value).digest("hex");
 
@@ -1754,7 +1754,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     }
   });
 
-  test("verifies end-to-end parked question resolution via elicitation/create through concord-acp against live Concord API", async () => {
+  test("verifies end-to-end parked question resolution via elicitation/create through concord-acp against live Werkli API", async () => {
     llmMode = "question";
     const driver = createBridgeDriver({
       url: serverUrl,
@@ -3054,7 +3054,7 @@ StatementSync.prototype.run = function (...args) {
   });
 
   test.skipIf(!existsSync(cliPath))(
-    "spawned concord-acp CLI binary connects over real OS stdio to live Concord API",
+    "spawned concord-acp CLI binary connects over real OS stdio to live Werkli API",
     async () => {
       const child = spawn(process.execPath, [cliPath], {
         env: {

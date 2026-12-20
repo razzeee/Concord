@@ -275,7 +275,7 @@ test("participants follow separate child outcomes and reopen a cancelled wait", 
     );
   missingJournal = true;
   await update();
-  await expect(peer.getByText(/Concord retries automatically/)).toBeVisible();
+  await expect(peer.getByText(/Werkli retries automatically/)).toBeVisible();
   missingJournal = false;
   outcomes.set(4, "Needs input");
   await update();

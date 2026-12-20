@@ -212,7 +212,7 @@ integration("durable command approval", () => {
     git("add", "pin");
     git(
       "-c",
-      "user.name=Concord",
+      "user.name=Werkli",
       "-c",
       "user.email=test@example.test",
       "commit",

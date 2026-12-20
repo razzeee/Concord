@@ -119,26 +119,17 @@ export function RequestErrorAlert({
 
 export function Wordmark({ large = false }: { large?: boolean }) {
   return (
-    <span
-      className={`inline-flex items-center font-heading leading-none font-semibold tracking-[-.02em] text-foreground ${large ? "gap-3 text-3xl" : "gap-2.5 text-2xl"}`}
-    >
-      <svg
-        aria-hidden
-        viewBox="0 0 24 24"
-        className={`shrink-0 text-primary ${large ? "size-8" : "size-6"}`}
-      >
-        <path d="M1 12h22" stroke="currentColor" strokeWidth="2" />
-        <circle
-          cx="12"
-          cy="12"
-          r="7"
-          fill="var(--background)"
-          stroke="currentColor"
-          strokeWidth="2.25"
-        />
-        <circle cx="12" cy="12" r="3" fill="var(--pin)" />
-      </svg>
-      Concord
+    <span className={large ? "w-48" : "w-28"}>
+      <img
+        className="dark:hidden"
+        src="/brand/werkli-on-light.svg"
+        alt="Werkli"
+      />
+      <img
+        className="hidden dark:block"
+        src="/brand/werkli-on-dark.svg"
+        alt="Werkli"
+      />
     </span>
   );
 }
@@ -181,7 +172,7 @@ export function useDocumentTitle(
   workspaceName?: string,
 ) {
   useEffect(() => {
-    const parts = [page, workspaceName, "Concord"].filter(Boolean);
+    const parts = [page, workspaceName, "Werkli"].filter(Boolean);
     document.title = parts.join(" · ");
   }, [page, workspaceName]);
 }

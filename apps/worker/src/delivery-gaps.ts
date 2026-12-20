@@ -128,7 +128,7 @@ export async function deliveryGaps(
       artifactId: story.id,
       discrepancy: "missing-acceptance-evidence",
       quote,
-      reason: `No link or relationship connects ${subject} to an active or approved acceptance record. ${checked.length ? `Concord checked: ${checked.map((a) => a.stableId).join(", ")}.` : "Concord found no such records in context/delivery/acceptance-evidence."}`,
+      reason: `No link or relationship connects ${subject} to an active or approved acceptance record. ${checked.length ? `Werkli checked: ${checked.map((a) => a.stableId).join(", ")}.` : "Werkli found no such records in context/delivery/acceptance-evidence."}`,
       assessment: {
         kind: "missing",
         deliveryEvidence,

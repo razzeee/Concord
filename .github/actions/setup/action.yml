@@ -1,4 +1,4 @@
-name: Install Concord dependencies
+name: Install Werkli dependencies
 description: Use the workspace pnpm version and the locked dependency tree.
 runs:
   using: composite

@@ -515,9 +515,7 @@ test.describe("Workspace Import", () => {
     run.browsableRevision = revision;
     await page.goto(receiptUrl);
     await page.reload();
-    await expect(receipt).toContainText(
-      "Concord indexed the imported revision",
-    );
+    await expect(receipt).toContainText("Werkli indexed the imported revision");
     await receipt.getByRole("link", { name: "Browse Code" }).click();
     await expect(
       page.getByRole("link", { name: "src", exact: true }),

@@ -59,7 +59,7 @@ export async function registerApiDocumentation(app: FastifyInstance) {
   await app.register(swagger, {
     openapi: {
       openapi: "3.1.0",
-      info: { title: "Concord API", version: "1.0" },
+      info: { title: "Werkli API", version: "1.0" },
       components: {
         securitySchemes: {
           session: { type: "apiKey", in: "cookie", name: sessionCookieName },

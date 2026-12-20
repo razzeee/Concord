@@ -5536,8 +5536,8 @@ export async function processContextReviewOpening(
       : [];
     pullRequest = await author.ensurePullRequest({
       fullName: prepared.repository.fullName!,
-      title: `Concord context review: ${prepared.draft.artifact.title}`,
-      body: `Review the Concord context draft at \`${prepared.draft.path}\`.\n\n${pullRequestAttribution(requester?.name)}`,
+      title: `Werkli context review: ${prepared.draft.artifact.title}`,
+      body: `Review the Werkli context draft at \`${prepared.draft.path}\`.\n\n${pullRequestAttribution(requester?.name)}`,
       head: prepared.review.headBranch,
       base: prepared.review.targetBranch,
       operationId: prepared.review.operationId,

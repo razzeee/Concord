@@ -209,10 +209,10 @@ export async function createSessionWorktree(input: {
     await runGit(["worktree", "add", "--", worktreePath, input.branch], {
       cwd: barePath,
     });
-    await runGit(["config", "user.name", "Concord Agent"], {
+    await runGit(["config", "user.name", "Werkli Agent"], {
       cwd: worktreePath,
     });
-    await runGit(["config", "user.email", "agent@concord.local"], {
+    await runGit(["config", "user.email", "agent@werkli.invalid"], {
       cwd: worktreePath,
     });
     mkdirSync(dirname(storagePath), { recursive: true });
@@ -1760,7 +1760,7 @@ async function replaceExport(
   }
 }
 
-/** Mirrors a Concord analysis session (events + findings) into AgentsView's native Pi JSONL format so all Concord sessions appear in AgentsView. */
+/** Mirrors a Werkli analysis session (events + findings) into AgentsView's native Pi JSONL format so all Werkli sessions appear in AgentsView. */
 export function syncAnalysisSessionToAgentsView(input: {
   workspaceId: string;
   workspaceSlug?: string | undefined;

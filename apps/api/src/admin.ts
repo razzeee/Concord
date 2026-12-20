@@ -104,7 +104,7 @@ export async function readInvitationPolicy(executor: Pick<Database, "select">) {
     throw new AdminHttpError(
       503,
       "invitations_unavailable",
-      "Concord could not read the invitation setting.",
+      "Werkli could not read the invitation setting.",
     );
   return policy;
 }
@@ -220,7 +220,7 @@ export function registerAdminRoutes(
       throw new AdminHttpError(
         503,
         "signup_unavailable",
-        "Concord could not read the signup setting.",
+        "Werkli could not read the signup setting.",
       );
     return policy;
   });
@@ -283,7 +283,7 @@ export function registerAdminRoutes(
       throw new AdminHttpError(
         503,
         "delivery_failed",
-        "Concord could not send the email. Try again later.",
+        "Werkli could not send the email. Try again later.",
       );
     }
     if (token)
@@ -917,7 +917,7 @@ export function registerAdminRoutes(
             throw new AdminHttpError(
               409,
               "last_administrator",
-              "Concord must retain at least one active administrator",
+              "Werkli must retain at least one active administrator",
             );
           }
         }

@@ -870,7 +870,7 @@ function ExistingProject({
   return (
     <SettingsSection
       title="Connect an existing project"
-      description="Start with public repositories. Concord checks access with the saved token, then reads Git without it. Private repositories stay hidden."
+      description="Start with public repositories. Werkli checks access with the saved token, then reads Git without it. Private repositories stay hidden."
     >
       <div className="flex flex-col gap-4 rounded-lg border bg-card p-5 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1059,7 +1059,7 @@ function GitForgeSection({
         action: "Revert to built-in",
         pending: "Reverting...",
         title: `Revert to built-in ${managedProviderLabel ?? "git host"}?`,
-        suffix: ` Your workspace will return to Concord's built-in ${managedProviderLabel ?? "git"} server.`,
+        suffix: ` Your workspace will return to Werkli's built-in ${managedProviderLabel ?? "git"} server.`,
         toast: `Reverted to built-in ${managedProviderLabel ?? "git host"}`,
       }
     : {
@@ -1075,8 +1075,8 @@ function GitForgeSection({
       title={hostTitle}
       description={
         usingManaged
-          ? `Repositories are hosted on Concord's built-in ${managedProviderLabel ?? "git"} server. Connect an external git host only to import repositories hosted elsewhere.`
-          : "Connect a git host account so Concord can browse repositories and open review pull requests."
+          ? `Repositories are hosted on Werkli's built-in ${managedProviderLabel ?? "git"} server. Connect an external git host only to import repositories hosted elsewhere.`
+          : "Connect a git host account so Werkli can browse repositories and open review pull requests."
       }
       badge={
         <StatusPill

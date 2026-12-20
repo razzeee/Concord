@@ -244,7 +244,7 @@ describe("ACP stdio framing and initialize", () => {
           },
           agentInfo: {
             name: "concord-acp",
-            title: "Concord Workbench",
+            title: "Werkli Workbench",
             version: "0.0.0",
           },
           authMethods: [],
@@ -726,7 +726,7 @@ describe("ACP session/list", () => {
     }
   });
 
-  test("returns clear ACP auth error when Concord rejects the token", async () => {
+  test("returns clear ACP auth error when Werkli rejects the token", async () => {
     const fake = await startFakeConcordServer({
       authStatus: {
         status: 401,
@@ -1200,7 +1200,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
             {
               id: "model",
               name: "Model",
-              description: "Authorized Concord agent profile and model",
+              description: "Authorized Werkli agent profile and model",
               category: "model",
               type: "select",
               currentValue: botProfileId,
@@ -2947,7 +2947,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     }
   });
 
-  test("sends session/request_permission with allow_once, allow_always, and reject_once for waiting_for_approval commands and forwards decisions to Concord", async () => {
+  test("sends session/request_permission with allow_once, allow_always, and reject_once for waiting_for_approval commands and forwards decisions to Werkli", async () => {
     const threadId = "10000000-0000-4000-8000-000000000055";
     const reviewCalls: Array<{
       sessionId: string;

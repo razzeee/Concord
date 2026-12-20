@@ -59,7 +59,7 @@ To enable editing guests, set both image variables on every API instance and res
 
 Route collaborators on a thread to the same API process. Only the process that holds the [editing guest lock](../packages/agents/src/workbench-guest.ts) can serve it. Close the session before moving a thread. Remove ignored files and populated submodules before enrollment. Once enrolled, the thread requires a guest to open the session, list skills or publish changes.
 
-Pi writes in the guest. Concord checks for concurrent edits and updates the thread's Git copy before confirming a write. A command request freezes that copy and the pinned base outside the guest. The runner checks the restored diff before claiming the command. The receipt compares the final files with the pinned base. Command writes never update the thread. Each compressed archive can use 20 MiB and expand to 128 MiB. The shared store admits up to 8 GiB of captures. Retain captures until their reviews and executions finish.
+Pi writes in the guest. Werkli checks for concurrent edits and updates the thread's Git copy before confirming a write. A command request freezes that copy and the pinned base outside the guest. The runner checks the restored diff before claiming the command. The receipt compares the final files with the pinned base. Command writes never update the thread. Each compressed archive can use 20 MiB and expand to 128 MiB. The shared store admits up to 8 GiB of captures. Retain captures until their reviews and executions finish.
 
 ## Exploratory previews
 

@@ -1,0 +1,32 @@
+# Werkli branding
+
+Use the [original SVGs](../apps/web/public/brand/) for new artwork. The lettering consists of paths, so you can open the files in a vector editor without installing a font. Keep the proportions and the space between the sparrow and the lettering.
+
+## Choose the artwork
+
+| Artwork              | Light background                                                        | Dark background                                                         | Where to use it                                                                                       |
+| -------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Horizontal logo      | [Outlined bird](../apps/web/public/brand/werkli-on-light.svg)           | [Cream bird](../apps/web/public/brand/werkli-on-dark.svg)               | Sign-in screen, workspace header and README. Use this when the name needs to be visible.              |
+| Sparrow              | [Outlined](../apps/web/public/brand/werkli-mark-on-light.svg)           | [Cream](../apps/web/public/brand/werkli-mark-on-dark.svg)               | Compact spaces where the name already appears nearby.                                                 |
+| Wordmark             | [Pine lettering](../apps/web/public/brand/werkli-wordmark-on-light.svg) | [Cream lettering](../apps/web/public/brand/werkli-wordmark-on-dark.svg) | Text-only layouts or artwork that already includes the sparrow.                                       |
+| Mascot               | [Outlined](../apps/web/public/brand/werkli-mascot-on-light.svg)         | [Cream](../apps/web/public/brand/werkli-mascot-on-dark.svg)             | The perched bird welcomes people to an empty workspace list. Use it for onboarding and illustrations. |
+| Single-color logo    | [Black](../apps/web/public/brand/werkli-black.svg)                      | [White](../apps/web/public/brand/werkli-white.svg)                      | Single-ink printing and monochrome backgrounds.                                                       |
+| Single-color sparrow | [Black](../apps/web/public/brand/werkli-mark-black.svg)                 | [White](../apps/web/public/brand/werkli-mark-white.svg)                 | Stamps and other small single-ink applications.                                                       |
+
+![Werkli app icon](../apps/web/public/brand/werkli-icon.svg)
+
+Use the [app icon](../apps/web/public/brand/werkli-icon.svg) when the background is unknown. The pine square keeps the cream bird visible. Export it at [64 pixels](../apps/web/public/brand/werkli-icon-64.png) for email and [180 pixels](../apps/web/public/brand/werkli-icon-180.png) for the Apple touch icon.
+
+Use the [favicon](../apps/web/public/brand/werkli-favicon.svg) for browser tabs. The larger eye and single-color wing stay legible at 16 pixels. When the favicon changes, regenerate [favicon.ico](../apps/web/public/favicon.ico) with 16, 24, 32 and 48 pixel images.
+
+## Color and accessibility
+
+The sparrow uses pine `#0B463D`, cream `#FFF1CF`, mint `#ACEEB7`, green `#58D3A1`, orange `#FA9951` and gold `#FFB940`. The light logo uses `#103C36` for the lettering and `#E76D2D` for the feather above the i.
+
+The default app theme uses pine for actions and focus rings in light mode and green in dark mode. Choose the logo for the background behind the image. In the app, follow the active account theme. Give the logo the accessible name "Werkli". Use an empty alt attribute for decorative illustrations or an icon beside the visible name.
+
+On the [error pages](../apps/web/src/components/error-page.tsx), the sparrow [chases a runaway page](../apps/web/public/brand/werkli-404.webp) for 404 and [unplugs the server](../apps/web/public/brand/werkli-500.webp) for 500. Each animation plays once. For reduced motion, use the final pose from the editable [404](../apps/web/public/brand/werkli-404.svg) and [500](../apps/web/public/brand/werkli-500.svg) illustrations.
+
+## Existing installations
+
+Werkli was previously called Concord. Keep the `CONCORD_` environment variables, `@concord` package names, `concord-acp` command, image names and `X-Concord-` headers when configuring an installation. Existing theme files still import.

@@ -103,7 +103,7 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
         className="motion-safe:animate-in motion-safe:fade-in"
       >
         {!scheduleActive
-          ? "The Schedule is inactive. Concord skips deliveries."
+          ? "The Schedule is inactive. Werkli skips deliveries."
           : active
             ? "Delivery is active. Send signed events to:"
             : "Delivery is off. Send a signed sample to preview the agent input without starting a Run."}
@@ -244,7 +244,7 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
               {!active && (
                 <>
                   <p>
-                    Approve these fields and tool restrictions. Concord skips
+                    Approve these fields and tool restrictions. Werkli skips
                     events while delivery is paused or another Run is active.
                   </p>
                   <Button

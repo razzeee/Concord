@@ -196,7 +196,7 @@ describe("GitLab v4 mock HTTP server integration", () => {
 
     const mr = await provider.ensurePullRequest({
       fullName: "acme/platform/context",
-      title: "Concord context review: Story",
+      title: "Werkli context review: Story",
       body: "Review draft",
       head: "concord/draft-1",
       base: "main",

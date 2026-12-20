@@ -765,7 +765,7 @@ export function createGitLabProvider(
               "git_forge_webhook_blocked",
               undefined,
               detail ||
-                "GitLab rejected the webhook URL. Allow local network webhook requests in GitLab Admin settings if Concord runs on an internal network.",
+                "GitLab rejected the webhook URL. Allow local network webhook requests in GitLab Admin settings if Werkli runs on an internal network.",
             );
           }
           throw new GitForgeError("git_forge_unavailable", undefined, detail);

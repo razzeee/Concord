@@ -116,28 +116,28 @@ export const CONCORD_DEFAULT_LIGHT: ThemeColors = {
   popoverForeground: "#0f172a",
   border: "#dde3ee",
   input: "#79879b",
-  ring: "#1d4ed8",
-  primary: "#1d4ed8",
+  ring: "#0b463d",
+  primary: "#0b463d",
   primaryForeground: "#ffffff",
   secondary: "#eef1f6",
   secondaryForeground: "#1e293b",
   muted: "#f1f4f9",
   mutedForeground: "#526075",
-  accent: "#e8eef8",
+  accent: "#e0efe8",
   accentForeground: "#0f172a",
   destructive: "#c81e1e",
   success: "#15803d",
   warning: "#b45309",
   pin: "#9a5b07",
   pinSurface: "#fef3c7",
-  sidebar: "#f1f3f8",
+  sidebar: "#eef5f1",
   sidebarForeground: "#0f172a",
-  sidebarPrimary: "#1d4ed8",
+  sidebarPrimary: "#0b463d",
   sidebarPrimaryForeground: "#ffffff",
-  sidebarAccent: "#e4e9f2",
+  sidebarAccent: "#dcebe4",
   sidebarAccentForeground: "#0f172a",
   sidebarBorder: "#dde3ee",
-  sidebarRing: "#1d4ed8",
+  sidebarRing: "#0b463d",
 };
 
 export const CONCORD_DEFAULT_DARK: ThemeColors = {
@@ -149,34 +149,34 @@ export const CONCORD_DEFAULT_DARK: ThemeColors = {
   popoverForeground: "#eef2f7",
   border: "#252e3d",
   input: "#6e7e94",
-  ring: "#60a5fa",
-  primary: "#60a5fa",
+  ring: "#58d3a1",
+  primary: "#58d3a1",
   primaryForeground: "#0a101d",
   secondary: "#1d2430",
   secondaryForeground: "#e2e8f0",
   muted: "#181e28",
   mutedForeground: "#94a3b8",
-  accent: "#1f2836",
+  accent: "#18342e",
   accentForeground: "#f8fafc",
   destructive: "#f87171",
   success: "#4ade80",
   warning: "#fbbf24",
   pin: "#fbbf24",
   pinSurface: "#2e2412",
-  sidebar: "#0b0e13",
+  sidebar: "#0b1917",
   sidebarForeground: "#eef2f7",
-  sidebarPrimary: "#60a5fa",
+  sidebarPrimary: "#58d3a1",
   sidebarPrimaryForeground: "#0a101d",
-  sidebarAccent: "#19202c",
+  sidebarAccent: "#17332d",
   sidebarAccentForeground: "#f8fafc",
   sidebarBorder: "#1f2735",
-  sidebarRing: "#60a5fa",
+  sidebarRing: "#58d3a1",
 };
 
 export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "default",
-    label: "Concord Default",
+    label: "Werkli Default",
     light: CONCORD_DEFAULT_LIGHT,
     dark: CONCORD_DEFAULT_DARK,
   },
@@ -734,7 +734,7 @@ export function getThemeLabel(
 ): string {
   const builtin = builtinMap.get(themeId);
   if (builtin) return builtin.label;
-  return customThemes.find((t) => t.id === themeId)?.name ?? "Concord Default";
+  return customThemes.find((t) => t.id === themeId)?.name ?? "Werkli Default";
 }
 
 const CHART_CSS_VAR_KEYS: ReadonlyArray<readonly [string, ThemeColorKey]> = [

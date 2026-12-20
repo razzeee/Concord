@@ -113,7 +113,7 @@ const directory = join(
 function secret(origin, id, input) {
   if (!process.env.DBUS_SESSION_BUS_ADDRESS) return;
   const command = input
-    ? ["store", "--label=Concord Personal runner"]
+    ? ["store", "--label=Werkli Personal runner"]
     : ["lookup"];
   const result = spawnSync(
     "secret-tool",
@@ -460,7 +460,7 @@ function acceptTurn(device, lease, state) {
       state.sent,
     );
     console.error(
-      "Concord refused a result. The work remains unsynchronized on this Runner.",
+      "Werkli refused a result. The work remains unsynchronized on this Runner.",
     );
   }
   const turn = lease.turn;

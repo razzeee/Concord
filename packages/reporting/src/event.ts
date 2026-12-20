@@ -126,7 +126,7 @@ export function exceptionFilter(
               exception.type && errorTypes.has(exception.type)
                 ? exception.type
                 : "Error",
-            value: `Concord ${service} exception`,
+            value: `Werkli ${service} exception`,
             stacktrace: { frames },
           },
         ],

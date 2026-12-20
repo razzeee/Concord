@@ -250,7 +250,7 @@ function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
         <h3 className="text-sm font-semibold">Delete workspace</h3>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
           Everyone loses access immediately. Owners have 30 days to recover the
-          workspace before Concord permanently deletes it.
+          workspace before Werkli permanently deletes it.
         </p>
       </div>
       <Dialog
@@ -278,7 +278,7 @@ function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
               Delete {workspace.name}?
             </DialogTitle>
             <DialogDescription className="wrap-anywhere">
-              Everyone will lose access to /{workspace.slug}. Concord will stop
+              Everyone will lose access to /{workspace.slug}. Werkli will stop
               work, pause schedules and revoke access tokens.
             </DialogDescription>
           </DialogHeader>
@@ -1055,7 +1055,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
         {stories.data?.length || progress.data || confirmed ? (
           <p>
             Anyone with the link can read public revisions and their
-            attachments. Withdrawal removes them from Concord. Copies in public
+            attachments. Withdrawal removes them from Werkli. Copies in public
             Git or elsewhere remain available.
           </p>
         ) : null}
@@ -1175,7 +1175,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
             <AlertDescription>
               {result.warnings.includes("attachment") ? (
                 <p>
-                  Concord could not preview every attachment. Check the files or
+                  Werkli could not preview every attachment. Check the files or
                   exclude the document before confirming. You can preview up to
                   eight local PNG, JPEG or WebP images, each up to 512 KiB
                   before and after conversion.
@@ -1194,7 +1194,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
               ) : null}
               {result.warnings.includes("references") ? (
                 <p>
-                  Concord omitted private references and unsupported content.
+                  Werkli omitted private references and unsupported content.
                 </p>
               ) : null}
             </AlertDescription>

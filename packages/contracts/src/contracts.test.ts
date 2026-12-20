@@ -133,7 +133,7 @@ describe("workspace contract", () => {
 
   it("reports both missing core and repeated capabilities", () => {
     const result = createWorkspaceSchema.safeParse({
-      name: "Concord",
+      name: "Werkli",
       slug: "concord",
       capabilities: ["product", "product"],
     });
@@ -241,7 +241,7 @@ describe("workspace contract", () => {
 
     const workspace = {
       id: crypto.randomUUID(),
-      name: "Concord",
+      name: "Werkli",
       slug: "concord",
       capabilities: ["core"],
       roles: ["admin"],

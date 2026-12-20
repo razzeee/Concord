@@ -541,7 +541,7 @@ function UserPenpotCounterpartCard({
         </div>
         <CardDescription>
           {account
-            ? `Signed in to Penpot as ${account.penpotFullname} (${account.penpotEmail}). Every Concord user uses their own Penpot counterpart.`
+            ? `Signed in to Penpot as ${account.penpotFullname} (${account.penpotEmail}). Every Werkli user uses their own Penpot counterpart.`
             : "Create your personal Penpot counterpart account so your edits and comments in Penpot are attributed to you."}
         </CardDescription>
         <CardAction className="flex flex-wrap items-center gap-2">
@@ -910,7 +910,7 @@ function ConnectionControls({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/80 bg-muted/30 p-4">
           <div className="min-w-0">
             <p className="text-sm font-medium">
-              Use Concord&apos;s built-in Penpot
+              Use Werkli&apos;s built-in Penpot
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
               Automatically connect this workspace to the local Penpot instance

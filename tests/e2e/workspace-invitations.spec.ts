@@ -120,7 +120,7 @@ test("an invited Product owner reconciles concurrent Story edits until the assig
   const invite = form.getByRole("button", { name: "Invite member" });
   await invite.click();
   await expect(
-    page.getByLabel("Notifications").getByText("Invitation sent in Concord"),
+    page.getByLabel("Notifications").getByText("Invitation sent in Werkli"),
   ).toBeVisible();
   await writer.goto("/");
   const preview = writer.getByRole("region", { name: "Workspace invitations" });

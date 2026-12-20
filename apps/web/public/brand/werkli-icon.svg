@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><title>Werkli</title>
+<rect width="128" height="128" rx="31" fill="#0B463D"/>
+<path fill="#FFB940" d="M96 35 118 44 96 55Z"/>
+<path fill="#FFF1CF" d="M33 87C61 86 76 66 76 44L48 47C52 29 63 18 78 18C94 18 104 31 104 46Q100 54 102 63C105 86 86 104 63 104Q44 104 33 87Z"/>
+<path fill="#FA9951" d="M48 47C52 29 63 18 78 18C91 18 99 26 102 36Q82 26 62 47Z"/>
+<circle fill="#0B463D" cx="87" cy="44" r="5.5"/>
+<path fill="#FA9951" d="M76 57Q82 52 90 55Q86 65 76 57Z"/>
+<path fill="#58D3A1" d="M9 89 26 58Q38 36 66 43Q74 45 68 58Q61 75 37 78L16 100 19 88Z"/>
+<path fill="#ACEEB7" d="M9 89 26 58Q38 36 66 43Q74 45 68 53Q62 61 47 59L29 78 34 66 19 88Z"/>
+</svg>

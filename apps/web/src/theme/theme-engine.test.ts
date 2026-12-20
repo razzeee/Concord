@@ -148,7 +148,7 @@ describe("built-in programmer presets", () => {
   });
 });
 
-describe("VS Code and Concord JSON theme importer", () => {
+describe("VS Code and Werkli JSON theme importer", () => {
   it("imports VS Code JSONC themes with comments, trailing commas, and alpha colors", () => {
     const vscodeJsonc = `{
       // Sample VS Code theme with comments and trailing commas
@@ -186,7 +186,7 @@ describe("VS Code and Concord JSON theme importer", () => {
     ).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("round-trips exported Concord theme JSON and avoids ID collisions", () => {
+  it("round-trips exported Werkli theme JSON and avoids ID collisions", () => {
     const base = deriveThemeColors("light", "#fdf6e3", "#268bd2");
     const exported = exportConcordTheme({
       id: "solarized-custom",

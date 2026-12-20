@@ -92,7 +92,7 @@ function parseConcordTheme(
   if (!validated.success) {
     return {
       ok: false,
-      error: `Invalid Concord theme file: ${validated.error.issues[0]?.message ?? "schema mismatch"}`,
+      error: `Invalid Werkli theme file: ${validated.error.issues[0]?.message ?? "schema mismatch"}`,
     };
   }
   return { ok: true, theme: validated.data, source: "concord" };
@@ -113,7 +113,7 @@ function parseVsCodeTheme(
     return {
       ok: false,
       error:
-        'No usable color definitions found. Expected a VS Code color theme with valid hex colors in "colors" or a Concord v1 theme file.',
+        'No usable color definitions found. Expected a VS Code color theme with valid hex colors in "colors" or a Werkli v1 theme file.',
     };
   }
 

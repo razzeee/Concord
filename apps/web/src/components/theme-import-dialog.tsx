@@ -58,7 +58,7 @@ export function ThemeImportDialog({
     setFileError(null);
     const derivedName =
       file.name
-        .replace(/(\.concord-theme|-color-theme)?\.jsonc?$/i, "")
+        .replace(/(\.(?:concord|werkli)-theme|-color-theme)?\.jsonc?$/i, "")
         .replace(/[-_]+/g, " ")
         .trim() || "Imported Theme";
     setFileNameHint(derivedName);
@@ -111,7 +111,7 @@ export function ThemeImportDialog({
           <DialogTitle>Import color theme</DialogTitle>
           <DialogDescription>
             Upload or paste a VS Code <code>*-color-theme.json</code> (comments
-            and trailing commas supported) or a Concord theme file.
+            and trailing commas supported) or a Werkli theme file.
           </DialogDescription>
         </DialogHeader>
 
@@ -184,7 +184,7 @@ export function ThemeImportDialog({
                   <Badge variant="secondary">
                     {parsed.source === "vscode"
                       ? "VS Code theme"
-                      : "Concord theme"}
+                      : "Werkli theme"}
                   </Badge>
                   <Badge variant="outline" className="capitalize">
                     {parsed.theme.appearance}

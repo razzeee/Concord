@@ -1,6 +1,6 @@
 # Domain docs
 
-This file tells engineering skills how to read Concord's domain documentation before exploring the codebase.
+This file tells engineering skills how to read Werkli's domain documentation before exploring the codebase.
 
 ## Before exploring
 
@@ -13,7 +13,7 @@ If these files do not exist, proceed silently. Do not flag their absence or prop
 
 ## File structure
 
-Concord uses a multi-context layout:
+Werkli uses a multi-context layout:
 
 ```
 /

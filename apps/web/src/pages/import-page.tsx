@@ -83,7 +83,7 @@ function indexStatusLabel(
   errorCode: string | null,
 ) {
   if (!status) return null;
-  if (status === "completed") return "Concord indexed the imported revision.";
+  if (status === "completed") return "Werkli indexed the imported revision.";
   if (status === "failed") {
     return errorCode === "snapshot_too_large"
       ? "Code import succeeded. The imported snapshot exceeded the indexing limit."
@@ -1105,7 +1105,7 @@ export function ImportPageView({
                             </>
                           ) : (
                             <>
-                              Concord could not verify this import.{" "}
+                              Werkli could not verify this import.{" "}
                               <Link
                                 to="/$workspaceSlug/repositories"
                                 params={{ workspaceSlug: workspace.slug }}

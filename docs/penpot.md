@@ -29,14 +29,14 @@ docker compose -p concord-penpot-acceptance -f compose.penpot-test.yaml ps
 bash scripts/penpot-acceptance.sh down
 ```
 
-Retaining the deployment leaves Penpot, the databases, Redis, and an idle Node runner. The test closes the Concord API listener when it finishes. Rerun the shell entry point, not the JavaScript file, to start another acceptance run with clean databases.
+Retaining the deployment leaves Penpot, the databases, Redis, and an idle Node runner. The test closes the Werkli API listener when it finishes. Rerun the shell entry point, not the JavaScript file, to start another acceptance run with clean databases.
 
 ## Isolation and configuration
 
 - The stack publishes no host ports. Neither PostgreSQL service is reachable through port 55439.
 - `concord-penpot-test-db` belongs to the separate database integration suites. This runner never connects to, truncates, stops, or removes it.
 - All service, network and volume names belong to `concord-penpot-acceptance`. Cleanup does not use Docker prune or the normal `compose.yaml`; unrelated `backend-*` containers are untouched.
-- Penpot backend, frontend, and exporter use the same image tag. Backend and exporter share Redis; Penpot and Concord have separate PostgreSQL 19 databases. Concord applies the checked-in baseline.
+- Penpot backend, frontend, and exporter use the same image tag. Backend and exporter share Redis; Penpot and Werkli have separate PostgreSQL 19 databases. Werkli applies the checked-in baseline.
 - Flags enable registration, password login, access tokens and webhooks. The optional Penpot admin console and telemetry are disabled. Email verification and secure cookies are disabled for this private HTTP deployment.
 - The public URI is `http://penpot-frontend:8080`. Native callbacks go to `http://receiver:3000` on the project network.
 - `PENPOT_SSRF_ALLOWED_HOSTS=receiver` permits that exact callback hostname. It does not disable SSRF checks globally or allow all private-network destinations.
@@ -49,8 +49,8 @@ The runner uses JSON RPC at `/api/main/methods/<method>`, with `Accept: applicat
 1. `prepare-register-profile`, `register-profile`, and `login-with-password` create a random test account and obtain its session cookie.
 2. `create-access-token` creates a real PAT. Subsequent calls authenticate with `Authorization: Token <PAT>`.
 3. `create-file` uses the profile's default project. `update-file` creates a board with `add-obj`, a flow with `set-flow`, and a component definition with `add-component`. The main component instance is the new board. Penpot validates and persists these changes; the test does not insert serialized design documents into SQL.
-4. `create-file-snapshot` creates the labelled, user-saved version used by historical provider reads and retained Concord evidence.
-5. Concord's admin API saves the encrypted PAT, selects the file and rotates a random callback secret. Penpot's `create-webhook` performs a real HEAD request to this URL. `update-webhook` explicitly sets `isActive: true` before testing delivery.
+4. `create-file-snapshot` creates the labelled, user-saved version used by historical provider reads and retained Werkli evidence.
+5. Werkli's admin API saves the encrypted PAT, selects the file and rotates a random callback secret. Penpot's `create-webhook` performs a real HEAD request to this URL. `update-webhook` explicitly sets `isActive: true` before testing delivery.
 
 Explicit activation matters: the 2.17.2 `create-webhook` handler passes a nullable `is-active` value to its insert, and webhook lookup requires `is_active=true`. Creating a URL without activating it passed HEAD validation but did not produce a POST in the initial qualification attempt.
 
@@ -81,7 +81,7 @@ The inspected tag resolved to source commit `1d2c37e52c733f74017d90b0fd1ae2d074a
 - Directs import writes beneath an existing regular file to force a filesystem error. The first two attempts reject with `penpot_storage_unavailable`; the third reaches `failed`. All three retain the prior current snapshot and original evidence checksums. Admin-requested retry through the API then imports the new revision into the working artifact directory and returns to `current`.
 - Checks production logs for the absence of the PAT and callback bearer secret, and audit rows for the absence of the callback secret.
 
-The callback URL is a bearer credential, not a signed payload. Native Penpot supplies neither a signature nor a stable delivery-ID header. Concord authenticates the URL and deduplicates exact payload bytes; polling and revision-aware imports reconcile notifications with different payloads.
+The callback URL is a bearer credential, not a signed payload. Native Penpot supplies neither a signature nor a stable delivery-ID header. Werkli authenticates the URL and deduplicates exact payload bytes; polling and revision-aware imports reconcile notifications with different payloads.
 
 This runner qualifies the API, durable outbox records, provider, exported worker handlers and real object storage together. It intentionally invokes worker handlers directly to control retry attempts. It does **not** claim to test pg-boss dispatch timing, process-crash recovery, the normal compose stack, browser UI, or every database-fixture test case. Those remain separate suites.
 
@@ -106,7 +106,7 @@ PASS callback/PAT log redaction and credential-free audit events
 PASS disposable live Penpot 2.17.2 acceptance
 ```
 
-The final disposable file was `b9a78466-d5eb-8106-8008-984d08c8e95c`. The preceding successful run observed a native delivery delay of 128334ms. No Concord provider changes were needed. No integration failure remains in this runner.
+The final disposable file was `b9a78466-d5eb-8106-8008-984d08c8e95c`. The preceding successful run observed a native delivery delay of 128334ms. No Werkli provider changes were needed. No integration failure remains in this runner.
 
 Pulled image digests during qualification:
 

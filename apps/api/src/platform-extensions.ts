@@ -7758,7 +7758,7 @@ export function registerPlatformExtensionRoutes(
                 expectedHeadRevision: body.expectedHeadRevision,
                 strategy,
                 deleteBranch,
-                message: `Merged via Concord (#${prNumber})`,
+                message: `Merged via Werkli (#${prNumber})`,
               });
             } catch (error) {
               const current = await provider
@@ -9250,7 +9250,7 @@ export function registerPlatformExtensionRoutes(
             actor?.kind === "user" &&
             !idSchema.safeParse(actor.userId).success
           ) {
-            return mcpError("Invalid acting user for Concord MCP tool call.");
+            return mcpError("Invalid acting user for Werkli MCP tool call.");
           }
           const requesterId =
             actor?.kind === "user" ? actor.userId : thread.createdByUserId;
@@ -9274,7 +9274,7 @@ export function registerPlatformExtensionRoutes(
           ]);
           if (!actorUser || !access) {
             return mcpError(
-              "Workspace membership is required to call Concord MCP tools.",
+              "Workspace membership is required to call Werkli MCP tools.",
             );
           }
           const read = reads.find((entry) => entry.name === toolName);
@@ -10009,7 +10009,7 @@ export function registerPlatformExtensionRoutes(
               id: row.actorId,
               name: row.actorName ?? "Workspace member",
             }
-          : { id: "system", name: "Concord" },
+          : { id: "system", name: "Werkli" },
     }));
   });
 
@@ -15116,7 +15116,7 @@ export function registerPlatformExtensionRoutes(
           throw new ExtensionHttpError(
             409,
             "review_branch_unavailable",
-            "Push this change on the Git host. Concord can update only a review branch in the connected repository.",
+            "Push this change on the Git host. Werkli can update only a review branch in the connected repository.",
           );
         if (
           !existingPr?.headSha ||
@@ -15445,7 +15445,7 @@ export function registerPlatformExtensionRoutes(
             throw new ExtensionHttpError(
               409,
               "commit_changed",
-              "The working copy changed while Concord prepared the commit. Try pushing again.",
+              "The working copy changed while Werkli prepared the commit. Try pushing again.",
             );
           if (error instanceof WorkbenchReviewHeadChangedError)
             throw new ExtensionHttpError(
@@ -18459,7 +18459,11 @@ export function registerPlatformExtensionRoutes(
         result: {
           protocolVersion: "2025-03-26",
           capabilities: { tools: {} },
-          serverInfo: { name: "concord-mcp", version: "0.1.0" },
+          serverInfo: {
+            name: "concord-mcp",
+            title: "Werkli MCP",
+            version: "0.1.0",
+          },
         },
       };
     }

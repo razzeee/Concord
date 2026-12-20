@@ -1292,8 +1292,7 @@ export function NewDocumentDraftPage({
           </div>
           {ready && canCreateDraft && (
             <p className="max-w-[68ch] text-sm text-muted-foreground">
-              Concord generates the Git file path and document ID from the
-              title.
+              Werkli generates the Git file path and document ID from the title.
             </p>
           )}
         </header>

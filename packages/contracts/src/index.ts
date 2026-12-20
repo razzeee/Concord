@@ -3960,6 +3960,7 @@ export const threadToolsSchema = z.object({
         "Remote",
         "Workbench",
         "Concord",
+        "Werkli",
         "Repository skill",
         "Workspace skill",
       ]),

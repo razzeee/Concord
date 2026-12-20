@@ -55,18 +55,18 @@ diffs-container {
   --card-foreground: #0f172a;
   --popover: #ffffff;
   --popover-foreground: #0f172a;
-  --primary: #1d4ed8;
+  --primary: #0b463d;
   --primary-foreground: #ffffff;
   --secondary: #eef1f6;
   --secondary-foreground: #1e293b;
   --muted: #f1f4f9;
   --muted-foreground: #526075;
-  --accent: #e8eef8;
+  --accent: #e0efe8;
   --accent-foreground: #0f172a;
   --destructive: #c81e1e;
   --border: #dde3ee;
   --input: #79879b;
-  --ring: #1d4ed8;
+  --ring: #0b463d;
   --success: #15803d;
   --warning: #b45309;
   --pin: #9a5b07;
@@ -77,39 +77,14 @@ diffs-container {
   --chart-4: #c81e1e;
   --chart-5: #64748b;
   --radius: 0.5rem;
-  --sidebar: #f1f3f8;
+  --sidebar: #eef5f1;
   --sidebar-foreground: #0f172a;
-  --sidebar-primary: #1d4ed8;
+  --sidebar-primary: #0b463d;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e4e9f2;
+  --sidebar-accent: #dcebe4;
   --sidebar-accent-foreground: #0f172a;
   --sidebar-border: #dde3ee;
-  --sidebar-ring: #1d4ed8;
-}
-
-.error-illustration {
-  --goose-outline: var(--color-slate-800);
-  --goose-feathers: var(--color-white);
-  --goose-shadow: var(--color-slate-200);
-  --goose-detail: var(--color-slate-500);
-  --goose-beak: var(--color-orange-400);
-  --goose-foot-detail: var(--color-orange-700);
-  --goose-cheek: var(--color-orange-200);
-  --goose-sweat: var(--color-sky-400);
-  --illustration-ink: var(--color-slate-900);
-  --rack-top: var(--color-slate-300);
-  --rack-side: var(--color-slate-500);
-  --rack-frame: var(--color-slate-800);
-  --rack-panel: var(--color-slate-600);
-  --rack-highlight: var(--color-slate-400);
-  --rack-socket: var(--color-slate-950);
-  --rack-contacts: var(--color-amber-300);
-  --rack-online: var(--color-teal-300);
-  --rack-warning: var(--color-orange-400);
-  --plug-shell: var(--color-sky-100);
-  --plug-contacts: var(--color-amber-600);
-  --held-cable: var(--color-violet-400);
-  --trailing-cable: var(--color-sky-400);
+  --sidebar-ring: #0b463d;
 }
 
 .dark {
@@ -119,18 +94,18 @@ diffs-container {
   --card-foreground: #eef2f7;
   --popover: #151a22;
   --popover-foreground: #eef2f7;
-  --primary: #60a5fa;
+  --primary: #58d3a1;
   --primary-foreground: #0a101d;
   --secondary: #1d2430;
   --secondary-foreground: #e2e8f0;
   --muted: #181e28;
   --muted-foreground: #94a3b8;
-  --accent: #1f2836;
+  --accent: #18342e;
   --accent-foreground: #f8fafc;
   --destructive: #f87171;
   --border: #252e3d;
   --input: #6e7e94;
-  --ring: #60a5fa;
+  --ring: #58d3a1;
   --success: #4ade80;
   --warning: #fbbf24;
   --pin: #fbbf24;
@@ -140,14 +115,14 @@ diffs-container {
   --chart-3: #fbbf24;
   --chart-4: #f87171;
   --chart-5: #94a3b8;
-  --sidebar: #0b0e13;
+  --sidebar: #0b1917;
   --sidebar-foreground: #eef2f7;
-  --sidebar-primary: #60a5fa;
+  --sidebar-primary: #58d3a1;
   --sidebar-primary-foreground: #0a101d;
-  --sidebar-accent: #19202c;
+  --sidebar-accent: #17332d;
   --sidebar-accent-foreground: #f8fafc;
   --sidebar-border: #1f2735;
-  --sidebar-ring: #60a5fa;
+  --sidebar-ring: #58d3a1;
 }
 
 @theme inline {

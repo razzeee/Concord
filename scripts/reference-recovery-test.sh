@@ -36,7 +36,7 @@ for package in apps/api apps/worker apps/runner packages/*; do
 done
 pnpm --dir "$base" --filter @concord/api... --filter @concord/worker... --filter @concord/runner... build
 cp scripts/reference-recovery-{artifacts,workbench}-test.mjs "$base/scripts/"
-gpg --batch --passphrase '' --quick-gen-key 'Concord restore fixture' default default 1d
+gpg --batch --passphrase '' --quick-gen-key 'Werkli restore fixture' default default 1d
 fingerprint=$(gpg --with-colons --list-secret-keys | awk -F: '$1=="fpr" && !found {print $10; found=1}')
 gpg --export "$fingerprint" > "$dir/signers.gpg"
 echo "REPOSITORY_ENCRYPTION_KEY=$(openssl rand -base64 32)" > "$dir/source.env"

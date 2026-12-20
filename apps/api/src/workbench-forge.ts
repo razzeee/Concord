@@ -148,7 +148,7 @@ const tools = [
   ],
   [
     "create_forge_issue",
-    "Create an external forge issue only when the user explicitly requests one. For internal tracking use a Concord Story draft. Reuse requestId on retries.",
+    "Create an external forge issue only when the user explicitly requests one. For internal tracking use a Werkli Story draft. Reuse requestId on retries.",
     createIssue,
     false,
   ],

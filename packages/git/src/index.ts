@@ -27,7 +27,7 @@ import {
 export function concordCommitAuthor(displayName: string) {
   return {
     name: sharedDisplayNameSchema.parse(displayName),
-    email: "concord@concord.invalid",
+    email: "werkli@werkli.invalid",
   };
 }
 

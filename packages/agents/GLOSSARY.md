@@ -26,7 +26,7 @@ An execution resource that advertises the operations it can perform. Its owner m
 A **Runner** owned by an individual.
 
 **Organization runner**:
-A **Runner** owned by a Concord organization independently of the person who registered it.
+A **Runner** owned by a Werkli organization independently of the person who registered it.
 
 **Instance runner**:
 A **Runner** managed by the installation operator. Availability can cover the whole installation or selected participants.
