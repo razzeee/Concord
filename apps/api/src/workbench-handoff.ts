@@ -340,7 +340,7 @@ export async function handoff(
   const digest = fingerprint(reverse ? "undo" : head);
   if (input.applyDigest && input.applyDigest !== digest)
     throw new Error("The handoff changed. Preview it again.");
-  const dir = await mkdtemp(join(tmpdir(), "concord-handoff-"));
+  const dir = await mkdtemp(join(tmpdir(), "werkli-handoff-"));
   try {
     const file = join(dir, "changes.patch");
     await writeFile(file, patch, { mode: 0o600 });

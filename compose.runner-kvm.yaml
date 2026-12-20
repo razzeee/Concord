@@ -5,12 +5,12 @@ services:
     group_add:
       - "${KVM_GID:?Set the numeric group of /dev/kvm}"
     environment:
-      WERKLI_WORKBENCH_GUEST_DIR: /opt/concord/image
+      WERKLI_WORKBENCH_GUEST_DIR: /opt/werkli/image
       WERKLI_WORKBENCH_GUEST_SHA256: ${WERKLI_WORKBENCH_GUEST_SHA256:?Set trusted guest digests}
     volumes:
       - type: bind
         source: ${WERKLI_WORKBENCH_GUEST_DIR:?Set the absolute guest image directory}
-        target: /opt/concord/image
+        target: /opt/werkli/image
         read_only: true
         bind:
           create_host_path: false

@@ -59,7 +59,7 @@ import {
 } from "@/account-settings-sections";
 import { ThemeImportDialog } from "@/components/theme-import-dialog";
 import { ThemePreviewCard } from "@/components/theme-preview-card";
-import { exportConcordTheme } from "@/theme/import-export";
+import { exportWerkliTheme } from "@/theme/import-export";
 import {
   BUILTIN_THEMES,
   getCustomThemePolarities,
@@ -106,7 +106,7 @@ async function cropImageToDataUrl(
 }
 
 function downloadThemeJson(theme: CustomTheme) {
-  const json = exportConcordTheme(theme);
+  const json = exportWerkliTheme(theme);
   const blob = new Blob([json], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

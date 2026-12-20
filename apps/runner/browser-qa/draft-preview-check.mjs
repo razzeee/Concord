@@ -68,15 +68,15 @@ try {
   });
   assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
   observation = "The pinned browser QA runtime is unavailable.";
-  process.env.PLAYWRIGHT_BROWSERS_PATH = "/opt/concord/browser-qa/browsers";
+  process.env.PLAYWRIGHT_BROWSERS_PATH = "/opt/werkli/browser-qa/browsers";
   process.env.TMPDIR = profileRoot;
   process.env.HOME = profileRoot;
   const { loadBrowserRuntime } =
-    await import("/opt/concord/browser-qa/node_modules/specpi-browser-qa/src/core.mjs");
+    await import("/opt/werkli/browser-qa/node_modules/specpi-browser-qa/src/core.mjs");
   const { playwright } = await loadBrowserRuntime();
   const manifest = JSON.parse(
     await readFile(
-      "/opt/concord/browser-qa/node_modules/specpi-browser-qa/package.json",
+      "/opt/werkli/browser-qa/node_modules/specpi-browser-qa/package.json",
       "utf8",
     ),
   );

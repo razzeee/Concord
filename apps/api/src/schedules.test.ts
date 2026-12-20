@@ -262,7 +262,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
 
   beforeAll(async () => {
     await migrateDatabase(url!);
-    worktreeTempDir = await mkdtemp(join(tmpdir(), "concord-sched-api-"));
+    worktreeTempDir = await mkdtemp(join(tmpdir(), "werkli-sched-api-"));
 
     const adminEmail = `sched-admin-${randomUUID()}@example.test`;
     await bootstrapAdministrator(database.db, adminEmail, password);

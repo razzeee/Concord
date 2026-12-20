@@ -65,10 +65,10 @@ export async function checkIsolation(root, image) {
       const script = `
         const assert=require("node:assert/strict"), fs=require("node:fs"), net=require("node:net");
         const read=path=>fs.readFileSync(path,"utf8").trim();
-        assert.equal(read("/proc/self/cgroup"),"0::/concord/command");
-        assert.equal(read("/sys/fs/cgroup/concord/command/cgroup.procs"),String(process.pid));
+        assert.equal(read("/proc/self/cgroup"),"0::/werkli/command");
+        assert.equal(read("/sys/fs/cgroup/werkli/command/cgroup.procs"),String(process.pid));
         for(const [file,value] of Object.entries({"cpu.max":"100000 100000","memory.max":"536870912","memory.swap.max":"0","pids.max":"128"}))
-          assert.equal(read("/sys/fs/cgroup/concord/command/"+file),value);
+          assert.equal(read("/sys/fs/cgroup/werkli/command/"+file),value);
         assert.equal(process.env.WERKLI_CREDENTIAL_CANARY,undefined);
         assert.equal(process.env.WERKLI_DESTINATION_SOCKET,undefined);
         assert.equal(process.env.WERKLI_SECRET_FILE,undefined);
@@ -110,7 +110,7 @@ export async function checkIsolation(root, image) {
           const stats = await run(
             "node",
             "-e",
-            `process.stdout.write(require("fs").readFileSync("/sys/fs/cgroup/concord/command/${file}"))`,
+            `process.stdout.write(require("fs").readFileSync("/sys/fs/cgroup/werkli/command/${file}"))`,
           );
           return Number(stats.match(new RegExp(`^${field} (\\d+)$`, "m"))?.[1]);
         };

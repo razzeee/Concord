@@ -66,7 +66,7 @@ describe("analysis session contracts", () => {
       agent: "analysis-agent",
       adapter: "deterministic-fake",
       model: "deterministic-v1",
-      provider: "concord",
+      provider: "werkli",
     };
 
     expect(analysisSessionLifecycleSchema.options).toEqual([
@@ -304,7 +304,7 @@ describe("analysis session contracts", () => {
         agent: "analysis-agent",
         adapter: "deterministic-fake",
         model: "deterministic-v1",
-        provider: "concord",
+        provider: "werkli",
       },
     };
 

@@ -124,7 +124,7 @@ function interrupt(signal) {
 }
 process.on("SIGINT", interrupt);
 process.on("SIGTERM", interrupt);
-const directory = mkdtempSync(join(homedir(), ".concord-guest-"));
+const directory = mkdtempSync(join(homedir(), ".werkli-guest-"));
 try {
   const configured =
     process.env.WERKLI_WORKBENCH_GUEST_DIR ||

@@ -123,10 +123,10 @@ export interface DeterministicFakeAnalysisOptions {
 }
 
 const deterministicFakeExecutionProvenance: AnalysisExecutionProvenance = {
-  agent: "concord-analysis-agent",
+  agent: "werkli-analysis-agent",
   adapter: "deterministic-fake",
   model: "deterministic-v1",
-  provider: "concord",
+  provider: "werkli",
 };
 
 function compareText(left: string, right: string): number {
@@ -282,7 +282,7 @@ export function createDeterministicCommandAnalysisAdapter(): AgentAnalysisAdapte
             executable: "node",
             arguments: [
               "-e",
-              `require('node:fs').writeFileSync('concord-analysis.txt',${JSON.stringify(content)})`,
+              `require('node:fs').writeFileSync('werkli-analysis.txt',${JSON.stringify(content)})`,
             ],
             workingDirectory: ".",
           },

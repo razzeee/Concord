@@ -140,7 +140,7 @@ oracleProperty({
     ];
   },
   async driver({ turns, actions }, observe) {
-    const storageDir = await mkdtemp(join(tmpdir(), "concord-recovery-"));
+    const storageDir = await mkdtemp(join(tmpdir(), "werkli-recovery-"));
     const config = {
       storageDir,
       worktreeDir: storageDir,

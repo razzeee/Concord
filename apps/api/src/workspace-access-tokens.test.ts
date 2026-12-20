@@ -359,7 +359,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
       });
       expect(patOnTokenMgmt.statusCode).toBe(401);
 
-      const tempDir = await mkdtemp(join(tmpdir(), "concord-pat-thread-"));
+      const tempDir = await mkdtemp(join(tmpdir(), "werkli-pat-thread-"));
       try {
         const [profile] = await database.db
           .insert(workspaceAgentProfiles)

@@ -31,7 +31,7 @@ const controls = `for(const table of document.querySelectorAll("table")){
 }`;
 export const reportPolicy = `sandbox allow-scripts; default-src 'none'; frame-src about:; script-src 'sha256-${createHash("sha256").update(controls).digest("base64")}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
-export const reportType = "application/vnd.concord.report+json";
+export const reportType = "application/vnd.werkli.report+json";
 export const reportInput = z.strictObject({
   sources: z
     .array(z.url({ protocol: /^https?$/ }).max(2048))

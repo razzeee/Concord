@@ -136,10 +136,10 @@ import {
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
 const defaultAnalysisProvenance = {
-  agent: "concord-analysis-agent",
+  agent: "werkli-analysis-agent",
   adapter: "deterministic-fake",
   model: "deterministic-v1",
-  provider: "concord",
+  provider: "werkli",
 };
 const unexpectedPreparation = {
   prepare: async () => {
@@ -9714,7 +9714,7 @@ integration("workspace worker durability", () => {
     "updating an open context review rechecks the host state (%s, approval retained: %s, external push: %s) before recording the head",
     { timeout: 30_000 },
     async (hostState, retainedApproval, externalPush) => {
-      const root = await mkdtemp(join(tmpdir(), "concord-worker-review-"));
+      const root = await mkdtemp(join(tmpdir(), "werkli-worker-review-"));
       onTestFinished(() => rm(root, { recursive: true, force: true }));
       const remote = join(root, "host.git");
       const seed = join(root, "seed");

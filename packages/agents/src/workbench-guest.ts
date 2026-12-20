@@ -360,7 +360,7 @@ function editingEnvironment(
             path,
           ),
         );
-      const temporary = join(thread.storagePath, `.concord-${randomUUID()}`);
+      const temporary = join(thread.storagePath, `.werkli-${randomUUID()}`);
       try {
         const result = await remote.writeFile(join(cwd, rel), content, context);
         if (!result.ok) {

@@ -130,7 +130,7 @@ export async function discoverUpstreamSkills(
   const parsed = parseSkillRepoReference(reference, explicitSubpath);
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
-    "User-Agent": "concord-skills",
+    "User-Agent": "werkli-skills",
   };
   if (process.env.GITHUB_TOKEN) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;

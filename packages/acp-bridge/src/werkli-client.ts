@@ -160,13 +160,13 @@ export interface ThreadStreamSubscription {
   done: Promise<void>;
 }
 
-export class ConcordApiError extends Error {
+export class WerkliApiError extends Error {
   readonly status: number;
   readonly code: string;
 
   constructor(status: number, code: string, message: string) {
     super(message);
-    this.name = "ConcordApiError";
+    this.name = "WerkliApiError";
     this.status = status;
     this.code = code;
   }
@@ -176,7 +176,7 @@ export function isTransientHttpError(error: unknown): boolean {
   return (
     error instanceof TypeError ||
     (error instanceof DOMException && error.name === "TimeoutError") ||
-    (error instanceof ConcordApiError &&
+    (error instanceof WerkliApiError &&
       (error.status === 408 || error.status === 429 || error.status >= 500))
   );
 }
@@ -186,7 +186,7 @@ function withAdmissionAttemptTimeout(signal?: AbortSignal) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-async function parseApiError(response: Response): Promise<ConcordApiError> {
+async function parseApiError(response: Response): Promise<WerkliApiError> {
   let code = "http_error";
   let message = `Werkli API request failed with status ${response.status}`;
   try {
@@ -208,7 +208,7 @@ async function parseApiError(response: Response): Promise<ConcordApiError> {
       message = body.message;
     }
   } catch {}
-  return new ConcordApiError(response.status, code, message);
+  return new WerkliApiError(response.status, code, message);
 }
 
 export async function consumeSseStream(
@@ -244,13 +244,13 @@ export async function consumeSseStream(
   }
 }
 
-interface ConcordRequestOptions {
+interface WerkliRequestOptions {
   method?: string;
   body?: unknown;
   signal?: AbortSignal | undefined;
 }
 
-export class ConcordClient {
+export class WerkliClient {
   readonly config: BridgeConfig;
 
   constructor(config: BridgeConfig) {
@@ -270,7 +270,7 @@ export class ConcordClient {
 
   private async request(
     suffix: string,
-    init: ConcordRequestOptions = {},
+    init: WerkliRequestOptions = {},
   ): Promise<Response> {
     const headers = this.authHeaders({
       Accept: "application/json",
@@ -292,7 +292,7 @@ export class ConcordClient {
 
   async requestJson<T>(
     suffix: string,
-    init: ConcordRequestOptions = {},
+    init: WerkliRequestOptions = {},
   ): Promise<T> {
     const response = await this.request(suffix, init);
     if (response.status === 204) {
@@ -446,7 +446,7 @@ export class ConcordClient {
           )
             return null;
           if (
-            !(error instanceof ConcordApiError) ||
+            !(error instanceof WerkliApiError) ||
             error.status !== 404 ||
             error.code !== "message_not_found"
           )
@@ -585,7 +585,7 @@ export class ConcordClient {
       setupSignal?.removeEventListener("abort", abortSetup);
     }
     if (!response.body) {
-      throw new ConcordApiError(
+      throw new WerkliApiError(
         502,
         "empty_stream",
         "Werkli SSE stream returned an empty response body",

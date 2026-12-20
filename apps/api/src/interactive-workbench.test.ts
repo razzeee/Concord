@@ -28,7 +28,7 @@ import {
 } from "./interactive-workbench.js";
 
 test("a reset exports without a viewer only in the configured workspace", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-journal-observer-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-journal-observer-"));
   const workspaceId = crypto.randomUUID();
   vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", workspaceId);
   vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
@@ -81,7 +81,7 @@ test("a reset exports without a viewer only in the configured workspace", async 
 });
 
 test("a failed authenticated worktree clone keeps its credential out of Git errors", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-clone-error-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-clone-error-"));
   vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
   const token = crypto.randomUUID();
   try {
@@ -108,7 +108,7 @@ test("a failed authenticated worktree clone keeps its credential out of Git erro
 });
 
 test("expiry preserves clean owned trees and edits hidden from git status", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-expiry-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-expiry-"));
   vi.stubEnv("WERKLI_WORKTREE_ROOT", join(root, "workspaces"));
   const workspaceId = crypto.randomUUID(),
     threadId = crypto.randomUUID();
@@ -161,7 +161,7 @@ test("expiry preserves clean owned trees and edits hidden from git status", asyn
 });
 
 test("fetches branch history when Git refuses an unadvertised pin without using the tip", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-pin-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-pin-"));
   vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
   const repo = join(root, "upstream");
   const bare = join(root, "project", "bare.git");
@@ -198,7 +198,7 @@ test("fetches branch history when Git refuses an unadvertised pin without using 
       }),
     ).rejects.toThrow();
     expect(git(bare, "branch", "--list", "thread-two")).toBe("");
-    expect(git(bare, "for-each-ref", "refs/concord/workbench")).toBe("");
+    expect(git(bare, "for-each-ref", "refs/werkli/workbench")).toBe("");
   } finally {
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
@@ -206,7 +206,7 @@ test("fetches branch history when Git refuses an unadvertised pin without using 
 });
 
 test("opens the pinned application commit, preserves existing threads and includes staged edits", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "concord-worktree-"));
+  const directory = await mkdtemp(join(tmpdir(), "werkli-worktree-"));
   vi.stubEnv("WERKLI_WORKTREE_ROOT", join(directory, "workspaces"));
   function git(cwd: string, ...args: string[]) {
     return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -435,7 +435,7 @@ exec git "$@"
 }, 15000);
 
 test("the session observer exports the latest journal revision and resumes across handles", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-agentsview-export-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-agentsview-export-"));
   vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
   const workspaceId = crypto.randomUUID();
   vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", workspaceId);

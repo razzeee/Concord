@@ -12,7 +12,7 @@ import {
   WERKLI_DEFAULT_LIGHT,
   THEME_CSS_VAR_MAP,
 } from "./palettes";
-import { exportConcordTheme, parseImportedTheme } from "./import-export";
+import { exportWerkliTheme, parseImportedTheme } from "./import-export";
 
 describe("color math and theme derivation", () => {
   it("parses short hex, alpha hex, and color() syntax with alpha compositing", () => {
@@ -188,7 +188,7 @@ describe("VS Code and Werkli JSON theme importer", () => {
 
   it("round-trips exported Werkli theme JSON and avoids ID collisions", () => {
     const base = deriveThemeColors("light", "#fdf6e3", "#268bd2");
-    const exported = exportConcordTheme({
+    const exported = exportWerkliTheme({
       id: "solarized-custom",
       name: "Solarized Custom",
       appearance: "light",
@@ -198,7 +198,7 @@ describe("VS Code and Werkli JSON theme importer", () => {
     const reimported = parseImportedTheme(exported, ["solarized-custom"]);
     expect(reimported.ok).toBe(true);
     if (!reimported.ok) return;
-    expect(reimported.source).toBe("concord");
+    expect(reimported.source).toBe("werkli");
     expect(reimported.theme.id).toBe("solarized-custom-2");
     expect(reimported.theme.colors).toEqual(base);
   });

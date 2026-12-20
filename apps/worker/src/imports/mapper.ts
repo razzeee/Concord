@@ -48,7 +48,7 @@ function resolveOwners(
   const assignees = record.assignees.map((a) => a.trim()).filter(Boolean);
   if (assignees.length > 0) return Array.from(new Set(assignees));
   if (record.reporter?.trim()) return [record.reporter.trim()];
-  return [importingUser.trim() || "concord-importer"];
+  return [importingUser.trim() || "werkli-importer"];
 }
 
 export interface ContextBatchMapOptions {
@@ -131,7 +131,7 @@ export function mapExternalIssuesToContextBatch(
     const { folder, capability } = documentDirectories[kind];
     const frontmatter = stringify(
       {
-        concord_version: 1,
+        werkli_version: 1,
         id,
         type: kind,
         title,

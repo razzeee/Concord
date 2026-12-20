@@ -162,7 +162,7 @@ export async function createSessionWorktree(input: {
   const { pinnedRevision } = input;
   if (pinnedRevision && !/^[a-f0-9]{40}$/.test(pinnedRevision))
     throw new Error("Invalid pinned application revision");
-  const startRef = `refs/concord/workbench/${input.threadId}`;
+  const startRef = `refs/werkli/workbench/${input.threadId}`;
   const branchRef = `refs/heads/${input.baseBranch}`;
   const fetchStart = (source: string) =>
     runGit(
@@ -419,7 +419,7 @@ export async function readPullRequestChanges(input: {
   token: string;
 }) {
   const git = { cwd: input.worktreePath };
-  const baseRef = `refs/concord/pr-base/${randomUUID()}`;
+  const baseRef = `refs/werkli/pr-base/${randomUUID()}`;
   try {
     await runGit(
       [
@@ -1787,7 +1787,7 @@ export function syncAnalysisSessionToAgentsView(input: {
         version: 3,
         id: input.sessionId,
         timestamp: input.createdAt,
-        cwd: `/concord/${input.workspaceSlug || input.workspaceId}`,
+        cwd: `/werkli/${input.workspaceSlug || input.workspaceId}`,
         name:
           input.instruction.split(/\r?\n/)[0]?.slice(0, 120) ||
           "Analysis session",

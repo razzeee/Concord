@@ -86,7 +86,7 @@ export function fileFixture() {
         },
       },
       pluginData: {
-        "concord/test": {
+        "werkli/test": {
           permissions: "design content, not volatile metadata",
           vern: "keep nested keys",
         },

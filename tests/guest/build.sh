@@ -19,10 +19,10 @@ install -m 755 "$1" root/bin/pi-env
 for tool in bash setpriv mount mkdir id ls diff chmod chown sleep node git; do
   install -m 755 "$(command -v "$tool")" "root/bin/$tool"
 done
-cc -Wall -Wextra -Werror -O2 "$source_dir/secret.c" -o root/bin/concord-secret
-install -m 644 "$source_dir/destination.mjs" root/bin/concord-destination.mjs
+cc -Wall -Wextra -Werror -O2 "$source_dir/secret.c" -o root/bin/werkli-secret
+install -m 644 "$source_dir/destination.mjs" root/bin/werkli-destination.mjs
 if [[ ${2:-} == --browser || ${3:-} == --browser ]]; then
-  qa=root/opt/concord/browser-qa
+  qa=root/opt/werkli/browser-qa
   mkdir -p "$qa/browsers" root/inputs/code root/etc/fonts
   cp "$source_dir"/../../apps/runner/browser-qa/{package*.json,*.mjs} "$qa/"
   npm ci --prefix "$qa" --omit=dev --ignore-scripts --no-audit --no-fund
@@ -41,6 +41,6 @@ done | sort -u | while read -r library; do
   install -D -m 755 "$library" "root$library"
 done
 
-install -m 755 "$source_dir/command" root/bin/concord-command
+install -m 755 "$source_dir/command" root/bin/werkli-command
 cd root
 find . -print0 | cpio --null --owner=0:0 --quiet -o -H newc | gzip -1 > ../boot.cpio

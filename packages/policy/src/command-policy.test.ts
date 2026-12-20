@@ -91,7 +91,7 @@ test("requires review for known mutation tools and explicit local Git mutations"
           executable === "node"
             ? [
                 "-e",
-                "require('node:fs').writeFileSync('concord-analysis.txt', 'task')",
+                "require('node:fs').writeFileSync('werkli-analysis.txt', 'task')",
               ]
             : ["test"],
         ),

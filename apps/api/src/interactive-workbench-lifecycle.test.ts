@@ -287,7 +287,7 @@ describe("interactive session handle lifecycle and idle eviction", () => {
     const extErr = new Error("hook failed");
     onReport({
       kind: "extension_error",
-      extension: "concord-context",
+      extension: "werkli-context",
       error: extErr,
     });
     expect(errorLog).toHaveBeenLastCalledWith(
@@ -295,7 +295,7 @@ describe("interactive session handle lifecycle and idle eviction", () => {
         workspaceId: "ws-1",
         threadId: "thread-1",
         reportKind: "extension_error",
-        extension: "concord-context",
+        extension: "werkli-context",
         err: extErr,
       },
       "Workbench Pi Durable runtime report",

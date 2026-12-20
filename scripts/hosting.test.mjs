@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 test("published Compose installation and legacy upgrade", (t) => {
-  const cwd = mkdtempSync(join(tmpdir(), "concord-hosting-"));
+  const cwd = mkdtempSync(join(tmpdir(), "werkli-hosting-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const options = {
     cwd,

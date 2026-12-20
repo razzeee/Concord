@@ -39,7 +39,7 @@ import {
   isRepositoryGuidancePath,
   repositorySnapshotLimits,
   attachmentLimits,
-  skillAdoptionsPath,
+  skillAdoptionPaths,
 } from "@werkli/contracts";
 
 const exec = promisify(execFile);
@@ -72,7 +72,7 @@ async function diffDraft(
   baseContent: string | null,
   content: string,
 ) {
-  const directory = await mkdtemp(join(tmpdir(), "concord-draft-preview-"));
+  const directory = await mkdtemp(join(tmpdir(), "werkli-draft-preview-"));
   try {
     await git(["init", "--initial-branch=preview", directory]);
     await git(["config", "user.email", "preview@werkli.invalid"], {
@@ -327,7 +327,7 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
   }
   if (current !== input.revision) throw new RepositoryError("stale_base");
 
-  const directory = await mkdtemp(join(tmpdir(), "concord-draft-publication-"));
+  const directory = await mkdtemp(join(tmpdir(), "werkli-draft-publication-"));
   try {
     await git(["init", "--initial-branch", branch, directory]);
     await git(["fetch", mirror, input.revision], { cwd: directory });
@@ -759,7 +759,7 @@ async function readContextSnapshot(
           ...repoSkillRoots,
           ...projectInstructionNames,
           "skills-lock.json",
-          skillAdoptionsPath,
+          ...skillAdoptionPaths,
         ]
       : ["context"]),
   ]);

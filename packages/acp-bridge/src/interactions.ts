@@ -12,7 +12,7 @@ import type {
   WorkbenchPendingQuestion,
   WorkbenchPendingQuestionItem,
   WorkbenchQuestionResponse,
-} from "./concord-client.js";
+} from "./werkli-client.js";
 import { stripWorktreePaths, type PathSanitizeContext } from "./paths.js";
 
 export function buildElicitationParams(

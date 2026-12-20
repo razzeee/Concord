@@ -31,7 +31,7 @@ test.each([undefined, "", "   "])(
 
 describe("readPenpotSnapshotDocument", () => {
   test("reads and verifies a local Penpot snapshot document under WERKLI_ARTIFACT_DIR", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "concord-penpot-snap-"));
+    const rootDir = await mkdtemp(join(tmpdir(), "werkli-penpot-snap-"));
     try {
       const payload = JSON.stringify({
         data: {

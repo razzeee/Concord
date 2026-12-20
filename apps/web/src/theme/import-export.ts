@@ -38,12 +38,12 @@ export function slugifyThemeId(
   return `custom-${Date.now().toString(36).slice(-8)}`;
 }
 
-export function exportConcordTheme(theme: CustomTheme): string {
+export function exportWerkliTheme(theme: CustomTheme): string {
   return JSON.stringify({ version: 1, ...theme }, null, 2);
 }
 
 type ImportResult =
-  | { ok: true; theme: CustomTheme; source: "concord" | "vscode" }
+  | { ok: true; theme: CustomTheme; source: "werkli" | "vscode" }
   | { ok: false; error: string };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -65,7 +65,7 @@ function firstColor(
   return null;
 }
 
-function parseConcordTheme(
+function parseWerkliTheme(
   parsed: Record<string, unknown>,
   existingIds: readonly string[],
   fallbackName: string,
@@ -95,7 +95,7 @@ function parseConcordTheme(
       error: `Invalid Werkli theme file: ${validated.error.issues[0]?.message ?? "schema mismatch"}`,
     };
   }
-  return { ok: true, theme: validated.data, source: "concord" };
+  return { ok: true, theme: validated.data, source: "werkli" };
 }
 
 function parseVsCodeTheme(
@@ -373,7 +373,7 @@ export function parseImportedTheme(
   }
 
   if (parsed.version === 1 && isPlainObject(parsed.colors)) {
-    return parseConcordTheme(parsed, existingIds, fallbackName);
+    return parseWerkliTheme(parsed, existingIds, fallbackName);
   }
   return parseVsCodeTheme(parsed, existingIds, fallbackName);
 }

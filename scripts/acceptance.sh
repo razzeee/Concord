@@ -74,19 +74,19 @@ if [[ "$callback_logs" == *acceptance-callback-redaction-probe* ]]; then
   exit 1
 fi
 
-docker compose exec -T runner cp -R /app/tests/fixtures/context-repository /tmp/concord-context-fixture
-docker compose exec -T runner git init --initial-branch=main /tmp/concord-context-fixture
-docker compose exec -T runner git -C /tmp/concord-context-fixture config user.email fixture@example.com
-docker compose exec -T runner git -C /tmp/concord-context-fixture config user.name "Acceptance Fixture"
-docker compose exec -T runner git -C /tmp/concord-context-fixture add .
-docker compose exec -T runner git -C /tmp/concord-context-fixture commit -m "Add canonical context fixture"
+docker compose exec -T runner cp -R /app/tests/fixtures/context-repository /tmp/werkli-context-fixture
+docker compose exec -T runner git init --initial-branch=main /tmp/werkli-context-fixture
+docker compose exec -T runner git -C /tmp/werkli-context-fixture config user.email fixture@example.com
+docker compose exec -T runner git -C /tmp/werkli-context-fixture config user.name "Acceptance Fixture"
+docker compose exec -T runner git -C /tmp/werkli-context-fixture add .
+docker compose exec -T runner git -C /tmp/werkli-context-fixture commit -m "Add canonical context fixture"
 
-docker compose exec -T runner cp -R /app/tests/fixtures/application-repository /tmp/concord-application-fixture
-docker compose exec -T runner git init --initial-branch=main /tmp/concord-application-fixture
-docker compose exec -T runner git -C /tmp/concord-application-fixture config user.email fixture@example.com
-docker compose exec -T runner git -C /tmp/concord-application-fixture config user.name "Acceptance Fixture"
-docker compose exec -T runner git -C /tmp/concord-application-fixture add .
-docker compose exec -T runner git -C /tmp/concord-application-fixture commit -m "Add application fixture"
+docker compose exec -T runner cp -R /app/tests/fixtures/application-repository /tmp/werkli-application-fixture
+docker compose exec -T runner git init --initial-branch=main /tmp/werkli-application-fixture
+docker compose exec -T runner git -C /tmp/werkli-application-fixture config user.email fixture@example.com
+docker compose exec -T runner git -C /tmp/werkli-application-fixture config user.name "Acceptance Fixture"
+docker compose exec -T runner git -C /tmp/werkli-application-fixture add .
+docker compose exec -T runner git -C /tmp/werkli-application-fixture commit -m "Add application fixture"
 
 for attempt in 1 2; do
   docker compose run --rm \

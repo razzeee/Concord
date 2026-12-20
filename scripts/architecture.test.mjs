@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { checkBoundaries } from "./architecture.mjs";
 
 function check(files, manifests = {}) {
-  const root = mkdtempSync(join(tmpdir(), "concord-boundaries-"));
+  const root = mkdtempSync(join(tmpdir(), "werkli-boundaries-"));
   function write(path, source) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), source);

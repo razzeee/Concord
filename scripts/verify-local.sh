@@ -8,7 +8,7 @@ if [[ -n $(git status --porcelain) ]]; then
 fi
 printf 'Verifying %s\n' "$revision"
 
-scratch=$(mktemp -d "$PWD/../concord-verify.XXXXXXXX")
+scratch=$(mktemp -d "$PWD/../werkli-verify.XXXXXXXX")
 container=
 cleanup() {
   local result=$?

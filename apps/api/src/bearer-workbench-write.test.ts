@@ -179,7 +179,7 @@ describe.skipIf(!url)(
     beforeAll(async () => {
       await migrateDatabase(url!);
 
-      tempRoot = await mkdtemp(join(tmpdir(), "concord-wb-pat-"));
+      tempRoot = await mkdtemp(join(tmpdir(), "werkli-wb-pat-"));
       prevWorktreeRoot = process.env.WERKLI_WORKTREE_ROOT;
       process.env.WERKLI_WORKTREE_ROOT = join(tempRoot, "worktrees-root");
 

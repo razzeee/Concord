@@ -145,10 +145,10 @@ integration("durable command approval", () => {
         status: "running",
         attemptCount: 1,
         executionProvenance: {
-          agent: "concord-analysis-agent",
+          agent: "werkli-analysis-agent",
           adapter: "deterministic-fake",
           model: "deterministic-v1",
-          provider: "concord",
+          provider: "werkli",
         },
       })
       .returning();

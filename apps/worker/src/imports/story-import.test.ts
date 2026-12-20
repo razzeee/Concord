@@ -299,7 +299,7 @@ describe("deterministic canonical-context batch mapper", () => {
         path: "context/product/stories/proj-existing-already-imported.md",
         content: [
           "---",
-          "concord_version: 1",
+          "werkli_version: 1",
           "id: proj-existing-already-imported",
           "type: story",
           "title: Manually edited title",

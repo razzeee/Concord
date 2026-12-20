@@ -218,7 +218,7 @@ export async function openCommandGuest(
     }
     await connection.info();
     if (
-      (await run(["/bin/concord-command", "/bin/bash", "-c", "exit 0"]))
+      (await run(["/bin/werkli-command", "/bin/bash", "-c", "exit 0"]))
         .exitCode !== 0
     )
       throw Error("command_guest_limits_unavailable");
@@ -252,8 +252,8 @@ export async function openCommandGuest(
       clearTimeout(setupTimeout);
       return run(
         [
-          "/bin/concord-command",
-          ...(secret ? ["/bin/concord-secret"] : []),
+          "/bin/werkli-command",
+          ...(secret ? ["/bin/werkli-secret"] : []),
           command.executable,
           ...command.arguments,
         ],
@@ -270,7 +270,7 @@ export async function openCommandGuest(
         return openProcess(connection, {
           cwd: "/tmp",
           argv: [
-            "/bin/concord-command",
+            "/bin/werkli-command",
             "/bin/node",
             "--input-type=module",
             "-e",
@@ -281,7 +281,7 @@ export async function openCommandGuest(
             PATH: "/bin",
             HOME: "/tmp",
             TMPDIR: "/tmp",
-            PLAYWRIGHT_BROWSERS_PATH: "/opt/concord/browser-qa/browsers",
+            PLAYWRIGHT_BROWSERS_PATH: "/opt/werkli/browser-qa/browsers",
           },
           onStdout,
         });
@@ -301,9 +301,9 @@ export async function openCommandGuest(
         let pending = Buffer.alloc(0);
         const relay = await openProcess(connection, {
           argv: [
-            "/bin/concord-command",
+            "/bin/werkli-command",
             "/bin/node",
-            "/bin/concord-destination.mjs",
+            "/bin/werkli-destination.mjs",
             socket,
           ],
           cwd: "/tmp",

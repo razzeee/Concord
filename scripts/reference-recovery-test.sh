@@ -68,7 +68,7 @@ start_penpot() {
     sleep 1
   done
   "$engine" run -d --name "${project}_penpot" --network "$project" -p 127.0.0.1::6060 \
-    -e PENPOT_PUBLIC_URI=http://localhost:6060 -e PENPOT_SECRET_KEY=disposable-concord-recovery-fixture \
+    -e PENPOT_PUBLIC_URI=http://localhost:6060 -e PENPOT_SECRET_KEY=disposable-werkli-recovery-fixture \
     -e 'PENPOT_FLAGS=enable-registration enable-login-with-password enable-access-tokens disable-admin-console disable-email-verification disable-secure-session-cookies disable-telemetry' \
     -e PENPOT_DATABASE_URI=postgresql://database/penpot -e PENPOT_DATABASE_USERNAME=penpot -e PENPOT_DATABASE_PASSWORD=fixture \
     -e PENPOT_REDIS_URI=redis://redis/0 -e PENPOT_OBJECTS_STORAGE_BACKEND=fs -e PENPOT_OBJECTS_STORAGE_FS_DIRECTORY=/opt/data/assets \

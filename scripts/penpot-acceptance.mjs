@@ -230,7 +230,7 @@ try {
     url: "/api/auth/login",
     payload: { email, password },
   });
-  const concordCookie = String(login.headers["set-cookie"]).split(";", 1)[0];
+  const werkliCookie = String(login.headers["set-cookie"]).split(";", 1)[0];
   const [user] = await db.select().from(users);
   const [workspace] = await db
     .insert(workspaces)
@@ -248,7 +248,7 @@ try {
     const response = await app.inject({
       method,
       url,
-      headers: { cookie: concordCookie },
+      headers: { cookie: werkliCookie },
       payload,
     });
     assert.equal(response.statusCode, status, response.body);

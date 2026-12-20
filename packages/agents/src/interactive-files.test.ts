@@ -11,7 +11,7 @@ import {
 import * as pi from "./pi-durable.js";
 
 test("submits non-image file attachments with path prompt injection and clean transcript items", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-files-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-files-"));
   const csvPath = join(storageDir, "report.csv");
   await writeFile(csvPath, "a,b\n1,2\n", "utf8");
 

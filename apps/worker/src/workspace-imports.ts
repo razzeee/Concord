@@ -915,7 +915,7 @@ async function runStoryImport(
     deps.encryptionKey,
   );
 
-  let importingUser = "concord-importer";
+  let importingUser = "werkli-importer";
   let authorName = "Werkli Importer";
   if (row.createdByUserId) {
     const [u] = await db

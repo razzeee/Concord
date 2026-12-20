@@ -39,7 +39,7 @@ export async function checkCaptureFailure(root, image) {
         executable: "node",
         workingDirectory: ".",
         arguments: [
-          "/opt/concord/browser-qa/draft-preview-check.mjs",
+          "/opt/werkli/browser-qa/draft-preview-check.mjs",
           "large-capture",
           capture,
           JSON.stringify({

@@ -66,7 +66,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
           join(import.meta.dirname, "../../../tests/isolation", file),
           join(cwd, file),
         );
-      await writeFile(join(cwd, "concord-draft-preview.json"), manifest);
+      await writeFile(join(cwd, "werkli-draft-preview.json"), manifest);
       const git = (...args: string[]) =>
         execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
       git("init", "-q", "--template=");
@@ -295,7 +295,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
         confirmedBy: engineer,
         outcome: "Blocked",
         observation:
-          "This application revision has no indexed concord-draft-preview.json.",
+          "This application revision has no indexed werkli-draft-preview.json.",
         hasScreenshot: false,
       });
       let png = Buffer.from(
@@ -330,12 +330,17 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
         .returning();
       const previewFile = (runId: string, content: string) => ({
         runId,
-        path: "concord-draft-preview.json",
+        path: "werkli-draft-preview.json",
         content,
         byteCount: Buffer.byteLength(content),
         checksum: createHash("sha256").update(content).digest("hex"),
         searchDocument: "",
       });
+      await db.insert(indexedApplicationFiles).values({
+        ...previewFile(applicationRun!.id, manifest),
+        path: "concord-draft-preview.json",
+      });
+      expect((await get(path, reviewer)).json().previewDefaults).not.toBeNull();
       const [invalidFile] = await db
         .insert(indexedApplicationFiles)
         .values(previewFile(applicationRun!.id, '{"fixture":"live"}'))
@@ -354,7 +359,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
       expect(legacy.json().error.code).toBe("legacy_confirmation_unknown");
       expect(invalid).toMatchObject({
         outcome: "Blocked",
-        observation: "The application's concord-draft-preview.json is invalid.",
+        observation: "The application's werkli-draft-preview.json is invalid.",
       });
       await db
         .update(workspaceMemberships)
@@ -714,7 +719,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
         }),
       );
       expect(dispatched.command.command.arguments.slice(0, 3)).toEqual([
-        "/opt/concord/browser-qa/draft-preview-check.mjs",
+        "/opt/werkli/browser-qa/draft-preview-check.mjs",
         fixture,
         "required",
       ]);

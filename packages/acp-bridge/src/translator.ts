@@ -2,7 +2,7 @@ import type {
   InteractiveThreadView,
   WorkbenchActiveTool,
   WorkbenchViewItem,
-} from "./concord-client.js";
+} from "./werkli-client.js";
 import {
   extractToolLocations,
   formatToolTitle,

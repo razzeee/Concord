@@ -45,6 +45,8 @@ After migrating PostgreSQL, run `node scripts/command-journal.mjs fresh` once as
 
 ## Upgrade or restore
 
+When upgrading a guest that still uses `/bin/concord-command`, rebuild it with the matching Werkli checkout and pin the new digests before enabling commands. The runner checks `/bin/werkli-command` at startup in each guest. Rebuild browser guests with `--browser` to install the tools under `/opt/werkli/browser-qa`.
+
 1. [Stop the Compose services](#stop-compose-services-before-changing-kvm-access). For other deployments, block traffic, drain jobs and verify cleanup before stopping the worker, API and runner. Keep PostgreSQL available for the offline check.
 2. [Back up](reference-recovery.md) PostgreSQL, artifacts and the whole runner root together. For a former Podman deployment, copy the private bind-mounted runner root and source store into the new runner volume while stopped. Preserve file permissions, `command-runtime/identity`, both SQLite databases, their sidecars and locks. Put the original source store at `command-sources`.
 3. Use the journal command above with `upgrade` instead of `fresh` for the old pool. It checks PostgreSQL, the original store binding, outstanding requests, executions and leases before enabling guests. If it refuses, resolve the outstanding work on the original deployment. Do not delete rows or abandon a quarantined slot.

@@ -1,6 +1,6 @@
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
-import type { WorkbenchViewItem } from "./concord-client.js";
+import type { WorkbenchViewItem } from "./werkli-client.js";
 import { SessionViewTranslator } from "./translator.js";
 
 const chunk = fc

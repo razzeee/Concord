@@ -137,6 +137,10 @@ describe("Penpot native board authoring program", () => {
       f.shapes.get(result.boardId)!.children.map((shape) => shape.type),
     ).toEqual(["text", "rectangle"]);
     expect(f.run(board)).toEqual(result);
+    const key = `operation-${target.operationId}`;
+    f.data.set(`concord:${key}`, f.data.get(`werkli:${key}`)!);
+    f.data.delete(`werkli:${key}`);
+    expect(f.run(board)).toEqual(result);
     expect(f.shapes.size).toBe(3);
   });
   it("does not mutate a different focused file or page", () => {
@@ -152,7 +156,7 @@ describe("Penpot native board authoring program", () => {
     expect(() => f.run()).toThrow("penpot_operation_needs_reconciliation");
     expect(f.shapes.size).toBe(1);
     expect(
-      JSON.parse(f.data.get(`concord:operation-${target.operationId}`)!),
+      JSON.parse(f.data.get(`werkli:operation-${target.operationId}`)!),
     ).toMatchObject({
       phase: "applying",
       boardId: [...f.shapes.keys()][0],
