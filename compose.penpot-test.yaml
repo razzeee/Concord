@@ -78,10 +78,10 @@ services:
     command: sleep infinity
     volumes:
       - runner-workspace:/workspace
-      - artifact-data:/var/lib/concord-artifacts
+      - artifact-data:/var/lib/werkli-artifacts
     environment:
       DATABASE_URL: postgres://werkli:disposable@werkli-postgres:5432/werkli_acceptance
-      WERKLI_ARTIFACT_DIR: /var/lib/concord-artifacts
+      WERKLI_ARTIFACT_DIR: /var/lib/werkli-artifacts
       PENPOT_TEST_URL: http://penpot-frontend:8080
     depends_on:
       werkli-postgres:

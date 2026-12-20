@@ -36,17 +36,17 @@ import {
   sanitizeRunnerText,
 } from "../packages/contracts/dist/index.js";
 
-const version = 2;
+const version = 3;
 const protocol = 1;
 const release = {
-  name: "concord-personal-runner",
+  name: "werkli-personal-runner",
   platform: "linux",
   protocol,
   version,
 };
 
 function inspectRelease(path) {
-  const result = spawnSync(process.execPath, [path, "--version"], {
+  const result = spawnSync(process.execPath, [path, "--version", "--werkli"], {
     encoding: "utf8",
     timeout: 15000,
     killSignal: "SIGKILL",
@@ -104,20 +104,31 @@ async function upgrade(path) {
   }
 }
 
-const directory = join(
-  process.env.XDG_STATE_HOME || join(homedir(), ".local/state"),
-  "concord",
-  "runners",
-);
+const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local/state");
+const deviceId = ["connect", "prepare"].includes(process.argv[2])
+  ? idSchema.safeParse(process.argv[3]).data
+  : undefined;
+const legacyDirectory = join(stateHome, "concord", "runners");
+const werkliDirectory = join(stateHome, "werkli", "runners");
+const legacyDevice =
+  deviceId &&
+  lstatSync(join(legacyDirectory, deviceId), { throwIfNoEntry: false });
+if (
+  legacyDevice &&
+  lstatSync(join(werkliDirectory, deviceId), { throwIfNoEntry: false })
+)
+  throw new Error("The Runner ID exists in both state directories");
+const directory = legacyDevice ? legacyDirectory : werkliDirectory;
 
 function secret(origin, id, input) {
   if (!process.env.DBUS_SESSION_BUS_ADDRESS) return;
+  const prefix = legacyDevice ? "concord" : "werkli";
   const command = input
     ? ["store", "--label=Werkli Personal runner"]
     : ["lookup"];
   const result = spawnSync(
     "secret-tool",
-    [...command, "concord-origin", origin, "concord-runner", id],
+    [...command, `${prefix}-origin`, origin, `${prefix}-runner`, id],
     {
       input,
       encoding: "utf8",
@@ -745,7 +756,18 @@ async function poll(device) {
 async function run() {
   const [action, value, name] = process.argv.slice(2);
   if (action === "--version") {
-    console.log(JSON.stringify(release));
+    const legacyInstaller =
+      version === 3 &&
+      !value &&
+      import.meta.filename ===
+        join(import.meta.dirname, ".personal-runner-next.mjs");
+    console.log(
+      JSON.stringify(
+        legacyInstaller
+          ? { ...release, name: "concord-personal-runner" }
+          : release,
+      ),
+    );
     return 0;
   }
   if (process.platform === "linux" && action === "upgrade" && value && !name) {

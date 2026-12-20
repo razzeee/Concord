@@ -180,14 +180,18 @@ Run this once for the original Compose installation with PostgreSQL 19 and local
 
    The script uses a temporary local superuser to rename the database and its owner together. Check for the final `DROP ROLE`. On any error, stop and restore the cold backup before retrying.
 
-4. In a private copy of `.env`, rename each `CONCORD_` setting to `WERKLI_`. Check for duplicate keys and update variable references in overrides and service environments. Preserve all secret values, including the repository encryption key. Set `WERKLI_DB_PASSWORD` to the current password and `WERKLI_IMAGE_TAG` to the candidate commit. Remove the old image prefix override or point it at the matching Werkli images. Install the candidate Compose files and the edited `.env` with mode 600.
+4. In a private copy of `.env`, rename each `CONCORD_` setting to `WERKLI_`. Check for duplicate keys and update variable references in overrides and service environments. Preserve all secret values, including the repository encryption key. Set `WERKLI_STORAGE_PREFIX=concord` to keep the original mount paths. Set `WERKLI_DB_PASSWORD` to the current password and `WERKLI_IMAGE_TAG` to the candidate commit. Remove the old image prefix override or point it at the matching Werkli images. Install the candidate Compose files and the edited `.env` with mode 600.
 5. Run `docker compose pull api worker runner web` and `docker compose up -d --wait postgres`. Compare `docker compose exec postgres psql -h 127.0.0.1 -W -U werkli -d werkli -c 'SELECT count(*) FROM workspaces'` with the previous workspace count. If the counts differ, stop and follow the rollback procedure below.
-6. On each Personal runner, back up device state and install the matching checkout and dependencies. Run `pnpm --filter @werkli/agents... build`. Update any CLI version pin to `2` and rename `CONCORD_RUNNER_MODEL*` settings to `WERKLI_RUNNER_MODEL*`. The [signed CLI upgrade](runner-devices.md#upgrade-the-linux-cli) alone leaves the old packages in place.
+6. On each Personal runner, back up device state and install the matching checkout and dependencies. Run `pnpm --filter @werkli/agents... build`. Update any CLI version pin to `3` and rename `CONCORD_RUNNER_MODEL*` settings to `WERKLI_RUNNER_MODEL*`. The [signed CLI upgrade](runner-devices.md#upgrade-the-linux-cli) alone leaves the old packages in place.
 7. Rebuild and pin command guest images before restarting the runner. The runner now expects `/bin/werkli-command`, `/bin/werkli-secret` and `/bin/werkli-destination.mjs`. Browser checks use `/opt/werkli/browser-qa`. Update external commands to read `WERKLI_SECRET_FILE` and `WERKLI_DESTINATION_*`.
 8. Replace the ACP executable and client settings with `werkli-acp` and `WERKLI_*`. Change Schedule senders to `X-Werkli-Timestamp`, `X-Werkli-Delivery` and `X-Werkli-Signature`. Keep existing signing keys and valid access tokens.
 9. Resume [Upgrade and rollback](#upgrade-and-rollback) at the stores and schema migration. Use the same backup for rollback. When the API is ready, refresh MCP discovery for `werkli-mcp` and the `werkli` namespace. Users must sign in again because the session cookie changed.
 
 ## Upgrade and rollback
+
+Check the current mount targets before replacing Compose files. If the runner uses `/var/lib/concord-runner`, add `WERKLI_STORAGE_PREFIX=concord` to the candidate `.env` and retain it on restore and future upgrades. Keep the Compose project and volume names. Verify with `docker compose config` that the runner, artifact and worktree mounts still use `/var/lib/concord-*`. Git worktrees and pending jobs can contain absolute paths. Fresh installations default to `/var/lib/werkli-*`.
+
+For services outside Compose, set `WERKLI_WORKTREE_ROOT`, `WERKLI_ARTIFACT_DIR` and `RUNNER_CHECKOUT_ROOT` to the paths in use before restarting. Include temporary roots such as `/tmp/concord-worktrees` and `/tmp/concord-runner` if they hold active state. Follow the [runner host instructions](runner-host.md) to remount command secrets.
 
 Before upgrading, record each open Workbench thread ID, parked task ID,
 Schedule ID and next occurrence in UTC. Record the pinned Git revisions and
@@ -246,7 +250,7 @@ curl -fsS "http://127.0.0.1:${WEB_PORT:-4180}/health/ready"
 Keep traffic blocked and the worker stopped if any check fails.
 Open the original threads and check the pending tasks and Schedule history.
 Run the pending request query again. For each Forge issue or comment, look for
-exactly one `concord-request:<requestId>` marker in the original repository.
+exactly one `werkli-request:<requestId>` or legacy `concord-request:<requestId>` marker in the original repository.
 If the reservation is absent, the marker is missing or ambiguous, or the host
 cannot attribute a CI retry, keep dispatch paused and ask the forge
 administrator to resolve it. A new request ID can repeat the write.

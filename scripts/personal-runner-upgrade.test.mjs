@@ -31,7 +31,13 @@ function installation(t) {
     new URL("./personal-runner.mjs", import.meta.url),
     "utf8",
   );
-  const original = next.replace("version = 2;", "version = 1;");
+  const original = next
+    .replace("version = 3;", "version = 2;")
+    .replace(
+      'name: "werkli-personal-runner"',
+      'name: "concord-personal-runner"',
+    )
+    .replace('[path, "--version", "--werkli"]', '[path, "--version"]');
   writeFileSync(cli, original);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   writeFileSync(
@@ -128,7 +134,13 @@ test("after a failed and successful offline upgrade the original device can sign
   const result = run("upgrade", candidate);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(cli, "utf8"), next);
-  assert.equal(JSON.parse(run("--version").stdout).version, 2);
+  assert.deepEqual(JSON.parse(run("--version").stdout), {
+    name: "werkli-personal-runner",
+    platform: "linux",
+    protocol: 1,
+    version: 3,
+  });
+  assert.match(run("upgrade", candidate).stderr, /newer/);
   checkState();
   await assert.rejects(
     promisify(execFile)(process.execPath, [cli, "connect", id], options),
@@ -145,18 +157,48 @@ test("after a failed and successful offline upgrade the original device can sign
   );
 });
 
+test("reconnect uses the keyring attributes for the device's state directory", (t) => {
+  const { root, options, candidate, run } = installation(t);
+  assert.equal(run("upgrade", candidate).status, 0);
+  options.env.DBUS_SESSION_BUS_ADDRESS = "fixture";
+  options.env.PATH = root;
+  writeFileSync(
+    join(root, "secret-tool"),
+    '#!/bin/sh\nprintf "%s" "$*" > "$HOME/lookup"\nexit 1\n',
+    { mode: 0o700 },
+  );
+  const origin = "https://werkli.example.org";
+  const id = randomUUID();
+  for (const prefix of ["werkli", "concord"]) {
+    const state = join(root, prefix, "runners");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, id), JSON.stringify({ origin }));
+    assert.equal(run("connect", id).status, 1);
+    assert.equal(
+      readFileSync(join(root, "lookup"), "utf8"),
+      `lookup ${prefix}-origin ${origin} ${prefix}-runner ${id}`,
+    );
+    if (prefix === "werkli") rmSync(join(state, id));
+  }
+  writeFileSync(
+    join(root, "werkli", "runners", id),
+    JSON.stringify({ origin }),
+  );
+  assert.match(run("connect", id).stderr, /both state directories/);
+});
+
 test("the operator must change a version pin before upgrading", (t) => {
   const { cli, original, candidate, run, pin } = installation(t);
-  writeFileSync(pin, "1\n");
+  writeFileSync(pin, "2\n");
   const blocked = run("upgrade", candidate);
   assert.equal(blocked.status, 1);
   assert.match(blocked.stderr, /pin/i);
-  assert.equal(readFileSync(pin, "utf8"), "1\n");
+  assert.equal(readFileSync(pin, "utf8"), "2\n");
   assert.equal(readFileSync(cli, "utf8"), original);
-  writeFileSync(pin, "2\n");
+  writeFileSync(pin, "3\n");
   const allowed = run("upgrade", candidate);
   assert.equal(allowed.status, 0, allowed.stderr);
-  assert.equal(readFileSync(pin, "utf8"), "2\n");
+  assert.equal(readFileSync(pin, "utf8"), "3\n");
 });
 
 test("a signed incompatible release leaves the working CLI in place", (t) => {
@@ -166,7 +208,7 @@ test("a signed incompatible release leaves the working CLI in place", (t) => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /incompatible/i);
   assert.equal(readFileSync(cli, "utf8"), original);
-  assert.equal(JSON.parse(run("--version").stdout).version, 1);
+  assert.equal(JSON.parse(run("--version").stdout).version, 2);
 });
 
 test("a broken pin link cannot silently unpin the installation", (t) => {

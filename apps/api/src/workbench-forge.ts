@@ -463,7 +463,7 @@ export async function submitForgeRequest(
 }
 
 function forgeBody(text: string, requestId: unknown) {
-  return `${text}\n\n<!-- concord-request:${forgeId.parse(requestId)} -->`;
+  return `${text}\n\n<!-- werkli-request:${forgeId.parse(requestId)} -->`;
 }
 
 export async function callForge(
@@ -478,10 +478,12 @@ export async function callForge(
     requestId: unknown,
   ) {
     const marker = forgeBody("", requestId).trim();
+    const legacy = marker.replace("werkli-request:", "concord-request:");
     let match: T | null = null;
     for await (const batch of batches) {
       for (const item of batch) {
-        if (!item.body?.trimEnd().endsWith(marker)) continue;
+        const body = item.body?.trimEnd();
+        if (!body?.endsWith(marker) && !body?.endsWith(legacy)) continue;
         if (match) return null;
         match = item;
       }

@@ -11,9 +11,13 @@ Use your installation's HTTPS origin. Open the link printed by the CLI or choose
 
 For an Organization runner, an Admin or Owner selects the organization under **Runner owner** before pairing. Select **Grant access** beside each workspace that can use the device. Other Admins and Owners can manage it after the registrant leaves. Before you remove access, check the listed Schedules with active Runs. You can only see Schedule names in workspaces you can read.
 
-To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the same Linux user. The CLI uses `secret-tool` with the session keyring when available. On a headless machine without a session bus or `secret-tool`, it stores the key in a private file under `$XDG_STATE_HOME/concord/runners` or `~/.local/state/concord/runners`. Keep the key on that device. If you lose the key, revoke the device in Account settings and pair again.
+To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the same Linux user. The CLI uses `secret-tool` with the session keyring when available. On a headless machine without a session bus or `secret-tool`, it stores the key in a private file under `$XDG_STATE_HOME/werkli/runners` or `~/.local/state/werkli/runners`. Keep the key on that device. If you lose the key, revoke the device in Account settings and pair again.
 
 ## Upgrade the Linux CLI
+
+Install version `3` before any later signed release if your CLI reports `concord-personal-runner`. Version 3 supports the old installer's release check. After installation, `--version` reports `werkli-personal-runner` and protocol `1`.
+
+Back up both `concord/runners` and `werkli/runners` under your state directory if they exist. Reconnect existing devices with the same ID. The CLI keeps their keyring attributes, outbox, journals and worktrees under the original identity. Leave those files in place. New pairings use `werkli/runners` and the `werkli-origin` and `werkli-runner` keyring attributes.
 
 For Structured questions, upgrade the API, contracts, agents and CLI together. Stop new turns and let the CLI finish sending results. Stop the CLI and API. Back up PostgreSQL, the API's Workbench journals and each device's state directory at the same recovery point. Keep the SQLite outbox and the device's Pi Durable journals together.
 

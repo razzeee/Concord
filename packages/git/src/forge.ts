@@ -380,6 +380,18 @@ export function pullRequestAttribution(requester?: string) {
     : "Created by Werkli.";
 }
 
+export function hasOperationMarker(
+  body: string | null | undefined,
+  marker: string,
+) {
+  return (
+    body?.includes(marker) ||
+    body?.includes(
+      marker.replace("<!-- werkli-operation:", "<!-- concord-operation:"),
+    )
+  );
+}
+
 export function pullRequestBody(
   input: GitForgeCreatePullRequestInput,
   marker: (id: string) => string,

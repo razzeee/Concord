@@ -206,7 +206,7 @@ describe("createForgejoProvider", () => {
 
   it("creates and then reuses a marked private repository with its exact initial revision", async () => {
     const marker =
-      "concord-workspace:01234567-89ab-4def-8123-456789abcdef:context";
+      "werkli-workspace:01234567-89ab-4def-8123-456789abcdef:context";
     const repository = {
       id: 73,
       full_name: "concord/concord-01234567-context",
@@ -235,7 +235,12 @@ describe("createForgejoProvider", () => {
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(Response.json(createdCommit, { status: 201 }))
       .mockResolvedValueOnce(Response.json({ id: 42, login: "concord" }))
-      .mockResolvedValueOnce(Response.json(repository))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...repository,
+          description: marker.replace("werkli-", "concord-"),
+        }),
+      )
       .mockResolvedValueOnce(Response.json([listedCommit]));
     const provider = createForgejoProvider(
       "https://forge.example.test",
@@ -699,7 +704,7 @@ describe("createForgejoProvider", () => {
 
   it("creates one marked pull request and reuses it on retry", async () => {
     const created = pullRequestPayload({
-      body: "Context changes\n\n<!-- concord-operation:operation-7 -->",
+      body: "Context changes\n\n<!-- werkli-operation:operation-7 -->",
     });
     const request = vi
       .fn<typeof fetch>()
@@ -738,7 +743,7 @@ describe("createForgejoProvider", () => {
       method: "POST",
       body: JSON.stringify({
         title: "Update context",
-        body: "Context changes\n\n<!-- concord-operation:operation-7 -->",
+        body: "Context changes\n\n<!-- werkli-operation:operation-7 -->",
         head: "concord/draft-42",
         base: "main",
       }),

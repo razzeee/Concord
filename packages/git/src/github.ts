@@ -7,6 +7,7 @@ import {
   GitForgePullRequestRejectedError,
   GitForgeRequestError,
   parseRetryAt,
+  hasOperationMarker,
   pullRequestBody,
   parseNextLink,
   rethrowForgeConnectionError,
@@ -223,7 +224,7 @@ function repo(name: string) {
 function operationMarker(value: string) {
   if (!value || /[\r\n]|-->/.test(value))
     throw new Error("Invalid operation ID");
-  return `<!-- concord-operation:${value} -->`;
+  return `<!-- werkli-operation:${value} -->`;
 }
 
 type GitHubInstallation = {
@@ -446,7 +447,7 @@ export function createGitHubProvider(
         row.base.ref === input.base &&
         row.head.repo?.full_name?.toLowerCase() ===
           input.fullName.toLowerCase() &&
-        row.body?.includes(marker)
+        hasOperationMarker(row.body, marker)
       )
         return normalize(row);
     }

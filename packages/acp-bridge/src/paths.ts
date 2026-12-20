@@ -51,7 +51,7 @@ function buildWorktreeMatchers(context: PathSanitizeContext): RegExp[] {
 
   matchers.push(
     new RegExp(
-      `(?:\\/${PATH_SEGMENT_CHARS}+)*\\/concord-worktrees\\/${PATH_SEGMENT_CHARS}+\\/(?:threads\\/${PATH_SEGMENT_CHARS}+\\/worktree|bare)(\\/)?`,
+      `(?:\\/${PATH_SEGMENT_CHARS}+)*\\/(?:werkli|concord)-worktrees\\/${PATH_SEGMENT_CHARS}+\\/(?:threads\\/${PATH_SEGMENT_CHARS}+\\/worktree|bare)(\\/)?`,
       "g",
     ),
   );

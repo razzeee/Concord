@@ -419,7 +419,7 @@ describe("runner workspace import endpoints", () => {
         reviewBody.revision,
       ])
     ).stdout;
-    expect(msg).toContain(`Concord-Operation: ${operationId}`);
+    expect(msg).toContain(`Werkli-Operation: ${operationId}`);
     const changed = (
       await exec("git", [
         "--git-dir",

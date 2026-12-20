@@ -225,7 +225,13 @@ async function publishedBranch(
     !["100644", "100755"].includes(expectedMode!) ||
     !resultEntry.startsWith(`${expectedMode} blob `) ||
     content !== input.content ||
-    !message.split("\n").includes(`Concord-Operation: ${input.operationId}`)
+    !message
+      .split("\n")
+      .some(
+        (line) =>
+          line === `Werkli-Operation: ${input.operationId}` ||
+          line === `Concord-Operation: ${input.operationId}`,
+      )
   )
     throw new RepositoryError("publication_conflict");
   return { branch, revision, path: input.path, content };
@@ -354,7 +360,7 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
       "-m",
       `Publish context draft ${input.draftId}`,
       "-m",
-      `Concord-Operation: ${input.operationId}`,
+      `Werkli-Operation: ${input.operationId}`,
     ];
     const commitOptions = {
       cwd: directory,

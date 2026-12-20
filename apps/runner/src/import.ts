@@ -716,7 +716,7 @@ export async function publishContextBatch(
     );
     if (add.exitCode !== 0) throw new ImportRunnerError("invalid_snapshot");
 
-    const commitMessage = `${input.message}\n\nConcord-Operation: ${input.operationId}`;
+    const commitMessage = `${input.message}\n\nWerkli-Operation: ${input.operationId}`;
     const commit = await runHardenedGit(
       [
         "-c",

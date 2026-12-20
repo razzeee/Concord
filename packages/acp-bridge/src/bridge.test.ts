@@ -774,7 +774,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
   test("replays history with stripped server worktree paths and streams live multiplayer updates", async () => {
     const workspaceId = acmeWorkspaceId;
     const threadId = "10000000-0000-4000-8000-000000000050";
-    const worktreeRoot = `/var/lib/concord-worktrees/${workspaceId}/threads/${threadId}/worktree`;
+    const worktreeRoot = `/var/lib/werkli-worktrees/${workspaceId}/threads/${threadId}/worktree`;
 
     const initialItems = [
       {
@@ -916,7 +916,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
       });
 
       expect(JSON.stringify(replayUpdates)).not.toContain(
-        "/var/lib/concord-worktrees",
+        "/var/lib/werkli-worktrees",
       );
       expect(JSON.stringify(replayUpdates)).not.toContain(worktreeRoot);
 
@@ -1017,7 +1017,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
       expect(assistantText).toBe("Running tests now.");
 
       expect(JSON.stringify(liveUpdates)).not.toContain(
-        "/var/lib/concord-worktrees",
+        "/var/lib/werkli-worktrees",
       );
       expect(JSON.stringify(liveUpdates)).toContain("src/checkout.test.ts");
     } finally {
