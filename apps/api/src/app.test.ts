@@ -20,7 +20,7 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import {
   activateRepositoryAccess,
   bootstrapAdministrator,
@@ -31,6 +31,7 @@ import {
   commandLimits,
   commandRequestSchema,
   type ContextDraft,
+  type ContextDraftPreview,
   type DraftArtifactInput,
 } from "@concord/contracts";
 import { recordCommandRequest } from "@concord/commands";
@@ -2956,6 +2957,327 @@ integration("walking-skeleton API", () => {
       });
     });
 
+    async function sharedDraft(
+      markdown = storyBody(0),
+      owners = ["po@example.com"],
+    ) {
+      const base = `/api/workspaces/${workspaceId}/drafts`;
+      const id = `story-${crypto.randomUUID()}`;
+      const created = await app.inject({
+        method: "POST",
+        url: base,
+        headers: { origin, cookie: editors[0] },
+        payload: {
+          path: `context/product/stories/${id}.md`,
+          baseRevision: pinnedRevision,
+          artifact: {
+            id,
+            type: "story",
+            title: "Checkout",
+            status: "proposed",
+            owners,
+            capabilities: ["product"],
+            relationships: [],
+            markdown,
+          },
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const draft = created.json<ContextDraft>();
+      const url = `${base}/${draft.id}`;
+      const headers = (editor: number) => ({ origin, cookie: editors[editor] });
+      return {
+        draft,
+        read: async (editor: number) => {
+          const response = await app.inject({ url, headers: headers(editor) });
+          expect(response.statusCode, response.body).toBe(200);
+          return response.json<ContextDraft>();
+        },
+        edit: (editor: number, expectedUpdatedAt: string, markdown: string) =>
+          app.inject({
+            method: "PATCH",
+            url,
+            headers: headers(editor),
+            payload: {
+              ...draft.artifact,
+              expectedUpdatedAt,
+              markdown,
+            },
+          }),
+        preview: async (editor: number) => {
+          const response = await app.inject({
+            method: "POST",
+            url: `${url}/preview`,
+            headers: headers(editor),
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          const preview = response.json<ContextDraftPreview>();
+          expect(preview.errors).toEqual([]);
+          return preview;
+        },
+        submit: (editor: number, contentHash: string) =>
+          app.inject({
+            method: "POST",
+            url: `${url}/publish`,
+            headers: headers(editor),
+            payload: { contentHash },
+          }),
+        jobs: () =>
+          database.db
+            .select()
+            .from(jobOutbox)
+            .where(
+              and(
+                eq(jobOutbox.queue, "context-draft-publish"),
+                sql`${jobOutbox.payload} ->> 'draftId' = ${draft.id}`,
+              ),
+            ),
+      };
+    }
+
+    function storyBody(version: number) {
+      return `## Description\nCheckout version ${version}\n\n## Acceptance criteria\n- Payment succeeds\n`;
+    }
+
+    async function authoritativeRevision() {
+      const [source] = await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.workspaceId, workspaceId));
+      return source?.currentRevision;
+    }
+
+    function blockedBy(pid: number) {
+      return vi.waitFor(
+        async () => {
+          const result = await database.db.execute<{ pid: number }>(sql`
+          select pid from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`);
+          expect(result.rows).toHaveLength(1);
+          return result.rows[0]!.pid;
+        },
+        { timeout: 5000 },
+      );
+    }
+
+    async function overlapRequests<T>(
+      lockQuery: SQL,
+      startFirst: () => Promise<T>,
+      startSecond: () => Promise<T>,
+    ) {
+      const pending = await database.db.transaction(async (tx) => {
+        const lock = await tx.execute<{ pid: number }>(lockQuery);
+        const first = startFirst();
+        const firstBackendPid = await blockedBy(lock.rows[0]!.pid);
+        const second = startSecond();
+        await blockedBy(firstBackendPid);
+        return [first, second] as const;
+      });
+      return Promise.all(pending);
+    }
+
+    test("overlapping submissions of the same preview queue one publication", async () => {
+      const { draft, preview, submit, jobs, read } = await sharedDraft();
+      const { contentHash } = await preview(0);
+      const responses = await overlapRequests(
+        sql`select pg_backend_pid() as pid, pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`,
+        () => submit(0, contentHash),
+        () => submit(0, contentHash),
+      );
+      const operationId = (await read(1)).publicationOperationId;
+      expect(operationId).toEqual(expect.any(String));
+      for (const response of responses) {
+        expect(response.statusCode, response.body).toBe(202);
+        expect(response.json()).toMatchObject({
+          id: draft.id,
+          status: "publishing",
+          publicationOperationId: operationId,
+        });
+      }
+      expect(await jobs()).toMatchObject([
+        { id: operationId, payload: { operationId } },
+      ]);
+      expect(await authoritativeRevision()).toBe(pinnedRevision);
+    });
+
+    test("publication rejects a preview invalidated by an in-flight save", async () => {
+      const { draft, edit, preview, submit, jobs } = await sharedDraft();
+      const { contentHash } = await preview(0);
+      const [save, publication] = await overlapRequests(
+        sql`select pg_backend_pid() as pid from ${contextDrafts} where id = ${draft.id} for update`,
+        () => edit(1, draft.updatedAt, storyBody(1)),
+        () => submit(0, contentHash),
+      );
+      expect(save.statusCode).toBe(200);
+      expect(publication.statusCode).toBe(409);
+      expect(publication.json().error.code).toBe("draft_changed");
+      expect(await jobs()).toEqual([]);
+    });
+
+    const editorIndex = fc.integer({ min: 0, max: 1 });
+    const publicationHistory = fc.array(
+      fc.record({
+        editor: editorIndex,
+        changes: fc.array(
+          fc.record({
+            editor: editorIndex,
+            action: fc.constantFrom("edit", "preview", "reload"),
+          }),
+          { maxLength: 5 },
+        ),
+        lose: fc.boolean(),
+        retries: fc.integer({ min: 0, max: 2 }),
+      }),
+      { minLength: 1, maxLength: 2 },
+    );
+    type PublicationHistory =
+      typeof publicationHistory extends fc.Arbitrary<infer T> ? T : never;
+    function publicationSteps(rounds: PublicationHistory) {
+      return rounds.flatMap(({ editor, changes, lose, retries }, i) => [
+        ...(i ? [{ editor, action: "reload" as const }] : []),
+        { editor, action: "preview" as const },
+        ...changes,
+        { editor, action: lose ? ("lose" as const) : ("submit" as const) },
+        ...Array.from({ length: retries }, () => ({
+          editor,
+          action: "retry" as const,
+        })),
+      ]);
+    }
+
+    oracleProperty({
+      id: "shared-draft-publication",
+      law: {
+        statement:
+          "Only the latest preview can queue a publication. Retrying recovers one operation without advancing the authoritative revision.",
+        authority:
+          "Draft preview expiry and direct publication receipts in app.test.ts",
+        limits:
+          "Two editors and one saved story through queueing, before worker execution.",
+      },
+      histories: {
+        arbitrary: publicationHistory,
+        fixed: [
+          {
+            name: "Alice reviews Bob's edit and recovers a lost response",
+            history: [
+              {
+                editor: 0,
+                changes: [{ editor: 1, action: "edit" }],
+                lose: false,
+                retries: 0,
+              },
+              { editor: 0, changes: [], lose: true, retries: 1 },
+            ],
+          },
+        ],
+        fixedSeeds: [42],
+        runs: 5,
+      },
+      async driver(rounds, observe) {
+        const steps = publicationSteps(rounds);
+        const { draft, read, edit, preview, submit, jobs } =
+          await sharedDraft();
+        const versions = editors.map(() => draft.updatedAt);
+        const hashes = new Map<number, string>();
+        let operation: string | null = null;
+        for (const [i, { editor, action }] of steps.entries()) {
+          if (operation && action !== "retry") break;
+          let result: string = action;
+          let reviewed: ContextDraftPreview | undefined;
+          if (action === "preview") {
+            reviewed = await preview(editor);
+            hashes.set(editor, reviewed.contentHash);
+          } else if (action === "edit") {
+            const response = await edit(
+              editor,
+              versions[editor]!,
+              storyBody(i + 1),
+            );
+            if (response.statusCode === 200) {
+              versions[editor] = response.json<ContextDraft>().updatedAt;
+            } else {
+              expect(response.statusCode).toBe(409);
+              result = response.json().error.code;
+            }
+          } else if (action !== "reload") {
+            const response = await submit(editor, hashes.get(editor)!);
+            if (response.statusCode === 202) {
+              const accepted = response.json<ContextDraft>();
+              operation ??= accepted.publicationOperationId;
+              expect(operation).toEqual(expect.any(String));
+              expect(accepted).toMatchObject({
+                id: draft.id,
+                status: "publishing",
+                publicationOperationId: operation,
+              });
+              result = action === "lose" ? "lost" : "accepted";
+            } else {
+              expect(response.statusCode).toBe(409);
+              result = response.json().error.code;
+            }
+          }
+          const queued = await jobs();
+          if (operation)
+            expect(queued).toMatchObject([
+              { id: operation, payload: { operationId: operation } },
+            ]);
+          const current = await read(editor);
+          if (action === "reload") versions[editor] = current.updatedAt;
+          if (reviewed) expect(reviewed.markdown).toBe(current.markdown);
+          expect(current.publicationOperationId).toBe(operation);
+          observe(`${action}:${result}`, {
+            result,
+            markdown: current.artifact.markdown,
+            queued: queued.length,
+            published: current.publishedRevision,
+            revision: await authoritativeRevision(),
+          });
+        }
+      },
+      model(rounds) {
+        const steps = publicationSteps(rounds);
+        let latest = 0;
+        const loaded = [0, 0];
+        const previews = new Map<number, number>();
+        let queued = 0;
+        const expected = [];
+        for (const [i, { editor, action }] of steps.entries()) {
+          if (queued && action !== "retry") break;
+          let result: string = action;
+          if (action === "preview") previews.set(editor, latest);
+          else if (action === "reload") loaded[editor] = latest;
+          else if (action === "edit") {
+            if (loaded[editor] === latest) {
+              latest = i + 1;
+              loaded[editor] = latest;
+            } else result = "draft_changed";
+          } else if (previews.get(editor) === latest) {
+            queued = 1;
+            result = action === "lose" ? "lost" : "accepted";
+          } else result = "draft_changed";
+          expected.push({
+            result,
+            markdown: storyBody(latest),
+            queued,
+            published: null,
+            revision: pinnedRevision,
+          });
+        }
+        return expected;
+      },
+      reached: (_, trace) => trace.map((entry) => entry.checkpoint),
+      check(_, trace, expected) {
+        return (
+          differs(
+            "submission",
+            "preview freshness and retry",
+            trace.map((entry) => entry.value),
+            expected,
+          ) ?? pass
+        );
+      },
+    });
+
     oracleProperty({
       id: "shared-draft-edits",
       law: {
@@ -2987,50 +3309,14 @@ integration("walking-skeleton API", () => {
         fixedSeeds: [42],
       },
       async driver(steps, observe) {
-        const base = `/api/workspaces/${workspaceId}`;
-        const id = `story-${crypto.randomUUID()}`;
-        const artifact = {
-          id,
-          type: "story",
-          title: "Checkout",
-          status: "proposed",
-          owners: [],
-          capabilities: ["product"],
-          relationships: [],
-          markdown: "Initial",
-        };
-        const created = await app.inject({
-          method: "POST",
-          url: `${base}/drafts`,
-          headers: { origin, cookie: editors[0] },
-          payload: {
-            path: `context/product/stories/${id}.md`,
-            baseRevision: pinnedRevision,
-            artifact,
-          },
-        });
-        expect(created.statusCode, created.body).toBe(201);
-        const initial = created.json<ContextDraft>();
-        const url = `${base}/drafts/${initial.id}`;
+        const { draft: initial, read, edit } = await sharedDraft("Initial", []);
         const versions = editors.map(() => initial.updatedAt);
         for (const [i, { editor, reload }] of steps.entries()) {
-          const headers = { origin, cookie: editors[editor] };
-          const read = async () =>
-            (await app.inject({ url, headers })).json<ContextDraft>();
-          if (reload) versions[editor] = (await read()).updatedAt;
-          const saved = await app.inject({
-            method: "PATCH",
-            url,
-            headers,
-            payload: {
-              ...artifact,
-              markdown: `Edit ${i}`,
-              expectedUpdatedAt: versions[editor],
-            },
-          });
+          if (reload) versions[editor] = (await read(editor)).updatedAt;
+          const saved = await edit(editor, versions[editor]!, `Edit ${i}`);
           if (saved.statusCode === 200)
             versions[editor] = saved.json<ContextDraft>().updatedAt;
-          const draft = await read();
+          const draft = await read(editor);
           observe("save", {
             status: saved.statusCode,
             error: saved.json().error?.code,
@@ -3038,11 +3324,7 @@ integration("walking-skeleton API", () => {
             published: draft.publishedRevision,
           });
         }
-        const [repository] = await database.db
-          .select()
-          .from(repositoryConnections)
-          .where(eq(repositoryConnections.workspaceId, workspaceId));
-        observe("revision", repository?.currentRevision);
+        observe("revision", await authoritativeRevision());
       },
       model(steps) {
         let lastEditor: number | undefined;

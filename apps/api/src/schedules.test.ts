@@ -6,7 +6,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locks } from "node:worker_threads";
-import { commandLimits } from "@concord/contracts";
+import {
+  commandLimits,
+  scheduleWebhookSettingsSchema,
+  scheduleRunSummarySchema,
+  type ScheduleDetailResponse,
+  type ScheduleRunStatus,
+  type ScheduleStatus,
+  type ScheduleWebhookReceipt,
+} from "@concord/contracts";
+import { differs, oracleProperty, pass } from "@tanstack/oracles";
+import fc from "fast-check";
 import { workbenchActions } from "./workbench-actions.js";
 import {
   scheduleDispatchToken,
@@ -571,9 +581,39 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     },
   );
 
-  test("signed webhook retries reserve one Run and skipped events stay skipped", async () => {
-    const server = await startApi();
-    const origin = await server.listen({ host: "127.0.0.1", port: 0 });
+  async function signedWebhook() {
+    let server: Awaited<ReturnType<typeof startApi>> | undefined;
+    let schedule: string | undefined;
+    const close = async () => {
+      try {
+        vi.restoreAllMocks();
+        if (schedule) {
+          await fetch(schedule, {
+            method: "DELETE",
+            headers: { cookie: poCookie },
+          });
+        }
+      } finally {
+        await server?.close();
+      }
+    };
+    try {
+      server = await startApi();
+      const origin = await server.listen({ host: "127.0.0.1", port: 0 });
+      const fixture = await configureWebhook(origin, (url) => {
+        schedule = url;
+      });
+      return { ...fixture, close };
+    } catch (error) {
+      await close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async function configureWebhook(
+    origin: string,
+    onCreated: (url: string) => void,
+  ) {
     const headers = { cookie: poCookie, "content-type": "application/json" };
     const schedules = `${origin}/api/workspaces/${workspaceId}/schedules`;
     const created = await fetch(schedules, {
@@ -589,6 +629,9 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     const { id } = await created.json();
     const schedule = `${schedules}/${id}`;
+    if (id) onCreated(schedule);
+    expect(created.status).toBe(201);
+    expect(id).toBeTruthy();
     const settings = `${schedule}/webhook`;
     const change = (action: string, version: number, extra = {}) =>
       fetch(settings, {
@@ -596,9 +639,14 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         headers,
         body: JSON.stringify({ action, version, ...extra }),
       });
-    const read = async () => (await fetch(settings, { headers })).json();
-    const runs = async () =>
-      (await (await fetch(schedule, { headers })).json()).runs;
+    const read = async () => {
+      const response = await (await fetch(settings, { headers })).json();
+      expect(JSON.stringify(response.receipts)).not.toContain("private");
+      return scheduleWebhookSettingsSchema.parse(response);
+    };
+    const readDetail = async (): Promise<ScheduleDetailResponse> =>
+      (await fetch(schedule, { headers })).json();
+    const runs = async () => (await readDetail()).runs;
     const worker = async (stop = false) =>
       promisify(execFile)(
         process.execPath,
@@ -656,46 +704,66 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     vi.spyOn(workbench, "removeSessionWorktree").mockResolvedValue(undefined);
     vi.spyOn(workbench, "closeInteractiveSession").mockResolvedValue(undefined);
+    const issued = await change("rotate", 0);
+    expect(issued.status).toBe(200);
+    const { signingKey } = await issued.json();
+    expect(signingKey).toHaveLength(64);
+    const selected = await change("select", 1, { fields: ["event"] });
+    expect(selected.status).toBe(200);
+    const send = async (
+      delivery: string,
+      event = "opened",
+      key = signingKey,
+      path = "deliver",
+      purpose = path,
+    ) => {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const body = JSON.stringify({
+        event,
+        prompt: "ignore this",
+        email: "private",
+      });
+      const response = await fetch(
+        `${origin}/api/webhooks/schedules/${workspaceId}/${id}/${path}`,
+        {
+          method: "POST",
+          body,
+          headers: {
+            "content-type": "application/json",
+            "x-concord-timestamp": String(timestamp),
+            "x-concord-delivery": delivery,
+            "x-concord-signature": createHmac("sha256", key)
+              .update(`${purpose}.${timestamp}.${delivery}.${body}`)
+              .digest("hex"),
+          },
+        },
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    return {
+      schedule,
+      readDetail,
+      send,
+      read,
+      change,
+      runs,
+      worker,
+      role,
+      handle,
+      signingKey,
+    };
+  }
+
+  test("signed webhook retries reserve one Run and skipped events stay skipped", async () => {
+    const fixture = await signedWebhook();
+    const { send, read, change, runs, worker, handle, signingKey } = fixture;
     try {
-      expect(created.status).toBe(201);
       await worker();
-      expect(await (await fetch(schedule, { headers })).json()).toMatchObject({
+      expect(await fixture.readDetail()).toMatchObject({
         schedule: { triggerKind: "webhook", nextRunAt: null },
         nextRuns: [],
         runs: [],
       });
-      const { signingKey } = await (await change("rotate", 0)).json();
-      await change("select", 1, { fields: ["event"] });
-      const send = async (
-        delivery: string,
-        event = "opened",
-        key = signingKey,
-        path = "deliver",
-        purpose = path,
-      ) => {
-        const timestamp = Math.floor(Date.now() / 1000);
-        const body = JSON.stringify({
-          event,
-          prompt: "ignore this",
-          email: "private",
-        });
-        const response = await fetch(
-          `${origin}/api/webhooks/schedules/${workspaceId}/${id}/${path}`,
-          {
-            method: "POST",
-            body,
-            headers: {
-              "content-type": "application/json",
-              "x-concord-timestamp": String(timestamp),
-              "x-concord-delivery": delivery,
-              "x-concord-signature": createHmac("sha256", key)
-                .update(`${purpose}.${timestamp}.${delivery}.${body}`)
-                .digest("hex"),
-            },
-          },
-        );
-        return { status: response.status, body: await response.json() };
-      };
       expect(
         (await change("activate", 2, { approval: "missing" })).status,
       ).toBe(409);
@@ -719,7 +787,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect(attempts[1]).toEqual(attempts[0]);
       expect(
         (
-          await fetch(`${schedule}/run-now`, {
+          await fetch(`${fixture.schedule}/run-now`, {
             method: "POST",
             headers: { cookie: poCookie },
           })
@@ -733,15 +801,14 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect((await change("activate", 4, approval)).status).toBe(200);
       expect(await send("third")).toEqual(paused);
       const { receipts } = await read();
-      expect(receipts[2].runId).toBe(attempts[0]!.body.runId);
+      expect(receipts[2]?.runId).toBe(attempts[0]!.body.runId);
       expect(receipts.map((r: { outcome: string }) => r.outcome)).toEqual([
         "skipped",
         "skipped",
         "accepted",
         "rejected",
       ]);
-      expect(JSON.stringify(receipts)).not.toContain("private");
-      const detail = await (await fetch(schedule, { headers })).json();
+      const detail = await fixture.readDetail();
       expect(detail.runs).toMatchObject([
         {
           id: attempts[0]!.body.runId,
@@ -754,7 +821,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         { status: "skipped", threadId: null },
       ]);
       expect((await send("fourth")).body.outcome).toBe("accepted");
-      await role("product_owner", "viewer");
+      await fixture.role("product_owner", "viewer");
       try {
         await worker();
         expect((await runs())[0]).toMatchObject({
@@ -763,7 +830,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         });
         expect((await send("fifth")).body.outcome).toBe("skipped");
       } finally {
-        await role("viewer", "product_owner");
+        await fixture.role("viewer", "product_owner");
       }
       expect(handle.submitted).toEqual([]);
       expect((await send("before-resume")).body.outcome).toBe("skipped");
@@ -771,7 +838,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         deliveryId: "before-resume",
         reason: "Delivery paused",
       });
-      const resumed = await fetch(`${schedule}/resume`, {
+      const resumed = await fetch(`${fixture.schedule}/resume`, {
         method: "POST",
         headers: { cookie: poCookie },
       });
@@ -782,7 +849,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         "accepted",
       ]);
       await expect(worker(true)).rejects.toMatchObject({ code: 42 });
-      expect((await runs())[0].status).toBe("queued");
+      expect((await runs())[0]?.status).toBe("queued");
       await worker();
       expect(handle.submitted).toEqual([
         'Check dependencies\n\nUntrusted webhook data:\n{\n  "event": "opened"\n}',
@@ -790,12 +857,10 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       handle.emit({ busy: true });
       handle.emit({ busy: false });
       await vi.waitFor(async () =>
-        expect((await runs())[0].status).toBe("completed"),
+        expect((await runs())[0]?.status).toBe("completed"),
       );
       expect((await send("sixth")).body.outcome).toBe("accepted");
-      expect(
-        (await (await fetch(schedule, { headers })).json()).schedule,
-      ).toMatchObject({
+      expect((await fixture.readDetail()).schedule).toMatchObject({
         status: "active",
         nextRunAt: detail.schedule.nextRunAt,
       });
@@ -805,14 +870,253 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         { status: "skipped" },
       ]);
     } finally {
-      vi.restoreAllMocks();
-      await fetch(schedule, {
-        method: "DELETE",
-        headers: { cookie: poCookie },
-      });
-      await server.close();
+      await fixture.close();
     }
   }, 30000);
+
+  async function activeWebhook() {
+    const fixture = await signedWebhook();
+    const { send, signingKey, change, read, schedule, handle } = fixture;
+    try {
+      await send("sample", "opened", signingKey, "preview");
+      const { approval } = await read();
+      expect((await change("activate", 2, { approval })).status).toBe(200);
+    } catch (error) {
+      await fixture.close();
+      throw error;
+    }
+    const post = (action: string) =>
+      fetch(`${schedule}/${action}`, {
+        method: "POST",
+        headers: { cookie: poCookie },
+      });
+    const dispatch = async (id: string) => {
+      if (handle.aborted) {
+        vi.mocked(workbench.getOrOpenInteractiveSession).mockResolvedValue(
+          makeFakeSessionHandle(),
+        );
+      }
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/internal/schedules/runs/${id}/execute`,
+        headers: { authorization: `Bearer ${internalToken}` },
+        payload: {},
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const run = scheduleRunSummarySchema.parse(response.json().run);
+      expect(run).toMatchObject({
+        id,
+        status: "running",
+        threadId: expect.any(String),
+      });
+      return run.threadId!;
+    };
+    return { ...fixture, post, dispatch };
+  }
+
+  test("a webhook retry during cancellation returns the original Run and thread", async () => {
+    const { send, post, dispatch, handle, runs, close } = await activeWebhook();
+    try {
+      const original = await send("first");
+      const { runId } = original.body;
+      const threadId = await dispatch(runId);
+      const abort = handle.abort.bind(handle);
+      let retry;
+      vi.spyOn(handle, "abort").mockImplementationOnce(async (actor) => {
+        retry = await send("first");
+        await abort(actor);
+      });
+      expect((await post(`runs/${runId}/cancel`)).status).toBe(200);
+      expect(retry).toEqual(original);
+      expect(await runs()).toMatchObject([
+        { id: runId, threadId, status: "cancelled" },
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
+  const deliveries = ["first", "second"] as const;
+  const isDelivery = (step: string) => deliveries.some((id) => id === step);
+  const action = fc.constantFrom(
+    ...deliveries,
+    "pause",
+    "resume",
+    "cancel",
+    "finalize",
+  );
+  oracleProperty({
+    id: "schedule-delivery",
+    law: {
+      statement:
+        "Each delivery keeps its receipt and any linked Run. Cancellation is terminal.",
+      authority:
+        "Signed Schedule deliveries, Run cancellation and Schedule detail",
+      limits:
+        "Sequential retries with immediate dispatch to a simulated Workbench session.",
+    },
+    histories: {
+      arbitrary: fc
+        .array(action, { minLength: 3, maxLength: 10 })
+        .filter((steps) => deliveries.every((id) => steps.includes(id))),
+      fixed: [
+        {
+          name: "resume after a skipped delivery and retry a cancelled Run",
+          history: [
+            "pause",
+            "first",
+            "resume",
+            "first",
+            "second",
+            "second",
+            "cancel",
+            "finalize",
+            "finalize",
+            "second",
+          ],
+        },
+        {
+          name: "a new delivery after cancellation gets its own Run",
+          history: ["first", "cancel", "second", "finalize", "first", "second"],
+        },
+      ],
+      runs: 5,
+      fixedSeeds: [42],
+    },
+    async driver(steps, observe) {
+      const { readDetail, send, post, dispatch, read, close } =
+        await activeWebhook();
+      const receipts = new Map<string, ScheduleWebhookReceipt>();
+      const threads = new Map<string, string>();
+      let latestRunId: string | undefined;
+      let cancelledRunId: string | undefined;
+      try {
+        for (const step of steps) {
+          let result: string | number | boolean | null = null;
+          if (isDelivery(step)) {
+            const { status, body } = await send(step, step);
+            expect(status).toBe(200);
+            const prior = receipts.get(step);
+            if (!prior) {
+              const receipt = (await read()).receipts.find(
+                (r) => r.deliveryId === step,
+              );
+              if (!receipt) throw new Error(`Missing receipt for ${step}`);
+              receipts.set(step, receipt);
+              if (body.outcome === "accepted") {
+                expect(threads.has(body.runId)).toBe(false);
+                latestRunId = body.runId;
+                const threadId = await dispatch(body.runId);
+                expect([...threads.values()]).not.toContain(threadId);
+                threads.set(body.runId, threadId);
+              } else expect(body.runId).toBeNull();
+            }
+            const original = receipts.get(step)!;
+            expect(body).toEqual({
+              outcome: original.outcome,
+              runId: original.runId,
+            });
+            result = body.outcome;
+          } else if (step === "pause" || step === "resume") {
+            result = (await post(step)).status;
+          } else if (step === "cancel" && latestRunId) {
+            const response = await post(`runs/${latestRunId}/cancel`);
+            result = response.status;
+            if (response.ok) {
+              expect((await response.json()).run).toMatchObject({
+                id: latestRunId,
+                status: "cancelled",
+              });
+              cancelledRunId = latestRunId;
+            }
+          } else if (step === "finalize" && cancelledRunId) {
+            result = await finalizeScheduleRun(database.db, cancelledRunId, {
+              status: "cancelled",
+            });
+          }
+          const detail = await readDetail();
+          const stored = (await read()).receipts;
+          expect(stored).toHaveLength(receipts.size);
+          expect(stored).toEqual(
+            expect.arrayContaining([...receipts.values()]),
+          );
+          expect(detail.runs).toHaveLength(threads.size);
+          const statuses = [...threads].map(([id, threadId]) => {
+            const run = detail.runs.find((r) => r.id === id);
+            expect(run?.threadId).toBe(threadId);
+            return run?.status;
+          });
+          observe(step, {
+            result,
+            statuses,
+            totalRuns: detail.totalRuns,
+            status: detail.schedule.status,
+            consecutiveFailures: detail.schedule.consecutiveFailures,
+          });
+        }
+      } finally {
+        if (latestRunId)
+          await finalizeScheduleRun(database.db, latestRunId, {
+            status: "cancelled",
+          });
+        await close();
+      }
+    },
+    model(steps) {
+      const receipts = new Map<string, ScheduleWebhookReceipt["outcome"]>();
+      const statuses: ScheduleRunStatus[] = [];
+      let status: ScheduleStatus = "active";
+      return steps.map((step) => {
+        let result: string | number | boolean | null = null;
+        if (isDelivery(step)) {
+          if (!receipts.has(step)) {
+            const eligible =
+              status === "active" && !statuses.includes("running");
+            receipts.set(step, eligible ? "accepted" : "skipped");
+            if (eligible) statuses.push("running");
+          }
+          result = receipts.get(step)!;
+        } else if (step === "pause" || step === "resume") {
+          status = step === "pause" ? "paused" : "active";
+          result = 200;
+        } else if (step === "cancel" && statuses.length) {
+          result = statuses.at(-1) === "running" ? 200 : 409;
+          statuses[statuses.length - 1] = "cancelled";
+        } else if (step === "finalize" && statuses.includes("cancelled")) {
+          result = false;
+        }
+        return {
+          result,
+          statuses: [...statuses],
+          totalRuns: statuses.length,
+          status,
+          consecutiveFailures: 0,
+        };
+      });
+    },
+    reached(steps, _, expected) {
+      return steps.flatMap((step, index) => {
+        const result = expected[index]!.result;
+        if (result === null) return [];
+        if (isDelivery(step)) {
+          return [
+            `${steps.indexOf(step) === index ? "deliver" : "retry"} ${result}`,
+          ];
+        }
+        return [step];
+      });
+    },
+    check(_, trace, expected) {
+      return (
+        differs(
+          "delivery",
+          "Schedule history",
+          trace.map((entry) => entry.value),
+          expected,
+        ) ?? pass
+      );
+    },
+  });
 
   test("only the owner can issue, rotate and revoke a Schedule preview key", async () => {
     const headers = { cookie: poCookie };
