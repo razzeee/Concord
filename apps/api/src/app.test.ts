@@ -7154,7 +7154,7 @@ integration("walking-skeleton API", () => {
     expect((await read(cookie)).statusCode).toBe(404);
   });
 
-  async function publicationFixture() {
+  async function publicationFixture(slug = "checkout") {
     const cookie = await signIn();
     const headers = { origin, cookie };
     const workspaceId = (
@@ -7164,7 +7164,7 @@ integration("walking-skeleton API", () => {
         headers,
         payload: {
           name: "Checkout",
-          slug: "checkout",
+          slug,
           capabilities: ["core", "product"],
         },
       })
@@ -7323,6 +7323,293 @@ integration("walking-skeleton API", () => {
       workspaceId,
     };
   }
+
+  test("federation requires both approvals and a public revision behind the trusted proxy", async () => {
+    const { preview, publish, story, headers, base, workspaceId } =
+      await publicationFixture();
+    const url = `${base}/federation`;
+    const payload = { handle: "roads", enabled: true, previous: null };
+    const finger =
+      "/.well-known/webfinger?resource=acct:roads@social.example.test";
+    const outbound = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected outbound request"));
+    onTestFinished(() => {
+      outbound.mockRestore();
+    });
+    expect((await app.inject(finger)).statusCode).toBe(404);
+    expect((await app.inject({ url, headers })).json()).toMatchObject({
+      enabled: false,
+      operatorEnabled: false,
+      originReady: false,
+      proxyReady: false,
+    });
+    expect(
+      (await app.inject({ method: "PUT", url, headers, payload })).statusCode,
+    ).toBe(403);
+    const domain = "social.example.test";
+    const webOrigin = `https://${domain}`;
+    const start = (key = 7) =>
+      createApp({
+        databaseUrl: databaseUrl!,
+        webOrigin,
+        cookieSecure: true,
+        repositoryEncryptionKey: Buffer.alloc(32, key).toString("base64"),
+        federation: { enabled: true, trustedProxy: "127.0.0.1" },
+        logger: false,
+      });
+    const server = await start();
+    onTestFinished(async () => server.close());
+    const proxy = { host: domain, "x-forwarded-proto": "https" };
+    const change = (cookie = headers.cookie, data: object = payload) =>
+      server.inject({
+        url: url.replace(workspaceId, workspaceId.toUpperCase()),
+        method: "PUT",
+        headers: { cookie, origin: webOrigin, ...proxy },
+        payload: data,
+      });
+    expect((await change()).statusCode).toBe(409);
+    const core = await app.inject({
+      url: "/api/workspaces",
+      method: "POST",
+      headers,
+      payload: { name: "Core", slug: "core", capabilities: ["core"] },
+    });
+    expect(
+      (
+        await server.inject({
+          url: `/api/workspaces/${core.json().id}/federation`,
+          method: "PUT",
+          headers: { ...proxy, cookie: headers.cookie, origin: webOrigin },
+          payload,
+        })
+      ).statusCode,
+    ).toBe(403);
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    expect(
+      (await publish({ selection, approval, confirm: true })).statusCode,
+    ).toBe(200);
+    expect((await app.inject(finger)).statusCode).toBe(404);
+    const visitor = await signIn("visitor@example.com");
+    expect((await change(visitor)).statusCode).toBe(404);
+    const added = await app.inject({
+      url: `${base}/members`,
+      method: "POST",
+      headers,
+      payload: { email: "visitor@example.com", roles: ["viewer"] },
+    });
+    expect(added.statusCode).toBe(201);
+    expect((await change(visitor)).statusCode).toBe(403);
+    expect(
+      (await server.inject({ url: finger, headers: proxy })).statusCode,
+    ).toBe(404);
+    const results = await Promise.all([change(), change()]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const status = results.find((r) => r.statusCode === 200)!.json();
+    expect(status).toMatchObject({
+      enabled: true,
+      handle: "roads",
+      domain,
+      proxyReady: true,
+    });
+    expect((await server.inject(finger)).statusCode).toBe(404);
+    expect(
+      (
+        await server.inject({
+          url: finger,
+          headers: proxy,
+          remoteAddress: "192.0.2.1",
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await server.inject({
+          url: finger,
+          headers: { ...proxy, host: "other.example.test" },
+        })
+      ).statusCode,
+    ).toBe(404);
+    const peer = (path: string, instance = server) =>
+      instance.inject({
+        url: path,
+        headers: {
+          ...proxy,
+          accept: path.startsWith("/.")
+            ? "application/jrd+json"
+            : "application/activity+json",
+        },
+      });
+    const discovery = await peer(finger);
+    expect(discovery.statusCode, discovery.body).toBe(200);
+    const actor = discovery
+      .json()
+      .links.find((link: { rel: string }) => link.rel === "self").href;
+    expect(actor).toMatch(
+      /^https:\/\/social\.example\.test\/api\/federation\/actors\//,
+    );
+    const path = new URL(actor).pathname;
+    const profile = (await peer(path)).json();
+    expect(path).toBe(`/api/federation/actors/${workspaceId}`);
+    const uppercase = path.replace(workspaceId, workspaceId.toUpperCase());
+    expect((await peer(uppercase)).json()).toEqual(profile);
+    expect(profile).toMatchObject({
+      id: actor,
+      preferredUsername: "roads",
+      name: "Checkout",
+      publicKey: { owner: actor },
+    });
+    expect(profile.publicKey.publicKeyPem).toContain("BEGIN PUBLIC KEY");
+    expect(JSON.stringify([profile, status, discovery.json()])).not.toContain(
+      "PRIVATE KEY",
+    );
+    const wrongKey = await start(9);
+    onTestFinished(async () => wrongKey.close());
+    expect((await peer(path, wrongKey)).statusCode).toBe(404);
+    const reverse = await peer(
+      `/.well-known/webfinger?resource=${encodeURIComponent(actor)}`,
+    );
+    expect(reverse.json().aliases).toContain("acct:roads@social.example.test");
+    const restarted = await start();
+    onTestFinished(async () => restarted.close());
+    expect((await peer(path, restarted)).json()).toEqual(profile);
+    expect(
+      (
+        await app.inject({
+          url: base,
+          method: "PATCH",
+          headers,
+          payload: { name: "Roads" },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const nextOwner = added.json().id;
+    await database.db.transaction(async (tx) => {
+      await tx
+        .update(workspaceOwners)
+        .set({ userId: nextOwner })
+        .where(eq(workspaceOwners.workspaceId, workspaceId));
+      await tx
+        .delete(workspaceMemberships)
+        .where(eq(workspaceMemberships.workspaceId, workspaceId));
+      await tx
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: nextOwner, roles: ["admin"] });
+    });
+    expect((await peer(path)).json()).toEqual({ ...profile, name: "Roads" });
+    const disable = { ...payload, enabled: false, previous: status.version };
+    expect((await change(headers.cookie, disable)).statusCode).toBe(404);
+    const disabled = await change(visitor, disable);
+    expect(disabled.statusCode).toBe(200);
+    expect((await peer(path)).statusCode).toBe(404);
+    expect((await peer(finger)).statusCode).toBe(404);
+    expect(
+      (await change(visitor, { ...payload, previous: disabled.json().version }))
+        .statusCode,
+    ).toBe(200);
+    expect((await peer(path)).json()).toEqual({ ...profile, name: "Roads" });
+    const [published] = (
+      await app.inject({
+        url: `${base}/public-stories`,
+        headers: { cookie: visitor },
+      })
+    ).json();
+    expect(
+      (
+        await app.inject({
+          url: `${base}/public-stories/${published.id}/${published.revision}`,
+          method: "DELETE",
+          headers: { origin, cookie: visitor },
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await peer(finger)).statusCode).toBe(404);
+    const other = await publicationFixture("other");
+    const selection2 = [other.story.id];
+    const fingerprint = (await other.preview({ selection: selection2 })).json()
+      .fingerprint;
+    expect(
+      (
+        await other.publish({
+          selection: selection2,
+          approval: fingerprint,
+          confirm: true,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const conflict = await server.inject({
+      method: "PUT",
+      url: `${other.base}/federation`,
+      headers: { cookie: other.headers.cookie, ...proxy, origin: webOrigin },
+      payload,
+    });
+    expect(conflict.json().error.code).toBe("reserved_handle");
+    expect(outbound).not.toHaveBeenCalled();
+  });
+
+  test("federation hides a project during a forge outage and withdraws it on a confirmed visibility change", async () => {
+    const { preview, base, headers, workspaceId } = await publicationFixture();
+    const project = { delivery: "Delivered" };
+    const selection: string[] = [];
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    const published = await app.inject({
+      method: "POST",
+      url: `${base}/public-project`,
+      headers,
+      payload: { project, selection, approval, confirm: true },
+    });
+    expect(published.statusCode, published.body).toBe(200);
+    const host = "social.example.test";
+    const webOrigin = `https://${host}`;
+    const server = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin,
+      cookieSecure: true,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      federation: { enabled: true, trustedProxy: "127.0.0.1" },
+      gitForgeProviderFactory: () => ({
+        testConnection: async () => forgejoAccount,
+        listRepositories: async () => {
+          if (forgejoFailure) throw forgejoFailure;
+          return forgejoRepositories;
+        },
+        ensureWorkspaceRepository: vi.fn(),
+        ensureRepositoryWebhook: vi.fn(),
+        ensurePullRequest: vi.fn(),
+      }),
+      logger: false,
+    });
+    onTestFinished(async () => server.close());
+    const proxy = { host, "x-forwarded-proto": "https" };
+    const settings = {
+      url: `${base}/federation`,
+      headers: { ...proxy, cookie: headers.cookie, origin: webOrigin },
+    };
+    const enabled = await server.inject({
+      ...settings,
+      method: "PUT",
+      payload: { handle: "roads", enabled: true, previous: null },
+    });
+    expect(enabled.statusCode, enabled.body).toBe(200);
+    const actor = () =>
+      server.inject({
+        url: `/api/federation/actors/${workspaceId}`,
+        headers: proxy,
+      });
+    expect((await actor()).statusCode).toBe(200);
+    forgejoFailure = new Error("Forge unavailable");
+    expect((await server.inject(settings)).json().publicWorkspace).toBe(false);
+    expect((await actor()).statusCode).toBe(404);
+    forgejoFailure = undefined;
+    expect((await server.inject(settings)).json().publicWorkspace).toBe(true);
+    expect((await actor()).statusCode).toBe(200);
+    expect((await app.inject(published.json().url)).statusCode).toBe(200);
+    forgejoRepositories[0]!.public = true;
+    expect((await actor()).statusCode).toBe(404);
+    forgejoRepositories[0]!.public = false;
+    expect((await app.inject(published.json().url)).statusCode).toBe(404);
+  });
 
   test("public project progress requires explicit private selection and publishes only reviewed product activity", async () => {
     const { preview, feature, base, headers, workspaceId } =

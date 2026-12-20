@@ -19,8 +19,9 @@ export function projectSummary(row: Project) {
 }
 
 export async function visibleProject(
-  db: Database,
+  db: Pick<Database, "select" | "update" | "execute">,
   filter: ReturnType<typeof eq>,
+  purpose: "read" | "discovery" = "read",
 ) {
   const active = and(filter, isNull(projects.withdrawnAt));
   const [current] = await db
@@ -47,6 +48,7 @@ export async function visibleProject(
   const visibility = current.url
     ? await contextVisibility(db, current.workspaceId, current.url)
     : null;
+  if (purpose === "discovery" && visibility === null) return;
   if (visibility !== current.publicContext) {
     await db
       .update(projects)

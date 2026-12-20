@@ -76,6 +76,10 @@ const app = await createApp({
     return capabilities?.execution === true;
   },
   webOrigin,
+  federation: {
+    enabled: process.env.CONCORD_FEDERATION === "self-hosted",
+    trustedProxy: process.env.CONCORD_FEDERATION_PROXY,
+  },
   publicApiUrl,
   provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL),
   allowDeterministicFallback,

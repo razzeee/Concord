@@ -478,6 +478,17 @@ export const workspaces = pgTable(
   ],
 );
 
+export const federationHandles = pgTable("federation_handles", {
+  handle: text("handle").primaryKey(),
+  origin: text("origin").notNull(),
+  workspaceId: uuid("workspace_id")
+    .unique()
+    .references(() => workspaces.id, { onDelete: "set null" }),
+  enabled: boolean("enabled").notNull(),
+  version: uuid("version").notNull().defaultRandom(),
+  signingKeyEncrypted: text("signing_key_encrypted").notNull(),
+});
+
 export const publicProjectRevisions = pgTable(
   "public_project_revisions",
   {

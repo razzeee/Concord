@@ -449,6 +449,7 @@ export * from './getApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200ReportSugges
 export * from './getApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200Session';
 export * from './getApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200SessionStatus';
 export * from './getApiWorkspacesWorkspaceIdDraftsParams';
+export * from './getApiWorkspacesWorkspaceIdFederation200';
 export * from './getApiWorkspacesWorkspaceIdForgeIssues200';
 export * from './getApiWorkspacesWorkspaceIdForgeIssues200IssuesItem';
 export * from './getApiWorkspacesWorkspaceIdForgeIssuesKind';
@@ -2018,6 +2019,8 @@ export * from './putApiOrganizationsOrganizationIdMembersBodyExpectedRole';
 export * from './putApiOrganizationsOrganizationIdMembersBodyRole';
 export * from './putApiWorkspacesWorkspaceIdCommandAccessPolicy200';
 export * from './putApiWorkspacesWorkspaceIdCommandAccessPolicyBody';
+export * from './putApiWorkspacesWorkspaceIdFederation200';
+export * from './putApiWorkspacesWorkspaceIdFederationBody';
 export * from './putApiWorkspacesWorkspaceIdGitForge200';
 export * from './putApiWorkspacesWorkspaceIdGitForge200Account';
 export * from './putApiWorkspacesWorkspaceIdGitForge200ErrorCode';
