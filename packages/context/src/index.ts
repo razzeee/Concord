@@ -1,6 +1,5 @@
 import { posix } from "node:path";
 import { editableArtifactFields } from "./editable.js";
-import { fieldMergeDecision, same } from "./field-merge.js";
 export { editableArtifactFields } from "./editable.js";
 import { parsePenpotReviewTarget } from "@concord/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
@@ -724,6 +723,10 @@ export function editableArtifact(
   return editableArtifactFields(parsed);
 }
 
+function same(left: unknown, right: unknown) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export function mergeContextDraft(
   path: string,
   baseContent: string | null,
@@ -792,16 +795,13 @@ export function mergeContextDraft(
       merged.targetRepositoryId = current.targetRepositoryId;
       continue;
     }
-    const resolved = resolvedFields.includes(field);
-    const decision = fieldMergeDecision(
-      base[field],
-      draft[field],
-      current[field],
-      resolved,
-    );
-    if (decision === "current") merged[field] = current[field] as never;
-    else if (decision === "diverged") {
-      if (field === "relationships" && !resolved) {
+    if (same(draft[field], base[field]) && !resolvedFields.includes(field))
+      merged[field] = current[field] as never;
+    else if (
+      !same(current[field], base[field]) &&
+      !same(draft[field], current[field])
+    ) {
+      if (field === "relationships" && !resolvedFields.includes(field)) {
         const includes = (
           edges: typeof draft.relationships,
           edge: (typeof edges)[number],
@@ -845,7 +845,7 @@ export function mergeContextDraft(
         } else merged.relationships = combined;
         continue;
       }
-      if (field === "markdown" && !resolved) {
+      if (field === "markdown" && !resolvedFields.includes(field)) {
         const passages = diff3Merge(
           draft.markdown.split("\n"),
           base.markdown.split("\n"),

@@ -856,6 +856,44 @@ describe("mergeContextDraft", () => {
     "relationships:\n  - type: implements\n    target: requirement-old\n",
   ).replace("# feature title", "Original body.\n");
 
+  test.each([
+    ["A", "A", false, "A"],
+    ["A", "B", false, "B"],
+    ["B", "A", false, "B"],
+    ["B", "B", false, "B"],
+    ["B", "C", false, null],
+    ["A", "A", true, "A"],
+    ["A", "B", true, null],
+    ["B", "A", true, "B"],
+    ["B", "B", true, "B"],
+    ["B", "C", true, null],
+  ] as const)(
+    "merges title A with draft %s and source %s, resolved: %s",
+    (title, source, resolved, expected) => {
+      const original = base.replace("title: feature title", "title: A");
+      const draft = editableArtifact(path, original, ["product"])!;
+      const result = mergeContextDraft(
+        path,
+        original,
+        { ...draft, title },
+        original.replace("title: A", `title: ${source}`),
+        ["product"],
+        "",
+        resolved ? ["title"] : [],
+      );
+      if (expected === null) {
+        expect(result.markdown).toBeNull();
+        expect(result.conflicts).toEqual([
+          { field: "title", base: "A", draft: title, current: source },
+        ]);
+      } else {
+        expect(result.conflicts).toEqual([]);
+        expect(result.artifact.title).toBe(expected);
+        expect(result.markdown).toContain(`title: ${expected}`);
+      }
+    },
+  );
+
   test("combines independent canonical and Markdown changes", () => {
     const draft = parseContextSnapshot(
       [{ path, content: base }],

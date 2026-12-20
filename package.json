@@ -12,8 +12,7 @@
     "lint:ui": "oxlint --deny-warnings --config .oxlintrc.ui.json apps/web/src",
     "api:generate": "pnpm --filter @concord/api openapi:export && pnpm --filter @concord/web api:generate",
     "dev": "pnpm --filter './packages/*' build && pnpm --parallel --filter './apps/*' dev",
-    "test": "pnpm test:runner-host && pnpm test:scripts && pnpm test:tla && pnpm test:workspace",
-    "test:tla": "tla \"packages/*/tests/*.tla.ts\"",
+    "test": "pnpm test:runner-host && pnpm test:scripts && pnpm test:workspace",
     "test:workspace": "vitest run --config vitest.workspace.config.ts --exclude '**/dist/**'",
     "test:runner-host": "node --test scripts/runner-connection.test.mjs scripts/command-acceptance-fixtures.test.mjs scripts/personal-runner*.test.mjs",
     "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs scripts/oxlint-concord-plugin.test.mjs scripts/check-tickets.test.mjs scripts/check-report.test.mjs scripts/check-migrations.test.mjs scripts/integration-shards.test.mjs && vitest run --globals scripts/architecture.test.mjs && pnpm tickets:check",
@@ -50,7 +49,6 @@
     "knip": "^6.56.2",
     "oxlint": "1.96.0",
     "prettier": "3.10.2",
-    "tla": "0.0.22",
     "typescript": "^5.9.2",
     "vitest": "^5.1.2",
     "yaml": "2.9.1"

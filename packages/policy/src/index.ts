@@ -14,7 +14,6 @@ import {
 } from "@concord/auth/workspace-roles";
 
 export { decideCommand } from "./commands.js";
-export { canChangeOrganizationRole } from "./organization-roles.js";
 
 export function canCreateWorkspaceOrOrganization(
   isAdministrator: boolean,
@@ -32,6 +31,17 @@ export function canDeleteWorkspace(
   role: OrganizationRole | null,
 ) {
   return personalOwner || role === "owner";
+}
+
+export function canChangeOrganizationRole(
+  actor: OrganizationRole,
+  current: OrganizationRole | null,
+  next: OrganizationRole | null,
+) {
+  return (
+    actor === "owner" ||
+    (actor === "admin" && current !== "owner" && next !== "owner")
+  );
 }
 
 export function workbenchProfileRestriction(

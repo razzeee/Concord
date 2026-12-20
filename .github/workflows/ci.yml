@@ -32,7 +32,6 @@ jobs:
           pnpm lint "$CHECK_BASE"
           pnpm lint:ui
           pnpm test:scripts
-          pnpm test:tla
           wait "$format"
       - name: Check generated API spec and client
         run: |
