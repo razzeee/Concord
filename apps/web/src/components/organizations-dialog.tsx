@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import type { GetApiOrganizations200OrganizationsItem as Organization } from "@/api/generated/models";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -48,10 +48,10 @@ function OrganizationMembers({
     id: string;
     retained: string[];
   }>();
-  const update = concord.usePutApiOrganizationsOrganizationIdMembers({
+  const update = werkli.usePutApiOrganizationsOrganizationIdMembers({
     mutation: { onSettled: refresh },
   });
-  const remove = concord.useDeleteApiOrganizationsOrganizationId({
+  const remove = werkli.useDeleteApiOrganizationsOrganizationId({
     mutation: { onSettled: refresh },
   });
   const [email, setEmail] = useState("");
@@ -270,27 +270,27 @@ export function OrganizationsDialog() {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [name, setName] = useState("");
-  const list = concord.useGetApiOrganizations({
+  const list = werkli.useGetApiOrganizations({
     query: { refetchInterval: open ? 2500 : false },
   });
   const refresh = async () => {
     await Promise.all([
       client.invalidateQueries({
-        queryKey: concord.getGetApiOrganizationsQueryKey(),
+        queryKey: werkli.getGetApiOrganizationsQueryKey(),
       }),
       client.invalidateQueries({
-        queryKey: concord.getGetApiWorkspacesQueryKey(),
+        queryKey: werkli.getGetApiWorkspacesQueryKey(),
       }),
       client.invalidateQueries({
         predicate: ({ queryKey }) =>
           typeof queryKey[2] === "string" &&
-          concord
+          werkli
             .getGetApiWorkspacesWorkspaceIdMemberIdentitiesQueryKey(queryKey[2])
             .every((part, index) => queryKey[index] === part),
       }),
     ]);
   };
-  const create = concord.usePostApiOrganizations({
+  const create = werkli.usePostApiOrganizations({
     mutation: {
       onSuccess: async (created) => {
         await refresh();

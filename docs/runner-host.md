@@ -4,12 +4,12 @@ For first-time setup, [enable sandboxed commands](runner-setup.md) on the Instan
 
 ## Upgrade an older Compose installation
 
-If the `runner` target at your pinned commit lacks `qemu-system-x86_64`, complete the [Compose upgrade](reference-recovery.md#upgrade-and-rollback) before enabling KVM. Choose a [published build](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml) that installs QEMU in the `runner` target.
+If the `runner` target at your pinned commit lacks `qemu-system-x86_64`, complete the [Compose upgrade](reference-recovery.md#upgrade-and-rollback) before enabling KVM. Choose a [published build](https://github.com/razzeee/Werkli/actions/workflows/publish-images.yml) that installs QEMU in the `runner` target.
 
 After the cold backup, select the new images:
 
 1. Download `compose.yaml` from the new commit. If `compose.override.yaml` is a copy of the old `compose.ghcr.yaml`, move it aside. Preserve any custom settings.
-2. Keep your `.env` and set `CONCORD_IMAGE_TAG` to the new full commit SHA. Remove the old image override from `COMPOSE_FILE` if present. For an existing KVM deployment, replace `compose.runner-kvm.yaml` with the matching version. Keep the guest settings, credentials and journals.
+2. Keep your `.env` and set `WERKLI_IMAGE_TAG` to the new full commit SHA. Remove the old image override from `COMPOSE_FILE` if present. For an existing KVM deployment, replace `compose.runner-kvm.yaml` with the matching version. Keep the guest settings, credentials and journals.
 3. Run `docker compose pull api worker runner web` to fetch all four matching images. Finish the upgrade and verify the standard installation.
 
 ## Stop Compose services before changing KVM access
@@ -34,7 +34,7 @@ Supply the [guest directory and digests](runner-setup.md) on the runner. Obtain 
 
 - Share `RUNNER_TOKEN` with API and worker. Set `RUNNER_SIGNING_KEY` to a separate base64 key of at least 32 bytes on worker and runner. `RUNNER_SIGNING_KEY_ID` defaults to `v1`. During rotation, the runner accepts previous keys through `RUNNER_SIGNING_KEYS_JSON`, a map from key ID to base64 key.
 - Share a separate `RUNNER_VERIFICATION_TOKEN` of at least 32 bytes with the API. Set `INTERNAL_API_URL` on the runner. The API verifies the signed operation against PostgreSQL. Keep credentials and request bodies out of logs.
-- Share `CONCORD_ARTIFACT_DIR` with the API and worker. Grant their service users read, write and traversal rights, including on new files. Keep this directory outside the guest. The default Compose services all use UID 1000.
+- Share `WERKLI_ARTIFACT_DIR` with the API and worker. Grant their service users read, write and traversal rights, including on new files. Keep this directory outside the guest. The default Compose services all use UID 1000.
 - Use credential-free HTTPS repository URLs. For private HTTP servers set `RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS` to a comma-separated list of exact origins. The runner rejects redirects. `RUNNER_ALLOW_LOCAL_REPOSITORIES` does not permit local paths for signed preparation.
 
 ## Fresh installation
@@ -55,7 +55,7 @@ The runner records launch before passing the argument vector to Pi. It retries s
 
 ## Workbench editing guests
 
-To enable editing guests, set both image variables on every API instance and restart them together. The API needs the same host tools and KVM access. The Compose runner override configures only the runner. Reserve 2 GiB per editing guest plus staging space under `CONCORD_WORKTREE_ROOT`. Keep the journal and Git worktree on the same filesystem and preserve the `editing-guest` marker across restore.
+To enable editing guests, set both image variables on every API instance and restart them together. The API needs the same host tools and KVM access. The Compose runner override configures only the runner. Reserve 2 GiB per editing guest plus staging space under `WERKLI_WORKTREE_ROOT`. Keep the journal and Git worktree on the same filesystem and preserve the `editing-guest` marker across restore.
 
 Route collaborators on a thread to the same API process. Only the process that holds the [editing guest lock](../packages/agents/src/workbench-guest.ts) can serve it. Close the session before moving a thread. Remove ignored files and populated submodules before enrollment. Once enrolled, the thread requires a guest to open the session, list skills or publish changes.
 
@@ -75,8 +75,8 @@ The [development probe](research/2026-12-12-workbench-sandboxes.md#run-the-probe
 
 ## One-use HTTPS reads for approved commands
 
-The guest has no external network interface. A separate review permits one HTTPS GET to an approved origin. Connect to `CONCORD_DESTINATION_SOCKET`, send an absolute URL under `CONCORD_DESTINATION_ORIGIN` followed by a newline, then read the JSON response to EOF. The [relay](../tests/guest/destination.mjs) and [runner](../apps/runner/src/command-destination.ts) limit the request and response sizes. The runner rejects redirects and other origins. It spends the review before opening TLS, even if the request fails.
+The guest has no external network interface. A separate review permits one HTTPS GET to an approved origin. Connect to `WERKLI_DESTINATION_SOCKET`, send an absolute URL under `WERKLI_DESTINATION_ORIGIN` followed by a newline, then read the JSON response to EOF. The [relay](../tests/guest/destination.mjs) and [runner](../apps/runner/src/command-destination.ts) limit the request and response sizes. The runner rejects redirects and other origins. It spends the review before opening TLS, even if the request fails.
 
 ## One-use secret files for approved commands
 
-Provision a regular file of 1 to 8192 bytes at `/run/concord-command-secrets/<workspace UUID>/<approved name>` in the runner namespace. Keep the directory read-only to the runner and outside the guest. The runner records use before delivery. Only the command receives the sealed file at `$CONCORD_SECRET_FILE`. The receipt retains exit status and withholds output, diff and filenames.
+Provision a regular file of 1 to 8192 bytes at `/run/concord-command-secrets/<workspace UUID>/<approved name>` in the runner namespace. Keep the directory read-only to the runner and outside the guest. The runner records use before delivery. Only the command receives the sealed file at `$WERKLI_SECRET_FILE`. The receipt retains exit status and withholds output, diff and filenames.

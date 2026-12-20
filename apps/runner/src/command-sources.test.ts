@@ -20,7 +20,7 @@ import { expect, test, vi } from "vitest";
 import {
   commandSourcePreparationSchema,
   digestCommandSourceDescriptor,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { createCommandSources } from "./command-sources.js";
 import { acquireCommandLock } from "./command-source-lock.js";
 

@@ -27,10 +27,11 @@ function installation(t) {
     join(root, "node_modules"),
   );
   const cli = join(scripts, "personal-runner.mjs");
-  const original = readFileSync(
+  const next = readFileSync(
     new URL("./personal-runner.mjs", import.meta.url),
     "utf8",
   );
+  const original = next.replace("version = 2;", "version = 1;");
   writeFileSync(cli, original);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   writeFileSync(
@@ -38,7 +39,6 @@ function installation(t) {
     publicKey.export({ type: "spki", format: "pem" }),
   );
   const candidate = join(root, "release.mjs");
-  const next = original.replace("version = 1;", "version = 2;");
   function publish(source) {
     writeFileSync(candidate, source);
     writeFileSync(
@@ -76,11 +76,11 @@ test("a model needs a built agent package before pairing", (t) => {
     new URL("../packages/contracts", import.meta.url),
     join(packages, "contracts"),
   );
-  options.env.CONCORD_RUNNER_MODEL = "fixture";
-  options.env.CONCORD_RUNNER_MODEL_URL = "http://127.0.0.1:8080/v1";
+  options.env.WERKLI_RUNNER_MODEL = "fixture";
+  options.env.WERKLI_RUNNER_MODEL_URL = "http://127.0.0.1:8080/v1";
   const result = run("pair", "http://127.0.0.1:1");
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /pnpm --filter @concord\/agents\.\.\. build/);
+  assert.match(result.stderr, /pnpm --filter @werkli\/agents\.\.\. build/);
 });
 
 test("after a failed and successful offline upgrade the original device can sign a reconnect", async (t) => {

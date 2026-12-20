@@ -5,7 +5,7 @@ import {
   positiveIntegerSearch,
 } from "@/lib/code-navigation";
 import { formatExactTime } from "@/lib/time";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import {
   latestThreadNavigation,
   loadWorkbenchThreads,
@@ -82,7 +82,7 @@ import {
   idSchema,
   workbenchSearchQuerySchema,
   type IndexedContextArtifact,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type {
   AnalysisSession,
   ArtifactCollection,
@@ -98,7 +98,7 @@ import type {
   Event,
   Workspace,
   WorkspaceAction,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
   applyConflictChoice,
@@ -179,7 +179,7 @@ import {
   NewGapScanPage,
 } from "@/pages/gap-scans-page";
 import { ArtifactReturnLink } from "@/components/artifact-return-link";
-import { editableArtifactFields } from "@concord/context/editable";
+import { editableArtifactFields } from "@werkli/context/editable";
 import { MarkdownSource } from "@/components/markdown-editor";
 import {
   SubmitContextChange,
@@ -227,8 +227,8 @@ import {
 const Streamdown = lazy(() =>
   import("streamdown").then((m) => ({ default: m.Streamdown })),
 );
-import { projectStoryMarkdown } from "@concord/context/story";
-import { decideAnalysisRead, decideWorkspaceAction } from "@concord/policy";
+import { projectStoryMarkdown } from "@werkli/context/story";
+import { decideAnalysisRead, decideWorkspaceAction } from "@werkli/policy";
 import {
   artifactNavigationSearch,
   gapDestination,
@@ -383,6 +383,8 @@ import {
   XIcon,
 } from "lucide-react";
 import { consumeImpersonationReturnPath } from "@/lib/impersonation";
+import { sessionKey } from "@/lib/storage-key";
+import { migrateStorageKeys } from "@/lib/migrate-storage-keys";
 import { ApiError, isNotIndexedError } from "@/lib/api-client";
 import {
   canImportWorkspace,
@@ -507,10 +509,17 @@ const themeController = createThemeController(
 );
 declare global {
   interface Window {
-    concordThemeReady: Promise<void>;
+    werkliThemeReady: Promise<void>;
   }
 }
-await window.concordThemeReady;
+for (const name of ["localStorage", "sessionStorage"] as const) {
+  try {
+    migrateStorageKeys(window[name]);
+  } catch {
+    continue;
+  }
+}
+await window.werkliThemeReady;
 const bootstrappedTheme = document.documentElement.dataset.themePreference;
 themeController.apply(
   bootstrappedTheme === "light" || bootstrappedTheme === "dark"
@@ -520,7 +529,7 @@ themeController.apply(
 );
 
 window.addEventListener("vite:preloadError", (event) => {
-  const key = "concord.preload.reloaded";
+  const key = "werkli.preload.reloaded";
   try {
     if (window.sessionStorage.getItem(key) === "1") return;
     window.sessionStorage.setItem(key, "1");
@@ -532,7 +541,7 @@ window.addEventListener("vite:preloadError", (event) => {
 });
 window.addEventListener("load", () => {
   try {
-    window.sessionStorage.removeItem("concord.preload.reloaded");
+    window.sessionStorage.removeItem("werkli.preload.reloaded");
   } catch {
     /* ignore */
   }
@@ -551,13 +560,13 @@ function navigationSignal(signal: AbortSignal) {
   return AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
 }
 
-const workspaceListOptions = concord.getGetApiWorkspacesQueryOptions({
+const workspaceListOptions = werkli.getGetApiWorkspacesQueryOptions({
   query: {
     networkMode: "always",
     retry: false,
     refetchInterval: ({ state }) => (state.data ? 5000 : false),
     queryFn: ({ signal }) =>
-      concord.getApiWorkspaces({ signal: navigationSignal(signal) }),
+      werkli.getApiWorkspaces({ signal: navigationSignal(signal) }),
   },
 });
 
@@ -585,12 +594,12 @@ const appRoute = createRoute({
   beforeLoad: async ({ location }) => {
     try {
       await queryClient.ensureQueryData(
-        concord.getGetApiSessionQueryOptions({
+        werkli.getGetApiSessionQueryOptions({
           query: {
             ...sessionOptions.query,
             networkMode: "always",
             queryFn: ({ signal }) =>
-              concord.getApiSession({ signal: navigationSignal(signal) }),
+              werkli.getApiSession({ signal: navigationSignal(signal) }),
           },
         }),
       );
@@ -726,7 +735,7 @@ const workspaceLayoutRoute = createRoute({
 });
 function overviewThreads(workspaceId: string) {
   const params = { active: "true" } as const;
-  return concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+  return werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
     workspaceId,
     params,
     {
@@ -746,31 +755,31 @@ const workspaceRoute = createRoute({
   loader: ({ context: { workspaceId, inheritedOnly } }) => {
     if (!workspaceId || inheritedOnly) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
+      werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
         type: "story",
       }),
     );
     void queryClient.prefetchQuery(overviewThreads(workspaceId));
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
         workspaceId,
       ),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(
         workspaceId,
       ),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(
         workspaceId,
       ),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdActivityQueryOptions(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdActivityQueryOptions(workspaceId),
     );
   },
   component: WorkspacePage,
@@ -781,7 +790,7 @@ const membersRoute = createRoute({
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdMembersQueryOptions(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdMembersQueryOptions(workspaceId),
     );
   },
   component: MembersPage,
@@ -802,12 +811,12 @@ const repositoriesRoute = createRoute({
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(
         workspaceId,
       ),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdGitForgeQueryOptions(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdGitForgeQueryOptions(workspaceId),
     );
   },
   component: RepositoriesPage,
@@ -824,7 +833,7 @@ const artifactsRoute = createRoute({
   loader: ({ context: { workspaceId }, deps }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(
         workspaceId,
         omitUndefined(deps),
       ),
@@ -844,7 +853,7 @@ const codeRoute = createRoute({
   loader: ({ context: { workspaceId }, deps }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(workspaceId, deps),
+      werkli.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(workspaceId, deps),
     );
   },
   component: CodePage,
@@ -862,7 +871,7 @@ const codeFolderRoute = createRoute({
   loader: ({ context: { workspaceId }, deps, params }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(
         workspaceId,
         codeQueryParams(deps, params._splat),
       ),
@@ -1003,7 +1012,7 @@ function prefetchModuleData(
   if (!workspaceId) return;
   if (module === "delivery" && deps.finding) {
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdQueryOptions(
         workspaceId,
         deps.finding,
       ),
@@ -1011,7 +1020,7 @@ function prefetchModuleData(
     return;
   }
   const workspaces = queryClient.getQueryData(
-    concord.getGetApiWorkspacesQueryOptions().queryKey,
+    werkli.getGetApiWorkspacesQueryOptions().queryKey,
   );
   if (
     !workspaces
@@ -1021,34 +1030,34 @@ function prefetchModuleData(
     return;
   if (module === "product") {
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
+      werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
         type: "story",
         capability: "product",
         ...storyFilters(deps),
       }),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
         workspaceId,
       ),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
         workspaceId,
       ),
     );
   } else if (module === "design") {
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdPenpotQueryOptions(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdPenpotQueryOptions(workspaceId),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(
         workspaceId,
       ),
     );
   } else if (module === "delivery") {
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
         workspaceId,
         {
           delivery: "true",
@@ -1132,7 +1141,7 @@ const workbenchRoute = createRoute({
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
         workspaceId,
       ),
     );
@@ -1167,7 +1176,7 @@ const schedulesRoute = createRoute({
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdSchedulesQueryOptions(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdSchedulesQueryOptions(workspaceId),
     );
   },
   component: SchedulesPage,
@@ -1206,7 +1215,7 @@ const workbenchThreadRoute = createRoute({
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
         workspaceId,
       ),
     );
@@ -1235,7 +1244,7 @@ const agentsRoute = createRoute({
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId),
     );
   },
   component: WorkspaceAgentsPage,
@@ -1322,7 +1331,7 @@ declare module "@tanstack/react-router" {
   }
   interface HistoryState {
     signInDestination?: string;
-    productIdea?: concord.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["ideas"][number];
+    productIdea?: werkli.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["ideas"][number];
     browserCheckDraft?: string;
     diffFromThread?: boolean;
     openPublishedStory?: boolean;
@@ -1363,7 +1372,7 @@ function AdminSettingsPage() {
     data: session,
     error,
     isPending,
-  } = concord.useGetApiSession(sessionOptions);
+  } = werkli.useGetApiSession(sessionOptions);
   if (isPending) return <PageSkeleton />;
   if (error instanceof ApiError && error.status === 401) {
     return <Navigate to="/login" replace />;
@@ -1441,7 +1450,7 @@ function WorkspaceSwitcher() {
 }
 
 function AppLayout() {
-  const { data } = concord.useGetApiSession(sessionOptions);
+  const { data } = werkli.useGetApiSession(sessionOptions);
   const narrow = useNarrowWorkspace();
   function openSettings(section = "profile") {
     void router.navigate({ to: "/-/settings/$section", params: { section } });
@@ -1453,7 +1462,7 @@ function AppLayout() {
   const [pendingTheme, setPendingTheme] =
     useState<UpdateThemePreference | null>(null);
   const impersonation = data?.impersonation ?? null;
-  const stopImpersonation = concord.usePostApiSessionImpersonationStop({
+  const stopImpersonation = werkli.usePostApiSessionImpersonationStop({
     mutation: {
       onSuccess: () => {
         const destination = consumeImpersonationReturnPath();
@@ -1636,7 +1645,7 @@ function AppLayout() {
                       <DropdownMenuItem
                         variant="destructive"
                         onClick={async () => {
-                          await concord.postApiAuthLogout();
+                          await werkli.postApiAuthLogout();
                           themeController.clearBootCache();
                           themeController.apply(
                             {
@@ -1770,24 +1779,24 @@ function WorkspaceList({
   const client = useQueryClient();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const session = concord.useGetApiSession(sessionOptions);
-  const owned = concord.useGetApiOwnedWorkspaces({
+  const session = werkli.useGetApiSession(sessionOptions);
+  const owned = werkli.useGetApiOwnedWorkspaces({
     query: { refetchInterval: 5000 },
   });
   const deleted = owned.data?.filter((item) => item.expiresAt) ?? [];
-  const recover = concord.usePostApiWorkspacesWorkspaceIdRecover({
+  const recover = werkli.usePostApiWorkspacesWorkspaceIdRecover({
     mutation: {
       onSettled: async () => {
         await Promise.all([owned.refetch(), workspaces.refetch()]);
       },
     },
   });
-  const organizations = concord.useGetApiOrganizations();
-  const invitations = concord.useGetApiWorkspaceInvitations({
+  const organizations = werkli.useGetApiOrganizations();
+  const invitations = werkli.useGetApiWorkspaceInvitations({
     query: { refetchInterval: 15000 },
   });
   const accept =
-    concord.usePostApiWorkspacesWorkspaceIdInvitationsInvitationIdAccept({
+    werkli.usePostApiWorkspacesWorkspaceIdInvitationsInvitationIdAccept({
       mutation: {
         onSettled: async () => {
           await Promise.all([invitations.refetch(), workspaces.refetch()]);
@@ -1801,11 +1810,11 @@ function WorkspaceList({
     workspaces.data.length === 0 &&
     deleted.length === 0 &&
     invitations.data?.length === 0;
-  const create = concord.usePostApiWorkspaces({
+  const create = werkli.usePostApiWorkspaces({
     mutation: {
       onSuccess: async (created) => {
         await client.invalidateQueries({
-          queryKey: concord.getGetApiWorkspacesQueryKey(),
+          queryKey: werkli.getGetApiWorkspacesQueryKey(),
         });
         setOpen(false);
         await navigate({
@@ -2009,11 +2018,11 @@ const DEFAULT_WORKSPACE_CAPABILITIES: OptionalCapability[] = [
 function WorkspaceForm({
   create,
 }: {
-  create: ReturnType<typeof concord.usePostApiWorkspaces<ApiError>>;
+  create: ReturnType<typeof werkli.usePostApiWorkspaces<ApiError>>;
 }) {
   const [name, setName] = useState("");
   const [organizationId, setOrganizationId] = useState("");
-  const organizations = concord.useGetApiOrganizations();
+  const organizations = werkli.useGetApiOrganizations();
   const managed =
     organizations.data?.organizations.filter((org) => org.role !== "member") ??
     [];
@@ -2186,7 +2195,7 @@ function WorkspaceForm({
 }
 
 function InheritedActivity({ workspaceId }: { workspaceId: string }) {
-  const activity = concord.useGetApiWorkspacesWorkspaceIdActivity(workspaceId, {
+  const activity = werkli.useGetApiWorkspacesWorkspaceIdActivity(workspaceId, {
     query: { refetchInterval: 15000 },
   });
   const verbs: Record<string, string> = {
@@ -2299,7 +2308,7 @@ function PendingApprovalLink({
   threadNumber?: number | undefined;
   headline: string;
 }) {
-  const detail = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
     workspaceId,
     threadId,
     { query: { enabled: !threadNumber, retry: false } },
@@ -2365,13 +2374,13 @@ function OverviewCount({
 function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [setupEvent, setSetupEvent] = useState<Event | null>(null);
-  const { data: session } = concord.useGetApiSession(sessionOptions);
+  const { data: session } = werkli.useGetApiSession(sessionOptions);
   const retryProvisioning =
-    concord.usePostApiSystemWorkspacesWorkspaceIdProvisioningRetry();
-  const workspaces = concord.useGetApiWorkspaces();
+    werkli.usePostApiSystemWorkspacesWorkspaceIdProvisioningRetry();
+  const workspaces = werkli.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
 
-  const storiesSummary = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const storiesSummary = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     { type: "story" },
     {
@@ -2381,7 +2390,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     },
   );
   const threadsSummary = useQuery(overviewThreads(workspaceId));
-  const schedulesOverview = concord.useGetApiWorkspacesWorkspaceIdSchedules(
+  const schedulesOverview = werkli.useGetApiWorkspacesWorkspaceIdSchedules(
     workspaceId,
     {
       query: {
@@ -2390,7 +2399,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       },
     },
   );
-  const prsSummary = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+  const prsSummary = werkli.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
     undefined,
     {
@@ -2399,7 +2408,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       },
     },
   );
-  const penpotSummary = concord.useGetApiWorkspacesWorkspaceIdPenpotSources(
+  const penpotSummary = werkli.useGetApiWorkspacesWorkspaceIdPenpotSources(
     workspaceId,
     {
       query: {
@@ -2410,13 +2419,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const hasDesignCapability = Boolean(
     workspace?.capabilities.includes("design"),
   );
-  const repositoriesSummary =
-    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId, {
-      query: {
-        retry: false,
-      },
-    });
-  const agentsSummary = concord.useGetApiWorkspacesWorkspaceIdAgents(
+  const repositoriesSummary = werkli.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     {
       query: {
@@ -2424,7 +2427,15 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       },
     },
   );
-  const penpotConnection = concord.useGetApiWorkspacesWorkspaceIdPenpot(
+  const agentsSummary = werkli.useGetApiWorkspacesWorkspaceIdAgents(
+    workspaceId,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+  const penpotConnection = werkli.useGetApiWorkspacesWorkspaceIdPenpot(
     workspaceId,
     {
       query: {
@@ -2454,7 +2465,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   );
   const canEditDrafts = canProduct || canDesign || canDeliver;
 
-  const draftsSummary = concord.useGetApiWorkspacesWorkspaceIdDrafts(
+  const draftsSummary = werkli.useGetApiWorkspacesWorkspaceIdDrafts(
     workspaceId,
     undefined,
     {
@@ -2464,19 +2475,18 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       },
     },
   );
-  const sessionsSummary =
-    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(
-      workspaceId,
-      undefined,
-      {
-        query: {
-          enabled: canReview || canEngineer,
-          refetchInterval: 15_000,
-          retry: false,
-        },
+  const sessionsSummary = werkli.useGetApiWorkspacesWorkspaceIdAnalysisSessions(
+    workspaceId,
+    undefined,
+    {
+      query: {
+        enabled: canReview || canEngineer,
+        refetchInterval: 15_000,
+        retry: false,
       },
-    );
-  const activityFeed = concord.useGetApiWorkspacesWorkspaceIdActivity(
+    },
+  );
+  const activityFeed = werkli.useGetApiWorkspacesWorkspaceIdActivity(
     workspaceId,
     {
       query: {
@@ -2488,7 +2498,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
 
   useEffect(() => {
     const source = new EventSource(
-      concord.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId),
       { withCredentials: true },
     );
     const receive = (message: MessageEvent<string>) => {
@@ -2508,7 +2518,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     source.addEventListener("workspace.ready", receive as EventListener);
     source.addEventListener("workspace.setup_denied", receive as EventListener);
     source.onerror = () => {
-      void concord.getApiSession().catch(() => {
+      void werkli.getApiSession().catch(() => {
         queryClient.clear();
         window.location.assign("/login");
       });
@@ -2653,7 +2663,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const canImportCode = canImportWorkspaceCode(workspace);
   const canImportStories = canImportWorkspaceStories(workspace);
   const canImportAnything = canImportWorkspace(workspace);
-  const importDismissKey = `concord.importCalloutDismissed.${workspaceId}`;
+  const importDismissKey = `werkli.importCalloutDismissed.${workspaceId}`;
   const [importCalloutDismissed, setImportCalloutDismissed] = useState(() => {
     try {
       return localStorage.getItem(importDismissKey) === "1";
@@ -2662,7 +2672,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     }
   });
   const codePreflight =
-    concord.useGetApiWorkspacesWorkspaceIdImportsCodePreflight(workspaceId, {
+    werkli.useGetApiWorkspacesWorkspaceIdImportsCodePreflight(workspaceId, {
       query: {
         enabled:
           canImportCode && !workspace?.archivedAt && !importCalloutDismissed,
@@ -3609,7 +3619,7 @@ function WorkspaceLayout() {
   const workspace = workspacesQuery.data?.find(
     (item) => item.slug === workspaceSlug,
   );
-  const schedulesSummary = concord.useGetApiWorkspacesWorkspaceIdSchedules(
+  const schedulesSummary = werkli.useGetApiWorkspacesWorkspaceIdSchedules(
     workspace?.id ?? "",
     {
       query: {
@@ -3689,9 +3699,7 @@ function WorkspaceLayout() {
   )[active];
   const [sidebarCollapsed, setCollapsed] = useState<boolean>(() => {
     try {
-      return (
-        window.localStorage.getItem("concord.sidebar.collapsed") === "true"
-      );
+      return window.localStorage.getItem("werkli.sidebar.collapsed") === "true";
     } catch {
       return false;
     }
@@ -3701,7 +3709,7 @@ function WorkspaceLayout() {
     setCollapsed((prev) => {
       const next = !prev;
       try {
-        window.localStorage.setItem("concord.sidebar.collapsed", String(next));
+        window.localStorage.setItem("werkli.sidebar.collapsed", String(next));
       } catch {
         /* ignore */
       }
@@ -4418,7 +4426,7 @@ function DesignEvidencePage() {
   const search = designEvidenceRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   const history =
-    concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
+    werkli.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
       workspaceId,
       search.source,
     );
@@ -4493,7 +4501,7 @@ function ContextEvidencePage() {
   const { workspaceId } = useWorkspaceRoute();
   const search = contextEvidenceRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
-  const detail = concord.useGetApiWorkspacesWorkspaceIdContextEvidence(
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdContextEvidence(
     workspaceId,
     search,
   );
@@ -4582,7 +4590,7 @@ function ArtifactPage() {
         state.returnToGap || state.returnToReview || state.returnToThread,
       ),
   });
-  const { data: session } = concord.useGetApiSession(sessionOptions);
+  const { data: session } = werkli.useGetApiSession(sessionOptions);
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const hash = useRouterState({ select: (state) => state.location.hash });
   const { _splat } = artifactRoute.useParams();
@@ -4590,7 +4598,7 @@ function ArtifactPage() {
   const { view, ...overviewSearch } = artifactRoute.useSearch();
   const { rev: revision, mergeReceiptId } = overviewSearch;
   const { data: workspace } = useWorkspace(workspaceId);
-  const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdArtifact(
     workspaceId,
     { path, ...(revision !== undefined ? { revision } : {}) },
     {
@@ -4619,7 +4627,7 @@ function ArtifactPage() {
   };
   const [depth, setDepth] = useState(1);
   const neighborhood =
-    concord.useGetApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhood(
+    werkli.useGetApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhood(
       workspaceId,
       artifact?.artifactId ?? "",
       { depth: String(depth) },
@@ -4651,7 +4659,7 @@ function ArtifactPage() {
     ),
   );
   const storySessionsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(
+    werkli.useGetApiWorkspacesWorkspaceIdAnalysisSessions(
       workspaceId,
       artifact?.id ? { artifactId: artifact.id } : undefined,
       {
@@ -4667,7 +4675,7 @@ function ArtifactPage() {
       },
     );
   const storyThreadsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
       workspaceId,
       omitUndefined({
         storyArtifactId: artifact?.id ?? undefined,
@@ -4810,7 +4818,7 @@ function ArtifactPage() {
     workspace?.actions.includes("engineering.use") &&
     activeStoryThread,
   );
-  const relatedDrafts = concord.useGetApiWorkspacesWorkspaceIdDrafts(
+  const relatedDrafts = werkli.useGetApiWorkspacesWorkspaceIdDrafts(
     workspaceId,
     undefined,
     { query: { enabled: canEditDraft, refetchInterval: 5000 } },
@@ -5963,13 +5971,13 @@ function StartImplementationPlan({
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [designPath, setDesignPath] = useState("");
-  const designs = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const designs = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     { capability: "design" },
     {
       query: {
         queryKey: [
-          ...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+          ...werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
             workspaceId,
             { capability: "design" },
           ),
@@ -5979,12 +5987,12 @@ function StartImplementationPlan({
       },
     },
   );
-  const start = concord.usePostApiWorkspacesWorkspaceIdImplementationPlans({
+  const start = werkli.usePostApiWorkspacesWorkspaceIdImplementationPlans({
     mutation: {
       onSuccess: async (draft) => {
         await queryClient.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         await router.navigate({
           to: "/$workspaceSlug/drafts/$draftNumber",
@@ -6081,19 +6089,18 @@ function ValidationSummary({
   session: Pick<AnalysisSession, "id" | "number" | "status" | "stale">;
 }) {
   const completed = session.status === "completed";
-  const detail =
-    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
-      workspaceId,
-      session.id,
-      { artifactId },
-      {
-        query: {
-          enabled: completed && !session.stale,
-          staleTime: 0,
-          retry: false,
-        },
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
+    workspaceId,
+    session.id,
+    { artifactId },
+    {
+      query: {
+        enabled: completed && !session.stale,
+        staleTime: 0,
+        retry: false,
       },
-    );
+    },
+  );
   let label = session.status.replaceAll("_", " ");
   if (completed && (session.stale || detail.data?.session.stale)) {
     label = "out of date";
@@ -6142,43 +6149,42 @@ function StoryValidationReport({
 }) {
   const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const account = concord.useGetApiSession(sessionOptions);
+  const account = werkli.useGetApiSession(sessionOptions);
   const [actionError, setActionError] = useState<string | null>(null);
   const detailKey =
-    concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
+    werkli.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
       workspaceId,
       sessionId,
     );
-  const detail =
-    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
-      workspaceId,
-      sessionId,
-      { artifactId: storyId },
-      {
-        query: {
-          refetchInterval: (query) => {
-            const session = query.state.data?.session;
-            if (
-              canUseProduct &&
-              session?.status === "completed" &&
-              !session.stale &&
-              query.state.data?.findings.length
-            )
-              return 5000;
-            return validationRefreshInterval(
-              session ? [session] : [],
-              query.state.error,
-            );
-          },
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
+    workspaceId,
+    sessionId,
+    { artifactId: storyId },
+    {
+      query: {
+        refetchInterval: (query) => {
+          const session = query.state.data?.session;
+          if (
+            canUseProduct &&
+            session?.status === "completed" &&
+            !session.stale &&
+            query.state.data?.findings.length
+          )
+            return 5000;
+          return validationRefreshInterval(
+            session ? [session] : [],
+            query.state.error,
+          );
         },
       },
-    );
+    },
+  );
   const refreshValidation = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: detailKey }),
       client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(
             workspaceId,
           ),
       }),
@@ -6189,11 +6195,11 @@ function StoryValidationReport({
     onError: (error: { message: string }) => setActionError(error.message),
   };
   const cancel =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
+    werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
       mutation: validationMutationOptions,
     });
   const retry =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
+    werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
       mutation: validationMutationOptions,
     });
   const pending = useAnalysisContinuations(
@@ -6208,7 +6214,7 @@ function StoryValidationReport({
     pending.attempts.findLast((attempt) => attempt.sessionId === sessionId)
       ?.repositoryId;
   const continueInWorktree =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
+    werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
       mutation: {
         onMutate: () => setActionError(null),
         onSuccess: (res, variables) => {
@@ -6587,13 +6593,13 @@ function ValidateArtifactButton({
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
   );
-  const validate = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessions({
+  const validate = werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessions({
     mutation: {
       onSuccess: async () => {
         onQueued();
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(
               workspaceId,
             ),
         });
@@ -6693,25 +6699,25 @@ function DeleteStoryConfirmationBanner({
 }) {
   const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const remove = concord.usePostApiWorkspacesWorkspaceIdStoriesDelete({
+  const remove = werkli.usePostApiWorkspacesWorkspaceIdStoriesDelete({
     mutation: {
       onSuccess: async () => {
         await Promise.all([
           client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
                 workspaceId,
               ),
           }),
           client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
                 workspaceId,
               ),
           }),
           client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+              werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
           }),
         ]);
         await router.navigate({
@@ -6834,11 +6840,11 @@ function useInvalidateDraftLists(workspaceId: string) {
     Promise.all([
       client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+          werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
       }),
       client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
             workspaceId,
           ),
       }),
@@ -6984,13 +6990,16 @@ function LocalChangeEditor({
     select: (location) => location.state.productIdea,
   });
   const { data: workspace } = useWorkspace(workspaceId);
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const user = session.data?.user.email;
   const ownerId = session.data?.user.id;
   const [initialRouteId] = useState(routeId);
   const [mappedId] = useState(() => {
     try {
-      return sessionStorage.getItem(`concord:story-copy:${routeId}`) ?? routeId;
+      return (
+        sessionStorage.getItem(sessionKey(`werkli:story-copy:${routeId}`)) ??
+        routeId
+      );
     } catch {
       return routeId;
     }
@@ -7053,7 +7062,7 @@ function LocalChangeEditor({
     recoveredDocument?.path ??
     search.path ??
     (recovered?.existing ? recovered.path : "");
-  const source = concord.useGetApiWorkspacesWorkspaceIdArtifact(
+  const source = werkli.useGetApiWorkspacesWorkspaceIdArtifact(
     workspaceId,
     {
       path,
@@ -7063,9 +7072,9 @@ function LocalChangeEditor({
     },
     { query: { enabled: Boolean(path) } },
   );
-  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
-  const repos = concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
-  const saveDocument = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+  const features = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
+  const repos = werkli.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
+  const saveDocument = werkli.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       onMutate: recoveryExists,
       onError: (error, variables, hadRecovery) => {
@@ -7073,7 +7082,7 @@ function LocalChangeEditor({
           handleConflict(error.code, variables.data, hadRecovery);
       },
     },
-    request: { headers: { "X-Concord-Story-Autosave": "1" } },
+    request: { headers: { "X-Werkli-Story-Autosave": "1" } },
   });
   const checkShared = Boolean(
     !recovered && path && source.data?.artifact?.type === "story",
@@ -7081,13 +7090,13 @@ function LocalChangeEditor({
   const createConflict =
     saveDocument.error?.code === "story_edit_started" ||
     saveDocument.error?.code === "draft_changed";
-  const concurrent = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(
+  const concurrent = werkli.useGetApiWorkspacesWorkspaceIdStoriesDrafts(
     workspaceId,
     {
       query: { enabled: checkShared || createConflict, staleTime: 0 },
     },
   );
-  const saveExisting = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+  const saveExisting = werkli.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
   const savedAssistance = useRef<string | undefined>(undefined);
   const [submissionId] = useState(createUuid);
   const [saved, setSaved] = useState<{
@@ -7153,7 +7162,7 @@ function LocalChangeEditor({
     (change?.artifact.type !== "story"
       ? change?.reviewUpdate?.draftId
       : undefined);
-  const latest = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
+  const latest = werkli.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
     workspaceId,
     baselineId ?? "",
     {
@@ -7362,13 +7371,13 @@ function LocalChangeEditor({
     (change?.savedDraft && !latest.data),
   );
   const invalidateDraftLists = useInvalidateDraftLists(workspaceId);
-  const discard = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
+  const discard = werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
     request: discardStoryRequest(change?.savedDraft?.updatedAt),
     mutation: {
       onError: () => void latest.refetch(),
       onSuccess: (result) => {
         queryClient.setQueryData(
-          concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
             workspaceId,
             String(result.number),
           ),
@@ -7469,7 +7478,7 @@ function LocalChangeEditor({
       await Promise.all(
         [saved.id, String(saved.number)].map(async (id) => {
           const queryKey =
-            concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
               workspaceId,
               id,
             );
@@ -7543,15 +7552,16 @@ function LocalChangeEditor({
       storageId,
       { lastSnapshot, origin },
     );
-    if (kept) {
-      clearOriginal();
-      if (story) {
-        try {
-          sessionStorage.setItem(`concord:story-copy:${routeId}`, storageId);
-        } catch {
-          return;
-        }
+    if (kept && story) {
+      try {
+        sessionStorage.setItem(
+          sessionKey(`werkli:story-copy:${routeId}`),
+          storageId,
+        );
+      } catch {
+        return;
       }
+      clearOriginal();
     }
   };
   function resumeStory(
@@ -7646,7 +7656,7 @@ function LocalChangeEditor({
                   lookupMarker.current,
                 )
               ) {
-                submissionPending(workspaceId, user, requestId, false);
+                if (!clearSubmission(workspaceId, user, requestId)) return;
                 done(receipt.data.number);
               }
             }}
@@ -8552,7 +8562,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   );
   const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
-  const draft = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
+  const draft = werkli.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
     workspaceId,
     draftNumber,
     {
@@ -8573,7 +8583,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   );
   const draftId = draft.data?.id ?? draftNumber;
   const [preview, setPreview] = useState<ContextDraftPreview>();
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const localUser = session.data?.user.email;
   const [submissionId, setSubmissionId] = useState(
     () => router.state.location.state.storySubmissionId ?? createUuid(),
@@ -8611,13 +8621,13 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     resolution?: DraftArtifactInput;
     attemptedSections?: Set<string>;
   }>();
-  const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+  const draftKey = werkli.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
     workspaceId,
     draftNumber,
   );
   const invalidateDraftLists = useInvalidateDraftLists(workspaceId);
   const previewStory =
-    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPreview({
+    werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPreview({
       mutation: {
         onMutate: () => setPreview(undefined),
         onSuccess: setPreview,
@@ -8626,7 +8636,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     });
   const save = useMutation({
     mutationFn: async (artifact: DraftArtifactInput) => {
-      return concord.patchApiWorkspacesWorkspaceIdDraftsDraftId(
+      return werkli.patchApiWorkspacesWorkspaceIdDraftsDraftId(
         workspaceId,
         draftId,
         omitUndefined({
@@ -8652,7 +8662,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     },
     onError: () => client.invalidateQueries({ queryKey: draftKey }),
   });
-  const publish = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPublish({
+  const publish = werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPublish({
     mutation: {
       onSuccess: (result) => {
         setPreview(undefined);
@@ -8661,7 +8671,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
       },
     },
   });
-  const rebase = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdRebase({
+  const rebase = werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdRebase({
     mutation: {
       onMutate: () => setPreview(undefined),
       onSuccess: (rebased) => {
@@ -8672,7 +8682,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
       },
     },
   });
-  const resolve = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdResolve({
+  const resolve = werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdResolve({
     mutation: {
       onMutate: () => setPreview(undefined),
       onSuccess: (resolved) => {
@@ -8701,7 +8711,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
       resolve.mutate(request);
     }
   }
-  const abandon = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
+  const abandon = werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
     request: discardStoryRequest(
       draft.data?.artifact.type === "story" ? draft.data.updatedAt : undefined,
     ),
@@ -8803,7 +8813,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     );
   }
   const checkSource =
-    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource({
+    werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource({
       mutation: {
         onSuccess: (checking) => client.setQueryData(draftKey, checking),
         onError: () => client.invalidateQueries({ queryKey: draftKey }),
@@ -8817,7 +8827,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   ) {
     setSawUnpublishedStory(true);
   }
-  const draftRepositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+  const draftRepositories = werkli.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     {
       query: {
@@ -8830,13 +8840,13 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
   const reviewProvider = draftRepositories.data?.find(
     (repo) => repo.kind === "context",
   )?.provider?.type;
-  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const features = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     undefined,
     {
       query: {
         queryKey: [
-          ...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+          ...werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
             workspaceId,
           ),
           current?.baseRevision,
@@ -8850,7 +8860,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     ownSave && ownSave.updatedAt === current?.updatedAt
       ? ownSave.key
       : current?.updatedAt;
-  const saveStory = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({
+  const saveStory = werkli.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({
     mutation: {
       onMutate: () => setPreview(undefined),
       onError: () => client.invalidateQueries({ queryKey: draftKey }),
@@ -8891,7 +8901,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     setAccessRevoked(true);
     setPreview(undefined);
     client.removeQueries({
-      queryKey: concord
+      queryKey: werkli
         .getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
           workspaceId,
           draftId,
@@ -8900,17 +8910,15 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
     });
     client.removeQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+        werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
     });
     client.removeQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
-          workspaceId,
-        ),
+        werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId),
     });
     client.removeQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
+        werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
     });
   }, [denied, client, workspaceId, draftId]);
   useEffect(() => {
@@ -10197,7 +10205,7 @@ function ReviewDraft({
 }
 
 function useReviewTarget(workspaceId: string, reviewId: string | undefined) {
-  return concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
+  return werkli.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
     workspaceId,
     reviewId ?? "",
     { query: { enabled: Boolean(reviewId), refetchInterval: 5000 } },
@@ -10288,7 +10296,7 @@ function useCloneDraftFromSource(
   },
 ) {
   const workspaceSlug = useWorkspaceSlug(draft.workspaceId);
-  const mutation = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+  const mutation = werkli.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       onSuccess: async (next) => {
         if (options?.successToast) {
@@ -10296,13 +10304,13 @@ function useCloneDraftFromSource(
         }
         await Promise.all([
           queryClient.invalidateQueries({
-            queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(
+            queryKey: werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(
               draft.workspaceId,
             ),
           }),
           queryClient.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
                 draft.workspaceId,
               ),
           }),
@@ -10504,7 +10512,7 @@ function ReviseReviewButton({
   draft: ContextDraft;
   update?: boolean;
 }) {
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const workspaceSlug = useWorkspaceSlug(draft.workspaceId);
   return (
     <Button
@@ -10861,7 +10869,7 @@ function ProductStories({
   canEdit: boolean;
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const { ownerLabel, resolveOwner } =
     useWorkspaceMembersDirectory(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
@@ -10871,7 +10879,7 @@ function ProductStories({
   const canStartCoding = Boolean(
     workspace?.actions.includes("engineering.use"),
   );
-  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+  const repositories = werkli.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     { query: { enabled: canEdit } },
   );
@@ -10890,7 +10898,7 @@ function ProductStories({
 
   const newStory = useCreateStoryDraft(workspaceId);
 
-  const drafts = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(
+  const drafts = werkli.useGetApiWorkspacesWorkspaceIdStoriesDrafts(
     workspaceId,
     {
       query: {
@@ -10899,7 +10907,7 @@ function ProductStories({
       },
     },
   );
-  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const stories = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     { type: "story", capability: "product", ...storyFilters(filters) },
     {
@@ -10909,13 +10917,13 @@ function ProductStories({
     },
   );
   const featureFilters = { type: "feature", capability: "product" };
-  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const features = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     featureFilters,
     {
       query: {
         queryKey: [
-          ...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+          ...werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
             workspaceId,
             featureFilters,
           ),
@@ -10940,7 +10948,7 @@ function ProductStories({
       .filter((draft) => searching && draft.existing && matchesText(draft))
       .map((draft) => draft.path),
   );
-  const matchingStories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const matchingStories = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     {
       type: "story",
@@ -10981,7 +10989,7 @@ function ProductStories({
   );
   const storyThreadQueries = useQueries({
     queries: storyList.map((story) =>
-      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+      werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
         workspaceId,
         omitUndefined({
           storyArtifactId: story.id ?? undefined,
@@ -11007,7 +11015,7 @@ function ProductStories({
         ) ?? [])
       : [];
 
-  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
+  const promptsQuery = werkli.useGetApiWorkspacesWorkspaceIdPrompts(
     workspaceId,
     {
       query: {
@@ -11812,7 +11820,7 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
       : module === "design"
         ? designModuleRoute.useSearch()
         : deliveryModuleRoute.useSearch();
-  const workspaces = concord.useGetApiWorkspaces();
+  const workspaces = werkli.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const moduleMeta =
     module === "product"

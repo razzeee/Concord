@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useMemo, useState } from "react";
 import {
   artifactRelationshipTypeSchema,
@@ -6,7 +6,7 @@ import {
   sharedDisplayNameSchema,
   type ArtifactCollection,
   type ArtifactRelationshipType,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { PlusIcon, UserIcon, XIcon } from "lucide-react";
 import {
   RichCombobox,
@@ -25,8 +25,8 @@ import { sessionOptions } from "@/lib/page-primitives";
 const relationshipTypes = artifactRelationshipTypeSchema.options;
 
 export function useWorkspaceMembersDirectory(workspaceId: string) {
-  const session = concord.useGetApiSession(sessionOptions);
-  const membersQuery = concord.useGetApiWorkspacesWorkspaceIdMemberIdentities(
+  const session = werkli.useGetApiSession(sessionOptions);
+  const membersQuery = werkli.useGetApiWorkspacesWorkspaceIdMemberIdentities(
     workspaceId,
     {
       query: {
@@ -260,7 +260,7 @@ export function RelationshipPicker({
     next: Array<{ type: ArtifactRelationshipType; target: string }>,
   ) => void;
 }) {
-  const artifactsQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const artifactsQuery = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     undefined,
     {

@@ -1,5 +1,5 @@
-import * as concord from "@/api/generated/concord";
-import { idSchema } from "@concord/contracts";
+import * as werkli from "@/api/generated/werkli";
+import { idSchema } from "@werkli/contracts";
 import { createContext, useContext } from "react";
 
 export type WorkspaceRouteInfo = {
@@ -23,7 +23,7 @@ export function useWorkspaceRoute(): WorkspaceRouteInfo {
 
 export function useWorkspaceSlug(workspaceId?: string): string {
   const ctx = useContext(WorkspaceRouteContext);
-  const { data: workspaces } = concord.useGetApiWorkspaces({
+  const { data: workspaces } = werkli.useGetApiWorkspaces({
     query: { enabled: !ctx && Boolean(workspaceId) },
   });
   if (ctx && (!workspaceId || ctx.workspaceId === workspaceId)) {

@@ -4,7 +4,7 @@ import {
   contextDrafts,
   documentSuggestions,
   sessionEvents,
-} from "@concord/database";
+} from "@werkli/database";
 
 export const reviewedSuggestionDraft = and(
   sql`${documentSuggestions.acceptedChange}->>'requestId' = ${contextDrafts.id}::text`,

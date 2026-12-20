@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { WorkspaceRole } from "@concord/contracts";
+import type { WorkspaceRole } from "@werkli/contracts";
 
 export interface PenpotObject {
   id: string;
@@ -599,7 +599,7 @@ export async function provisionPenpotUser(input: {
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          "X-Client": "concord",
+          "X-Client": "werkli",
           ...(cookie ? { Cookie: cookie } : {}),
         },
         body: JSON.stringify(body),
@@ -720,7 +720,7 @@ function penpotRpc(
             Authorization: `Token ${token}`,
             Accept: "application/json",
             "Content-Type": "application/json",
-            "X-Client": "concord",
+            "X-Client": "werkli",
           },
           body: JSON.stringify(body),
         }),

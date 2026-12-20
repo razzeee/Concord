@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   WORKBENCH_MAX_FILE_BYTES,
   WORKBENCH_MAX_FILES_PER_MESSAGE,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   maybeCreateLargePasteFile,
   partitionWorkbenchFiles,

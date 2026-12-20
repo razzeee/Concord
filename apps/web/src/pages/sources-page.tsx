@@ -1,7 +1,7 @@
 import { SettingsSection } from "@/components/settings-section";
 import { formatExactTime } from "@/lib/time";
-import { omitUndefined, gitForgeConnectionSchema } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import { omitUndefined, gitForgeConnectionSchema } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { Link } from "@tanstack/react-router";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { createUuid } from "@/lib/uuid";
@@ -24,7 +24,7 @@ import type {
   GitForgeRepositorySummary,
   RepositoryConnection,
   RepositoryKind,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -166,13 +166,13 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const client = useQueryClient();
-  const workspaces = concord.useGetApiWorkspaces();
+  const workspaces = werkli.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const isArchived = Boolean(workspace?.archivedAt);
   const canManage =
     !isArchived &&
     (workspace?.actions.includes("repositories.manage") ?? false);
-  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+  const repositories = werkli.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     {
       query: {
@@ -187,19 +187,19 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     },
   );
   const forgejoKey =
-    concord.getGetApiWorkspacesWorkspaceIdGitForgeQueryKey(workspaceId);
+    werkli.getGetApiWorkspacesWorkspaceIdGitForgeQueryKey(workspaceId);
   const forgejoRepositoriesKey =
-    concord.getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryKey(
+    werkli.getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryKey(
       workspaceId,
     );
-  const forgejo = concord.useGetApiWorkspacesWorkspaceIdGitForge(workspaceId, {
+  const forgejo = werkli.useGetApiWorkspacesWorkspaceIdGitForge(workspaceId, {
     query: {
       select: (connection) => gitForgeConnectionSchema.parse(connection),
       retry: false,
     },
   });
   const accessibleRepositories =
-    concord.useGetApiWorkspacesWorkspaceIdGitForgeRepositories(workspaceId, {
+    werkli.useGetApiWorkspacesWorkspaceIdGitForgeRepositories(workspaceId, {
       query: {
         enabled: false,
       },
@@ -207,9 +207,9 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   const refresh = () =>
     client.invalidateQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(workspaceId),
+        werkli.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(workspaceId),
     });
-  const save = concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind({
+  const save = werkli.usePutApiWorkspacesWorkspaceIdRepositoriesKind({
     mutation: {
       onSuccess: async () => {
         await refresh();
@@ -218,7 +218,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     },
   });
   const synchronize =
-    concord.usePostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize({
+    werkli.usePostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize({
       mutation: {
         onSuccess: async () => {
           await refresh();
@@ -228,7 +228,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     });
   const [pendingRemoval, setPendingRemoval] =
     useState<RepositoryConnection | null>(null);
-  const remove = concord.useDeleteApiWorkspacesWorkspaceIdRepositoriesKind({
+  const remove = werkli.useDeleteApiWorkspacesWorkspaceIdRepositoriesKind({
     mutation: {
       onSuccess: async () => {
         setPendingRemoval(null);
@@ -238,12 +238,12 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       onError: () => refresh(),
     },
   });
-  const testForgejo = concord.usePostApiWorkspacesWorkspaceIdGitForgeTest({
+  const testForgejo = werkli.usePostApiWorkspacesWorkspaceIdGitForgeTest({
     mutation: {
       onSettled: () => client.invalidateQueries({ queryKey: forgejoKey }),
     },
   });
-  const saveForgejo = concord.usePutApiWorkspacesWorkspaceIdGitForge({
+  const saveForgejo = werkli.usePutApiWorkspacesWorkspaceIdGitForge({
     mutation: {
       onSuccess: async (saved) => {
         const label = gitForgeDisplayName(saved.provider) ?? "Git host";
@@ -256,7 +256,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
-  const disconnectForgejo = concord.useDeleteApiWorkspacesWorkspaceIdGitForge({
+  const disconnectForgejo = werkli.useDeleteApiWorkspacesWorkspaceIdGitForge({
     mutation: {
       onSuccess: async () => {
         client.removeQueries({ queryKey: forgejoKey });
@@ -264,7 +264,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           client.invalidateQueries({ queryKey: forgejoKey }),
           client.resetQueries({ queryKey: forgejoRepositoriesKey }),
           client.invalidateQueries({
-            queryKey: concord.getGetApiWorkspacesQueryKey(),
+            queryKey: werkli.getGetApiWorkspacesQueryKey(),
           }),
           refresh(),
         ]);
@@ -272,7 +272,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     },
   });
   const connectForgejo =
-    concord.usePostApiWorkspacesWorkspaceIdGitForgeRepositories({
+    werkli.usePostApiWorkspacesWorkspaceIdGitForgeRepositories({
       mutation: {
         onSuccess: async (connected) => {
           const label = gitForgeDisplayName(connected.provider?.type);
@@ -743,8 +743,8 @@ function RepositoryDescription({
     previous: string | null;
     value: string;
   } | null>(null);
-  const save =
-    concord.usePutApiWorkspacesWorkspaceIdRepositoriesKindDescription({
+  const save = werkli.usePutApiWorkspacesWorkspaceIdRepositoriesKindDescription(
+    {
       mutation: {
         onSuccess: async () => {
           await refresh();
@@ -753,7 +753,8 @@ function RepositoryDescription({
         },
         onError: () => refresh(),
       },
-    });
+    },
+  );
   if (!canManage || !edit)
     return (
       <>
@@ -836,11 +837,11 @@ function ExistingProject({
   connection: GitForgeConnection;
   sources: RepositoryConnection[];
   save: ReturnType<
-    typeof concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>
+    typeof werkli.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>
   >;
 }) {
   const { workspaceId } = connection;
-  const scope = concord.useGetApiWorkspacesWorkspaceIdGitForgeProject(
+  const scope = werkli.useGetApiWorkspacesWorkspaceIdGitForgeProject(
     workspaceId,
     {
       query: { enabled: false, gcTime: 0, retry: false },
@@ -1024,13 +1025,13 @@ function GitForgeSection({
   canManage: boolean;
   loading: boolean;
   test: ReturnType<
-    typeof concord.usePostApiWorkspacesWorkspaceIdGitForgeTest<ApiError>
+    typeof werkli.usePostApiWorkspacesWorkspaceIdGitForgeTest<ApiError>
   >;
   save: ReturnType<
-    typeof concord.usePutApiWorkspacesWorkspaceIdGitForge<ApiError>
+    typeof werkli.usePutApiWorkspacesWorkspaceIdGitForge<ApiError>
   >;
   disconnect: ReturnType<
-    typeof concord.useDeleteApiWorkspacesWorkspaceIdGitForge<ApiError>
+    typeof werkli.useDeleteApiWorkspacesWorkspaceIdGitForge<ApiError>
   >;
   repositories: ReturnType<typeof useQuery<GitForgeRepositorySummary[], Error>>;
   onLoadRepositories: () => Promise<void>;
@@ -1464,7 +1465,7 @@ function GitForgeRepositoryForm({
   repositories: GitForgeRepositorySummary[] | undefined;
   loading: boolean;
   connect: ReturnType<
-    typeof concord.usePostApiWorkspacesWorkspaceIdGitForgeRepositories<ApiError>
+    typeof werkli.usePostApiWorkspacesWorkspaceIdGitForgeRepositories<ApiError>
   >;
   onLoadRepositories: () => Promise<void>;
 }) {
@@ -1576,7 +1577,7 @@ function RepositoryForm({
   kind: string;
   connection: RepositoryConnection | undefined;
   save: ReturnType<
-    typeof concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>
+    typeof werkli.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>
   >;
   separated?: boolean;
   onSaved?: () => void;

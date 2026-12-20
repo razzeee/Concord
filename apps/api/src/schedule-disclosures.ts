@@ -1,16 +1,16 @@
 import { createHash } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
-import { redactToolSecrets } from "@concord/agents/interactive";
-import { recordAudit } from "@concord/audit";
-import { scheduleDisclosureSchema } from "@concord/contracts";
+import { redactToolSecrets } from "@werkli/agents/interactive";
+import { recordAudit } from "@werkli/audit";
+import { scheduleDisclosureSchema } from "@werkli/contracts";
 import {
   type createDatabase,
   repositoryConnections,
   sessionEvents,
   webSearchSettings,
   workspaceSchedules,
-} from "@concord/database";
+} from "@werkli/database";
 import { enabledReads, granted, remoteTool } from "./approved-reads.js";
 import { ExtensionHttpError } from "./extension-http-error.js";
 import { webFetch } from "./workbench-fetch.js";

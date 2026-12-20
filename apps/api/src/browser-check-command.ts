@@ -7,14 +7,14 @@ import {
   type BrowserPreviewConfig,
   type BrowserCheckProposal,
   type Capability,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   analysisSessions,
   analysisSessionSources,
   analysisSessionAttempts,
   type createDatabase,
-} from "@concord/database";
-import { recordCommandRequest, reviewCommand } from "@concord/commands";
+} from "@werkli/database";
+import { recordCommandRequest, reviewCommand } from "@werkli/commands";
 
 type Transaction = Parameters<
   Parameters<ReturnType<typeof createDatabase>["db"]["transaction"]>[0]

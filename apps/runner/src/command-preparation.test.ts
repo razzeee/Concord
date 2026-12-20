@@ -10,11 +10,11 @@ import {
   commandLimits,
   digestCommandRequest,
   type CommandResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   signCommandRequest,
   commandBodyDigest,
-} from "@concord/commands/protocol";
+} from "@werkli/commands/protocol";
 import { createRunnerAppWithStubAdmission } from "./command-runtime-fixtures.js";
 import { CommandSourceError } from "./command-sources.js";
 import { withCommandLock } from "./command-source-lock.js";
@@ -241,7 +241,7 @@ test.each(["materializer", "verification"])(
         signingKeys: { v1: key },
         verifyPreparation: async (
           _decision: string,
-          request: import("@concord/contracts").CommandPreparationVerification,
+          request: import("@werkli/contracts").CommandPreparationVerification,
         ) => {
           if (
             failureAt === "verification" &&

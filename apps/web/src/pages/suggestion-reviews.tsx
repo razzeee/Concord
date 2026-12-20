@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { useReviewSuggestions } from "@/lib/use-review-suggestions";
 import type { GetApiWorkspacesWorkspaceIdSuggestions200Item as ReviewSuggestion } from "@/api/generated/models";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,7 +38,7 @@ export function SuggestionReviews({
   workspaceId: string;
   expanded?: boolean;
 }) {
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const reviewerId = session.data?.user.id;
   if (!reviewerId || session.isError || session.data?.impersonation)
     return null;
@@ -133,11 +133,11 @@ function Review({
     item.current === item.original ? item.text : (item.current ?? ""),
   );
   const options = { mutation: { onSettled: refresh, gcTime: 0 } };
-  const decide = concord.usePostApiWorkspacesWorkspaceIdSuggestions(options);
-  const preview = concord.usePostApiWorkspacesWorkspaceIdChangesPreview({
+  const decide = werkli.usePostApiWorkspacesWorkspaceIdSuggestions(options);
+  const preview = werkli.usePostApiWorkspacesWorkspaceIdChangesPreview({
     mutation: { gcTime: 0 },
   });
-  const submit = concord.usePostApiWorkspacesWorkspaceIdChangesSubmit(options);
+  const submit = werkli.usePostApiWorkspacesWorkspaceIdChangesSubmit(options);
   const { pin, change } = item;
   const check = preview.data;
   const busy = decide.isPending || submit.isPending || preview.isPending;

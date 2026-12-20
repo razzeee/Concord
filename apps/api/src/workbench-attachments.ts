@@ -19,7 +19,7 @@ import {
   attachmentDataName,
   claimedDir,
   type WorkbenchSubmittedFile,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import { tryThreadMaintenance } from "./workbench-thread-lock.js";
 import { z } from "zod";
 import {
@@ -30,7 +30,7 @@ import {
   workbenchAttachmentIdSchema,
   workbenchUploadedAttachmentSchema,
   type WorkbenchUploadedAttachment,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 const PART_TTL_MS = 60 * 60 * 1000;
 const PENDING_TTL_MS = 24 * 60 * 60 * 1000;

@@ -36,7 +36,7 @@ import {
   sanitizeRunnerText,
 } from "../packages/contracts/dist/index.js";
 
-const version = 1;
+const version = 2;
 const protocol = 1;
 const release = {
   name: "concord-personal-runner",
@@ -196,12 +196,12 @@ async function load(id) {
 }
 
 function clean(text) {
-  const key = process.env.CONCORD_RUNNER_MODEL_KEY;
+  const key = process.env.WERKLI_RUNNER_MODEL_KEY;
   return sanitizeRunnerText(key ? text.replaceAll(key, "[redacted]") : text);
 }
 
 async function infer(device, turn) {
-  const key = process.env.CONCORD_RUNNER_MODEL_KEY;
+  const key = process.env.WERKLI_RUNNER_MODEL_KEY;
   const response = await fetch(device.endpoint, {
     method: "POST",
     redirect: "error",
@@ -788,16 +788,13 @@ async function run() {
     return;
   }
   let openInteractivePiSession;
-  if (
-    process.env.CONCORD_RUNNER_MODEL &&
-    process.env.CONCORD_RUNNER_MODEL_URL
-  ) {
+  if (process.env.WERKLI_RUNNER_MODEL && process.env.WERKLI_RUNNER_MODEL_URL) {
     const agents = await import("../packages/agents/dist/interactive.js").catch(
       () => null,
     );
     if (typeof agents?.openInteractivePiSession !== "function") {
       console.error(
-        "Could not load the agent package. Run pnpm --filter @concord/agents... build before connecting.",
+        "Could not load the agent package. Run pnpm --filter @werkli/agents... build before connecting.",
       );
       return 1;
     }
@@ -808,7 +805,7 @@ async function run() {
   device.git = spawnSync("git", ["--version"], { timeout: 2000 }).status === 0;
   if (openInteractivePiSession) {
     device.openInteractivePiSession = openInteractivePiSession;
-    const url = new URL(process.env.CONCORD_RUNNER_MODEL_URL);
+    const url = new URL(process.env.WERKLI_RUNNER_MODEL_URL);
     if (
       url.origin === device.origin ||
       url.username ||
@@ -824,7 +821,7 @@ async function run() {
       throw new Error("Invalid model endpoint");
     url.pathname = `${url.pathname.replace(/\/$/, "")}/chat/completions`;
     device.endpoint = url;
-    device.model = process.env.CONCORD_RUNNER_MODEL;
+    device.model = process.env.WERKLI_RUNNER_MODEL;
     const path = join(directory, `${device.id}.sqlite`);
     await (await open(path, "a", 0o600)).close();
     device.outbox = new DatabaseSync(path);

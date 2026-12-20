@@ -9,7 +9,7 @@ import {
   exceptionFilter,
   exceptionTransport,
   privacyOptions,
-} from "@concord/reporting/event";
+} from "@werkli/reporting/event";
 import { ApiError } from "./api-client";
 
 const dsn = import.meta.env.VITE_SENTRY_DSN;

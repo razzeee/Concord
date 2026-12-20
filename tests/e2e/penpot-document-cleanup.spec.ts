@@ -16,7 +16,7 @@ test("stored design evidence survives an orphan deletion failure and retry", asy
 }) => {
   const database = process.env.OBJECT_CLEANUP_DATABASE;
   const workspace = process.env.OBJECT_CLEANUP_WORKSPACE;
-  const root = process.env.CONCORD_ARTIFACT_DIR!;
+  const root = process.env.WERKLI_ARTIFACT_DIR!;
   test.skip(
     !root || !workspace || !database || database !== process.env.DATABASE_URL,
     "Requires a disposable PostgreSQL database and a non-root worker sharing the artifact directory",

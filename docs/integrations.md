@@ -75,11 +75,11 @@ Set `AGENTSVIEW_WORKSPACE_ID` to the workspace UUID and `AGENTSVIEW_AUTH_TOKEN` 
 
 ## Private model discovery
 
-In the API environment, set `CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS` to a comma-separated list such as `llm.internal,192.168.1.15`. Compose reads this setting from `.env`. Discovery also permits loopback endpoints and `host.docker.internal`. On Linux Docker Engine, configure a host gateway mapping for the API container if you use that hostname.
+In the API environment, set `WERKLI_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS` to a comma-separated list such as `llm.internal,192.168.1.15`. Compose reads this setting from `.env`. Discovery also permits loopback endpoints and `host.docker.internal`. On Linux Docker Engine, configure a host gateway mapping for the API container if you use that hostname.
 
 ## Workbench public fetch
 
-A participant can approve a single public HTTPS URL or a batch of up to three exact URLs. Each URL counts toward the fetch rate limit. To limit destinations, set `CONCORD_WEB_FETCH_ALLOWED_ORIGINS` in the API environment or Compose `.env` to a comma-separated list of exact origins, such as `https://docs.example.org,https://news.example.org:8443`. Leave off paths and trailing slashes. A redirect to another origin requires approval for its exact URL. Private addresses remain blocked.
+A participant can approve a single public HTTPS URL or a batch of up to three exact URLs. Each URL counts toward the fetch rate limit. To limit destinations, set `WERKLI_WEB_FETCH_ALLOWED_ORIGINS` in the API environment or Compose `.env` to a comma-separated list of exact origins, such as `https://docs.example.org,https://news.example.org:8443`. Leave off paths and trailing slashes. A redirect to another origin requires approval for its exact URL. Private addresses remain blocked.
 
 ## Sentry and GlitchTip
 

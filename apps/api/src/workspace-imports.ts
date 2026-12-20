@@ -4,13 +4,13 @@ import {
   browsablePrimaryIndex,
   latestSourceIndex,
 } from "./browsable-application.js";
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import {
   getSessionUser,
   loadWorkspaceAccess,
   resolveRepositorySource,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   cancellableWorkspaceImportStages,
   createCodeImportRequestSchema,
@@ -19,7 +19,7 @@ import {
   type CodeImportPreflightResponse,
   type WorkspaceImportRun,
   type WorkspaceImportSourceConfig,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   applicationIndexRuns,
   contextIndexRuns,
@@ -33,14 +33,14 @@ import {
   workspaceImports,
   workspaceProvisioning,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
   parseGitForgeType,
   type RepositoryRefsInspector,
-} from "@concord/git";
-import { decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/git";
+import { decideWorkspaceAction } from "@werkli/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -81,10 +81,10 @@ export interface WorkspaceImportApiOptions {
   provisioningEnabled?: boolean;
   encryptionKey: string;
   gitForgeProviderFactory: (
-    provider: import("@concord/git").GitForgeProviderType,
+    provider: import("@werkli/git").GitForgeProviderType,
     baseUrl: string,
     token: string,
-  ) => import("@concord/git").GitForgeCoreProvider;
+  ) => import("@werkli/git").GitForgeCoreProvider;
   refsInspector?: RepositoryRefsInspector;
 }
 

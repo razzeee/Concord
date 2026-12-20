@@ -1,13 +1,10 @@
 import { and, eq, inArray } from "drizzle-orm";
-import {
-  parsePenpotReviewTarget,
-  penpotReviewTarget,
-} from "@concord/contracts";
+import { parsePenpotReviewTarget, penpotReviewTarget } from "@werkli/contracts";
 import {
   contextDrafts,
   draftAiReviews,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 
 export async function reviewedDesignMappings(
   db: Pick<ReturnType<typeof createDatabase>["db"], "select">,

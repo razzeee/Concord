@@ -6,8 +6,8 @@ import {
   questionOptionValue,
   type PendingQuestion,
   type QuestionAction,
-} from "@concord/contracts";
-import { usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond } from "@/api/generated/concord";
+} from "@werkli/contracts";
+import { usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond } from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import {
   InputGroup,

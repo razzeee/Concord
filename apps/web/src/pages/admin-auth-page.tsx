@@ -1,7 +1,7 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { AdminOidcProvider } from "@concord/contracts";
+import type { AdminOidcProvider } from "@werkli/contracts";
 import { CheckIcon, CopyIcon, KeyRoundIcon, Trash2Icon } from "lucide-react";
 import { AdminNav } from "@/components/admin-nav";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -26,10 +26,10 @@ import {
 } from "@/lib/page-primitives";
 
 function WorkspaceInvitationSettings() {
-  const policy = concord.useGetApiAdminInvitations({
+  const policy = werkli.useGetApiAdminInvitations({
     query: { refetchInterval: 10_000 },
   });
-  const save = concord.usePutApiAdminInvitationsPolicy({
+  const save = werkli.usePutApiAdminInvitationsPolicy({
     mutation: {
       onSettled: async () => {
         await policy.refetch();
@@ -64,10 +64,10 @@ function WorkspaceInvitationSettings() {
 }
 
 function SignupSettings() {
-  const policy = concord.useGetApiAdminAuthSignup({
+  const policy = werkli.useGetApiAdminAuthSignup({
     query: { refetchInterval: 10_000 },
   });
-  const save = concord.usePutApiAdminAuthSignup({
+  const save = werkli.usePutApiAdminAuthSignup({
     mutation: {
       onSettled: async () => {
         await policy.refetch();
@@ -103,14 +103,14 @@ function SignupSettings() {
 
 function RegistrationSettings() {
   const client = useQueryClient();
-  const policy = concord.useGetApiAdminAuthRegistration({
+  const policy = werkli.useGetApiAdminAuthRegistration({
     query: { refetchInterval: 10_000 },
   });
-  const save = concord.usePutApiAdminAuthRegistration({
+  const save = werkli.usePutApiAdminAuthRegistration({
     mutation: {
       onSuccess: (saved) => {
         client.setQueryData(
-          concord.getGetApiAdminAuthRegistrationQueryKey(),
+          werkli.getGetApiAdminAuthRegistrationQueryKey(),
           saved,
         );
         toast({ title: "Registration updated" });
@@ -184,7 +184,7 @@ function OidcConfigForm({
     config.allowedEmailDomains.join(", "),
   );
 
-  const saveOidc = concord.usePutApiAdminAuthOidc({
+  const saveOidc = werkli.usePutApiAdminAuthOidc({
     mutation: {
       onSuccess: async () => {
         toast({ title: "OIDC configuration saved" });
@@ -196,7 +196,7 @@ function OidcConfigForm({
 
   const [confirmRemoveOidcOpen, setConfirmRemoveOidcOpen] = useState(false);
 
-  const deleteOidc = concord.useDeleteApiAdminAuthOidc({
+  const deleteOidc = werkli.useDeleteApiAdminAuthOidc({
     mutation: {
       onSuccess: async () => {
         setConfirmRemoveOidcOpen(false);
@@ -392,9 +392,9 @@ export function AdminAuthPage() {
   useDocumentTitle("Authentication", "Admin");
 
   const client = useQueryClient();
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const isAdministrator = session.data?.user.isAdministrator ?? false;
-  const oidcQuery = concord.useGetApiAdminAuthOidc({
+  const oidcQuery = werkli.useGetApiAdminAuthOidc({
     query: { enabled: isAdministrator },
   });
   const [copiedCallback, setCopiedCallback] = useState(false);
@@ -404,13 +404,13 @@ export function AdminAuthPage() {
   const refreshAuth = () =>
     Promise.all([
       client.invalidateQueries({
-        queryKey: concord.getGetApiAdminAuthOidcQueryKey(),
+        queryKey: werkli.getGetApiAdminAuthOidcQueryKey(),
       }),
       client.invalidateQueries({
-        queryKey: concord.getGetApiAdminUsersQueryKey(),
+        queryKey: werkli.getGetApiAdminUsersQueryKey(),
       }),
       client.invalidateQueries({
-        queryKey: concord.getGetApiAuthOptionsQueryKey(),
+        queryKey: werkli.getGetApiAuthOptionsQueryKey(),
       }),
     ]);
 

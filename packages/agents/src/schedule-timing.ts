@@ -1,4 +1,4 @@
-import { formatScheduleMinute, scheduleInstant } from "@concord/contracts";
+import { formatScheduleMinute, scheduleInstant } from "@werkli/contracts";
 import { CronExpressionParser } from "cron-parser";
 
 export const ONE_OFF_GRACE_WINDOW_MS = 15 * 60 * 1000;

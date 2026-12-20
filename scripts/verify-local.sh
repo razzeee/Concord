@@ -48,13 +48,13 @@ pnpm test
 password=$(node -p 'crypto.randomUUID()')
 container=$(podman run --detach \
   --publish 127.0.0.1::5432 \
-  --env POSTGRES_USER=concord --env POSTGRES_DB=concord_test \
+  --env POSTGRES_USER=werkli --env POSTGRES_DB=werkli_test \
   --env "POSTGRES_PASSWORD=$password" \
-  --health-cmd 'pg_isready -h 127.0.0.1 -U concord -d concord_test' \
+  --health-cmd 'pg_isready -h 127.0.0.1 -U werkli -d werkli_test' \
   --health-interval 1s --health-retries 30 postgres:17-alpine)
 timeout 60 podman wait --condition healthy "$container" >/dev/null
 address=$(podman port "$container" 5432/tcp)
 [[ $address =~ ^127\.0\.0\.1:[0-9]+$ ]]
-export DATABASE_URL="postgres://concord:$password@$address/concord_test"
+export DATABASE_URL="postgres://werkli:$password@$address/werkli_test"
 pnpm db:migrate
 TEST_DATABASE_URL="$DATABASE_URL" pnpm test:integration

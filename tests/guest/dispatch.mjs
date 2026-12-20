@@ -17,7 +17,7 @@ const { db, pool } = createDatabase(TEST_DATABASE_URL);
 const token = randomUUID();
 const key = randomBytes(32).toString("base64");
 const checkoutRoot = join(ROOT, "runner");
-process.env.CONCORD_ARTIFACT_DIR = join(ROOT, "artifacts");
+process.env.WERKLI_ARTIFACT_DIR = join(ROOT, "artifacts");
 if (!existsSync(checkoutRoot))
   await initializeGuestJournal(checkoutRoot, "fresh");
 const host = await createHostCommandRuntime({ root: checkoutRoot });

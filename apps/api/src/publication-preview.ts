@@ -3,16 +3,16 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import sharp from "sharp";
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
-import { verifyRepositoryAccess } from "@concord/auth";
-import { redactToolSecrets } from "@concord/agents/interactive";
-import { publicationText } from "@concord/context";
+import { verifyRepositoryAccess } from "@werkli/auth";
+import { redactToolSecrets } from "@werkli/agents/interactive";
+import { publicationText } from "@werkli/context";
 import {
   attachmentLimits,
   attachmentPathSchema,
   type SnapshotAttachment,
   type PublicationPreview,
   type ProjectProgress,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   type createDatabase,
   type contextIndexRuns,
@@ -23,7 +23,7 @@ import {
   indexedContextLinks as links,
   indexedContextRelationships as relationships,
   users,
-} from "@concord/database";
+} from "@werkli/database";
 import { reviewedSuggestionDraft } from "./suggestion-publication.js";
 
 export function containsSecret(value: string) {

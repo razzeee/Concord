@@ -14,13 +14,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { sql } from "drizzle-orm";
 import { beforeAll, expect, onTestFinished, test, vi } from "vitest";
-import { openCommandGuest } from "@concord/agents/command-guest";
-import { createSession, sessionCookieName } from "@concord/auth";
-import { recordCommandRequest } from "@concord/commands";
+import { openCommandGuest } from "@werkli/agents/command-guest";
+import { createSession, sessionCookieName } from "@werkli/auth";
+import { recordCommandRequest } from "@werkli/commands";
 import {
   createCommandArtifactStore,
   retainWorkbenchCapture,
-} from "@concord/commands/artifact-store";
+} from "@werkli/commands/artifact-store";
 import {
   commandJobSchema,
   commandLimits,
@@ -28,7 +28,7 @@ import {
   commandRequestSchema,
   commandResultSchema,
   type CommandExecutionRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   analysisSessionAttempts,
   analysisSessionSources,
@@ -44,7 +44,7 @@ import {
   workspaceAgentProfiles,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import { createApp } from "../src/app.js";
 import { createRunnerApp } from "../../runner/src/app.js";
 import {
@@ -62,8 +62,8 @@ import {
   processCommandExecution,
 } from "../../worker/src/commands.js";
 
-vi.mock("@concord/agents/command-guest", async (original) => ({
-  ...(await original<typeof import("@concord/agents/command-guest")>()),
+vi.mock("@werkli/agents/command-guest", async (original) => ({
+  ...(await original<typeof import("@werkli/agents/command-guest")>()),
   openCommandGuest: vi.fn(),
 }));
 
@@ -251,9 +251,9 @@ async function createReview(scope?: Scope) {
     limits: commandLimits,
     resultContractVersion: "command-result-v1",
   });
-  vi.stubEnv("CONCORD_ARTIFACT_DIR", join(root, "artifacts"));
-  vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", join(root, "absent"));
-  vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", "0".repeat(128));
+  vi.stubEnv("WERKLI_ARTIFACT_DIR", join(root, "artifacts"));
+  vi.stubEnv("WERKLI_WORKBENCH_GUEST_DIR", join(root, "absent"));
+  vi.stubEnv("WERKLI_WORKBENCH_GUEST_SHA256", "0".repeat(128));
   const commandArtifacts = createCommandArtifactStore()!;
   const capture = scope
     ? undefined

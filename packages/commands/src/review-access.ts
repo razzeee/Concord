@@ -1,6 +1,6 @@
 import { and, eq, arrayOverlaps, ne } from "drizzle-orm";
-import { type createDatabase, workspaceMemberships } from "@concord/database";
-import { getRolesAllowingAction } from "@concord/policy";
+import { type createDatabase, workspaceMemberships } from "@werkli/database";
+import { getRolesAllowingAction } from "@werkli/policy";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];

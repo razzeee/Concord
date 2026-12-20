@@ -2,8 +2,8 @@ import {
   mcpInitializeResponseSchema,
   omitUndefined,
   WORKSPACE_PROMPT_DEFINITIONS,
-} from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+} from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "@tanstack/react-router";
@@ -39,7 +39,7 @@ import type {
   Workspace,
   WorkspacePrompt,
   WorkspacePromptKey,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { WorkspaceAccessTokensSection } from "@/components/workspace-access-tokens-section";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -259,10 +259,10 @@ export function WorkspaceAgentsView({
   activeTab: AgentsTab;
   onTabChange: (tab: AgentsTab) => void;
 }) {
-  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
-  const skillsQuery = concord.useGetApiWorkspacesWorkspaceIdSkills(workspaceId);
+  const agentsQuery = werkli.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
+  const skillsQuery = werkli.useGetApiWorkspacesWorkspaceIdSkills(workspaceId);
   const promptsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId);
+    werkli.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId);
 
   const activeProvidersCount = (agentsQuery.data ?? []).filter(
     (a) => a.enabled,
@@ -536,9 +536,9 @@ function ProvidersTab({
 }) {
   const client = useQueryClient();
   const agentsKey =
-    concord.getGetApiWorkspacesWorkspaceIdAgentsQueryKey(workspaceId);
+    werkli.getGetApiWorkspacesWorkspaceIdAgentsQueryKey(workspaceId);
   const agentsModelsKey =
-    concord.getGetApiWorkspacesWorkspaceIdAgentsModelsQueryKey(workspaceId);
+    werkli.getGetApiWorkspacesWorkspaceIdAgentsModelsQueryKey(workspaceId);
   const invalidateAgents = async () => {
     await Promise.all([
       client.invalidateQueries({ queryKey: agentsKey }),
@@ -565,7 +565,7 @@ function ProvidersTab({
     model: "",
   });
 
-  const createAgent = concord.usePostApiWorkspacesWorkspaceIdAgents({
+  const createAgent = werkli.usePostApiWorkspacesWorkspaceIdAgents({
     mutation: {
       onSuccess: async () => {
         toast({ title: "AI provider saved" });
@@ -578,7 +578,7 @@ function ProvidersTab({
   const [pendingDeleteAgent, setPendingDeleteAgent] =
     useState<AgentProfile | null>(null);
 
-  const toggleAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
+  const toggleAgent = werkli.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
       onError: errorToast("Could not update provider"),
       onSuccess: async () => {
@@ -596,7 +596,7 @@ function ProvidersTab({
     toggleAgent.mutate({ workspaceId, agentId: id, data: { enabled } });
   }
 
-  const deleteAgent = concord.useDeleteApiWorkspacesWorkspaceIdAgentsAgentId({
+  const deleteAgent = werkli.useDeleteApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
       onError: errorToast("Could not remove provider"),
       onSuccess: async () => {
@@ -924,7 +924,7 @@ function ProviderConnectionFields({
       ? savedAgent.id
       : null;
 
-  const discoverModels = concord.usePostApiWorkspacesWorkspaceIdAgentsDiscover({
+  const discoverModels = werkli.usePostApiWorkspacesWorkspaceIdAgentsDiscover({
     mutation: {
       onSuccess: (res) => {
         setProviderInput(res.provider);
@@ -1169,7 +1169,7 @@ function EditAgentForm({
     model: agent.model,
   });
 
-  const updateAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
+  const updateAgent = werkli.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
       onSuccess: async () => {
         toast({ title: "AI provider updated" });
@@ -1396,10 +1396,10 @@ function SkillsTab({
 }) {
   const client = useQueryClient();
   const skillsKey =
-    concord.getGetApiWorkspacesWorkspaceIdSkillsQueryKey(workspaceId);
+    werkli.getGetApiWorkspacesWorkspaceIdSkillsQueryKey(workspaceId);
   const [reviewPages, setReviewPages] = useState<number[]>([]);
   const before = reviewPages.at(-1);
-  const reviews = concord.useGetApiWorkspacesWorkspaceIdSkillsReviews(
+  const reviews = werkli.useGetApiWorkspacesWorkspaceIdSkillsReviews(
     workspaceId,
     before ? { before } : undefined,
   );
@@ -1423,8 +1423,8 @@ function SkillsTab({
   const [skillSyncMsg, setSkillSyncMsg] = useState<string | null>(null);
   type BulkResult = Awaited<
     ReturnType<
-      | typeof concord.postApiWorkspacesWorkspaceIdSkillsImportBulk
-      | typeof concord.postApiWorkspacesWorkspaceIdSkillsSyncLock
+      | typeof werkli.postApiWorkspacesWorkspaceIdSkillsImportBulk
+      | typeof werkli.postApiWorkspacesWorkspaceIdSkillsSyncLock
     >
   >;
   const [skillReview, setSkillReview] = useState<{
@@ -1446,9 +1446,7 @@ function SkillsTab({
     setReviewPages([]);
     void client.invalidateQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdSkillsReviewsQueryKey(
-          workspaceId,
-        ),
+        werkli.getGetApiWorkspacesWorkspaceIdSkillsReviewsQueryKey(workspaceId),
     });
     toast({ title: "Skill changes submitted for review" });
     return true;
@@ -1479,7 +1477,7 @@ function SkillsTab({
   const [selectedBulkPaths, setSelectedBulkPaths] = useState<string[]>([]);
   const [bulkResultMsg, setBulkResultMsg] = useState<string | null>(null);
 
-  const createSkill = concord.usePostApiWorkspacesWorkspaceIdSkills({
+  const createSkill = werkli.usePostApiWorkspacesWorkspaceIdSkills({
     mutation: {
       onSuccess: async (result) => {
         setAddOpen(false);
@@ -1490,7 +1488,7 @@ function SkillsTab({
     },
   });
 
-  const importSkill = concord.usePostApiWorkspacesWorkspaceIdSkillsImport({
+  const importSkill = werkli.usePostApiWorkspacesWorkspaceIdSkillsImport({
     mutation: {
       onSuccess: async (result) => {
         setAddOpen(false);
@@ -1501,7 +1499,7 @@ function SkillsTab({
     },
   });
 
-  const discoverSkills = concord.usePostApiWorkspacesWorkspaceIdSkillsDiscover({
+  const discoverSkills = werkli.usePostApiWorkspacesWorkspaceIdSkillsDiscover({
     mutation: {
       onSuccess: (res) => {
         setDiscoveredRepo(res);
@@ -1513,7 +1511,7 @@ function SkillsTab({
   });
 
   const importSkillsBulk =
-    concord.usePostApiWorkspacesWorkspaceIdSkillsImportBulk({
+    werkli.usePostApiWorkspacesWorkspaceIdSkillsImportBulk({
       mutation: {
         onSuccess: async (res) => {
           if (submittedForReview(res, res)) {
@@ -1531,7 +1529,7 @@ function SkillsTab({
     });
 
   const refreshSkill =
-    concord.usePostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh({
+    werkli.usePostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh({
       mutation: {
         onError: errorToast("Could not update skill"),
         onSuccess: async (res) => {
@@ -1546,7 +1544,7 @@ function SkillsTab({
       },
     });
 
-  const syncSkillsLock = concord.usePostApiWorkspacesWorkspaceIdSkillsSyncLock({
+  const syncSkillsLock = werkli.usePostApiWorkspacesWorkspaceIdSkillsSyncLock({
     mutation: {
       onSuccess: async (res) => {
         if (submittedForReview(res, res)) return;
@@ -1562,7 +1560,7 @@ function SkillsTab({
   const [pendingDeleteSkill, setPendingDeleteSkill] =
     useState<AgentSkill | null>(null);
 
-  const toggleSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
+  const toggleSkill = werkli.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
       onError: errorToast("Could not update skill"),
       onSuccess: async (result) => {
@@ -1582,7 +1580,7 @@ function SkillsTab({
     });
   }
 
-  const updateSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
+  const updateSkill = werkli.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
       onSuccess: async (result) => {
         setEditingSkill(null);
@@ -1593,7 +1591,7 @@ function SkillsTab({
     },
   });
 
-  const deleteSkill = concord.useDeleteApiWorkspacesWorkspaceIdSkillsSkillId({
+  const deleteSkill = werkli.useDeleteApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
       onError: errorToast("Could not delete skill"),
       onSuccess: async (result) => {
@@ -1608,7 +1606,7 @@ function SkillsTab({
   const downloadSkillsLock = async () => {
     try {
       const lock =
-        await concord.getApiWorkspacesWorkspaceIdSkillsLockfile(workspaceId);
+        await werkli.getApiWorkspacesWorkspaceIdSkillsLockfile(workspaceId);
       const blob = new Blob([JSON.stringify(lock, null, 2) + "\n"], {
         type: "application/json",
       });
@@ -2565,7 +2563,7 @@ function EditSkillDialog({
   error: Error | null;
   onClose: () => void;
   onSave: (
-    data: concord.PatchApiWorkspacesWorkspaceIdSkillsSkillIdMutationBody,
+    data: werkli.PatchApiWorkspacesWorkspaceIdSkillsSkillIdMutationBody,
   ) => void;
 }) {
   const [name, setName] = useState(skill?.name ?? "");
@@ -2685,7 +2683,7 @@ function WorkflowPromptsTab({
 }) {
   const client = useQueryClient();
   const promptsKey =
-    concord.getGetApiWorkspacesWorkspaceIdPromptsQueryKey(workspaceId);
+    werkli.getGetApiWorkspacesWorkspaceIdPromptsQueryKey(workspaceId);
   const [selectedKey, setSelectedKey] = useState<WorkspacePromptKey | null>(
     null,
   );
@@ -2694,7 +2692,7 @@ function WorkflowPromptsTab({
   >({});
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const savePrompt = concord.usePutApiWorkspacesWorkspaceIdPromptsPromptKey({
+  const savePrompt = werkli.usePutApiWorkspacesWorkspaceIdPromptsPromptKey({
     mutation: {
       onSuccess: async (saved) => {
         setDrafts((cur) => {
@@ -2717,21 +2715,19 @@ function WorkflowPromptsTab({
     savePrompt.mutate({ workspaceId, promptKey: key, data: { content } });
   }
 
-  const resetPrompt = concord.useDeleteApiWorkspacesWorkspaceIdPromptsPromptKey(
-    {
-      mutation: {
-        onSuccess: async (reset) => {
-          setDrafts((cur) => {
-            const next = { ...cur };
-            delete next[reset.key];
-            return next;
-          });
-          toast({ title: `Reset "${reset.label}" to built-in default` });
-          await client.invalidateQueries({ queryKey: promptsKey });
-        },
+  const resetPrompt = werkli.useDeleteApiWorkspacesWorkspaceIdPromptsPromptKey({
+    mutation: {
+      onSuccess: async (reset) => {
+        setDrafts((cur) => {
+          const next = { ...cur };
+          delete next[reset.key];
+          return next;
+        });
+        toast({ title: `Reset "${reset.label}" to built-in default` });
+        await client.invalidateQueries({ queryKey: promptsKey });
       },
     },
-  );
+  });
 
   const activePrompt =
     prompts.find((p) => p.key === selectedKey) ?? prompts[0] ?? null;
@@ -2996,12 +2992,12 @@ function McpServerSection({
 }) {
   const client = useQueryClient();
   const mcpTokensKey =
-    concord.getGetApiWorkspacesWorkspaceIdMcpTokensQueryKey(workspaceId);
+    werkli.getGetApiWorkspacesWorkspaceIdMcpTokensQueryKey(workspaceId);
   const tokensQuery =
-    concord.useGetApiWorkspacesWorkspaceIdMcpTokens(workspaceId);
+    werkli.useGetApiWorkspacesWorkspaceIdMcpTokens(workspaceId);
   const tokens = tokensQuery.data;
   const mcpUrl = new URL(
-    concord.getPostApiWorkspacesWorkspaceIdMcpUrl(workspaceId),
+    werkli.getPostApiWorkspacesWorkspaceIdMcpUrl(workspaceId),
     window.location.origin,
   ).href;
 
@@ -3012,11 +3008,11 @@ function McpServerSection({
     state: "idle",
     message: "",
   });
-  const session = concord.useGetApiSession();
+  const session = werkli.useGetApiSession();
   const isImpersonating = Boolean(session.data?.impersonation);
   const agentInstructions = [
     `Add a remote Model Context Protocol server named "werkli" to this client. Use this endpoint: ${mcpUrl}`,
-    "Send my personal Bearer token in the Authorization header as Bearer <token>. Read the token from the client's secret store or the CONCORD_MCP_TOKEN environment variable.",
+    "Send my personal Bearer token in the Authorization header as Bearer <token>. Read the token from the client's secret store or the WERKLI_MCP_TOKEN environment variable.",
     isArchived || isImpersonating
       ? "Token creation is unavailable in this session. If I have no token, pause setup."
       : "If I need a token, tell me to open Agents & skills, select Connections, and create one under Personal Bearer tokens.",
@@ -3027,7 +3023,7 @@ function McpServerSection({
   const [showSnippet, setShowSnippet] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
 
-  const createMcpToken = concord.usePostApiWorkspacesWorkspaceIdMcpTokens({
+  const createMcpToken = werkli.usePostApiWorkspacesWorkspaceIdMcpTokens({
     mutation: {
       onSuccess: async (created) => {
         setNewTokenSecret(created.secret);
@@ -3042,7 +3038,7 @@ function McpServerSection({
   );
 
   const revokeMcpToken =
-    concord.useDeleteApiWorkspacesWorkspaceIdMcpTokensTokenId({
+    werkli.useDeleteApiWorkspacesWorkspaceIdMcpTokensTokenId({
       mutation: {
         onError: errorToast("Could not revoke MCP token"),
         onSuccess: async () => {
@@ -3056,7 +3052,7 @@ function McpServerSection({
   const testMcp = async () => {
     setMcpStatus({ state: "testing", message: "Testing MCP handshake..." });
     try {
-      const res = await concord.postApiWorkspacesWorkspaceIdMcp(workspaceId, {
+      const res = await werkli.postApiWorkspacesWorkspaceIdMcp(workspaceId, {
         jsonrpc: "2.0",
         id: 1,
         method: "initialize",

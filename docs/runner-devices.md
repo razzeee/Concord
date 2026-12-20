@@ -3,7 +3,7 @@
 Configured Instance runners need no pairing. To register a separate device, run these commands from a Werkli checkout with dependencies installed:
 
 ```sh
-pnpm --filter @concord/agents... build
+pnpm --filter @werkli/agents... build
 node scripts/personal-runner.mjs pair https://werkli.example.org "Linux laptop"
 ```
 
@@ -17,7 +17,7 @@ To reconnect, run `node scripts/personal-runner.mjs connect RUNNER_ID` as the sa
 
 For Structured questions, upgrade the API, contracts, agents and CLI together. Stop new turns and let the CLI finish sending results. Stop the CLI and API. Back up PostgreSQL, the API's Workbench journals and each device's state directory at the same recovery point. Keep the SQLite outbox and the device's Pi Durable journals together.
 
-Apply migration `0061_runner_questions` on the server. On each device, install the matching checkout and dependencies, then run `pnpm --filter @concord/agents... build`. This builds the contracts too. A signed script upgrade alone cannot update those packages. Start the API and reconnect the same device with its original model. If you need to roll back the coordinated upgrade, stop both processes and restore the matching software and backups together. Check for work since the backup before restoring. Never replay a turn with an uncertain outcome.
+Apply migration `0061_runner_questions` on the server. On each device, install the matching checkout and dependencies, then run `pnpm --filter @werkli/agents... build`. This builds the contracts too. A signed script upgrade alone cannot update those packages. Start the API and reconnect the same device with its original model. If you need to roll back the coordinated upgrade, stop both processes and restore the matching software and backups together. Check for work since the backup before restoring. Never replay a turn with an uncertain outcome.
 
 Stop the CLI and keep a copy of the working `scripts/personal-runner.mjs`. Obtain the release publisher's Ed25519 public key through a trusted channel independent of the download. Save it as `scripts/personal-runner.pub` in PEM format. Keep the checkout writable only by trusted operators.
 
@@ -34,7 +34,7 @@ The CLI verifies the signature before it runs the staged script with `--version`
 
 ## Limit new work
 
-Apply migration `0063_runner_capacity` and update the API first. Finish any checkouts started with an older CLI. Install the matching checkout and dependencies on the device and run `pnpm --filter @concord/agents... build` before you save limits or pause the device. Older clients cannot confirm when a checkout finishes, so Werkli refuses their checkout requests once you set limits.
+Apply migration `0063_runner_capacity` and update the API first. Finish any checkouts started with an older CLI. Install the matching checkout and dependencies on the device and run `pnpm --filter @werkli/agents... build` before you save limits or pause the device. Older clients cannot confirm when a checkout finishes, so Werkli refuses their checkout requests once you set limits.
 
 In Account settings, select **Edit limits** on a Personal or Organization runner. Set the daily window in UTC. For example, 22 to 6 allows new work overnight. **Pause** stops new work until you select **Resume**. Active jobs can still finish and report results.
 
@@ -57,12 +57,12 @@ The CLI prints the path to a separate, shallow checkout of the committed `HEAD` 
 On the device, choose an OpenAI-compatible Chat Completions endpoint and the model name used by the enabled Workbench agent profile. For example:
 
 ```sh
-CONCORD_RUNNER_MODEL=local-code \
-CONCORD_RUNNER_MODEL_URL=http://127.0.0.1:8080/v1 \
+WERKLI_RUNNER_MODEL=local-code \
+WERKLI_RUNNER_MODEL_URL=http://127.0.0.1:8080/v1 \
 node scripts/personal-runner.mjs connect RUNNER_ID
 ```
 
-For a provider, use an HTTPS base URL and supply `CONCORD_RUNNER_MODEL_KEY` through the device's secret manager. Leave it unset for a local model that needs no key. The CLI sends the key only to the configured endpoint and refuses redirects. The profile needs no provider credential in Werkli for these turns.
+For a provider, use an HTTPS base URL and supply `WERKLI_RUNNER_MODEL_KEY` through the device's secret manager. Leave it unset for a local model that needs no key. The CLI sends the key only to the configured endpoint and refuses redirects. The profile needs no provider credential in Werkli for these turns.
 
 Grant access and choose **Prefer** before starting a new Workbench thread in supervised mode. The device receives conversation text, including files you mention with `@`, and sends it to the model you configured. Grant access only to participants who may use that model and incur its costs. A Personal runner can return text or ask a Structured question. An Organization runner returns text only. Neither can edit files, run commands or launch previews. ACP uses the same Workbench API and permissions.
 

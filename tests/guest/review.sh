@@ -34,7 +34,7 @@ dispatch() {
 }
 submit waiting_for_approval
 jq -e '.capture.reviewDiff | contains("+approved")' "$ROOT/request"
-echo later > "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
+echo later > "$WERKLI_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
 review Approve
 status=0
 node dispatch.mjs "$(jq -er .id "$ROOT/request")" interrupt || status=$?
@@ -50,8 +50,8 @@ done
 grep -Fx 'approved ["two words","$(id); *"]' "$ROOT/stdout"
 grep -Fx '+result' "$ROOT/diff"
 grep -Fx '+approved' "$ROOT/diff"
-grep -Fx later "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
-test ! -e "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/output"
+grep -Fx later "$WERKLI_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
+test ! -e "$WERKLI_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/output"
 submit waiting_for_approval
 review Deny
 api "$AUTHOR" "$thread" | jq -e '.commands[0] | .status=="review_denied" and .execution==null'

@@ -24,7 +24,7 @@ jobs:
       - name: Build and push Werkli services
         run: |
           prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
-          export CONCORD_BUILD_COMMIT="$GITHUB_SHA"
+          export WERKLI_BUILD_COMMIT="$GITHUB_SHA"
           services=(api worker runner web)
           tags=()
           for service in "${services[@]}"; do

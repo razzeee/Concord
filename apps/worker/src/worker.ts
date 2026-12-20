@@ -1,15 +1,15 @@
-import { initReporting, flushReporting } from "@concord/reporting/node";
+import { initReporting, flushReporting } from "@werkli/reporting/node";
 import { startWorker } from "./service.js";
 import {
   createCommandRunnerClient,
   createHttpWorkbenchCommandNotifier,
 } from "./commands.js";
-import { workbenchNotificationToken } from "@concord/commands/protocol";
+import { workbenchNotificationToken } from "@werkli/commands/protocol";
 import {
   createDeterministicCommandAnalysisAdapter,
   piDurableAdapterName,
-} from "@concord/agents";
-import { createPenpotProvider } from "@concord/penpot";
+} from "@werkli/agents";
+import { createPenpotProvider } from "@werkli/penpot";
 import { createPenpotDocumentStorage } from "./penpot-storage.js";
 import {
   createGitForgeProvider,
@@ -20,7 +20,7 @@ import {
   createRunnerRepositoryRefsInspector,
   createRunnerRepositoryResolver,
   createRunnerRepositorySnapshotReader,
-} from "@concord/git";
+} from "@werkli/git";
 
 await initReporting("worker");
 const databaseUrl = process.env.DATABASE_URL;
@@ -83,7 +83,7 @@ const stopWorker = await startWorker(
     gitForgeProviderFactory: createGitForgeProvider,
     encryptionKey: repositoryEncryptionKey,
     analysisAdapter:
-      process.env.CONCORD_ALLOW_DETERMINISTIC_ADAPTER === "true"
+      process.env.WERKLI_ALLOW_DETERMINISTIC_ADAPTER === "true"
         ? createDeterministicCommandAnalysisAdapter()
         : disabledDeterministicAdapter,
     commandRunner: createCommandRunnerClient(

@@ -9,7 +9,7 @@ import {
   matchesCheckProposal,
   isPreviewScreenshot,
   previewScreenshotExpectation,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { collectBrowserCheck } from "./browser-check.js";
 
 const check = {

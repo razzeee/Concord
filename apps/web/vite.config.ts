@@ -6,7 +6,7 @@ import { basename } from "node:path";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
 
 function getBuildCommit(): string {
-  const buildCommit = process.env.CONCORD_BUILD_COMMIT?.trim();
+  const buildCommit = process.env.WERKLI_BUILD_COMMIT?.trim();
   if (buildCommit) return buildCommit;
 
   try {
@@ -58,7 +58,7 @@ export default defineConfig(({ mode }) => ({
     highlightingAssets(),
   ],
   define: {
-    __CONCORD_BUILD_COMMIT__: JSON.stringify(getBuildCommit()),
+    __WERKLI_BUILD_COMMIT__: JSON.stringify(getBuildCommit()),
   },
   build: {
     sourcemap: loadEnv(mode, process.cwd(), "VITE_").VITE_SENTRY_DSN
@@ -89,7 +89,7 @@ export default defineConfig(({ mode }) => ({
     proxy: {
       "/api": { target: "http://localhost:4100", changeOrigin: true, ws: true },
       "/agentsview/": {
-        target: process.env.CONCORD_WEB_PROXY_TARGET || "http://localhost:4180",
+        target: process.env.WERKLI_WEB_PROXY_TARGET || "http://localhost:4180",
       },
       "/health": { target: "http://localhost:4100" },
     },

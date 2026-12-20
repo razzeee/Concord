@@ -1,8 +1,8 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { AdminUser, AdminUserOidcIdentity } from "@concord/contracts";
+import type { AdminUser, AdminUserOidcIdentity } from "@werkli/contracts";
 import {
   KeyRoundIcon,
   BanIcon,
@@ -85,7 +85,7 @@ function EditUserDialog({
   const [name, setName] = useState(target?.name ?? "");
   const [email, setEmail] = useState(target?.email ?? "");
 
-  const updateUser = concord.usePatchApiAdminUsersUserId({
+  const updateUser = werkli.usePatchApiAdminUsersUserId({
     mutation: {
       onSuccess: async (updated) => {
         toast({ title: `Updated ${updated.name}` });
@@ -185,7 +185,7 @@ function SuspensionDialog({
 }) {
   const [reason, setReason] = useState("");
   const action = target.suspended ? "Restore" : "Suspend";
-  const change = concord.usePatchApiAdminUsersUserId({
+  const change = werkli.usePatchApiAdminUsersUserId({
     mutation: {
       onSuccess: async (updated) => {
         onClose();
@@ -345,7 +345,7 @@ function CreateUserDialog({
   const [password, setPassword] = useState("");
   const [isAdministrator, setIsAdministrator] = useState(false);
 
-  const createUser = concord.usePostApiAdminUsers({
+  const createUser = werkli.usePostApiAdminUsers({
     mutation: {
       onSuccess: async (created) => {
         toast({ title: `Created account for ${created.email}` });
@@ -465,7 +465,7 @@ function ResetPasswordDialog({
   onReset: () => Promise<unknown>;
 }) {
   const [password, setPassword] = useState("");
-  const resetPassword = concord.usePatchApiAdminUsersUserId({
+  const resetPassword = werkli.usePatchApiAdminUsersUserId({
     mutation: {
       onSuccess: async (updated) => {
         toast({ title: `Password reset for ${updated.email}` });
@@ -553,7 +553,7 @@ function LinkOidcDialog({
   const [issuer, setIssuer] = useState(defaultIssuer);
   const [subject, setSubject] = useState("");
 
-  const linkOidc = concord.usePostApiAdminUsersUserIdOidcIdentities({
+  const linkOidc = werkli.usePostApiAdminUsersUserIdOidcIdentities({
     mutation: {
       onSuccess: async () => {
         toast({ title: "OIDC identity linked" });
@@ -639,11 +639,11 @@ export function AdminUsersPage() {
   useDocumentTitle("Users", "Admin");
 
   const client = useQueryClient();
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const currentUser = session.data?.user;
   const isAdministrator = currentUser?.isAdministrator ?? false;
 
-  const usersQuery = concord.useGetApiAdminUsers({
+  const usersQuery = werkli.useGetApiAdminUsers({
     query: { enabled: isAdministrator },
   });
 
@@ -665,10 +665,10 @@ export function AdminUsersPage() {
 
   const refreshUsers = () =>
     client.invalidateQueries({
-      queryKey: concord.getGetApiAdminUsersQueryKey(),
+      queryKey: werkli.getGetApiAdminUsersQueryKey(),
     });
 
-  const toggleDeactivated = concord.usePatchApiAdminUsersUserId({
+  const toggleDeactivated = werkli.usePatchApiAdminUsersUserId({
     mutation: {
       onSuccess: async (updated) => {
         setDeactivateTarget(null);
@@ -682,7 +682,7 @@ export function AdminUsersPage() {
     },
   });
 
-  const toggleAdmin = concord.usePatchApiAdminUsersUserId({
+  const toggleAdmin = werkli.usePatchApiAdminUsersUserId({
     mutation: {
       onSuccess: async (updated, input) => {
         toast({
@@ -693,14 +693,14 @@ export function AdminUsersPage() {
         await refreshUsers();
         if (input.userId === currentUser?.id) {
           await client.invalidateQueries({
-            queryKey: concord.getGetApiSessionQueryKey(),
+            queryKey: werkli.getGetApiSessionQueryKey(),
           });
         }
       },
     },
   });
 
-  const unlinkOidc = concord.usePostApiAdminUsersUserIdOidcIdentitiesUnlink({
+  const unlinkOidc = werkli.usePostApiAdminUsersUserIdOidcIdentitiesUnlink({
     mutation: {
       onSuccess: async () => {
         toast({ title: "OIDC identity unlinked" });
@@ -1206,7 +1206,7 @@ export function AdminUsersPage() {
           await refreshUsers();
           if (updated.id === currentUser?.id) {
             await client.invalidateQueries({
-              queryKey: concord.getGetApiSessionQueryKey(),
+              queryKey: werkli.getGetApiSessionQueryKey(),
             });
           }
         }}

@@ -1,11 +1,11 @@
-import { omitUndefined } from "@concord/contracts";
+import { omitUndefined } from "@werkli/contracts";
 import type {
   Job,
   PgBoss,
   WorkHandler,
   WorkWithMetadataHandler,
 } from "pg-boss";
-import { reportException } from "@concord/reporting/node";
+import { reportException } from "@werkli/reporting/node";
 
 export const cleanupQueues = ["command-cancel", "command-source-reconcile"];
 

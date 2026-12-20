@@ -1,5 +1,5 @@
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item } from "@/api/generated/models";
-import { replaceWorkbenchPromptBlocks } from "@concord/contracts";
+import { replaceWorkbenchPromptBlocks } from "@werkli/contracts";
 
 export type ComposerSkill =
   GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item;

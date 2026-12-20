@@ -11,7 +11,7 @@ test("missing artifact directory configuration is unavailable, not an in-memory 
 
 test("capture admission counts retained data across workspaces without blocking receipts", async () => {
   const root = await mkdtemp(join(tmpdir(), "capture-budget-"));
-  const store = createCommandArtifactStore({ CONCORD_ARTIFACT_DIR: root })!;
+  const store = createCommandArtifactStore({ WERKLI_ARTIFACT_DIR: root })!;
   const bytes = Buffer.from("capture");
   const checksum = createHash("sha256").update(bytes).digest("hex");
   try {
@@ -34,7 +34,7 @@ test("capture admission counts retained data across workspaces without blocking 
 
 test("local filesystem artifact store stores complete binary output and rejects mismatched checksum or traversal", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "concord-artifacts-test-"));
-  const store = createCommandArtifactStore({ CONCORD_ARTIFACT_DIR: rootDir })!;
+  const store = createCommandArtifactStore({ WERKLI_ARTIFACT_DIR: rootDir })!;
   const key = "test/stdout";
   const bytes = Buffer.from([0, 255, 10, 32, 65]);
   const checksum = createHash("sha256").update(bytes).digest("hex");

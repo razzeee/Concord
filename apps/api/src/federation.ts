@@ -16,8 +16,8 @@ import {
   publicProjectRevisions as projects,
   workspaceAvailable,
   workspaces,
-} from "@concord/database";
-import { idSchema } from "@concord/contracts";
+} from "@werkli/database";
+import { idSchema } from "@werkli/contracts";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { visibleProject } from "./public-projects.js";

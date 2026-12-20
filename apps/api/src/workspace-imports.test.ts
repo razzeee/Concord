@@ -8,7 +8,7 @@ import {
   vi,
 } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { hashPassword } from "@concord/auth";
+import { hashPassword } from "@werkli/auth";
 import {
   applicationIndexRuns,
   auditEvents,
@@ -25,11 +25,11 @@ import {
   workspaceMemberships,
   workspaceProvisioning,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   encryptRepositoryCredential,
   type GitForgePullRequestDetail,
-} from "@concord/git";
+} from "@werkli/git";
 import { createApp } from "./app.js";
 
 const url = process.env.TEST_DATABASE_URL;

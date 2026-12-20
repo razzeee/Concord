@@ -1,12 +1,12 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { commandBodyDigest } from "@concord/commands/protocol";
+import { commandBodyDigest } from "@werkli/commands/protocol";
 import {
   commandExecutionRequestSchema,
   digestCommandRequest,
   type CommandExecutionRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 // This directory is provisioned read-only by the operator in the runner
 // namespace. Never resolve a requested name against the runner environment.

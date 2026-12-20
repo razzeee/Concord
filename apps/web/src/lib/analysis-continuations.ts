@@ -1,5 +1,6 @@
+import { sessionKey } from "@/lib/storage-key";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { idSchema } from "@concord/contracts";
+import { idSchema } from "@werkli/contracts";
 import { z } from "zod";
 
 const continuationSchema = z.object({
@@ -13,7 +14,9 @@ type Continuation = z.infer<typeof continuationSchema>;
 
 function readAttempts(key: string): Continuation[] | null {
   try {
-    const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    const saved: unknown = JSON.parse(
+      sessionStorage.getItem(sessionKey(key)) ?? "[]",
+    );
     if (Array.isArray(saved)) {
       return saved.flatMap((item) => {
         const parsed = continuationSchema.safeParse(item);
@@ -34,7 +37,7 @@ export function useAnalysisContinuations(
 ) {
   const client = useQueryClient();
   const queryKey = [
-    "concord.analysis-continuations",
+    "werkli.analysis-continuations",
     workspaceId,
     userId,
     storyId,
@@ -73,8 +76,8 @@ export function useAnalysisContinuations(
     let storageFailed = false;
     try {
       if (attempts.length)
-        sessionStorage.setItem(key, JSON.stringify(attempts));
-      else sessionStorage.removeItem(key);
+        sessionStorage.setItem(sessionKey(key), JSON.stringify(attempts));
+      else sessionStorage.removeItem(sessionKey(key));
     } catch {
       storageFailed = true;
     }

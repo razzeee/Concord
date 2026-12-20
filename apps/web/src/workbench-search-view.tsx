@@ -5,13 +5,13 @@ import {
 } from "@tanstack/react-router";
 import { ArrowLeftIcon, SearchIcon } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { formatExactTime } from "@/lib/time";
-import { workbenchSearchQuerySchema } from "@concord/contracts";
+import { workbenchSearchQuerySchema } from "@werkli/contracts";
 
 const pageSize = 20;
 const scrollId = "workbench-message-results";
@@ -50,7 +50,7 @@ export function WorkbenchSearchView({
 }) {
   const navigate = useNavigate();
   const params = { workspaceSlug };
-  const results = concord.useGetApiWorkspacesWorkspaceIdWorkbenchSearch(
+  const results = werkli.useGetApiWorkspacesWorkspaceIdWorkbenchSearch(
     workspaceId,
     { q, offset, limit: pageSize },
     {

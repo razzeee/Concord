@@ -1,9 +1,9 @@
-import { parseContextSnapshot } from "@concord/context";
+import { parseContextSnapshot } from "@werkli/context";
 import {
   documentDirectories,
   type Capability,
   type WorkspaceImportWarning,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { stringify } from "yaml";
 import {
   closeUnclosedFences,

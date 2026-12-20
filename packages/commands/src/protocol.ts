@@ -4,7 +4,7 @@ import {
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
-import { commandCapabilitiesSchema } from "@concord/contracts";
+import { commandCapabilitiesSchema } from "@werkli/contracts";
 
 function internalToken(encryptionKey: string, purpose: string) {
   const key = Buffer.from(encryptionKey, "base64");
@@ -126,12 +126,12 @@ export function signCommandRequest(
     throw new Error("command_signing_key_invalid");
   const hash = commandBodyDigest(input.body);
   return {
-    "x-concord-signature-version": "1",
-    "x-concord-key-id": key.keyId,
-    "x-concord-timestamp": String(now),
-    "x-concord-nonce": nonce,
-    "x-concord-body-sha256": hash,
-    "x-concord-signature": createHmac("sha256", Buffer.from(key.key, "base64"))
+    "x-werkli-signature-version": "1",
+    "x-werkli-key-id": key.keyId,
+    "x-werkli-timestamp": String(now),
+    "x-werkli-nonce": nonce,
+    "x-werkli-body-sha256": hash,
+    "x-werkli-signature": createHmac("sha256", Buffer.from(key.key, "base64"))
       .update(
         signatureDocument(input, "1", key.keyId, String(now), nonce, hash),
       )
@@ -145,12 +145,12 @@ export function verifyCommandSignature(
   keys: Record<string, string>,
   now = Math.floor(Date.now() / 1000),
 ) {
-  const version = headers["x-concord-signature-version"],
-    keyId = headers["x-concord-key-id"],
-    timestamp = headers["x-concord-timestamp"],
-    nonce = headers["x-concord-nonce"],
-    hash = headers["x-concord-body-sha256"],
-    signature = headers["x-concord-signature"];
+  const version = headers["x-werkli-signature-version"],
+    keyId = headers["x-werkli-key-id"],
+    timestamp = headers["x-werkli-timestamp"],
+    nonce = headers["x-werkli-nonce"],
+    hash = headers["x-werkli-body-sha256"],
+    signature = headers["x-werkli-signature"];
   const deny = () => {
     throw new Error("command_authentication_failed");
   };

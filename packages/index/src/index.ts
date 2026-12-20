@@ -5,7 +5,7 @@ import type {
   ArtifactRelationship,
   ArtifactRelationshipType,
   ContextArtifact,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { createHash } from "node:crypto";
 import ts from "typescript";
 

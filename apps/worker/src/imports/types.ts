@@ -1,7 +1,7 @@
 import type {
   ArtifactStatus,
   WorkspaceImportProvider,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export type ExternalIssueKind = "feature" | "story" | "subtask";
 
@@ -27,7 +27,7 @@ export interface ExternalIssueRecord {
 export interface ProviderFetchOptions {
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
-  lookup?: import("@concord/git").SafeExternalUrlOptions["lookup"];
+  lookup?: import("@werkli/git").SafeExternalUrlOptions["lookup"];
   isCancelled?: () => Promise<boolean>;
   onProgress?: (fetchedCount: number) => Promise<void>;
   maxIssues?: number;

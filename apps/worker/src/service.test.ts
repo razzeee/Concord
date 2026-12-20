@@ -14,7 +14,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PgBoss } from "pg-boss";
-import { withRepositoryVerification } from "@concord/auth";
+import { withRepositoryVerification } from "@werkli/auth";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -51,7 +51,7 @@ import {
   workspaceAgentSkills,
   workspaceProvisioning,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   createForgejoProvider,
   createRunnerRepositoryDraftPublisher,
@@ -66,20 +66,20 @@ import {
   type RepositoryResolver,
   type RepositorySnapshotReader,
   ApplicationSnapshotError,
-} from "@concord/git";
+} from "@werkli/git";
 import {
   createDeterministicFakeAnalysisAdapter,
   type AgentSessionEvent,
-} from "@concord/agents";
-import { recordCommandRequest, reviewCommand } from "@concord/commands";
-import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
+} from "@werkli/agents";
+import { recordCommandRequest, reviewCommand } from "@werkli/commands";
+import { createDeterministicCommandAnalysisAdapter } from "@werkli/agents";
 import {
   commandLimits,
   commandRequestSchema,
   commandSourcePreparationResultSchema,
   commandResultSchema,
-} from "@concord/contracts";
-import { commandPolicyDecisions, commandRequests } from "@concord/database";
+} from "@werkli/contracts";
+import { commandPolicyDecisions, commandRequests } from "@werkli/database";
 import { createWorkerQueues } from "./queue-bootstrap.js";
 import { processCommandContinuation } from "./service.js";
 import {
@@ -91,13 +91,13 @@ import {
   commandSourceTargets,
   commandSourceDeliveries,
   commandExecutions,
-} from "@concord/database";
-import { verifyCommandPreparationAuthority } from "@concord/commands/execution";
+} from "@werkli/database";
+import { verifyCommandPreparationAuthority } from "@werkli/commands/execution";
 import type {
   CommandExecutionRequest,
   WorkbenchExecutionRequest,
   CommandSourcePreparation,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   failCommandSources,
   retryCommandSourceDelivery,
@@ -105,16 +105,16 @@ import {
   selectCommandSourceCredentials,
   recordCommandSourceDelivery,
   finishCommandSourceDelivery,
-} from "@concord/commands/source-preparation";
-import { readCommandReceipts } from "@concord/commands/receipts";
+} from "@werkli/commands/source-preparation";
+import { readCommandReceipts } from "@werkli/commands/receipts";
 import {
   prepareCommandExecution,
   requestCommandCancellation,
   reconcileStaleCommands,
   verifyExecutionAuthority,
-} from "@concord/commands/execution";
-import { commandJobSchema } from "@concord/contracts";
-import { commandBodyDigest } from "@concord/commands/protocol";
+} from "@werkli/commands/execution";
+import { commandJobSchema } from "@werkli/contracts";
+import { commandBodyDigest } from "@werkli/commands/protocol";
 import {
   dispatchOutbox,
   recoverWorkbenchCommandJobs,
@@ -2597,7 +2597,7 @@ integration("workspace worker durability", () => {
       execute,
       cancel: async () => ({ started: false }),
       failPreparation: async (
-        body: import("@concord/contracts").CommandSourceFailure,
+        body: import("@werkli/contracts").CommandSourceFailure,
       ) => {
         if (outcome === "unreachable") throw new Error("runner unreachable");
         return {
@@ -2816,7 +2816,7 @@ integration("workspace worker durability", () => {
       execute,
       cancel: async () => ({ started: false }),
       failPreparation: async (
-        body: import("@concord/contracts").CommandSourceFailure,
+        body: import("@werkli/contracts").CommandSourceFailure,
       ) => ({
         ...body,
         version: "command-source-failure-result-v1" as const,
@@ -2919,7 +2919,7 @@ integration("workspace worker durability", () => {
         selected!,
       ))!;
       const failPreparation = vi.fn(
-        async (failure: import("@concord/contracts").CommandSourceFailure) => ({
+        async (failure: import("@werkli/contracts").CommandSourceFailure) => ({
           ...failure,
           version: "command-source-failure-result-v1" as const,
           state: "pending" as const,
@@ -3267,9 +3267,7 @@ integration("workspace worker durability", () => {
       if (winner === "verification-denied") {
         let loseResponse = true;
         const execute = vi.fn(
-          async (
-            body: import("@concord/contracts").CommandExecutionRequest,
-          ) => {
+          async (body: import("@werkli/contracts").CommandExecutionRequest) => {
             expect(
               (await database.db.select().from(commandExecutions))[0]!.state,
             ).toBe("running");
@@ -3358,8 +3356,8 @@ integration("workspace worker durability", () => {
         cancel: async () => ({ started: false }),
         execute: vi.fn(
           async (
-            body: import("@concord/contracts").CommandExecutionRequest,
-          ): Promise<import("@concord/contracts").CommandResult> => {
+            body: import("@werkli/contracts").CommandExecutionRequest,
+          ): Promise<import("@werkli/contracts").CommandResult> => {
             expect(
               (await database.db.select().from(commandExecutions))[0]!.state,
             ).toBe("running");

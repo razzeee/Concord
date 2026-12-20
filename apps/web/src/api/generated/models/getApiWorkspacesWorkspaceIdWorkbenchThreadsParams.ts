@@ -10,7 +10,7 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled } from './get
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams = {
   active?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsActive;
   /**
-   * Continuation from the previous page's x-concord-next-cursor response header. The final page omits this header.
+   * Continuation from the previous page's x-werkli-next-cursor response header. The final page omits this header.
    * @minLength 1
    * @maxLength 128
    */

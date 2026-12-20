@@ -1,14 +1,14 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 
 export function useReviewSuggestions(
   workspaceId: string,
   reviewerId: string | undefined,
   visible = true,
 ) {
-  return concord.useGetApiWorkspacesWorkspaceIdSuggestions(workspaceId, {
+  return werkli.useGetApiWorkspacesWorkspaceIdSuggestions(workspaceId, {
     query: {
       queryKey: [
-        ...concord.getGetApiWorkspacesWorkspaceIdSuggestionsQueryKey(
+        ...werkli.getGetApiWorkspacesWorkspaceIdSuggestionsQueryKey(
           workspaceId,
         ),
         reviewerId,

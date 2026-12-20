@@ -40,7 +40,7 @@ async function assignmentsFor(vitest, files, selector) {
 test("the integration shards cover each selected test exactly once regardless of discovery order", async (t) => {
   const vitest = await createVitest("test", {
     config: "vitest.workspace.config.ts",
-    project: ["@concord/api", "@concord/worker"],
+    project: ["@werkli/api", "@werkli/worker"],
     cliExclude: ["**/dist/**"],
     watch: false,
   });

@@ -1,5 +1,5 @@
 {
-  "name": "@concord/policy",
+  "name": "@werkli/policy",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -14,8 +14,8 @@
     "test": "vitest run --exclude 'dist/**'"
   },
   "dependencies": {
-    "@concord/auth": "workspace:*",
-    "@concord/contracts": "workspace:*"
+    "@werkli/auth": "workspace:*",
+    "@werkli/contracts": "workspace:*"
   },
   "devDependencies": {
     "@tanstack/oracles": "0.0.7",

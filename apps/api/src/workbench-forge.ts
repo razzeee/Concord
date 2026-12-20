@@ -7,14 +7,14 @@ import {
   type GitForgeOperations,
   type ForgeCheck,
   type ForgeReview,
-} from "@concord/git";
+} from "@werkli/git";
 import { createHash, randomUUID } from "node:crypto";
 import { redactWorkbenchCredentials, readPage } from "./workbench-text.js";
 import {
   workbenchForgeRequests as requests,
   type createDatabase,
   type PullRequestCursor,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -23,7 +23,7 @@ import {
   workbenchWaitLimits,
   type WorkbenchWatchTarget,
   commitShaSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 const forgeId = z.uuid().toLowerCase();
 const pin = codeReviewSourceQuerySchema

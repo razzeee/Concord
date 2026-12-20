@@ -6,7 +6,7 @@ import {
   CircleDotIcon,
   CircleMinusIcon,
 } from "lucide-react";
-import type { ArtifactStatus } from "@concord/contracts";
+import type { ArtifactStatus } from "@werkli/contracts";
 import { RelativeTime } from "@/components/relative-time";
 
 const states = {

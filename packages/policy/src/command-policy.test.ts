@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import { commandLimits, commandRequestSchema } from "@werkli/contracts";
 import { decideCommand } from "./index.js";
 
 const id = "11111111-1111-4111-8111-111111111111";

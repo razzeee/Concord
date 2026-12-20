@@ -2,6 +2,7 @@ import { z } from "zod";
 import { sharedDisplayNameSchema } from "./shared-identity.js";
 export { sharedDisplayNameSchema } from "./shared-identity.js";
 export * from "./remote-catalog.js";
+import { workspaceTokenPrefixPattern } from "./remote-catalog.js";
 export * from "./gaps.js";
 import { adminUserOidcIdentitySchema } from "./admin.js";
 import {
@@ -70,12 +71,13 @@ export const confirmRunnerSchema = pairingCodeSchema.extend({
 });
 export const runnerPairingSchema = pairingCodeSchema.extend({ id: idSchema });
 const runnerModelSchema = z.string().min(1).max(160);
+const runnerCredential = new RegExp(
+  String.raw`\b(?:Basic|Bearer)\s+\S+|\b(?:sk-|${workspaceTokenPrefixPattern}|ghp_|github_pat_|glpat-)[\w.~-]+`,
+  "gi",
+);
 export function sanitizeRunnerText(text: string) {
   return text
-    .replace(
-      /\b(?:Basic|Bearer)\s+\S+|\b(?:sk-|concord_pat_|concord_mcp_|ghp_|github_pat_|glpat-)[\w.~-]+/gi,
-      "[redacted]",
-    )
+    .replace(runnerCredential, "[redacted]")
     .replace(
       /\b(?:[\w-]*token|password|secret|[\w-]*api[_-]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
       "[redacted]",
@@ -685,7 +687,7 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
   },
 );
 export const workbenchThreadListSchema = z.array(workbenchThreadSummarySchema);
-export const workbenchThreadNextCursorHeader = "x-concord-next-cursor";
+export const workbenchThreadNextCursorHeader = "x-werkli-next-cursor";
 export const workbenchMessageRequestIdSchema = idSchema
   .toLowerCase()
   .describe("Reuse this ID when retrying the same message in this thread.");
@@ -3970,6 +3972,8 @@ export const interactiveTranscriptItemSchema = z.object({
 export type InteractiveTranscriptItem = z.infer<
   typeof interactiveTranscriptItemSchema
 >;
+const builtInToolSources = ["Workbench", "Werkli"] as const;
+export type BuiltInToolSource = (typeof builtInToolSources)[number];
 export const threadToolsSchema = z.object({
   version: z.int().nonnegative(),
   changedBy: z.object({ id: idSchema, name: z.string() }).nullable(),
@@ -3989,8 +3993,7 @@ export const threadToolsSchema = z.object({
       origin: z.string().optional(),
       source: z.enum([
         "Remote",
-        "Workbench",
-        "Concord",
+        ...builtInToolSources,
         "Repository skill",
         "Workspace skill",
       ]),

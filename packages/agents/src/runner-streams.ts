@@ -10,7 +10,7 @@ import {
   type RunnerQuestion,
   type runnerTurnSchema,
   type QuestionResponse,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 export type RunnerReply =
   string | { id: string; questions: RunnerQuestion["questions"] };
 

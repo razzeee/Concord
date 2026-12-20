@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { commitShaSchema, type CommitStatus } from "@concord/contracts";
+import { commitShaSchema, type CommitStatus } from "@werkli/contracts";
 import {
   GitForgeError,
   GitForgePullRequestRejectedError,

@@ -376,7 +376,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         return route.fulfill({
           json: [],
           headers: {
-            "x-concord-next-cursor": url.searchParams.has("scheduled")
+            "x-werkli-next-cursor": url.searchParams.has("scheduled")
               ? "older"
               : "waiting",
           },
@@ -880,7 +880,7 @@ test("owner approves webhook delivery, inspects receipts, pauses and rotates or 
   await expect(page.getByText(/opened/)).toHaveCount(2);
   expect(fields).toEqual(["event", "title"]);
   await page.getByText("How to send a signed sample").click();
-  await expect(page.getByText(/X-Concord-Signature/)).toBeVisible();
+  await expect(page.getByText(/X-Werkli-Signature/)).toBeVisible();
   await expect(
     page.getByText("preview.timestamp.deliveryID.rawBody"),
   ).toBeVisible();

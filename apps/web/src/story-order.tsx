@@ -3,7 +3,7 @@ import {
   artifactStatusSchema,
   type ArtifactCollection,
   type ContextDraft,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   NativeSelect,
   NativeSelectOption,

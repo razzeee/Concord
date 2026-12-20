@@ -1132,7 +1132,7 @@ test("a parked thread wait rechecks the child as the original participant", asyn
 });
 
 test("replays an interrupted MCP send with the original actor and request ID", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "concord-mcp-replay-"));
+  const dir = await mkdtemp(join(tmpdir(), "werkli-mcp-replay-"));
   const name = "send_workbench_message";
   const actor = { kind: "user" as const, userId: crypto.randomUUID() };
   const resolveActor = vi.fn(async () => actor);
@@ -1228,7 +1228,7 @@ test("replays an interrupted MCP send with the original actor and request ID", a
 });
 
 test("exposes Werkli MCP tools to interactive sessions with submitting actor attribution", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-mcp-bridge-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-mcp-bridge-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -2101,7 +2101,7 @@ test("snapshot stays bounded to the watch window and entries() pages full histor
   }
 });
 
-test("defers concord-mcp tools behind tool_search while keeping core and workbench tools eager", async () => {
+test("defers werkli-mcp tools behind tool_search while keeping core and workbench tools eager", async () => {
   const storageDir = await mkdtemp(join(tmpdir(), "concord-tool-search-"));
   const config = {
     storageDir,
@@ -2202,7 +2202,7 @@ test("defers concord-mcp tools behind tool_search while keeping core and workben
     });
     expect(session.tools).toContainEqual({
       name: "start_workbench_thread",
-      source: "Concord",
+      source: "Werkli",
     });
     await session.submit("Spawn a workbench thread");
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
@@ -2248,7 +2248,7 @@ test("defers concord-mcp tools behind tool_search while keeping core and workben
   }
 });
 
-test("codemode directly invokes deferred concord-mcp tools in the concord namespace without tool_search and keeps supervised core tools eager", async () => {
+test("codemode directly invokes deferred werkli-mcp tools in the werkli namespace without tool_search and keeps supervised core tools eager", async () => {
   const storageDir = await mkdtemp(join(tmpdir(), "concord-codemode-mcp-"));
   const config = {
     storageDir,
@@ -2287,7 +2287,7 @@ test("codemode directly invokes deferred concord-mcp tools in the concord namesp
       return fauxAssistantMessage(
         fauxToolCall("codemode", {
           code: `
-            const ns = describeNamespace("concord");
+            const ns = describeNamespace("werkli");
             const res = await tools.start_workbench_thread({
               title: "Via codemode",
               prompt: "Audit routes",
@@ -2896,7 +2896,7 @@ test("defaults Anthropic Workbench requests to long prompt cache retention while
 });
 
 test("bounds oversized MCP tool outputs and redacts thrown errors and secrets", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-mcp-bounds-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-mcp-bounds-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -2965,7 +2965,7 @@ test("bounds oversized MCP tool outputs and redacts thrown errors and secrets", 
       };
     }
     throw new Error(
-      "SQLSTATE 28P01 postgres://admin:dbpass@db.internal:5432/concord",
+      "SQLSTATE 28P01 postgres://admin:dbpass@db.internal:5432/werkli",
     );
   });
 

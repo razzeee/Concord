@@ -11,7 +11,7 @@ import {
   commandLimits,
   commandRequestSchema,
   commandResultSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -47,7 +47,7 @@ import {
   users,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   approvePendingWorkbenchCommands,
   cancelPendingCommands,
@@ -62,7 +62,7 @@ import {
   interactiveThreads,
   repositoryConnections,
   workspaceAgentProfiles,
-} from "@concord/database";
+} from "@werkli/database";
 import { commandBodyDigest } from "./protocol.js";
 import {
   consumePrivateResponse,
@@ -434,7 +434,7 @@ integration("durable command approval", () => {
     ).toBeNull();
     const env = {
       ...process.env,
-      CONCORD_ARTIFACT_DIR: root,
+      WERKLI_ARTIFACT_DIR: root,
       ...(body.destinationGrant
         ? { NODE_EXTRA_CA_CERTS: join(root, "cert") }
         : {}),

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import type { SessionUser } from "@concord/auth";
+import type { SessionUser } from "@werkli/auth";
 import {
   normalizeThemeConfig,
   diffComparisonKeySchema,
@@ -10,8 +10,8 @@ import {
   updateDiffSeenSchema,
   updateThemePreferenceSchema,
   validateThemeConfigReferences,
-} from "@concord/contracts";
-import { type createDatabase, diffFilesSeen, users } from "@concord/database";
+} from "@werkli/contracts";
+import { type createDatabase, diffFilesSeen, users } from "@werkli/database";
 import { ExtensionHttpError } from "./extension-http-error.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];

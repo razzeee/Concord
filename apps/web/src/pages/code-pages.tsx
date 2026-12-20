@@ -3,8 +3,8 @@ import {
   type CodeSearchParams,
   type CodeRevision,
 } from "@/lib/code-navigation";
-import * as concord from "@/api/generated/concord";
-import { formatByteCount } from "@concord/contracts";
+import * as werkli from "@/api/generated/werkli";
+import { formatByteCount } from "@werkli/contracts";
 import { Fragment, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -274,7 +274,7 @@ export function CodePage({
   const navigate = useNavigate();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
-  const code = concord.useGetApiWorkspacesWorkspaceIdCode(
+  const code = werkli.useGetApiWorkspacesWorkspaceIdCode(
     workspaceId,
     codeQueryParams(search, directory),
     {
@@ -521,7 +521,7 @@ export function CodeFilePage({
   const { data: workspace } = useWorkspace(workspaceId);
   const needsContext =
     !search.connectionId || !search.sourceGeneration || !search.rev;
-  const codeIndex = concord.useGetApiWorkspacesWorkspaceIdCode(
+  const codeIndex = werkli.useGetApiWorkspacesWorkspaceIdCode(
     workspaceId,
     {},
     { query: { enabled: needsContext } },
@@ -537,7 +537,7 @@ export function CodeFilePage({
     resolvedRevision &&
     path,
   );
-  const detail = concord.useGetApiWorkspacesWorkspaceIdCodeFile(
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdCodeFile(
     workspaceId,
     {
       connectionId: resolvedConnectionId,
@@ -578,13 +578,13 @@ export function CodeFilePage({
   const [threadTitle, setThreadTitle] = useState("");
   const [threadPrompt, setThreadPrompt] = useState("");
 
-  const startThread = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
+  const startThread = werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
     mutation: {
       onError: (error) => {
         if (error.code === "application_revision_changed")
           void client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(
                 workspaceId,
               ),
           });
@@ -592,7 +592,7 @@ export function CodeFilePage({
       onSuccess: async (res) => {
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
               workspaceId,
             ),
         });

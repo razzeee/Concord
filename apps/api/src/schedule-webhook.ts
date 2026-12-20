@@ -1,4 +1,4 @@
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import { ExtensionHttpError } from "./extension-http-error.js";
 import {
   createHash,
@@ -7,13 +7,13 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
-import { loadWorkspaceAccess } from "@concord/auth";
-import { decideWorkspaceAction } from "@concord/policy";
+import { loadWorkspaceAccess } from "@werkli/auth";
+import { decideWorkspaceAction } from "@werkli/policy";
 import {
   ACTIVE_SCHEDULE_RUN_STATUSES,
   scheduleWebhookChangeSchema,
   type ScheduleWebhookReceipt,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   type createDatabase,
   repositoryConnections,
@@ -23,7 +23,7 @@ import {
   workspaceAvailable,
   workspaceScheduleRuns,
   workspaceSchedules,
-} from "@concord/database";
+} from "@werkli/database";
 import type { ScheduleRouteDependencies } from "./schedules.js";
 import { isUtf8 } from "node:buffer";
 import type { FastifyRequest } from "fastify";
@@ -197,7 +197,7 @@ export async function deliverWebhook(
         .where(target);
       return 401;
     }
-    const deliveryId = String(request.headers["x-concord-delivery"]);
+    const deliveryId = String(request.headers["x-werkli-delivery"]);
     const digest = createHash("sha256").update(request.rawBody!).digest("hex");
     const [prior] = await tx
       .select()
@@ -261,9 +261,9 @@ export function signedSample(
   key: string,
   purpose: "deliver" | "preview",
 ) {
-  const timestamp = request.headers["x-concord-timestamp"];
-  const delivery = request.headers["x-concord-delivery"];
-  const signature = request.headers["x-concord-signature"];
+  const timestamp = request.headers["x-werkli-timestamp"];
+  const delivery = request.headers["x-werkli-delivery"];
+  const signature = request.headers["x-werkli-signature"];
   if (
     !request.rawBody ||
     !isUtf8(request.rawBody) ||

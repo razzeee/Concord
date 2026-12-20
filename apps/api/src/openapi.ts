@@ -1,7 +1,7 @@
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
-import { errorSchema } from "@concord/contracts";
-import { sessionCookieName } from "@concord/auth";
+import { errorSchema } from "@werkli/contracts";
+import { sessionCookieName } from "@werkli/auth";
 import type { FastifyInstance } from "fastify";
 import {
   jsonSchemaTransform,
@@ -66,7 +66,7 @@ export async function registerApiDocumentation(app: FastifyInstance) {
           scheduleSignature: {
             type: "apiKey",
             in: "header",
-            name: "X-Concord-Signature",
+            name: "X-Werkli-Signature",
           },
           forgejoSignature: {
             type: "apiKey",

@@ -3,7 +3,7 @@ import {
   createDatabase,
   legacyRepositorySources as sources,
   gitForgeConnections as hosts,
-} from "@concord/database";
+} from "@werkli/database";
 import { activateRepositoryAccess } from "./repository-activation.js";
 
 const [action = "check", workspaceId, forgeId, generation, ...entries] =

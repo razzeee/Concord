@@ -3,7 +3,7 @@ import {
   DEFAULT_THEME_CONFIG,
   defaultDiffPreferences,
   type DiffPreferences,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type {
   GapScanSelection,
   GapComparison,
@@ -53,7 +53,7 @@ import type {
   WorkspaceAccessTokenScope,
   PenpotObject,
   ThemeConfig,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   bigint,
   boolean,
@@ -95,7 +95,7 @@ import type {
   WorkspaceImportStage,
   WorkspaceImportSummary,
   WorkspaceImportWarning,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", [
   "admin",
@@ -2320,7 +2320,7 @@ export const proposalReviewInputs = pgTable(
       };
       contextExcerpts?: { path: string; content: string }[];
       designTargets?: string[];
-      penpotObjects?: import("@concord/contracts").PenpotReviewObject[];
+      penpotObjects?: import("@werkli/contracts").PenpotReviewObject[];
       reviewKind?: "validation" | "impact";
       coverageNotes?: string[];
       storyMarkdown?: string;
@@ -2329,7 +2329,7 @@ export const proposalReviewInputs = pgTable(
         sourceGeneration: number;
         symbols: { path: string; name: string; line: number }[];
       };
-      confirmedDesigns?: (import("@concord/contracts").PenpotReviewObject & {
+      confirmedDesigns?: (import("@werkli/contracts").PenpotReviewObject & {
         artifactRevision: string | null;
       })[];
       featureAssessment?: {
@@ -3116,7 +3116,7 @@ export const aiUsageCalls = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     runId: uuid("run_id").notNull(),
     kind: text("kind")
-      .$type<import("@concord/contracts").AiUsageKind>()
+      .$type<import("@werkli/contracts").AiUsageKind>()
       .notNull(),
     profileId: uuid("profile_id").notNull(),
     ownerUserId: uuid("owner_user_id"),

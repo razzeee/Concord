@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 
 export function useWorkspaceToolEvents(
   workspaceId: string,
@@ -12,13 +12,13 @@ export function useWorkspaceToolEvents(
   useEffect(() => {
     if (!enabled) return;
     const stream = new EventSource(
-      concord.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId),
       { withCredentials: true },
     );
     const refreshSearch = () =>
       void client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdWebSearchQueryKey(workspaceId),
+          werkli.getGetApiWorkspacesWorkspaceIdWebSearchQueryKey(workspaceId),
       });
     const refresh = () => void refetch();
     stream.addEventListener("workspace.remote_catalog_changed", refresh);

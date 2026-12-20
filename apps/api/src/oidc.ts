@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { recordAudit } from "@concord/audit";
-import { hashToken } from "@concord/auth";
+import { recordAudit } from "@werkli/audit";
+import { hashToken } from "@werkli/auth";
 import {
   normalizedEmailSchema,
   oidcIssuerSchema,
   oidcStartSchema,
   type OperatorLinks,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { requireSignup, signupVersion } from "./registration.js";
 import {
   oidcIdentities,
@@ -14,8 +14,8 @@ import {
   oidcProviders,
   users,
   type createDatabase,
-} from "@concord/database";
-import { decryptRepositoryCredential } from "@concord/git";
+} from "@werkli/database";
+import { decryptRepositoryCredential } from "@werkli/git";
 import { and, eq, gt, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as client from "openid-client";
@@ -32,7 +32,7 @@ type ActiveOidcProvider = OidcOptions & {
 };
 
 const callbackPath = "/api/auth/oidc/callback";
-const attemptCookie = "__Host-concord_oidc";
+const attemptCookie = "__Host-werkli_oidc";
 const cookieOptions = {
   httpOnly: true,
   secure: true,
@@ -81,11 +81,11 @@ export function readOperatorLinks(
 ): OperatorLinks | undefined {
   const links: OperatorLinks = {};
   const settings = {
-    privacy: env.CONCORD_PRIVACY_URL,
-    terms: env.CONCORD_TERMS_URL,
-    acceptableUse: env.CONCORD_ACCEPTABLE_USE_URL,
-    abuse: env.CONCORD_ABUSE_URL,
-    imprint: env.CONCORD_IMPRINT_URL,
+    privacy: env.WERKLI_PRIVACY_URL,
+    terms: env.WERKLI_TERMS_URL,
+    acceptableUse: env.WERKLI_ACCEPTABLE_USE_URL,
+    abuse: env.WERKLI_ABUSE_URL,
+    imprint: env.WERKLI_IMPRINT_URL,
   };
   for (const key of Object.keys(settings) as (keyof OperatorLinks)[]) {
     const value = settings[key]?.trim();

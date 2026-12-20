@@ -1,4 +1,4 @@
-import type { AnalysisSession } from "@concord/contracts";
+import type { AnalysisSession } from "@werkli/contracts";
 import { ApiError } from "./api-client";
 
 export function validationRefreshInterval(

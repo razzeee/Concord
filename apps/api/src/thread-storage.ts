@@ -1,4 +1,4 @@
-import { interactiveThreads, type createDatabase } from "@concord/database";
+import { interactiveThreads, type createDatabase } from "@werkli/database";
 import { eq, sql } from "drizzle-orm";
 import {
   createSessionWorktree,

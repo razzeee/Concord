@@ -13,14 +13,24 @@ import {
   storyDesignLinks,
   users,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
+  artifactRoot,
   loadWorkspaceDesignContext,
   readPenpotSnapshotDocument,
 } from "./design-context.js";
 
+test.each([undefined, "", "   "])(
+  "uses the artifact volume for an unset or blank root: %s",
+  (value) => {
+    expect(artifactRoot({ WERKLI_ARTIFACT_DIR: value })).toBe(
+      "/var/lib/concord-artifacts",
+    );
+  },
+);
+
 describe("readPenpotSnapshotDocument", () => {
-  test("reads and verifies a local Penpot snapshot document under CONCORD_ARTIFACT_DIR", async () => {
+  test("reads and verifies a local Penpot snapshot document under WERKLI_ARTIFACT_DIR", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "concord-penpot-snap-"));
     try {
       const payload = JSON.stringify({
@@ -52,7 +62,7 @@ describe("readPenpotSnapshotDocument", () => {
 
       const loaded = await readPenpotSnapshotDocument(
         { documentKey, documentBytes: bytes.length, documentChecksum },
-        { CONCORD_ARTIFACT_DIR: rootDir },
+        { WERKLI_ARTIFACT_DIR: rootDir },
       );
       expect(loaded).toEqual(JSON.parse(payload));
 
@@ -64,7 +74,7 @@ describe("readPenpotSnapshotDocument", () => {
             documentBytes: bytes.length,
             documentChecksum: "0".repeat(64),
           },
-          { CONCORD_ARTIFACT_DIR: rootDir },
+          { WERKLI_ARTIFACT_DIR: rootDir },
         ),
       ).toBeNull();
 
@@ -72,11 +82,10 @@ describe("readPenpotSnapshotDocument", () => {
       expect(
         await readPenpotSnapshotDocument(
           { documentKey, documentBytes: bytes.length + 1, documentChecksum },
-          { CONCORD_ARTIFACT_DIR: rootDir },
+          { WERKLI_ARTIFACT_DIR: rootDir },
         ),
       ).toBeNull();
 
-      // Rejects path traversal outside CONCORD_ARTIFACT_DIR
       expect(
         await readPenpotSnapshotDocument(
           {
@@ -84,7 +93,7 @@ describe("readPenpotSnapshotDocument", () => {
             documentBytes: bytes.length,
             documentChecksum,
           },
-          { CONCORD_ARTIFACT_DIR: rootDir },
+          { WERKLI_ARTIFACT_DIR: rootDir },
         ),
       ).toBeNull();
 
@@ -96,7 +105,7 @@ describe("readPenpotSnapshotDocument", () => {
             documentBytes: 2,
             documentChecksum: "a".repeat(64),
           },
-          { CONCORD_ARTIFACT_DIR: rootDir },
+          { WERKLI_ARTIFACT_DIR: rootDir },
         ),
       ).toBeNull();
 
@@ -104,7 +113,7 @@ describe("readPenpotSnapshotDocument", () => {
       expect(
         await readPenpotSnapshotDocument(
           { documentKey, documentBytes: 33 * 1024 * 1024, documentChecksum },
-          { CONCORD_ARTIFACT_DIR: rootDir },
+          { WERKLI_ARTIFACT_DIR: rootDir },
         ),
       ).toBeNull();
     } finally {

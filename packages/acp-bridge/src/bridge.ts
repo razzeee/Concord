@@ -15,7 +15,7 @@ import {
   workbenchReportReadSchema,
   workbenchReportPageSchema,
   type WorkbenchImageInput,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   ConcordApiError,
   ConcordClient,
@@ -307,7 +307,7 @@ export class AcpBridge {
     this.registerRequestHandler(AGENT_METHODS.session_load, (params) =>
       this.handleSessionLoad(params),
     );
-    this.registerRequestHandler("_concord/read_report", async (params) => {
+    this.registerRequestHandler("_werkli/read_report", async (params) => {
       const request = workbenchReportReadSchema.safeParse(params);
       if (!request.success)
         throw new JsonRpcError(
@@ -606,7 +606,7 @@ export class AcpBridge {
       protocolVersion: PROTOCOL_VERSION,
       agentCapabilities: {
         loadSession: true,
-        _meta: { concord: { readReport: "_concord/read_report" } },
+        _meta: { werkli: { readReport: "_werkli/read_report" } },
         sessionCapabilities: {
           list: {},
         },
@@ -629,7 +629,7 @@ export class AcpBridge {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text },
       _meta: {
-        concord: {
+        werkli: {
           notice: true,
         },
       },
@@ -974,7 +974,7 @@ export class AcpBridge {
       title: thread.title,
       updatedAt: thread.updatedAt,
       _meta: {
-        concord: {
+        werkli: {
           workspaceId: thread.workspaceId,
           threadNumber: thread.number,
           status: thread.status,
@@ -1103,23 +1103,21 @@ export class AcpBridge {
 
     const { content, images } = parsePromptBlocks(record.prompt);
     const meta = record._meta;
-    const concord =
-      typeof meta === "object" && meta !== null && "concord" in meta
-        ? meta.concord
+    const werkli =
+      typeof meta === "object" && meta !== null && "werkli" in meta
+        ? meta.werkli
         : null;
     const requestId = workbenchMessageRequestIdSchema
       .optional()
       .safeParse(
-        typeof concord === "object" &&
-          concord !== null &&
-          "requestId" in concord
-          ? concord.requestId
+        typeof werkli === "object" && werkli !== null && "requestId" in werkli
+          ? werkli.requestId
           : undefined,
       );
     if (!requestId.success)
       throw new JsonRpcError(
         JSON_RPC_ERRORS.INVALID_PARAMS,
-        "_meta.concord.requestId must be a UUID",
+        "_meta.werkli.requestId must be a UUID",
       );
 
     const pending = new AbortController();

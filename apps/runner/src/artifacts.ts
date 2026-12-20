@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { commandArtifactSchema } from "@concord/contracts";
+import { commandArtifactSchema } from "@werkli/contracts";
 
 export interface CommandObjectStore {
   bucket: string;

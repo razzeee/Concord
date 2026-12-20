@@ -1,4 +1,4 @@
-import type { WorkspaceAction, WorkspaceRole } from "@concord/contracts";
+import type { WorkspaceAction, WorkspaceRole } from "@werkli/contracts";
 
 const roleActions: Record<WorkspaceRole, WorkspaceAction[]> = {
   admin: [

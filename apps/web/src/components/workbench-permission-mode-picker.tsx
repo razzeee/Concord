@@ -2,7 +2,7 @@ import { ChevronDownIcon, ShieldIcon, ShieldOffIcon } from "lucide-react";
 import {
   workbenchPermissionModeSchema,
   type WorkbenchPermissionMode,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,

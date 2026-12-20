@@ -4,11 +4,11 @@ import type {
   ArtifactType,
   RelatedWork,
   StoryAssistance,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   postApiWorkspacesWorkspaceIdChangesAuthoringContext as loadContext,
   usePostApiWorkspacesWorkspaceIdGaps,
-} from "@/api/generated/concord";
+} from "@/api/generated/werkli";
 import { useRefreshGaps } from "@/components/gap-triage";
 import { useWorkspace } from "@/lib/page-primitives";
 import { ApiError } from "@/lib/api-client";

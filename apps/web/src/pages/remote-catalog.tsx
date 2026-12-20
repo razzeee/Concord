@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useWorkspaceToolEvents } from "@/hooks/use-workspace-tool-events";
-import type { RemoteConnection } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import type { RemoteConnection } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { RelativeTime } from "@/components/relative-time";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { toast } from "@/components/ui/toast";
 
 export function RemoteCatalog({ workspaceId }: { workspaceId: string }) {
   const { data, refetch, error } =
-    concord.useGetApiWorkspacesWorkspaceIdRemoteConnections(workspaceId);
+    werkli.useGetApiWorkspacesWorkspaceIdRemoteConnections(workspaceId);
   const [saving, setSaving] = useState(false);
   useWorkspaceToolEvents(workspaceId, "catalog", refetch);
   return (
@@ -26,7 +26,7 @@ export function RemoteCatalog({ workspaceId }: { workspaceId: string }) {
           const credential = String(fields.get("credential") ?? "");
           setSaving(true);
           try {
-            await concord.postApiWorkspacesWorkspaceIdRemoteConnections(
+            await werkli.postApiWorkspacesWorkspaceIdRemoteConnections(
               workspaceId,
               {
                 endpoint: String(fields.get("endpoint")),
@@ -105,8 +105,8 @@ function Connection({
   const approved = operations.filter((op) => op.approved);
   const enabled = row.status === "enabled";
   const repositories =
-    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
-  const profiles = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId, {
+    werkli.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
+  const profiles = werkli.useGetApiWorkspacesWorkspaceIdAgents(workspaceId, {
     query: { enabled: approved.length > 0 },
   });
   const [profileIds, setProfiles] = useState(row.profileIds);
@@ -117,7 +117,7 @@ function Connection({
   const [confirmed, setConfirmed] = useState(false);
   const [rotating, setRotating] = useState(false);
   const update =
-    concord.usePatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId({
+    werkli.usePatchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId({
       mutation: {
         onSuccess: (_, variables) => {
           if (variables.data.action === "review")
@@ -135,7 +135,7 @@ function Connection({
   async function rotate(credential: string | null) {
     setRotating(true);
     try {
-      await concord.patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId(
+      await werkli.patchApiWorkspacesWorkspaceIdRemoteConnectionsConnectionId(
         workspaceId,
         id,
         { action: "rotate", version, credential },

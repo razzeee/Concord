@@ -1,6 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toString } from "mdast-util-to-string";
-import type { WorkspaceImportProvider } from "@concord/contracts";
+import type { WorkspaceImportProvider } from "@werkli/contracts";
 
 const MAX_BODY_BYTES = 500 * 1024;
 

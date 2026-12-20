@@ -11,7 +11,7 @@ import {
   type PreviewStep,
   type WorkbenchPreview,
   runnerPreviewSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { captureWorktreeArchive } from "./interactive-workbench.js";
 
 const git = promisify(execFile);

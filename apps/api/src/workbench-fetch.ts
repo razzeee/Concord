@@ -1,16 +1,16 @@
 import {
   MAX_MCP_TOOL_OUTPUT_BYTES,
   type InteractiveMcpTool,
-} from "@concord/agents/interactive";
-import { recordAudit } from "@concord/audit";
-import { auditEvents, type createDatabase } from "@concord/database";
+} from "@werkli/agents/interactive";
+import { recordAudit } from "@werkli/audit";
+import { auditEvents, type createDatabase } from "@werkli/database";
 import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import {
   fetchPinnedExternalUrl,
   validateExternalImportUrl,
   ImportSecurityError,
-} from "@concord/git";
+} from "@werkli/git";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
 import { z } from "zod";
 
@@ -52,7 +52,7 @@ function fetchRequests(args: Record<string, unknown>) {
 }
 
 function permitted(url: URL) {
-  const origins = process.env.CONCORD_WEB_FETCH_ALLOWED_ORIGINS;
+  const origins = process.env.WERKLI_WEB_FETCH_ALLOWED_ORIGINS;
   return (
     url.href.length <= 2048 &&
     (!origins ||

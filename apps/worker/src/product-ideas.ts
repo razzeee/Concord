@@ -1,13 +1,13 @@
-import { generateModelText } from "@concord/agents/pi-durable";
-import { productIdeaResponseSchema } from "@concord/contracts";
+import { generateModelText } from "@werkli/agents/pi-durable";
+import { productIdeaResponseSchema } from "@werkli/contracts";
 import {
   type createDatabase,
   type gapScans,
   type indexedContextArtifacts,
   loadEnabledAgentProfiles,
   recordProfileUsage,
-} from "@concord/database";
-import { decryptRepositoryCredential } from "@concord/git";
+} from "@werkli/database";
+import { decryptRepositoryCredential } from "@werkli/git";
 import { currentDocument } from "./document-gaps.js";
 
 export async function suggestProductIdeas(

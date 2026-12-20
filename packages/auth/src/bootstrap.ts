@@ -1,4 +1,4 @@
-import { createDatabase } from "@concord/database";
+import { createDatabase } from "@werkli/database";
 import { bootstrapAdministrator } from "./bootstrap-administrator.js";
 
 const email = process.env.BOOTSTRAP_EMAIL?.trim().toLowerCase();

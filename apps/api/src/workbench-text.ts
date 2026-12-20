@@ -1,4 +1,4 @@
-import { redactToolSecrets } from "@concord/agents/interactive";
+import { redactToolSecrets } from "@werkli/agents/interactive";
 import { z } from "zod";
 export const readPage = {
   textOffset: z.int().nonnegative().optional(),

@@ -3,7 +3,7 @@ import {
   bootstrapAdministrator,
   hashToken,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   createDatabase,
   migrateDatabase,
@@ -13,8 +13,8 @@ import {
   githubSignInIdentities,
   githubSignInAttempts,
   oidcIdentities,
-} from "@concord/database";
-import { createGitForgeProvider } from "@concord/git";
+} from "@werkli/database";
+import { createGitForgeProvider } from "@werkli/git";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
@@ -90,7 +90,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("GitHub sign-in", () => {
     await migrateDatabase(databaseUrl);
     app = await createApp({
       databaseUrl,
-      webOrigin: "https://concord.example.test",
+      webOrigin: "https://werkli.example.test",
       cookieSecure: true,
       logger: false,
       repositoryEncryptionKey: "unused",
@@ -131,12 +131,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("GitHub sign-in", () => {
     expect(authorization.searchParams.get("scope")).toBe("read:user");
     challenge = authorization.searchParams.get("code_challenge")!;
     const cookie = response.cookies.find(
-      (c) => c.name === "__Host-concord_github",
+      (c) => c.name === "__Host-werkli_github",
     )!;
     return {
       url: `${callback}?code=fixture&state=${authorization.searchParams.get("state")}`,
       cookies: {
-        "__Host-concord_github": cookie.value,
+        "__Host-werkli_github": cookie.value,
         ...(linking ? { [sessionCookieName]: session } : {}),
       },
     };
@@ -265,7 +265,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("GitHub sign-in", () => {
       .where(
         eq(
           githubSignInAttempts.cookieHash,
-          hashToken(stale.cookies["__Host-concord_github"]!),
+          hashToken(stale.cookies["__Host-werkli_github"]!),
         ),
       );
     provider.mockClear();

@@ -1,4 +1,5 @@
-const RETURN_TO_KEY = "concord:impersonation-return-to";
+import { sessionKey } from "@/lib/storage-key";
+const RETURN_TO_KEY = "werkli:impersonation-return-to";
 const DEFAULT_RETURN_PATH = "/admin/users";
 
 function isSafeInternalPath(path: string | null): path is string {
@@ -8,7 +9,7 @@ function isSafeInternalPath(path: string | null): path is string {
 export function saveImpersonationReturnPath(path: string) {
   try {
     if (isSafeInternalPath(path)) {
-      window.sessionStorage.setItem(RETURN_TO_KEY, path);
+      window.sessionStorage.setItem(sessionKey(RETURN_TO_KEY), path);
     }
   } catch {
     return;
@@ -17,8 +18,8 @@ export function saveImpersonationReturnPath(path: string) {
 
 export function consumeImpersonationReturnPath(): string {
   try {
-    const saved = window.sessionStorage.getItem(RETURN_TO_KEY);
-    window.sessionStorage.removeItem(RETURN_TO_KEY);
+    const saved = window.sessionStorage.getItem(sessionKey(RETURN_TO_KEY));
+    window.sessionStorage.removeItem(sessionKey(RETURN_TO_KEY));
     if (isSafeInternalPath(saved)) {
       return saved;
     }

@@ -15,7 +15,7 @@ import {
   slugifySkillName,
   type AgentSkillUseCase,
   type WorkbenchSkillSummary,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export { extractInvokedSkillIds, slugifySkillName };
 
@@ -66,7 +66,9 @@ const skillSettings = agentSkillSchema.pick({
   updatedAt: true,
 });
 function repositorySkillSettings(header: string) {
-  const value = /^concord:[ \t]*(.*)$/m.exec(header)?.[1];
+  const value =
+    /^werkli:[ \t]*(.*)$/m.exec(header)?.[1] ??
+    /^concord:[ \t]*(.*)$/m.exec(header)?.[1];
   if (value === undefined) return undefined;
   try {
     return skillSettings.parse(JSON.parse(value));

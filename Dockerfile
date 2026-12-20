@@ -9,7 +9,7 @@ COPY apps ./apps
 COPY packages ./packages
 COPY tests ./tests
 COPY scripts ./scripts
-RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=werkli-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 RUN pnpm build
 
 FROM ${NODE_IMAGE} AS runtime

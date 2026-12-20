@@ -8,7 +8,7 @@ import {
   useReactTable,
   type ColumnDef,
 } from "@tanstack/react-table";
-import type { AiUsageKind, AiUsageResponse } from "@concord/contracts";
+import type { AiUsageKind, AiUsageResponse } from "@werkli/contracts";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
@@ -27,7 +27,7 @@ import {
   useGetApiAgentsviewAccess,
   useGetApiWorkspacesWorkspaceIdAiUsage,
   usePostApiWorkspacesWorkspaceIdAgentsviewSync,
-} from "@/api/generated/concord";
+} from "@/api/generated/werkli";
 import { RelativeTime } from "@/components/relative-time";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {

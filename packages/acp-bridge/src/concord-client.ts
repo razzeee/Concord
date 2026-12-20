@@ -24,7 +24,7 @@ import {
   type PatchWorkbenchThread as PatchWorkbenchThreadInput,
   type PostWorkbenchMessageInput,
   type PostWorkbenchMessageResponse,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type { BridgeConfig } from "./config.js";
 
 export type {

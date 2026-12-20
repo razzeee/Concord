@@ -6,7 +6,7 @@ const publicAddress = { address: "93.184.216.34", family: 4 };
 const lookup = async () => [publicAddress];
 
 test("batch disclosure lists the exact URLs and their associated redirects", () => {
-  vi.stubEnv("CONCORD_WEB_FETCH_ALLOWED_ORIGINS", "https://docs.invalid");
+  vi.stubEnv("WERKLI_WEB_FETCH_ALLOWED_ORIGINS", "https://docs.invalid");
   try {
     const next = "https://docs.invalid/end?version=5";
     const readme = "https://docs.invalid/readme";
@@ -31,7 +31,7 @@ test("batch disclosure lists the exact URLs and their associated redirects", () 
 
 test("an operator can narrow public destinations without allowing credentials or private addresses", async () => {
   vi.stubEnv(
-    "CONCORD_WEB_FETCH_ALLOWED_ORIGINS",
+    "WERKLI_WEB_FETCH_ALLOWED_ORIGINS",
     "https://docs.invalid,https://127.0.0.1",
   );
   try {
@@ -169,7 +169,7 @@ test("cross-origin redirects require the exact disclosed destination and fresh a
   );
   const transport = { lookup, fetchImpl };
   vi.stubEnv(
-    "CONCORD_WEB_FETCH_ALLOWED_ORIGINS",
+    "WERKLI_WEB_FETCH_ALLOWED_ORIGINS",
     "https://docs.invalid,https://cdn.invalid",
   );
   try {
@@ -199,7 +199,7 @@ test("cross-origin redirects require the exact disclosed destination and fresh a
       status: "blocked",
     });
     expect(fetchImpl).toHaveBeenCalledTimes(3);
-    vi.stubEnv("CONCORD_WEB_FETCH_ALLOWED_ORIGINS", "https://docs.invalid");
+    vi.stubEnv("WERKLI_WEB_FETCH_ALLOWED_ORIGINS", "https://docs.invalid");
     expect(webFetch.disclosure!(args)).toBeNull();
     expect(await fetchPublicPage(args, transport, allowed)).toEqual({
       status: "blocked",

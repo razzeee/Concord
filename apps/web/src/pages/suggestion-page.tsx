@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import type { DocumentSuggestion } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import type { DocumentSuggestion } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,13 +15,13 @@ import {
 
 export default function SuggestionPage({ revision }: { revision: string }) {
   useDocumentTitle("Suggest a change");
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const account = session.data;
   const queryKey = [
-    ...concord.getGetApiAccountSuggestionsRevisionQueryKey(revision),
+    ...werkli.getGetApiAccountSuggestionsRevisionQueryKey(revision),
     account?.user.id,
   ];
-  const suggestion = concord.useGetApiAccountSuggestionsRevision(revision, {
+  const suggestion = werkli.useGetApiAccountSuggestionsRevision(revision, {
     query: {
       queryKey,
       enabled: !!account && !account.impersonation,
@@ -89,7 +89,7 @@ function Editor({
   );
   const [preview, setPreview] = useState(false);
   const cache = useQueryClient();
-  const edit = concord.usePostApiAccountSuggestionsRevision({
+  const edit = werkli.usePostApiAccountSuggestionsRevision({
     mutation: {
       gcTime: 0,
       onSuccess: async (updated) => {

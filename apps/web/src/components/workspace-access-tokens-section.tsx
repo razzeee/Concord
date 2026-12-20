@@ -11,8 +11,8 @@ import {
   workbenchClientTransport,
   type WorkspaceAccessToken,
   type WorkspaceAccessTokenScope,
-} from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+} from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RelativeTime } from "@/components/relative-time";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +28,7 @@ import { toast } from "@/components/ui/toast";
 import { RequestErrorAlert } from "@/lib/page-primitives";
 import platforms from "@/acp-platforms.json";
 
-const downloads = import.meta.glob<string>("../downloads/concord-acp-*.zip", {
+const downloads = import.meta.glob<string>("../downloads/werkli-acp-*.zip", {
   eager: true,
   import: "default",
   query: "?url",
@@ -139,13 +139,13 @@ export function WorkspaceAccessTokensSection({
   isArchived: boolean;
 }) {
   const client = useQueryClient();
-  const session = concord.useGetApiSession();
+  const session = werkli.useGetApiSession();
   const canMutateTokens =
     !isArchived && !!session.data && !session.data.impersonation;
   const tokensKey =
-    concord.getGetApiWorkspacesWorkspaceIdAccessTokensQueryKey(workspaceId);
+    werkli.getGetApiWorkspacesWorkspaceIdAccessTokensQueryKey(workspaceId);
 
-  const tokensQuery = concord.useGetApiWorkspacesWorkspaceIdAccessTokens(
+  const tokensQuery = werkli.useGetApiWorkspacesWorkspaceIdAccessTokens(
     workspaceId,
     {
       query: {
@@ -169,7 +169,7 @@ export function WorkspaceAccessTokensSection({
   const [pendingRevoke, setPendingRevoke] =
     useState<WorkspaceAccessToken | null>(null);
 
-  const createMutation = concord.usePostApiWorkspacesWorkspaceIdAccessTokens({
+  const createMutation = werkli.usePostApiWorkspacesWorkspaceIdAccessTokens({
     mutation: {
       onSuccess: async (created) => {
         setNewToken({
@@ -187,7 +187,7 @@ export function WorkspaceAccessTokensSection({
   });
 
   const revokeMutation =
-    concord.useDeleteApiWorkspacesWorkspaceIdAccessTokensTokenId({
+    werkli.useDeleteApiWorkspacesWorkspaceIdAccessTokensTokenId({
       mutation: {
         onSuccess: async () => {
           setPendingRevoke(null);
@@ -211,19 +211,19 @@ export function WorkspaceAccessTokensSection({
 
   const transport = workbenchClientTransport(window.location);
   const providerEnvironment = {
-    CONCORD_URL: transport ? window.location.origin : "",
-    CONCORD_WORKSPACE_ID: workspaceId,
+    WERKLI_URL: transport ? window.location.origin : "",
+    WERKLI_WORKSPACE_ID: workspaceId,
   };
   const acpSnippet = JSON.stringify(
     {
       acpAgents: {
         werkli: {
-          command: "concord-acp",
+          command: "werkli-acp",
           env: {
             ...providerEnvironment,
-            CONCORD_URL:
-              providerEnvironment.CONCORD_URL || "https://<your-werkli-host>",
-            CONCORD_TOKEN: newTokenSecret ?? "<YOUR_WORKSPACE_ACCESS_TOKEN>",
+            WERKLI_URL:
+              providerEnvironment.WERKLI_URL || "https://<your-werkli-host>",
+            WERKLI_TOKEN: newTokenSecret ?? "<YOUR_WORKSPACE_ACCESS_TOKEN>",
           },
         },
       },
@@ -259,13 +259,13 @@ export function WorkspaceAccessTokensSection({
             <ol className="ms-4 grid list-decimal gap-4 marker:font-semibold marker:text-muted-foreground">
               <li className="ps-1">
                 <p className="font-medium">
-                  Extract concord-acp on the T3 Code host.
+                  Extract werkli-acp on the T3 Code host.
                 </p>
                 {Object.keys(downloads).length > 0 ? (
                   <>
                     <div className="my-2 flex flex-wrap gap-x-4 gap-y-2 text-primary">
                       {Object.entries(platforms).map(([target, label]) => {
-                        const filename = `concord-acp-${target}.zip`;
+                        const filename = `werkli-acp-${target}.zip`;
                         const url = downloads[`../downloads/${filename}`];
                         return url ? (
                           <a
@@ -291,7 +291,7 @@ export function WorkspaceAccessTokensSection({
                 ) : (
                   <p>
                     Download unavailable. Ask your Werkli administrator for
-                    concord-acp.
+                    werkli-acp.
                   </p>
                 )}
               </li>
@@ -327,7 +327,7 @@ export function WorkspaceAccessTokensSection({
                     : "The HTTPS address must be reachable from T3 Code."}
                 </p>
                 <p className="mt-2">
-                  <code>CONCORD_TOKEN</code>: use a workspace token with{" "}
+                  <code>WERKLI_TOKEN</code>: use a workspace token with{" "}
                   <code>workbench:read</code>. Add <code>workbench:write</code>{" "}
                   to send prompts.
                 </p>
@@ -489,7 +489,7 @@ export function WorkspaceAccessTokensSection({
                     Copy this token now (shown once)
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Save it securely and use it as <code>CONCORD_TOKEN</code> in
+                    Save it securely and use it as <code>WERKLI_TOKEN</code> in
                     your client.
                   </p>
                 </div>
@@ -542,7 +542,7 @@ export function WorkspaceAccessTokensSection({
               {showSnippet ? (
                 <div className="mt-2.5 flex flex-col gap-2">
                   <p className="text-xs text-muted-foreground">
-                    If concord-acp is not on PATH, set <code>command</code> to
+                    If werkli-acp is not on PATH, set <code>command</code> to
                     the executable&apos;s full path.
                   </p>
                   <pre className="overflow-x-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-2xs leading-5 text-foreground">

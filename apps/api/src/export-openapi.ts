@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { createGitForgeProvider } from "@concord/git";
+import { createGitForgeProvider } from "@werkli/git";
 import { createApp } from "./app.js";
 
 const outputPath = resolve(process.argv[2] ?? "../web/openapi.json");

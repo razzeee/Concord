@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { publicationText } from "@concord/context";
-import type { DraftArtifactInput, RelatedWork } from "@concord/contracts";
+import { publicationText } from "@werkli/context";
+import type { DraftArtifactInput, RelatedWork } from "@werkli/contracts";
 
 type Outcome = Pick<DraftArtifactInput, "title" | "markdown">;
 

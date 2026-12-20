@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import type { commandRequests } from "@concord/database";
+import type { commandRequests } from "@werkli/database";
 import {
   digestCommandRequest,
   digestWorkbenchCommandRequest,
   workbenchCaptureSchema,
   type NormalizedCommandRequest,
   type WorkbenchCapture,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export async function recordedRequestDigest(
   request: NormalizedCommandRequest,

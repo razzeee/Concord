@@ -1,16 +1,16 @@
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { verifyRepositoryAccess } from "@concord/auth";
+import { verifyRepositoryAccess } from "@werkli/auth";
 import {
   commandAccessPolicies,
   commandSourceTargets,
   commandSourceDeliveries,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   commandPreparationVerificationSchema,
   commandSourceDescriptorSchema,
   digestCommandSourceDescriptor,
   type CommandPreparationVerification,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -28,7 +28,7 @@ import {
   workspaceMemberships,
   workspaces,
   workspaceAvailable,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   commandExecutionRequestSchema,
   commandJobSchema,
@@ -42,8 +42,8 @@ import {
   type CommandJob,
   type CommandNotStarted,
   type CommandResult,
-} from "@concord/contracts";
-import { decideCommand, decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/contracts";
+import { decideCommand, decideWorkspaceAction } from "@werkli/policy";
 import { matchesRecordedRequest } from "./workbench-capture.js";
 import { matchingThreadGrant } from "./grants.js";
 import {
@@ -51,7 +51,7 @@ import {
   blockBrowserCheckOnTransition,
 } from "./browser-check.js";
 import { createCommandArtifactStore } from "./artifact-store.js";
-import { storyBrowserChecks } from "@concord/database";
+import { storyBrowserChecks } from "@werkli/database";
 import { commandBodyDigest } from "./protocol.js";
 import {
   freezeCommandSources,

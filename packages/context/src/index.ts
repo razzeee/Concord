@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import { editableArtifactFields } from "./editable.js";
 export { editableArtifactFields } from "./editable.js";
-import { parsePenpotReviewTarget } from "@concord/contracts";
+import { parsePenpotReviewTarget } from "@werkli/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toString } from "mdast-util-to-string";
 import type { Nodes } from "mdast";
@@ -34,20 +34,20 @@ import {
   type ContextArtifact,
   type ContextDraftConflict,
   type DraftArtifactInput,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export {
   artifactRelationshipTypeSchema,
   artifactStatusSchema,
   artifactTypeSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 export type {
   ArtifactRelationshipType,
   ArtifactStatus,
   ArtifactType,
   ContextArtifact,
   ContextDraftConflict,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 const canonicalDirectories = new Map(
   artifactTypeSchema.options.map((type) => {

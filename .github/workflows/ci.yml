@@ -71,14 +71,14 @@ jobs:
       - if: matrix.target == 'packages'
         run: pnpm --filter './packages/*' --no-sort check
       - if: matrix.target == 'check' || matrix.target == 'build'
-        run: pnpm --filter './apps/*' --filter '!@concord/web' ${{ matrix.target }}
+        run: pnpm --filter './apps/*' --filter '!@werkli/web' ${{ matrix.target }}
       - name: Check and bundle the web app
         if: matrix.target == 'web'
         run: |
-          pnpm --filter '@concord/web^...' build
-          pnpm --filter @concord/web check &
+          pnpm --filter '@werkli/web^...' build
+          pnpm --filter @werkli/web check &
           types=$!
-          pnpm --filter @concord/web exec vite build
+          pnpm --filter @werkli/web exec vite build
           wait "$types"
 
   tests:
@@ -92,7 +92,7 @@ jobs:
         run: |
           pnpm test:runner-host &
           host=$!
-          pnpm test:workspace --project '!@concord/api' --project '!@concord/worker'
+          pnpm test:workspace --project '!@werkli/api' --project '!@werkli/worker'
           wait "$host"
 
   integration:

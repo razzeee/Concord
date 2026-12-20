@@ -13,7 +13,7 @@ import {
   type ArtifactRelationshipType,
   type Capability,
   type RequirementImpact,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { explainRequirementChange } from "./requirement-change.js";
 import {
   contextIndexRuns,
@@ -25,7 +25,7 @@ import {
   repositoryConnections,
   workspaces,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 
 type Reader = Pick<ReturnType<typeof createDatabase>["db"], "select">;
 type CodePin = {

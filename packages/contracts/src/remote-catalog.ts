@@ -1,8 +1,11 @@
 import { z } from "zod";
 
+export const workspaceTokenPrefixPattern = /(?:werkli|concord)_(?:pat|mcp)_/
+  .source;
+
 const credential = z
   .string()
-  .regex(/^(?!concord_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$/)
+  .regex(new RegExp(`^(?!${workspaceTokenPrefixPattern})[A-Za-z0-9._~+/-]+=*$`))
   .max(4096);
 export const webSearchSettingsSchema = z.object({
   version: z.int().nonnegative(),

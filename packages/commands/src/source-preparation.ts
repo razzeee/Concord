@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import { verifyRepositoryAccess } from "@concord/auth";
+import { verifyRepositoryAccess } from "@werkli/auth";
 import {
   applicationIndexRuns,
   contextIndexRuns,
@@ -13,7 +13,7 @@ import {
   auditEvents,
   jobOutbox,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   commandSourceDescriptorSchema,
   digestCommandSourceDescriptor,
@@ -27,7 +27,7 @@ import {
   type CommandPreparationVerification,
   type CommandPreparationFailureReason,
   type CommandSourcePreparationResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { commandBodyDigest } from "./protocol.js";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;

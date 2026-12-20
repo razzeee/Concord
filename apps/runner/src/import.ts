@@ -23,12 +23,12 @@ import {
   type RunnerInspectRefsResponse,
   type RunnerPublishBatchRequest,
   type RunnerPublishBatchResponse,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   assertSafeExternalUrl,
   getEnvAllowedPrivateHosts,
   ImportSecurityError,
-} from "@concord/git";
+} from "@werkli/git";
 
 const IMPORT_TIMEOUT_MS = 600_000;
 const GIT_SHORT_TIMEOUT_MS = 60_000;

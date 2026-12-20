@@ -1,5 +1,5 @@
 {
-  "name": "@concord/web",
+  "name": "@werkli/web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,10 +11,10 @@
     "test": "vitest run --exclude 'dist/**' --passWithNoTests"
   },
   "dependencies": {
-    "@concord/context": "workspace:*",
-    "@concord/contracts": "workspace:*",
-    "@concord/policy": "workspace:*",
-    "@concord/reporting": "workspace:*",
+    "@werkli/context": "workspace:*",
+    "@werkli/contracts": "workspace:*",
+    "@werkli/policy": "workspace:*",
+    "@werkli/reporting": "workspace:*",
     "@dnd-kit/react": "^0.5.4",
     "@fontsource-variable/schibsted-grotesk": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.2.7",

@@ -1,5 +1,5 @@
-import { verifyRepositoryAccess } from "@concord/auth";
-import { deliverySources, type createDatabase } from "@concord/database";
+import { verifyRepositoryAccess } from "@werkli/auth";
+import { deliverySources, type createDatabase } from "@werkli/database";
 
 type Source = { repositoryId: string; generation: number };
 

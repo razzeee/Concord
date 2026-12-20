@@ -1,11 +1,11 @@
-import type { loadWorkspaceAccess } from "@concord/auth";
-import type { CreateCodeReview } from "@concord/contracts";
+import type { loadWorkspaceAccess } from "@werkli/auth";
+import type { CreateCodeReview } from "@werkli/contracts";
 import {
   codeReviews,
   codeReviewFindings,
   type createDatabase,
-} from "@concord/database";
-import { decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/database";
+import { decideWorkspaceAction } from "@werkli/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 

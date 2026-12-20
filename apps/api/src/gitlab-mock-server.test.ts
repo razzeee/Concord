@@ -4,7 +4,7 @@ import {
   createGitForgeProvider,
   getGitForgeWebhookAdapter,
   gitHttpUsername,
-} from "@concord/git";
+} from "@werkli/git";
 import { forgeDelivery } from "./delivery.js";
 
 describe("GitLab v4 mock HTTP server integration", () => {
@@ -185,12 +185,12 @@ describe("GitLab v4 mock HTTP server integration", () => {
 
     const hook = await provider.ensureRepositoryWebhook({
       fullName: "acme/platform/context",
-      callbackUrl: "https://concord.example/api/webhooks/git-forge/wh-1",
+      callbackUrl: "https://werkli.example/api/webhooks/git-forge/wh-1",
       secret: "wh-secret-123",
     });
     expect(hook.id).toBeGreaterThan(100);
     expect(hooks[0]).toMatchObject({
-      url: "https://concord.example/api/webhooks/git-forge/wh-1",
+      url: "https://werkli.example/api/webhooks/git-forge/wh-1",
       token: "wh-secret-123",
     });
 

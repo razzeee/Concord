@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { openCommandGuest } from "@concord/agents/command-guest";
+import { openCommandGuest } from "@werkli/agents/command-guest";
 import {
   previewCaptureSchema,
   previewFrameSchema,
   previewStepSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { withCommandLock } from "./command-source-lock.js";
 
 export function registerPreview(app: FastifyInstance, root: string) {
@@ -25,8 +25,8 @@ export function registerPreview(app: FastifyInstance, root: string) {
     "/preview",
     { bodyLimit: 56 * 1024 ** 2 },
     async (request, reply) => {
-      const directory = process.env.CONCORD_WORKBENCH_GUEST_DIR;
-      const digest = process.env.CONCORD_WORKBENCH_GUEST_SHA256;
+      const directory = process.env.WERKLI_WORKBENCH_GUEST_DIR;
+      const digest = process.env.WERKLI_WORKBENCH_GUEST_SHA256;
       if (
         !directory ||
         !digest ||

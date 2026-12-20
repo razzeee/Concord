@@ -1,4 +1,4 @@
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import {
   and,
@@ -25,18 +25,18 @@ import {
   repositoryConnections,
   sessionEvents,
   gitForgeConnections,
-} from "@concord/database";
+} from "@werkli/database";
 import { z } from "zod";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   INTERACTIVE_SQLITE_FILENAME,
   terminalChildOutcome,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import type {
   InteractiveThreadView,
   InteractiveMcpBridge,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   workbenchIssueSchema as issue,
   orderPrStackSchema,
@@ -46,7 +46,7 @@ import {
   type ChildWaitOutcome,
   type ForgeIssueSelection,
   idSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Watch = typeof watches.$inferSelect;
@@ -843,4 +843,4 @@ import {
   gitForgeIssueUrl,
   gitForgePullRequestUrl,
   parseGitForgeType,
-} from "@concord/git";
+} from "@werkli/git";

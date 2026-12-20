@@ -1,6 +1,6 @@
 import { formatExactTime } from "@/lib/time";
 import { useEffect, useState } from "react";
-import { getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdArtifactsNameUrl } from "@/api/generated/concord";
+import { getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdArtifactsNameUrl } from "@/api/generated/werkli";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";

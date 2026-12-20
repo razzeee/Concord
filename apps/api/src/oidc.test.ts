@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { bootstrapAdministrator, sessionCookieName } from "@concord/auth";
+import { bootstrapAdministrator, sessionCookieName } from "@werkli/auth";
 import {
   createDatabase,
   migrateDatabase,
@@ -7,8 +7,8 @@ import {
   oidcLoginAttempts,
   oidcProviders,
   users,
-} from "@concord/database";
-import { createGitForgeProvider } from "@concord/git";
+} from "@werkli/database";
+import { createGitForgeProvider } from "@werkli/git";
 import { eq, sql } from "drizzle-orm";
 import {
   afterAll,
@@ -27,7 +27,7 @@ const issuer = "https://id.example.test/tenant";
 const oidc = { issuer, clientId: "concord", clientSecret: "test-secret" };
 const options = {
   cookieSecure: true,
-  webOrigin: "https://concord.example.test",
+  webOrigin: "https://werkli.example.test",
   logger: false,
   repositoryEncryptionKey: "unused",
   gitForgeProviderFactory: createGitForgeProvider,
@@ -40,11 +40,11 @@ test("anonymous login options expose only usable operator links", async () => {
     cookieSecure: false,
     databaseUrl: "postgres://unused@localhost/unused",
     operatorLinks: readOperatorLinks({
-      CONCORD_PRIVACY_URL: "https://example.test/privacy",
-      CONCORD_TERMS_URL: "javascript:alert(1)",
-      CONCORD_ACCEPTABLE_USE_URL: "http://intranet.test/use",
-      CONCORD_ABUSE_URL: "mailto:abuse@example.test",
-      CONCORD_IMPRINT_URL: "https://admin:secret@example.test",
+      WERKLI_PRIVACY_URL: "https://example.test/privacy",
+      WERKLI_TERMS_URL: "javascript:alert(1)",
+      WERKLI_ACCEPTABLE_USE_URL: "http://intranet.test/use",
+      WERKLI_ABUSE_URL: "mailto:abuse@example.test",
+      WERKLI_IMPRINT_URL: "https://admin:secret@example.test",
     }),
   });
   try {
@@ -56,7 +56,7 @@ test("anonymous login options expose only usable operator links", async () => {
         abuse: "mailto:abuse@example.test",
       },
     });
-    expect(readOperatorLinks({ CONCORD_ABUSE_URL: " " })).toBeUndefined();
+    expect(readOperatorLinks({ WERKLI_ABUSE_URL: " " })).toBeUndefined();
   } finally {
     await app.close();
   }

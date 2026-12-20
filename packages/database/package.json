@@ -1,5 +1,5 @@
 {
-  "name": "@concord/database",
+  "name": "@werkli/database",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -20,7 +20,7 @@
     "migrate": "tsx src/migrate.ts"
   },
   "dependencies": {
-    "@concord/contracts": "workspace:*",
+    "@werkli/contracts": "workspace:*",
     "drizzle-orm": "^0.44.5",
     "pg": "^8.16.3"
   },

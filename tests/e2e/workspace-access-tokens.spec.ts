@@ -35,7 +35,7 @@ test("member can open Connections from settings to create, inspect, copy, and re
       userName: member.name,
       userEmail: member.email,
       name: "Expired Laptop",
-      tokenPrefix: "concord_pat_111111",
+      tokenPrefix: "werkli_pat_111111",
       scopes: ["workbench:read"],
       expiresAt: new Date(now - 24 * 60 * 60 * 1000).toISOString(),
       lastUsedAt: new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString(),
@@ -50,7 +50,7 @@ test("member can open Connections from settings to create, inspect, copy, and re
       userName: member.name,
       userEmail: member.email,
       name: "Old Revoked Token",
-      tokenPrefix: "concord_pat_222222",
+      tokenPrefix: "werkli_pat_222222",
       scopes: ["workbench:read", "workbench:write"],
       expiresAt: null,
       lastUsedAt: null,
@@ -60,7 +60,7 @@ test("member can open Connections from settings to create, inspect, copy, and re
     },
   ];
 
-  const createdSecret = `concord_pat_${"a1b2c3d4".repeat(6)}`;
+  const createdSecret = `werkli_pat_${"a1b2c3d4".repeat(6)}`;
   let impersonating = false;
 
   await page.route("**/api/**", async (route) => {
@@ -176,8 +176,8 @@ test("member can open Connections from settings to create, inspect, copy, and re
   await expect(section).toBeVisible();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   for (const [name, value] of Object.entries({
-    CONCORD_URL: new URL(page.url()).origin,
-    CONCORD_WORKSPACE_ID: workspaceId,
+    WERKLI_URL: new URL(page.url()).origin,
+    WERKLI_WORKSPACE_ID: workspaceId,
   })) {
     await section.getByRole("button", { name: `Copy ${name}` }).click();
     await expect
@@ -202,7 +202,7 @@ test("member can open Connections from settings to create, inspect, copy, and re
     .getByRole("button", { name: "JSON for clients that use acpAgents" })
     .click();
   await expect(snippet).toBeVisible();
-  await expect(snippet).toContainText("concord-acp");
+  await expect(snippet).toContainText("werkli-acp");
   await expect(snippet).toContainText(workspaceId);
   await expect(snippet).toContainText(createdSecret);
   await section.getByRole("button", { name: "Copy JSON", exact: true }).click();
@@ -277,7 +277,7 @@ test("workspace admin with members.manage can view and revoke another member's t
       userName: "Teammate Bob",
       userEmail: "bob@example.test",
       name: "Bob Zed Client",
-      tokenPrefix: "concord_pat_999999",
+      tokenPrefix: "werkli_pat_999999",
       scopes: ["workbench:read", "workbench:approve"],
       expiresAt: null,
       lastUsedAt: new Date(now - 10 * 60 * 1000).toISOString(),

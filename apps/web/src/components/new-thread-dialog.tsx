@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { WorkbenchPermissionMode } from "@concord/contracts";
+import type { WorkbenchPermissionMode } from "@werkli/contracts";
 import { PlayIcon } from "lucide-react";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useWorkspace } from "@/lib/page-primitives";
 import { WorkbenchPermissionModePicker } from "@/components/workbench-permission-mode-picker";
 import {
@@ -93,12 +93,12 @@ function NewThreadDialogForm({
     workspace?.workbenchPermissionMode ??
     "supervised";
 
-  const createThread = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
+  const createThread = werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
     mutation: {
       onSuccess: async (res) => {
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
               workspaceId,
             ),
         });

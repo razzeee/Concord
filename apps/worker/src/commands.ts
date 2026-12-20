@@ -4,7 +4,7 @@ import {
   analysisSessions,
   commandExecutions,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   commandCancellationRequestSchema,
   commandCancellationResponseSchema,
@@ -13,21 +13,21 @@ import {
   type CommandCancellationRequest,
   type CommandExecutionRequest,
   type CommandExecutionResponse,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   prepareCommandExecution,
   recordWorkbenchRecoveryBlocker,
   finishCommandExecution,
   finishUnstartedCommandCancellation,
   finishUnstartedCommandExecution,
-} from "@concord/commands/execution";
+} from "@werkli/commands/execution";
 import {
   signCommandRequest,
   verifyWorkbenchReceipt,
   readRunnerCapabilities,
   type CommandSigningKey,
-} from "@concord/commands/protocol";
-import { commandBodyDigest } from "@concord/commands/protocol";
+} from "@werkli/commands/protocol";
+import { commandBodyDigest } from "@werkli/commands/protocol";
 import {
   commandSourcePreparationResponseSchema,
   commandSourceFailureResultSchema,
@@ -35,7 +35,7 @@ import {
   type CommandSourcePreparationResponse,
   type CommandSourceFailure,
   type CommandSourceFailureResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   readCommandSourceTarget,
   selectCommandSourceCredentials,
@@ -47,17 +47,17 @@ import {
   queueCommandSourceRetry,
   commandSourceAttemptActive,
   CommandSourceCredentialError,
-} from "@concord/commands/source-preparation";
-import { readCommandExecutionForRecovery } from "@concord/commands/execution";
-import { decryptRepositoryCredential } from "@concord/git";
+} from "@werkli/commands/source-preparation";
+import { readCommandExecutionForRecovery } from "@werkli/commands/execution";
+import { decryptRepositoryCredential } from "@werkli/git";
 import {
   commandResultSchema,
   commandNotStartedSchema,
   type CommandNotStarted,
   type WorkbenchExecutionRequest,
   type CommandResult,
-} from "@concord/contracts";
-import { commandRequests } from "@concord/database";
+} from "@werkli/contracts";
+import { commandRequests } from "@werkli/database";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 export interface CommandRunnerClient {
@@ -142,7 +142,7 @@ export function createCommandRunnerClient(
         key.key,
         commandBodyDigest(body),
         text,
-        response.headers.get("x-concord-receipt"),
+        response.headers.get("x-werkli-receipt"),
       );
     return JSON.parse(text) as unknown;
   }

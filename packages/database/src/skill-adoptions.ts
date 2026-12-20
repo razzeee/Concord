@@ -1,5 +1,5 @@
 import { and, eq, exists, inArray, isNull, lt, or } from "drizzle-orm";
-import { readSkillAdoptions } from "@concord/contracts";
+import { readSkillAdoptions } from "@werkli/contracts";
 import type { createDatabase } from "./index.js";
 import {
   repositoryConnections,

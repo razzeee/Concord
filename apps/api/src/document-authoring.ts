@@ -6,7 +6,7 @@ import {
   linkedProposalSchema,
   proposedChangesSchema,
   suggestChangesSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 type Notes = z.infer<typeof documentNotesSchema>;
 type Source = { path: string; excerpt: string };

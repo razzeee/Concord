@@ -5,8 +5,8 @@ import {
   documentDirectories,
   type RelatedWork,
   type StoryAssistance,
-} from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+} from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import type { PostApiWorkspacesWorkspaceIdChangesDraftStory200BreakdownItem as Proposal } from "@/api/generated/models";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -48,7 +48,7 @@ export function LinkedDrafts({
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const client = useQueryClient();
-  const create = concord.usePostApiWorkspacesWorkspaceIdDrafts();
+  const create = werkli.usePostApiWorkspacesWorkspaceIdDrafts();
   const [choices, setChoices] = useState<Choice[]>(() =>
     proposals.map((item) => ({ ...item, selected: false })),
   );
@@ -128,7 +128,7 @@ export function LinkedDrafts({
           error instanceof ApiError &&
           error.code === "related_work_changed"
         ) {
-          const context = await concord
+          const context = await werkli
             .postApiWorkspacesWorkspaceIdChangesAuthoringContext(workspaceId, {
               type,
               baseRevision: assistance.revision,
@@ -154,8 +154,8 @@ export function LinkedDrafts({
     }
     setSaving(false);
     for (const queryKey of [
-      concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
-      concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+      werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId),
     ])
       void client.invalidateQueries({ queryKey });
   }

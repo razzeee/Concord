@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ArtifactType, StoryAssistance } from "@concord/contracts";
-import { postApiWorkspacesWorkspaceIdChangesSuggest as suggest } from "@/api/generated/concord";
+import type { ArtifactType, StoryAssistance } from "@werkli/contracts";
+import { postApiWorkspacesWorkspaceIdChangesSuggest as suggest } from "@/api/generated/werkli";
 import { ConsultedSources } from "@/authoring-context";
 import { Button } from "@/components/ui/button";
 

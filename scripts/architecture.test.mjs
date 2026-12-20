@@ -17,7 +17,7 @@ function check(files, manifests = {}) {
       write(
         `${dir}/package.json`,
         JSON.stringify({
-          name: `@concord/${name}`,
+          name: `@werkli/${name}`,
           ...manifests[name],
           exports:
             group === "packages"
@@ -56,9 +56,9 @@ test("the generated browser client cannot reach database types through a lazy al
       "apps/web/src/api/generated/client.ts":
         'export const load = () => import("shared/bridge");',
       "packages/contracts/src/bridge.ts":
-        'export type { Account } from "@concord/contracts";',
+        'export type { Account } from "@werkli/contracts";',
       "packages/contracts/src/index.ts":
-        'export type Account = import("@concord/database").Account;',
+        'export type Account = import("@werkli/database").Account;',
       "packages/database/src/index.ts": "export type Account = string;",
     }),
   ).toEqual([
@@ -71,16 +71,16 @@ test("the generated browser client cannot reach database types through a lazy al
 test("workspace cycles include type re-exports and lazy imports in separate files", () => {
   const files = {
     "packages/first/src/index.ts":
-      'export type { Role } from "@concord/second";',
+      'export type { Role } from "@werkli/second";',
     "packages/second/src/index.ts": "export type Role = string;",
     "packages/second/src/load.ts":
-      'export const load = () => import("@concord/third");',
+      'export const load = () => import("@werkli/third");',
     "packages/third/src/index.ts": "export const value = 1;",
   };
   expect(check(files)).toEqual([]);
   const errors = check({
     ...files,
-    "packages/third/src/index.ts": 'export * from "@concord/first";',
+    "packages/third/src/index.ts": 'export * from "@werkli/first";',
   });
   expect(errors).toHaveLength(1);
   expect(errors[0]).toContain("Workspace cycle:");
@@ -96,15 +96,15 @@ test("package dependencies cannot point into apps by manifest, relative path or 
         "apps/api/src/index.ts": "export const app = {};",
         "packages/contracts/src/index.ts":
           'export * from "../../../apps/api/src/index.js";',
-        "packages/policy/src/index.ts": 'import "@concord/api";',
+        "packages/policy/src/index.ts": 'import "@werkli/api";',
       },
-      { contracts: { dependencies: { "@concord/api": "workspace:*" } } },
+      { contracts: { dependencies: { "@werkli/api": "workspace:*" } } },
     ),
   ).toEqual(
     expect.arrayContaining([
-      expect.stringMatching(/contracts\/package.json.*@concord\/api/),
+      expect.stringMatching(/contracts\/package.json.*@werkli\/api/),
       expect.stringMatching(/contracts\/src\/index.ts:1.*apps\/api/),
-      expect.stringMatching(/policy\/src\/index.ts:1.*@concord\/api/),
+      expect.stringMatching(/policy\/src\/index.ts:1.*@werkli\/api/),
     ]),
   );
 });
@@ -112,13 +112,13 @@ test("package dependencies cannot point into apps by manifest, relative path or 
 test("incomplete paths fail with their importer instead of dropping graph edges", () => {
   expect(
     check({
-      "apps/web/src/app.ts": `import "@/missing"; import("@concord/unknown"); export * from "./gone.js"; import(target); import "shared/gone";`,
+      "apps/web/src/app.ts": `import "@/missing"; import("@werkli/unknown"); export * from "./gone.js"; import(target); import "shared/gone";`,
       "packages/contracts/src/types.ts": "export {};",
     }),
   ).toEqual(
     expect.arrayContaining([
       expect.stringMatching(/app.ts:1.*@\/missing/),
-      expect.stringMatching(/app.ts:1.*@concord\/unknown/),
+      expect.stringMatching(/app.ts:1.*@werkli\/unknown/),
       expect.stringMatching(/app.ts:1.*gone.js/),
       expect.stringMatching(/app.ts:1.*computed/),
       expect.stringMatching(/app.ts:1.*shared\/gone/),
@@ -152,7 +152,7 @@ test("apps can use the registry but cannot select a concrete provider through a 
       'import {createGitLabProvider} from "./gitlab.js"; export * from "./gitlab.js"; export const createGitForgeProvider = () => createGitLabProvider();',
     "packages/git/src/gitlab.ts": "export function createGitLabProvider() {}",
     "apps/api/src/use.ts":
-      'import * as git from "@concord/git"; git.createGitForgeProvider();',
+      'import * as git from "@werkli/git"; git.createGitForgeProvider();',
   };
   expect(check(registry)).toEqual([]);
   expect(
@@ -160,13 +160,13 @@ test("apps can use the registry but cannot select a concrete provider through a 
       ...registry,
       "apps/api/src/direct.ts": 'import "../../../packages/git/src/gitlab.js";',
       "apps/api/src/barrel.ts":
-        'export {createGitLabProvider as make} from "@concord/git";',
+        'export {createGitLabProvider as make} from "@werkli/git";',
       "apps/api/src/use.ts":
-        'import * as git from "@concord/git"; git.createGitLabProvider();',
+        'import * as git from "@werkli/git"; git.createGitLabProvider();',
       "apps/api/src/lazy.ts":
-        'const git = await import("@concord/git"); git["createGitLabProvider"]();',
+        'const git = await import("@werkli/git"); git["createGitLabProvider"]();',
       "apps/api/src/destructure.ts":
-        'const { createGitLabProvider } = await import("@concord/git");',
+        'const { createGitLabProvider } = await import("@werkli/git");',
     }),
   ).toEqual(
     expect.arrayContaining([
@@ -182,11 +182,11 @@ test("apps can use the registry but cannot select a concrete provider through a 
 test("policy can use roles and the Runner can use local journals, but neither can reach application storage", () => {
   const files = {
     "packages/policy/src/index.ts":
-      'import type { Role } from "@concord/auth/workspace-roles";',
-    "packages/auth/src/index.ts": 'export * from "@concord/database";',
+      'import type { Role } from "@werkli/auth/workspace-roles";',
+    "packages/auth/src/index.ts": 'export * from "@werkli/database";',
     "packages/auth/src/workspace-roles.ts": "export type Role = string;",
     "apps/runner/src/journal.ts":
-      'import "node:sqlite"; import "@concord/commands";',
+      'import "node:sqlite"; import "@werkli/commands";',
     "packages/commands/src/index.ts": 'import "node:fs";',
     "packages/database/src/index.ts": "export const db = {};",
   };
@@ -195,7 +195,7 @@ test("policy can use roles and the Runner can use local journals, but neither ca
     check({
       ...files,
       "packages/auth/src/workspace-roles.ts": 'export * from "./index.js";',
-      "packages/commands/src/index.ts": 'export * from "@concord/database";',
+      "packages/commands/src/index.ts": 'export * from "@werkli/database";',
     }),
   ).toEqual(
     expect.arrayContaining([
@@ -210,16 +210,16 @@ test("only the Runner execution paths can open a command guest, while the API ca
     "packages/agents/src/index.ts":
       "export function openCommandGuest() {} export function stageWorkbenchDiff() {}",
     "apps/api/src/diff.ts":
-      'import { stageWorkbenchDiff } from "@concord/agents";',
+      'import { stageWorkbenchDiff } from "@werkli/agents";',
     "apps/runner/src/preview.ts":
-      'import { openCommandGuest } from "@concord/agents";',
+      'import { openCommandGuest } from "@werkli/agents";',
   };
   expect(check(files)).toEqual([]);
   expect(
     check({
       ...files,
       "apps/api/src/execute.ts":
-        'import { openCommandGuest as launch } from "@concord/agents";',
+        'import { openCommandGuest as launch } from "@werkli/agents";',
     }),
   ).toEqual([expect.stringMatching(/execute.ts:1.*openCommandGuest/)]);
 });

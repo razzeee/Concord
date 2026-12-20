@@ -9,11 +9,11 @@ import {
   skillsLockSchema,
   type AgentSkill,
   type CreateAgentSkill,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   parseSkillDocument,
   slugifySkillName,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 
 type Upstream = Pick<
   AgentSkill,
@@ -297,14 +297,14 @@ export class ContextSkills {
     } = skill;
     const extra = (entry?.header ?? "")
       .replace(
-        /^(?:name|description|concord):[^\n]*(?:\n[ \t][^\n]*)*\n?/gm,
+        /^(?:name|description|werkli|concord):[^\n]*(?:\n[ \t][^\n]*)*\n?/gm,
         "",
       )
       .trim();
     const header = [
       `name: ${JSON.stringify(name)}`,
       `description: ${JSON.stringify(description)}`,
-      `concord: ${JSON.stringify(settings)}`,
+      `werkli: ${JSON.stringify(settings)}`,
       extra,
     ]
       .filter(Boolean)

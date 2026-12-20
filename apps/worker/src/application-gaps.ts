@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { publicationText } from "@concord/context";
-import type { GapScanSelection } from "@concord/contracts";
+import { publicationText } from "@werkli/context";
+import type { GapScanSelection } from "@werkli/contracts";
 import {
   applicationIndexRuns as runs,
   currentGapIndex,
@@ -8,8 +8,8 @@ import {
   indexedApplicationFiles as files,
   type indexedContextArtifacts,
   repositoryConnections as connections,
-} from "@concord/database";
-import { applicationSignals } from "@concord/index";
+} from "@werkli/database";
+import { applicationSignals } from "@werkli/index";
 import { and, eq, gt, asc, sql } from "drizzle-orm";
 import {
   currentDocument,

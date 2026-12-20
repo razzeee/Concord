@@ -59,7 +59,7 @@ test("Workbench search links open the exact entry and resume at the first omitte
 });
 
 test("large Workbench detail pages preserve the full document and redact before splitting", () => {
-  const draft = { body: "📄".repeat(13000) + " concord_pat_private" };
+  const draft = { body: "📄".repeat(13000) + " werkli_pat_private" };
   let offset = 0;
   let text = "";
   do {

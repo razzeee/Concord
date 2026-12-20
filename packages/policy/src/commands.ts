@@ -3,7 +3,7 @@ import {
   commandRequestSchema,
   type CommandPolicyDecision,
   type NormalizedCommandRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 const readOnlyGitForms = [
   ["status", "--short"],

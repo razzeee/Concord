@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -14,7 +14,7 @@ import type {
   ImpersonationActor,
   WorkspaceRole,
   WorkspaceAction,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RichCombobox } from "@/components/rich-combobox";
 import { ImpersonateUserDialog } from "@/components/impersonate-user-dialog";
@@ -157,15 +157,15 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const client = useQueryClient();
   const navigate = useNavigate();
-  const session = concord.useGetApiSession(sessionOptions);
-  const workspaces = concord.useGetApiWorkspaces({
+  const session = werkli.useGetApiSession(sessionOptions);
+  const workspaces = werkli.useGetApiWorkspaces({
     query: { refetchInterval: 15_000 },
   });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const isArchived = Boolean(workspace?.archivedAt);
   const canManageMembers =
     !isArchived && (workspace?.actions.includes("members.manage") ?? false);
-  const members = concord.useGetApiWorkspacesWorkspaceIdMembers(workspaceId, {
+  const members = werkli.useGetApiWorkspacesWorkspaceIdMembers(workspaceId, {
     query: {
       enabled: canManageMembers,
       refetchInterval: 15_000,
@@ -179,7 +179,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     data: accounts,
     error: searchError,
     variables,
-  } = concord.usePostApiWorkspacesWorkspaceIdMemberOptions({
+  } = werkli.usePostApiWorkspacesWorkspaceIdMemberOptions({
     mutation: { gcTime: 0 },
   });
   const [selected, setSelected] = useState<
@@ -211,7 +211,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     data: rosterMatches,
     variables: rosterRequest,
     error: rosterError,
-  } = concord.usePostApiWorkspacesWorkspaceIdMemberOptions({
+  } = werkli.usePostApiWorkspacesWorkspaceIdMemberOptions({
     mutation: { gcTime: 0 },
   });
   useEffect(() => {
@@ -249,11 +249,11 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     Promise.all([
       client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId),
+          werkli.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId),
       }),
       client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdMemberIdentitiesQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdMemberIdentitiesQueryKey(
             workspaceId,
           ),
       }),
@@ -261,7 +261,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const refreshAccess = () =>
     Promise.all([refreshMembers(), workspaces.refetch()]);
 
-  const add = concord.usePostApiWorkspacesWorkspaceIdMembers({
+  const add = werkli.usePostApiWorkspacesWorkspaceIdMembers({
     mutation: {
       onSuccess: async (member) => {
         toast({ title: `Added ${member.name}` });
@@ -269,7 +269,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
-  const invite = concord.usePostApiWorkspacesWorkspaceIdInvitations({
+  const invite = werkli.usePostApiWorkspacesWorkspaceIdInvitations({
     mutation: {
       onSuccess: () => {
         setSelected((account) => account && { ...account, pending: true });
@@ -279,7 +279,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
-  const revoke = concord.usePostApiWorkspacesWorkspaceIdInvitationsRevoke({
+  const revoke = werkli.usePostApiWorkspacesWorkspaceIdInvitationsRevoke({
     mutation: {
       onSuccess: () => {
         setSelected((account) => account && { ...account, pending: false });
@@ -289,7 +289,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   });
   const sending = invite.isPending || revoke.isPending || add.isPending;
 
-  const changeRole = concord.usePatchApiWorkspacesWorkspaceIdMembersMemberId({
+  const changeRole = werkli.usePatchApiWorkspacesWorkspaceIdMembersMemberId({
     mutation: {
       onError: refreshMembers,
       onSuccess: async (_member, input) => {
@@ -317,7 +317,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     inherited: boolean;
   } | null>(null);
 
-  const remove = concord.useDeleteApiWorkspacesWorkspaceIdMembersMemberId({
+  const remove = werkli.useDeleteApiWorkspacesWorkspaceIdMembersMemberId({
     mutation: {
       onSuccess: async (_result, { memberId }) => {
         setPendingRemoveMember(null);

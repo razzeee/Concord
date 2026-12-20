@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1560" viewBox="0 0 1200 780" role="img" aria-labelledby="title description">
+  <title id="title">How Werkli works</title>
+  <desc id="description">The workspace connects product drafts, indexed sources and agent runs. Git holds published work. PostgreSQL stores drafts and job state. Workbench journals and artifact storage keep conversation history and large files.</desc>
+  <style>
+    text { font-family: "Liberation Sans", Arial, sans-serif; font-size: 18px; fill: #244e46 }
+    .title { font-family: "Liberation Serif", Georgia, serif; font-weight: bold; font-size: 48px; fill: #103c36 }
+    .heading { font-size: 24px; font-weight: bold; fill: #103c36 }
+    .label { font-size: 19px; font-weight: bold; fill: #103c36 }
+    .light { fill: #fffaf0 }
+    .mint { fill: #aceeb7 }
+    .line { fill: none; stroke: #0b463d; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .panel { fill: white; stroke: #c6dbd0; stroke-width: 1.5 }
+  </style>
+  <rect width="1200" height="780" fill="#faf8ef"/>
+  <g id="sparrow" transform="translate(36 8) scale(.8)">
+    <g stroke="#0B463D" stroke-width="7" stroke-linejoin="round">
+      <path fill="#0B463D" d="M33 87C61 86 76 66 76 44L48 47C52 29 63 18 78 18C94 18 104 31 104 46Q100 54 102 63C105 86 86 104 63 104Q44 104 33 87Z"/>
+      <path fill="#0B463D" d="M96 35 118 44 96 55Z"/>
+      <path fill="#0B463D" d="M9 89 26 58Q38 36 66 43Q74 45 68 58Q61 75 37 78L16 100 19 88Z"/>
+    </g>
+    <path fill="#0B463D" d="M31 82 48 48 78 43 75 78 41 92Z"/>
+    <path fill="#FFB940" d="M96 35 118 44 96 55Z"/>
+    <path fill="#FFF1CF" d="M33 87C61 86 76 66 76 44L48 47C52 29 63 18 78 18C94 18 104 31 104 46Q100 54 102 63C105 86 86 104 63 104Q44 104 33 87Z"/>
+    <path fill="#FA9951" d="M48 47C52 29 63 18 78 18C91 18 99 26 102 36Q82 26 62 47Z"/>
+    <circle fill="#0B463D" cx="87" cy="44" r="5.5"/>
+    <path fill="#FA9951" d="M76 57Q82 52 90 55Q86 65 76 57Z"/>
+    <path fill="#58D3A1" d="M9 89 26 58Q38 36 66 43Q74 45 68 58Q61 75 37 78L16 100 19 88Z"/>
+    <path fill="#ACEEB7" d="M9 89 26 58Q38 36 66 43Q74 45 68 53Q62 61 47 59L29 78 34 66 19 88Z"/>
+  </g>
+  <text class="title" x="150" y="73">How Werkli works</text>
+  <g id="workspace">
+    <rect x="40" y="114" width="1120" height="96" rx="18" fill="#0b463d"/>
+    <path d="M399 134V190M779 134V190" stroke="#54877a"/>
+    <g transform="translate(64 152)">
+      <text class="heading mint">Product contributors</text>
+      <text class="light" y="31">Write specs and propose changes.</text>
+    </g>
+    <g transform="translate(444 152)">
+      <text class="heading mint">Workspace</text>
+      <text class="light" y="31">React calls the Fastify API.</text>
+    </g>
+    <g transform="translate(824 152)">
+      <text class="heading mint">Engineers and reviewers</text>
+      <text class="light" y="31">Inspect evidence and review code.</text>
+    </g>
+    <path class="line" d="M600 210v43m-380 0v-21h760v21M214 247l6 6 6-6m368 0 6 6 6-6m368 0 6 6 6-6"/>
+  </g>
+  <g id="context" transform="translate(40 264)">
+    <rect class="panel" width="360" height="286" rx="18"/>
+    <circle cx="44" cy="43" r="23" fill="#aceeb7"/>
+    <path class="line" d="M35 30h12l7 7v19H35zM47 30v8h7M40 43h9m-9 6h7"/>
+    <text class="heading" x="80" y="51">Product context</text>
+    <text class="label" x="24" y="100">Draft</text>
+    <text x="24" y="126">Link Stories to Features, Requirements</text>
+    <text x="24" y="149">and acceptance criteria.</text>
+    <path d="M24 173H336" stroke="#c6dbd0"/>
+    <text class="label" x="24" y="204">Publish</text>
+    <text x="24" y="230">Check the diff. Publish directly or</text>
+    <text x="24" y="253">merge a reviewed change in Git.</text>
+  </g>
+  <g id="worker" transform="translate(420 264)">
+    <rect class="panel" width="360" height="286" rx="18"/>
+    <circle cx="44" cy="43" r="23" fill="#58d3a1"/>
+    <path class="line" d="M30 39l14-8 14 8-14 8zM31 45l13 7 13-7M31 51l13 7 13-7"/>
+    <text class="heading" x="80" y="51">Sources and indexing</text>
+    <text class="label" x="24" y="100">Sync</text>
+    <text x="24" y="126">The worker uses pg-boss to sync Git</text>
+    <text x="24" y="149">and import Penpot snapshots.</text>
+    <path d="M24 173H336" stroke="#c6dbd0"/>
+    <text class="label" x="24" y="204">Index</text>
+    <text x="24" y="230">Search specs and application code</text>
+    <text x="24" y="253">at recorded revisions.</text>
+  </g>
+  <g id="agents" transform="translate(800 264)">
+    <rect class="panel" width="360" height="286" rx="18"/>
+    <circle cx="44" cy="43" r="23" fill="#fa9951"/>
+    <path class="line" d="M32 32h24v22H32zM37 38l5 5-5 5m8 0h6"/>
+    <text class="heading" x="80" y="51">Agent runs</text>
+    <text class="label" x="24" y="100">Run</text>
+    <text x="24" y="126">The runner executes each approved</text>
+    <text x="24" y="149">command in a fresh QEMU/KVM guest.</text>
+    <path d="M24 173H336" stroke="#c6dbd0"/>
+    <text class="label" x="24" y="204">Review</text>
+    <text x="24" y="230">Check findings against the evidence.</text>
+    <text x="24" y="253">The team decides what to publish.</text>
+  </g>
+  <g id="storage">
+    <text class="heading" x="40" y="600">Where work is stored</text>
+    <rect x="40" y="620" width="1120" height="126" rx="18" fill="#e1f1e7"/>
+    <path stroke="#aacbbb" d="M320 644v78m280 0v-78m280 0v78"/>
+    <g transform="translate(64 658)">
+      <text class="label">Git repositories</text>
+      <text y="32">Published specs and</text>
+      <text y="55">application source code</text>
+    </g>
+    <g transform="translate(344 658)">
+      <text class="label">PostgreSQL</text>
+      <text y="32">Accounts, drafts, indexes,</text>
+      <text y="55">jobs and thread metadata</text>
+    </g>
+    <g transform="translate(624 658)">
+      <text class="label">Workbench journals</text>
+      <text y="32">Conversations, pending</text>
+      <text y="55">tool calls and signals</text>
+    </g>
+    <g transform="translate(904 658)">
+      <text class="label">Artifact storage</text>
+      <text y="32">Penpot snapshots, captures</text>
+      <text y="55">and large outputs</text>
+    </g>
+  </g>
+</svg>

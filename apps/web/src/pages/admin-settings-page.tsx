@@ -7,7 +7,7 @@ import {
 } from "@/lib/page-primitives";
 import { version as webVersion } from "../../package.json";
 
-declare const __CONCORD_BUILD_COMMIT__: string;
+declare const __WERKLI_BUILD_COMMIT__: string;
 
 export function AdminSettingsPage() {
   useDocumentTitle("System settings");
@@ -38,8 +38,8 @@ export function AdminSettingsPage() {
           <div className="flex min-w-0 flex-col gap-1">
             <dt className="text-muted-foreground">Commit</dt>
             <dd className="wrap-anywhere">
-              {__CONCORD_BUILD_COMMIT__ ? (
-                <code>{__CONCORD_BUILD_COMMIT__}</code>
+              {__WERKLI_BUILD_COMMIT__ ? (
+                <code>{__WERKLI_BUILD_COMMIT__}</code>
               ) : (
                 "Unknown"
               )}

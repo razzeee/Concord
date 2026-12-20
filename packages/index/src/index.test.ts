@@ -1,4 +1,4 @@
-import type { ContextArtifact } from "@concord/contracts";
+import type { ContextArtifact } from "@werkli/contracts";
 import { describe, expect, test } from "vitest";
 import {
   deriveApplicationIndex,

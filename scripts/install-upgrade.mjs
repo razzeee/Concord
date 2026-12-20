@@ -35,7 +35,7 @@ function client() {
     });
     const session = response.headers
       .getSetCookie()
-      .find((c) => c.startsWith("concord_session="));
+      .find((c) => /^(?:werkli|concord)_session=/.test(c));
     if (session) cookie = session.split(";")[0];
     const data = response.status === 204 ? undefined : await response.json();
     assert.ok(

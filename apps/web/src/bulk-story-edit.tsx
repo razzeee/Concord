@@ -11,12 +11,12 @@ import {
   type ContextDraft,
   type ContextPublicationMode,
   type DraftArtifactInput,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   applyStoryEdit,
   editableArtifactFields,
-} from "@concord/context/editable";
-import * as concord from "@/api/generated/concord";
+} from "@werkli/context/editable";
+import * as werkli from "@/api/generated/werkli";
 import {
   featureToRichOption,
   OwnerPicker,
@@ -267,10 +267,10 @@ function BulkStoryDialog({
   const online = useSyncExternalStore(subscribeOnline, () =>
     onlineManager.isOnline(),
   );
-  const publish = concord.usePostApiWorkspacesWorkspaceIdStoriesBulkEdit({
+  const publish = werkli.usePostApiWorkspacesWorkspaceIdStoriesBulkEdit({
     mutation: { networkMode: "always" },
   });
-  const update = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({
+  const update = werkli.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({
     mutation: { networkMode: "always" },
   });
   const [status, setStatus] = useState("");
@@ -327,13 +327,13 @@ function BulkStoryDialog({
           if (result.reviewUrl) return;
           void client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
                 workspaceId,
               ),
           });
           void client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(
                 workspaceId,
               ),
           });
@@ -388,13 +388,11 @@ function BulkStoryDialog({
     }
     void client.invalidateQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
-          workspaceId,
-        ),
+        werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId),
     });
     void client.invalidateQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+        werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
     });
     if (!dialog.current) return;
     setProgress(undefined);

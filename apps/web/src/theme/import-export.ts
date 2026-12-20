@@ -6,7 +6,7 @@ import {
   type CustomTheme,
   type ThemeAppearance,
   type ThemeColors,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { parse, type ParseError } from "jsonc-parser";
 import {
   deriveThemeColors,

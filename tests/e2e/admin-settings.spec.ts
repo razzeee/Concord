@@ -234,7 +234,7 @@ test("administrators can change registration unless the deployment sets it", asy
         enabled: false,
         autoProvisionUsers: true,
         allowedEmailDomains: [],
-        callbackUrl: "https://concord.example.org/api/auth/oidc/callback",
+        callbackUrl: "https://werkli.example.org/api/auth/oidc/callback",
         httpsReady: true,
       },
     }),
@@ -395,7 +395,7 @@ test("administrators find the build in System settings", async ({ page }) => {
   await expect(build.getByText("Commit", { exact: true })).toBeVisible();
   await expect(build.getByText(webVersion, { exact: true })).toBeVisible();
   const expectedCommit =
-    process.env.CONCORD_BUILD_COMMIT?.trim() ||
+    process.env.WERKLI_BUILD_COMMIT?.trim() ||
     /^(?:[a-f0-9]{40}|[a-f0-9]{64}|Unknown)$/;
   await expect(build.getByText(expectedCommit, { exact: true })).toBeVisible();
   await page.reload();

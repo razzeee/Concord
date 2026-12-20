@@ -1,13 +1,13 @@
-import type { GapAssessment, GapScanSelection } from "@concord/contracts";
+import type { GapAssessment, GapScanSelection } from "@werkli/contracts";
 import {
   type createDatabase,
   type indexedContextArtifacts,
   penpotConnections,
   penpotSnapshots,
   penpotSources,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, inArray } from "drizzle-orm";
-import { acceptedDesignLinks } from "@concord/penpot/design-context";
+import { acceptedDesignLinks } from "@werkli/penpot/design-context";
 import { currentDocument } from "./document-gaps.js";
 
 export async function designGaps(

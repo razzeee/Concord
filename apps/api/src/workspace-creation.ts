@@ -1,8 +1,5 @@
-import {
-  createWorkspaceSchema,
-  type CreateWorkspace,
-} from "@concord/contracts";
-import { recordAudit } from "@concord/audit";
+import { createWorkspaceSchema, type CreateWorkspace } from "@werkli/contracts";
+import { recordAudit } from "@werkli/audit";
 import { and, eq } from "drizzle-orm";
 import {
   jobOutbox,
@@ -13,7 +10,7 @@ import {
   workspaceProvisioning,
   workspaces,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 
 type Transaction = Parameters<
   Parameters<ReturnType<typeof createDatabase>["db"]["transaction"]>[0]

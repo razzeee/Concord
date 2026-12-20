@@ -11,11 +11,11 @@ import {
   remoteConnections,
   sessionEvents,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import { runWebRequest } from "./workbench-fetch.js";
-import type { CommandArtifactStore } from "@concord/commands/artifact-store";
-import type { InteractiveMcpTool } from "@concord/agents/interactive";
-import { decryptRepositoryCredential } from "@concord/git";
+import type { CommandArtifactStore } from "@werkli/commands/artifact-store";
+import type { InteractiveMcpTool } from "@werkli/agents/interactive";
+import { decryptRepositoryCredential } from "@werkli/git";
 import { callReviewedRead, contracts } from "./remote-catalog.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];

@@ -2,7 +2,7 @@ import {
   applicationIndexRuns,
   type createDatabase,
   repositoryConnections,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, desc, eq, getTableColumns, isNotNull, isNull } from "drizzle-orm";
 
 export function latestSourceIndex(

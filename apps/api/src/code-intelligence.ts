@@ -1,4 +1,4 @@
-import type { CatalogOperation } from "@concord/contracts";
+import type { CatalogOperation } from "@werkli/contracts";
 import { z } from "zod";
 
 const text = z.object({ type: z.literal("string") });

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import type { ContextDraft } from "@concord/contracts";
+import type { ContextDraft } from "@werkli/contracts";
 import { draftDisplayTitle } from "@/story-guidance";
 import type { ProductNavigationContext } from "@/lib/artifact-navigation";
 

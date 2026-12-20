@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { analysisSessionFindingSchema } from "@concord/contracts";
+import { analysisSessionFindingSchema } from "@werkli/contracts";
 import type { AgentAnalysisAdapter, AgentSessionInput } from "./index.js";
 import {
   type PiDurableDriver,

@@ -1,5 +1,5 @@
 {
-  "name": "@concord/agents",
+  "name": "@werkli/agents",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -34,7 +34,7 @@
     "test": "vitest run --exclude 'dist/**'"
   },
   "dependencies": {
-    "@concord/contracts": "workspace:*",
+    "@werkli/contracts": "workspace:*",
     "@earendil-works/chord": "1.8.0",
     "@earendil-works/pi-ai": "1.8.0",
     "@earendil-works/pi-codemode": "1.8.0",

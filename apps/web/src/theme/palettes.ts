@@ -4,7 +4,7 @@ import type {
   ThemeAppearance,
   ThemeColorKey,
   ThemeColors,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export type BuiltinThemePreset = {
   id: BuiltinThemeId;
@@ -107,7 +107,7 @@ export const THEME_TOKEN_GROUPS: ReadonlyArray<{
   },
 ];
 
-export const CONCORD_DEFAULT_LIGHT: ThemeColors = {
+export const WERKLI_DEFAULT_LIGHT: ThemeColors = {
   background: "#f8f9fb",
   foreground: "#0f172a",
   card: "#ffffff",
@@ -140,7 +140,7 @@ export const CONCORD_DEFAULT_LIGHT: ThemeColors = {
   sidebarRing: "#0b463d",
 };
 
-export const CONCORD_DEFAULT_DARK: ThemeColors = {
+export const WERKLI_DEFAULT_DARK: ThemeColors = {
   background: "#0e1116",
   foreground: "#eef2f7",
   card: "#151a22",
@@ -176,8 +176,8 @@ export const CONCORD_DEFAULT_DARK: ThemeColors = {
 export const DEFAULT_THEME = {
   id: "default",
   label: "Werkli Default",
-  light: CONCORD_DEFAULT_LIGHT,
-  dark: CONCORD_DEFAULT_DARK,
+  light: WERKLI_DEFAULT_LIGHT,
+  dark: WERKLI_DEFAULT_DARK,
 } satisfies BuiltinThemePreset;
 
 export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [

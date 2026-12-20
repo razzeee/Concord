@@ -5,7 +5,7 @@ import {
   gaps,
   gapScans,
   type indexedContextArtifacts,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { currentDocument, type Finding } from "./document-gaps.js";
 

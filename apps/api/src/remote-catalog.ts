@@ -2,11 +2,11 @@ import { z } from "zod";
 import { createParser } from "eventsource-parser";
 import { supportsCodeIntelligence } from "./code-intelligence.js";
 import { isDeepStrictEqual } from "node:util";
-import { fetchPinnedExternalUrl, readBoundedText } from "@concord/git";
+import { fetchPinnedExternalUrl, readBoundedText } from "@werkli/git";
 import {
   remoteOperationSchema,
   type CatalogOperation,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 const versions = z.enum(["2025-11-25", "2025-06-18", "2025-03-26"]);
 const initialized = z.object({
@@ -148,7 +148,7 @@ export async function discoverCatalog(
     await send("initialize", 1, {
       protocolVersion: "2025-11-25",
       capabilities: {},
-      clientInfo: { name: "Concord", title: "Werkli", version: "1" },
+      clientInfo: { name: "Werkli", title: "Werkli", version: "1" },
     });
     await send("notifications/initialized");
     const operations: CatalogOperation[] = [];

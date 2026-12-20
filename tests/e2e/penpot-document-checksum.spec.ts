@@ -10,7 +10,7 @@ test("a same-length Penpot document replacement is excluded from the next provid
 }) => {
   const workspace = process.env.CHECKSUM_WORKSPACE;
   const database = process.env.CHECKSUM_DISPOSABLE_DATABASE;
-  const root = process.env.CONCORD_ARTIFACT_DIR!;
+  const root = process.env.WERKLI_ARTIFACT_DIR!;
   test.skip(
     !root || !workspace || !database || database !== process.env.DATABASE_URL,
     "Requires a disposable artifact directory, a pinned board and a real model behind the fixture listener",

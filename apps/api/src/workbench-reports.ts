@@ -1,4 +1,4 @@
-import { workbenchAttachmentIdSchema } from "@concord/contracts";
+import { workbenchAttachmentIdSchema } from "@werkli/contracts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 const controls = `for(const table of document.querySelectorAll("table")){

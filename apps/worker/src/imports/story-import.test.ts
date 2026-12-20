@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseContextSnapshot } from "@concord/context";
+import { parseContextSnapshot } from "@werkli/context";
 import {
   convertAdfToMarkdown,
   convertJiraWikiToMarkdown,

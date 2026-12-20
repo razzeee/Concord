@@ -8,7 +8,7 @@ test("concurrent imports retain one complete document and leave no temporary fil
   const root = await mkdtemp(join(tmpdir(), "concord-documents-"));
   try {
     const storage = await createPenpotDocumentStorage({
-      CONCORD_ARTIFACT_DIR: root,
+      WERKLI_ARTIFACT_DIR: root,
     });
     const key = "penpot/test.json";
     await Promise.all([storage.put(key, "first"), storage.put(key, "first")]);
@@ -28,7 +28,7 @@ test("an unusable artifact directory fails at write time", async () => {
     const file = join(root, "file");
     await writeFile(file, "");
     const storage = await createPenpotDocumentStorage({
-      CONCORD_ARTIFACT_DIR: file,
+      WERKLI_ARTIFACT_DIR: file,
     });
     await expect(storage.put("penpot/test.json", "{}")).rejects.toThrow(
       "Penpot snapshot document could not be stored",

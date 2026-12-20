@@ -4,12 +4,12 @@ import {
   BUILTIN_THEME_IDS,
   BUILTIN_THEME_POLARITIES,
   themeColorsSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { contrastRatio, deriveThemeColors, parseColorToHex } from "./color";
 import {
   BUILTIN_THEMES,
-  CONCORD_DEFAULT_DARK,
-  CONCORD_DEFAULT_LIGHT,
+  WERKLI_DEFAULT_DARK,
+  WERKLI_DEFAULT_LIGHT,
   THEME_CSS_VAR_MAP,
 } from "./palettes";
 import { exportConcordTheme, parseImportedTheme } from "./import-export";
@@ -112,7 +112,7 @@ describe("built-in programmer presets", () => {
     }
   });
   it("distinguishes default input borders from form surfaces", () => {
-    for (const palette of [CONCORD_DEFAULT_LIGHT, CONCORD_DEFAULT_DARK]) {
+    for (const palette of [WERKLI_DEFAULT_LIGHT, WERKLI_DEFAULT_DARK]) {
       for (const surface of [
         palette.background,
         palette.card,
@@ -123,7 +123,7 @@ describe("built-in programmer presets", () => {
       }
     }
   });
-  it("keeps CONCORD_DEFAULT_LIGHT and CONCORD_DEFAULT_DARK in sync with styles.css", () => {
+  it("keeps WERKLI_DEFAULT_LIGHT and WERKLI_DEFAULT_DARK in sync with styles.css", () => {
     const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
     const parseBlock = (selector: string) => {
       const match = css.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`));
@@ -139,11 +139,11 @@ describe("built-in programmer presets", () => {
     const darkVars = parseBlock("\\.dark");
     for (const [key, cssVar] of Object.entries(THEME_CSS_VAR_MAP)) {
       expect(
-        CONCORD_DEFAULT_LIGHT[key as keyof typeof CONCORD_DEFAULT_LIGHT],
+        WERKLI_DEFAULT_LIGHT[key as keyof typeof WERKLI_DEFAULT_LIGHT],
       ).toBe(rootVars.get(cssVar));
-      expect(
-        CONCORD_DEFAULT_DARK[key as keyof typeof CONCORD_DEFAULT_DARK],
-      ).toBe(darkVars.get(cssVar));
+      expect(WERKLI_DEFAULT_DARK[key as keyof typeof WERKLI_DEFAULT_DARK]).toBe(
+        darkVars.get(cssVar),
+      );
     }
   });
 });

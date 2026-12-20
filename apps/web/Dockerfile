@@ -16,15 +16,15 @@ COPY packages/auth ./packages/auth
 COPY packages/git ./packages/git
 COPY packages/policy ./packages/policy
 COPY packages/reporting ./packages/reporting
-RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=werkli-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 COPY --from=acp-compiler /usr/local/bin/bun /usr/local/bin/bun
 COPY scripts/build-acp-downloads.sh scripts/
 RUN apt-get update && apt-get install -y --no-install-recommends zip && rm -rf /var/lib/apt/lists/* \
     && sh scripts/build-acp-downloads.sh
 ARG VITE_SENTRY_DSN
 ARG VITE_SENTRY_RELEASE
-ARG CONCORD_BUILD_COMMIT
-RUN pnpm --filter @concord/web... build
+ARG WERKLI_BUILD_COMMIT
+RUN pnpm --filter @werkli/web... build
 
 FROM ${NGINX_IMAGE}
 RUN apk add --no-cache util-linux

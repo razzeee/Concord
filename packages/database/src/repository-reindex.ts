@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ContextReindexJob } from "@concord/contracts";
+import type { ContextReindexJob } from "@werkli/contracts";
 import { sql } from "drizzle-orm";
 import type { createDatabase } from "./index.js";
 import { jobOutbox, repositoryConnections } from "./schema.js";

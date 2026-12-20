@@ -1,6 +1,6 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
-import type { ConnectedRepositoryKind } from "@concord/contracts";
+import type { ConnectedRepositoryKind } from "@werkli/contracts";
 import {
   gapDestination,
   type GapReturn,

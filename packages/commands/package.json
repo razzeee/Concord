@@ -1,5 +1,5 @@
 {
-  "name": "@concord/commands",
+  "name": "@werkli/commands",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -34,10 +34,10 @@
     "test": "vitest run --exclude 'dist/**' --no-file-parallelism"
   },
   "dependencies": {
-    "@concord/auth": "workspace:*",
-    "@concord/contracts": "workspace:*",
-    "@concord/database": "workspace:*",
-    "@concord/policy": "workspace:*",
+    "@werkli/auth": "workspace:*",
+    "@werkli/contracts": "workspace:*",
+    "@werkli/database": "workspace:*",
+    "@werkli/policy": "workspace:*",
     "drizzle-orm": "^0.44.5",
     "sharp": "^0.35.6"
   },

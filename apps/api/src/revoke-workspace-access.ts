@@ -3,12 +3,12 @@ import {
   interactiveThreads,
   workspaceScheduleRuns,
   workbenchWatches,
-} from "@concord/database";
-import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
+} from "@werkli/database";
+import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@werkli/contracts";
 import { and, eq, inArray, isNull, isNotNull, sql } from "drizzle-orm";
-import { recordAudit } from "@concord/audit";
-import { cancelPendingCommands } from "@concord/commands";
-import { requestCommandCancellation } from "@concord/commands/execution";
+import { recordAudit } from "@werkli/audit";
+import { cancelPendingCommands } from "@werkli/commands";
+import { requestCommandCancellation } from "@werkli/commands/execution";
 import { accessChanged } from "./workbench-followups.js";
 
 type Transaction = Parameters<

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { UserCheckIcon } from "lucide-react";
-import type { ImpersonationActor } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import type { ImpersonationActor } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,7 +29,7 @@ export function ImpersonateUserDialog({
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const startImpersonation = concord.usePostApiAdminUsersUserIdImpersonate({
+  const startImpersonation = werkli.usePostApiAdminUsersUserIdImpersonate({
     mutation: {
       onSuccess: () => {
         saveImpersonationReturnPath(

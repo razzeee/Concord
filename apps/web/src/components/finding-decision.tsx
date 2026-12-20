@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
-import { findingDecisionRequiresNote } from "@concord/contracts";
+import { findingDecisionRequiresNote } from "@werkli/contracts";
 import { useQueryClient } from "@tanstack/react-query";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import type { PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecisionBody as DecisionInput } from "@/api/generated/models";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,44 +32,42 @@ export function FindingDecision({
   const history = finding.decisionHistory ?? [];
   const recheck = finding.rechecks?.at(-1);
   const save =
-    concord.usePostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision(
-      {
-        mutation: {
-          onSuccess: () => setPending(null),
-          onError: (error) => {
-            if (error.status === 409) setPending(null);
-            toast({
-              type: "error",
-              title: "Could not update finding",
-              description: error.message,
-            });
-          },
-          onSettled: async () => {
-            await Promise.all([
-              client.invalidateQueries({
-                queryKey:
-                  concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
-                    workspaceId,
-                  ),
-              }),
-              client.invalidateQueries({
-                queryKey:
-                  concord.getGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdQueryKey(
-                    workspaceId,
-                    finding.id,
-                  ),
-              }),
-              client.invalidateQueries({
-                queryKey:
-                  concord.getGetApiWorkspacesWorkspaceIdCodeReviewsSummaryQueryKey(
-                    workspaceId,
-                  ),
-              }),
-            ]);
-          },
+    werkli.usePostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision({
+      mutation: {
+        onSuccess: () => setPending(null),
+        onError: (error) => {
+          if (error.status === 409) setPending(null);
+          toast({
+            type: "error",
+            title: "Could not update finding",
+            description: error.message,
+          });
+        },
+        onSettled: async () => {
+          await Promise.all([
+            client.invalidateQueries({
+              queryKey:
+                werkli.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
+                  workspaceId,
+                ),
+            }),
+            client.invalidateQueries({
+              queryKey:
+                werkli.getGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdQueryKey(
+                  workspaceId,
+                  finding.id,
+                ),
+            }),
+            client.invalidateQueries({
+              queryKey:
+                werkli.getGetApiWorkspacesWorkspaceIdCodeReviewsSummaryQueryKey(
+                  workspaceId,
+                ),
+            }),
+          ]);
         },
       },
-    );
+    });
   const submit = (data: DecisionInput) =>
     save.mutate({ workspaceId, findingId: finding.id, data });
   function decide(decision: DecisionInput["decision"]) {

@@ -1,4 +1,4 @@
-import { publicStoryNotificationJobSchema } from "@concord/contracts";
+import { publicStoryNotificationJobSchema } from "@werkli/contracts";
 import {
   type createDatabase,
   publicStoryFollows as follows,
@@ -6,7 +6,7 @@ import {
   publicStoryNotifications as notifications,
   publicStoryVisible,
   users,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, isNull } from "drizzle-orm";
 
 export async function deliverStoryNotification(

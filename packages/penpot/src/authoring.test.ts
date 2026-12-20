@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { runInNewContext } from "node:vm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyPenpotBoardRpc,
+  connectPenpotAuthoring,
   designBoardCode,
   sanitizeDesignBoard,
   type DesignBoard,
@@ -102,6 +103,28 @@ function fixture() {
       ),
   };
 }
+
+it("identifies Werkli when initializing the Penpot MCP connection", async () => {
+  const request = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(null, { status: 403 }));
+  try {
+    await expect(
+      connectPenpotAuthoring({
+        url: "https://penpot.example.test/mcp",
+        expectedMcpVersion: "1.0.0",
+        authorize: async () => {},
+      }),
+    ).rejects.toMatchObject({ code: "penpot_authoring_unavailable" });
+    const [input] = request.mock.calls[0]!;
+    expect(await new Request(input).json()).toMatchObject({
+      method: "initialize",
+      params: { clientInfo: { name: "werkli-design-authoring" } },
+    });
+  } finally {
+    request.mockRestore();
+  }
+});
 
 describe("Penpot native board authoring program", () => {
   it("creates editable board, text and rectangles; repeated delivery returns the same objects", () => {

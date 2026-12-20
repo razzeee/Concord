@@ -1,5 +1,5 @@
 {
-  "name": "@concord/audit",
+  "name": "@werkli/audit",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -14,7 +14,7 @@
     "test": "vitest run --exclude 'dist/**' --passWithNoTests"
   },
   "dependencies": {
-    "@concord/database": "workspace:*"
+    "@werkli/database": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

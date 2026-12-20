@@ -494,7 +494,7 @@ for (const { theme, closedDiff } of [
       await expect.poll(width).toBe(initial - 100);
       await expect
         .poll(() =>
-          page.evaluate(() => localStorage.getItem("concord.diffSheetWidth")),
+          page.evaluate(() => localStorage.getItem("werkli.diffSheetWidth")),
         )
         .toBe(String(initial - 100));
       await resize.press("Escape");
@@ -580,7 +580,7 @@ test("workbench rail groups finished threads in Settled and reopens threads", as
     number: 1,
     title: "Implement: Show rubix cube",
     status: "active",
-    branch: "concord/impl-show-rubix",
+    branch: "werkli/impl-show-rubix",
     baseBranch: "main",
     storyArtifactId: "story-cube",
     storyPath: "context/product/stories/cube.md",

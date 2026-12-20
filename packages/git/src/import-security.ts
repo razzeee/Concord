@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { hasUnsafeUrlChar } from "@concord/contracts";
+import { hasUnsafeUrlChar } from "@werkli/contracts";
 import ipaddr from "ipaddr.js";
 import { Agent } from "undici";
 
@@ -294,7 +294,7 @@ async function resolveSafeExternalUrl(
 
 export function getEnvAllowedPrivateHosts(): AllowedPrivateHosts {
   return parseAllowedPrivateHosts(
-    process.env.CONCORD_IMPORT_ALLOWED_PRIVATE_HOSTS,
+    process.env.WERKLI_IMPORT_ALLOWED_PRIVATE_HOSTS,
   );
 }
 

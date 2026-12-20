@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { auditEvents, type createDatabase } from "@concord/database";
+import { auditEvents, type createDatabase } from "@werkli/database";
 
 type Transaction = Parameters<
   Parameters<ReturnType<typeof createDatabase>["db"]["transaction"]>[0]

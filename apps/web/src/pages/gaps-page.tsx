@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/input-group";
 import { createUuid } from "@/lib/uuid";
 import { gapDetail } from "@/lib/artifact-navigation";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { canScanGaps, FindGaps } from "@/components/find-gaps";
 import { EvidenceExcerpt } from "@/components/evidence-excerpt";
 import { Revision } from "@/components/revision";
@@ -39,13 +39,13 @@ import { useWorkspaceRoute } from "@/lib/workspace-route";
 import { cn } from "@/lib/utils";
 import { SourceLink } from "@/penpot";
 
-type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
+type Gap = werkli.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
 
 export function useGaps(
   workspace: ReturnType<typeof useWorkspace>["data"],
   refetchInterval = 30_000,
 ) {
-  return concord.useGetApiWorkspacesWorkspaceIdGaps(
+  return werkli.useGetApiWorkspacesWorkspaceIdGaps(
     workspace?.id ?? "",
     undefined,
     {

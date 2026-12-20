@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -8,11 +8,11 @@ import {
   followUpStoryPath,
   type ContextDraft,
   type MergeReceipt,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   getGetApiWorkspacesWorkspaceIdArtifactQueryOptions,
   useGetApiWorkspacesWorkspaceIdArtifact,
-} from "@/api/generated/concord";
+} from "@/api/generated/werkli";
 import type { GetApiWorkspacesWorkspaceIdArtifact200 } from "@/api/generated/models";
 import { toast } from "@/components/ui/toast";
 import { useWorkspace } from "@/lib/page-primitives";
@@ -223,9 +223,9 @@ export function ReviewMergeButton({
   const refresh = () =>
     client.invalidateQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId),
+        werkli.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId),
     });
-  const merge = concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({
+  const merge = werkli.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({
     mutation: {
       onError: refresh,
       onSuccess: async (receipt) => {
@@ -234,14 +234,14 @@ export function ReviewMergeButton({
           refresh(),
           client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
                 workspaceId,
               ),
           }),
           threadId &&
             client.invalidateQueries({
               queryKey:
-                concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
+                werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
                   workspaceId,
                   threadId,
                 ),

@@ -14,7 +14,7 @@ export type PutApiWorkspacesWorkspaceIdWebSearchBody = {
   provider: 'tavily';
   /**
      * @maxLength 4096
-     * @pattern ^(?!concord_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$
+     * @pattern ^(?!(?:werkli|concord)_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$
      */
   credential: string;
 } | {

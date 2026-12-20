@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { recordAudit } from "@concord/audit";
-import { getSessionContext, hashToken, sessionCookieName } from "@concord/auth";
-import { confirmGithubSchema, unlinkGithubSchema } from "@concord/contracts";
+import { recordAudit } from "@werkli/audit";
+import { getSessionContext, hashToken, sessionCookieName } from "@werkli/auth";
+import { confirmGithubSchema, unlinkGithubSchema } from "@werkli/contracts";
 import {
   githubSignInAttempts as attempts,
   githubSignInIdentities as identities,
@@ -9,7 +9,7 @@ import {
   sessions,
   oidcIdentities,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, gt, inArray, lte, or } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -17,7 +17,7 @@ import { isOidcHttpsReady } from "./oidc.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 export type GithubSignIn = { clientId: string; clientSecret: string };
-const cookie = "__Host-concord_github";
+const cookie = "__Host-werkli_github";
 const attributes = {
   httpOnly: true,
   secure: true,

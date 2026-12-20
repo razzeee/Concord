@@ -1,7 +1,7 @@
 import { WorkbenchToolTrace } from "@/components/workbench-tool-trace";
 import { groupTranscriptItems } from "@/lib/workbench-tool-trace";
 import { formatExactTime, formatThreadAge } from "@/lib/time";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import {
   latestThreadNavigation,
   loadWorkbenchThreads,
@@ -22,7 +22,7 @@ import {
   omitUndefined,
   type Actor,
   type PatchWorkbenchThread,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Link,
@@ -256,7 +256,7 @@ import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsIte
 import { cn } from "@/lib/utils";
 
 type InteractiveThreadResponse = Awaited<
-  ReturnType<typeof concord.getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId>
+  ReturnType<typeof werkli.getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId>
 >;
 type InteractiveThreadView = InteractiveThreadResponse["view"];
 type WorkbenchThreadViewer = InteractiveThreadResponse["viewers"][number];
@@ -553,7 +553,7 @@ export type SelectWorkbenchThread = (
 ) => void;
 
 type RailThread = Awaited<
-  ReturnType<typeof concord.getApiWorkspacesWorkspaceIdWorkbenchThreads>
+  ReturnType<typeof werkli.getApiWorkspacesWorkspaceIdWorkbenchThreads>
 >[number];
 
 function revealSelectedThread(row: HTMLButtonElement | null) {
@@ -580,7 +580,7 @@ const ThreadRow = memo(function ThreadRow({
   onSelect: (thread: RailThread) => void;
 }) {
   const formatBranchLabel = (branch: string) =>
-    branch.replace(/^concord\/(?:impl-)?/, "");
+    branch.replace(/^(?:werkli|concord)\/(?:impl-)?/, "");
   const statusHints = [
     unreadReason
       ? unreadReason === "blocked"
@@ -832,7 +832,7 @@ export function InteractiveWorkbenchPanel({
   const [scheduledOnly, setScheduledOnly] = useState(false);
   const [railSearch, setRailSearch] = useState("");
 
-  const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const storiesQuery = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     { type: "story" },
     {
@@ -846,11 +846,11 @@ export function InteractiveWorkbenchPanel({
     ? ({ scheduled: "true" } as const)
     : undefined;
   const threadsKey =
-    concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+    werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
       workspaceId,
       threadFilter,
     );
-  const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+  const threadsQuery = werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
     workspaceId,
     threadFilter,
     {
@@ -862,7 +862,7 @@ export function InteractiveWorkbenchPanel({
     },
   );
 
-  const account = concord.useGetApiSession(sessionOptions);
+  const account = werkli.useGetApiSession(sessionOptions);
   const { data: workspace } = useWorkspace(workspaceId);
 
   const threads = threadsQuery.data ?? [];
@@ -892,14 +892,14 @@ export function InteractiveWorkbenchPanel({
   const transcriptReadable = !matchedThread || canReadTranscript(matchedThread);
   const detailKey = useMemo(
     () =>
-      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
+      werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
         workspaceId,
         detailTargetId,
       ),
     [workspaceId, detailTargetId],
   );
   const detailQuery =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
       workspaceId,
       detailTargetId,
       {
@@ -954,25 +954,25 @@ export function InteractiveWorkbenchPanel({
       ? accessibleDetail.thread.scheduleId
       : null;
   const runNow =
-    concord.usePostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunNow({
+    werkli.usePostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunNow({
       mutation: {
         onSuccess: ({ run, threadId }, { scheduleId }) => {
           void client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdSchedulesQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdSchedulesQueryKey(
                 workspaceId,
               ),
           });
           void client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfiniteQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfiniteQueryKey(
                 workspaceId,
                 scheduleId,
               ),
           });
           void client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
                 workspaceId,
               ),
           });
@@ -1004,7 +1004,7 @@ export function InteractiveWorkbenchPanel({
     url: string;
   }>();
   const linkedMessageQuery =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId(
       workspaceId,
       activeId ?? "",
       search.message ?? "",
@@ -1062,7 +1062,7 @@ export function InteractiveWorkbenchPanel({
       setMessageLink({ entryId, url: url.href });
     }
   }
-  const replacementProfiles = concord.useGetApiWorkspacesWorkspaceIdAgents(
+  const replacementProfiles = werkli.useGetApiWorkspacesWorkspaceIdAgents(
     workspaceId,
     {
       query: {
@@ -1078,7 +1078,7 @@ export function InteractiveWorkbenchPanel({
   );
 
   const threadSkillsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills(
       workspaceId,
       activeId ?? "",
       {
@@ -1098,27 +1098,27 @@ export function InteractiveWorkbenchPanel({
       client.invalidateQueries({ queryKey: threadsKey }),
     ]);
   const cancelWait =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel(
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdWaitsWatchIdCancel(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
   const stopCommandWait =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait(
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandsCommandIdCancelWait(
       { mutation: { onSettled: refreshThreadDetail } },
     );
   const cancelCommand =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
+    werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
       mutation: { onSettled: refreshThreadDetail },
     });
   const approveCommand =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove(
+    werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
   const denyCommand =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDeny(
+    werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDeny(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
   const revokeCommandGrant =
-    concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandGrantsGrantId(
+    werkli.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandGrantsGrantId(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
 
@@ -1157,14 +1157,14 @@ export function InteractiveWorkbenchPanel({
     scope: { destination: string } | { secretName: string },
   ) {
     if ("destination" in scope) {
-      await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(
+      await werkli.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(
         workspaceId,
         cmd.request.analysisSessionId,
         cmd.id,
         { ...scope, expectedDigest: cmd.digest },
       );
     } else {
-      await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(
+      await werkli.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(
         workspaceId,
         cmd.request.analysisSessionId,
         cmd.id,
@@ -1454,7 +1454,7 @@ export function InteractiveWorkbenchPanel({
       ? (thread?.applicationSourceGeneration ?? 1)
       : undefined,
   });
-  const remotePrs = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+  const remotePrs = werkli.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
     omitUndefined({
       ...threadSource,
@@ -1479,7 +1479,7 @@ export function InteractiveWorkbenchPanel({
     thread?.status === "active" &&
     repositoryKind !== "context";
   const evidence =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence(
       workspaceId,
       thread?.id ?? "",
       {
@@ -1524,7 +1524,7 @@ export function InteractiveWorkbenchPanel({
         ),
     );
   const singlePullRequest = primaryPullRequest ?? linkedPullRequests[0];
-  const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
+  const reviewsQuery = werkli.useGetApiWorkspacesWorkspaceIdCodeReviews(
     workspaceId,
     omitUndefined({
       ...threadSource,
@@ -1624,7 +1624,7 @@ export function InteractiveWorkbenchPanel({
 
   const findingComposerCheck = useMutation({
     mutationFn: ({ findingId, head }: { findingId: string; head: string }) =>
-      concord.getApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
+      werkli.getApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
         workspaceId,
         findingId,
         { head },
@@ -1703,13 +1703,13 @@ export function InteractiveWorkbenchPanel({
     setDiffMode(undefined);
   }
 
-  const reviewPr = concord.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
+  const reviewPr = werkli.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
     mutation: {
       onSuccess: async (review) => {
         setSelectedReviewId(review.id);
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
               workspaceId,
             ),
         });
@@ -1763,7 +1763,7 @@ export function InteractiveWorkbenchPanel({
   }
 
   const updateThread =
-    concord.usePatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
+    werkli.usePatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
       mutation: {
         onError: (error) => {
           if (error.code === "thread_changed") void refreshThreadDetail();
@@ -1806,7 +1806,7 @@ export function InteractiveWorkbenchPanel({
   }
 
   const deleteThread =
-    concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
+    werkli.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
       mutation: {
         onError: (error) =>
           toast({
@@ -1967,7 +1967,7 @@ export function InteractiveWorkbenchPanel({
     };
   }, [activeId, canEditRun, currentUserId, recoveryScope, workspaceId]);
   const sendMessage =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({
       mutation: {
         retry: (count, error) =>
           count === 0 &&
@@ -2064,7 +2064,7 @@ export function InteractiveWorkbenchPanel({
               ? [
                   client.invalidateQueries({
                     queryKey:
-                      concord.getGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdQueryKey(
+                      werkli.getGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdQueryKey(
                         workspaceId,
                         variables.data.finding.findingId,
                       ),
@@ -2184,7 +2184,7 @@ export function InteractiveWorkbenchPanel({
   }
 
   const abortRun =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort({
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort({
       mutation: {
         onSuccess: async () => {
           await client.invalidateQueries({ queryKey: detailKey });
@@ -2193,7 +2193,7 @@ export function InteractiveWorkbenchPanel({
     });
 
   const compactThread =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact({
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact({
       mutation: {
         onError: (error) =>
           toast({
@@ -2211,7 +2211,7 @@ export function InteractiveWorkbenchPanel({
     });
 
   const resetThread =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReset({
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReset({
       mutation: {
         onError: (error) =>
           toast({
@@ -2237,16 +2237,16 @@ export function InteractiveWorkbenchPanel({
       setResetHandoff("");
       setResetDialogOpen(true);
     }
-    window.addEventListener("concord:workbench-reset-context", onResetCommand);
+    window.addEventListener("werkli:workbench-reset-context", onResetCommand);
     return () =>
       window.removeEventListener(
-        "concord:workbench-reset-context",
+        "werkli:workbench-reset-context",
         onResetCommand,
       );
   }, [canEditRun, thread]);
 
   const retryThread =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry({
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry({
       mutation: {
         onError: (error) =>
           toast({
@@ -2315,7 +2315,7 @@ export function InteractiveWorkbenchPanel({
   };
 
   const pushPr =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr({
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr({
       mutation: {
         onError: (error) =>
           toast({
@@ -2332,7 +2332,7 @@ export function InteractiveWorkbenchPanel({
             client.invalidateQueries({ queryKey: detailKey }),
             client.invalidateQueries({
               queryKey:
-                concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(
+                werkli.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(
                   workspaceId,
                 ),
             }),
@@ -3463,7 +3463,7 @@ export function InteractiveWorkbenchPanel({
                         const evidence = task.pullRequestUrl
                           ? browserForgeUrl(task.pullRequestUrl)
                           : task.sessionId
-                            ? concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUrl(
+                            ? werkli.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUrl(
                                 workspaceId,
                                 task.sessionId,
                               )
@@ -3910,7 +3910,7 @@ export function InteractiveWorkbenchPanel({
                               const author = turn.item.author;
                               const turnImages = (turn.item.images ?? []).map(
                                 (img, idx) => ({
-                                  src: concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexUrl(
+                                  src: werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexUrl(
                                     workspaceId,
                                     thread.id,
                                     turn.item.id,
@@ -3923,7 +3923,7 @@ export function InteractiveWorkbenchPanel({
                                 turn.item.attachments ?? []
                               ).map((att) => ({
                                 ...att,
-                                href: concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdUrl(
+                                href: werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdUrl(
                                   workspaceId,
                                   thread.id,
                                   att.id,
@@ -4427,7 +4427,7 @@ export function InteractiveWorkbenchPanel({
                               })
                         }
                         onPrivateDecision={(cmd, decision) =>
-                          concord
+                          werkli
                             .postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrivateRequestsCommandId(
                               workspaceId,
                               cmd.privateRequest!.threadId,

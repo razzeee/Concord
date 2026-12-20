@@ -217,7 +217,7 @@ export function checkBoundaries(root, requiredRoots = []) {
             : ref.text;
         if (
           target === ref.text &&
-          (/^(\.|@concord\/|@\/|#|\/)/.test(target) ||
+          (/^(\.|@werkli\/|@\/|#|\/)/.test(target) ||
             Object.keys(options.paths).some((pattern) =>
               matchesGlob(target, pattern.replace("*", "**")),
             ))

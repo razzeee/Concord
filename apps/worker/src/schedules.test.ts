@@ -13,9 +13,9 @@ import {
   workspaceScheduleRuns,
   workspaceSchedules,
   workspaces,
-} from "@concord/database";
-import { encryptRepositoryCredential } from "@concord/git";
-import { bootstrapAdministrator } from "@concord/auth";
+} from "@werkli/database";
+import { encryptRepositoryCredential } from "@werkli/git";
+import { bootstrapAdministrator } from "@werkli/auth";
 import { sweepDueSchedules } from "./schedules.js";
 
 const url = process.env.TEST_DATABASE_URL;

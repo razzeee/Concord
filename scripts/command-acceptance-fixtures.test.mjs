@@ -15,7 +15,7 @@ test(
       received.push({
         path: req.url,
         body,
-        signature: req.headers["x-concord-signature"],
+        signature: req.headers["x-werkli-signature"],
       });
       res.setHeader("content-type", "application/json");
       res.end(
@@ -55,8 +55,8 @@ test(
       const execution = fetch(`${url}/commands/executions`, {
         method: "POST",
         headers: {
-          "x-concord-signature": "unchanged-execution",
-          "x-concord-body-sha256": "hash",
+          "x-werkli-signature": "unchanged-execution",
+          "x-werkli-body-sha256": "hash",
         },
         body,
       });
@@ -67,8 +67,8 @@ test(
           await fetch(`${url}/commands/executions/${foreign}/cancel`, {
             method: "POST",
             headers: {
-              "x-concord-signature": "foreign",
-              "x-concord-body-sha256": "hash",
+              "x-werkli-signature": "foreign",
+              "x-werkli-body-sha256": "hash",
             },
             body: "{}",
           })
@@ -80,8 +80,8 @@ test(
           await fetch(`${url}/commands/executions/${id}/cancel`, {
             method: "POST",
             headers: {
-              "x-concord-signature": "unchanged-cancel",
-              "x-concord-body-sha256": "hash",
+              "x-werkli-signature": "unchanged-cancel",
+              "x-werkli-body-sha256": "hash",
             },
             body: "{}",
           })

@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { createSession, sessionCookieName } from "@concord/auth";
+import { createSession, sessionCookieName } from "@werkli/auth";
 import {
   createDatabase,
   migrateDatabase,
   users,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   afterAll,
   afterEach,
@@ -21,7 +21,7 @@ import { discoverCatalog } from "./remote-catalog.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 
-test("catalog discovery keeps the MCP client identifier separate from its title", async () => {
+test("catalog discovery identifies the MCP client as Werkli", async () => {
   const send = vi.fn(async () => ({ tools: [] }));
   await discoverCatalog(
     {
@@ -40,7 +40,7 @@ test("catalog discovery keeps the MCP client identifier separate from its title"
     "initialize",
     1,
     expect.objectContaining({
-      clientInfo: { name: "Concord", title: "Werkli", version: "1" },
+      clientInfo: { name: "Werkli", title: "Werkli", version: "1" },
     }),
   );
 });
@@ -230,8 +230,9 @@ describe.skipIf(!databaseUrl)("Remote MCP catalog", () => {
       (await app.inject({ url, headers: { cookie: engineer } })).statusCode,
     ).toBe(403);
   });
-  test("Werkli access tokens cannot be used as remote credentials", async () => {
-    for (const prefix of ["concord_pat_", "concord_mcp_"]) {
+  test.each(["werkli_pat_", "werkli_mcp_", "concord_pat_", "concord_mcp_"])(
+    "rejects %s tokens as remote credentials",
+    async (prefix) => {
       const credential = `${prefix}${"a".repeat(48)}`;
       const result = await app.inject({
         method: "POST",
@@ -241,8 +242,8 @@ describe.skipIf(!databaseUrl)("Remote MCP catalog", () => {
       });
       expect(result.statusCode).toBe(400);
       expect(result.body).not.toContain(credential);
-    }
-  });
+    },
+  );
   test("testing sends only MCP discovery requests, never trusts hints or exposes the session", async () => {
     const calls = peer([tool]);
     const { id } = await create();

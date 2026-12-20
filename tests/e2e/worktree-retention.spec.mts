@@ -14,7 +14,7 @@ test("worktree cleanup removes the expired orphan and preserves the retained thr
     !workspace ||
       !database ||
       database !== process.env.DATABASE_URL ||
-      !process.env.CONCORD_WORKTREE_ROOT,
+      !process.env.WERKLI_WORKTREE_ROOT,
     "Requires a disposable API worktree root, indexed Git repo, and workspace administrator",
   );
   const req = createRequire(`${process.cwd()}/apps/api/package.json`);

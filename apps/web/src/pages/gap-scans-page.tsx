@@ -17,7 +17,7 @@ import {
   PlusIcon,
   ScanSearchIcon,
 } from "lucide-react";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { gapDetail } from "@/lib/artifact-navigation";
 import {
   canScanGaps,
@@ -39,7 +39,7 @@ import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 import { cn } from "@/lib/utils";
 import { isUuid, useWorkspaceRoute } from "@/lib/workspace-route";
 
-type Scan = concord.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult;
+type Scan = werkli.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult;
 type Selection = NonNullable<Scan["selection"]>;
 const coverage: Record<string, string> = {
   design_unavailable: "Designs unavailable",
@@ -189,7 +189,7 @@ function SetupPreview({
   setup: GapScanSetup | undefined;
 }) {
   const { mutate, data, error } =
-    concord.usePostApiWorkspacesWorkspaceIdGapScansPreview();
+    werkli.usePostApiWorkspacesWorkspaceIdGapScansPreview();
   useEffect(() => {
     mutate({
       workspaceId,
@@ -238,7 +238,7 @@ function GapScanScopeForm({
   setup,
 }: {
   workspaceId: string;
-  initial: concord.PostApiWorkspacesWorkspaceIdGapScansPreviewMutationResult;
+  initial: werkli.PostApiWorkspacesWorkspaceIdGapScansPreviewMutationResult;
   setup: GapScanSetup | undefined;
 }) {
   const { workspaceSlug } = useWorkspaceRoute();
@@ -258,12 +258,12 @@ function GapScanScopeForm({
   });
   const [original] = useState(input);
   const { mutate, data, variables, error } =
-    concord.usePostApiWorkspacesWorkspaceIdGapScansPreview();
-  const start = concord.usePostApiWorkspacesWorkspaceIdGapScans({
+    werkli.usePostApiWorkspacesWorkspaceIdGapScansPreview();
+  const start = werkli.usePostApiWorkspacesWorkspaceIdGapScans({
     mutation: {
       onSuccess: (scan) => {
         queryClient.setQueryData(
-          concord.getGetApiWorkspacesWorkspaceIdGapScansScanIdQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdGapScansScanIdQueryKey(
             workspaceId,
             scan.id,
           ),
@@ -271,7 +271,7 @@ function GapScanScopeForm({
         );
         void queryClient.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdGapScansQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdGapScansQueryKey(workspaceId),
         });
       },
     },
@@ -683,7 +683,7 @@ function ScanDetails({ scanId }: { scanId: string }) {
   const queryClient = useQueryClient();
   const history = useGapScanHistory(workspaceId, true);
   const entry = history.data?.find((scan) => scan.id === scanId);
-  const detail = concord.useGetApiWorkspacesWorkspaceIdGapScansScanId(
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdGapScansScanId(
     workspaceId,
     scanId,
     {
@@ -696,14 +696,14 @@ function ScanDetails({ scanId }: { scanId: string }) {
       },
     },
   );
-  const cancel = concord.usePostApiWorkspacesWorkspaceIdGapScansScanIdCancel();
-  const retry = concord.usePostApiWorkspacesWorkspaceIdGapScansScanIdRetry();
+  const cancel = werkli.usePostApiWorkspacesWorkspaceIdGapScansScanIdCancel();
+  const retry = werkli.usePostApiWorkspacesWorkspaceIdGapScansScanIdRetry();
   const scan = detail.data;
   const mutationError = cancel.error ?? retry.error;
   function refreshHistory() {
     void queryClient.invalidateQueries({
       queryKey:
-        concord.getGetApiWorkspacesWorkspaceIdGapScansQueryKey(workspaceId),
+        werkli.getGetApiWorkspacesWorkspaceIdGapScansQueryKey(workspaceId),
     });
   }
   if (detail.error) return <ErrorAlert message={detail.error.message} />;
@@ -770,7 +770,7 @@ function ScanDetails({ scanId }: { scanId: string }) {
                       {
                         onSuccess: (result) => {
                           queryClient.setQueryData(
-                            concord.getGetApiWorkspacesWorkspaceIdGapScansScanIdQueryKey(
+                            werkli.getGetApiWorkspacesWorkspaceIdGapScansScanIdQueryKey(
                               workspaceId,
                               result.id,
                             ),
@@ -875,7 +875,7 @@ function ScanDetails({ scanId }: { scanId: string }) {
 
 function ScanFindings({ scanId }: { scanId: string }) {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
-  const findings = concord.useGetApiWorkspacesWorkspaceIdGaps(
+  const findings = werkli.useGetApiWorkspacesWorkspaceIdGaps(
     workspaceId,
     { scanId },
     { query: { retry: false } },

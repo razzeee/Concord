@@ -1,9 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { sql } from "drizzle-orm";
-import type {
-  createDatabase,
-  repositoryAccessSources,
-} from "@concord/database";
+import type { createDatabase, repositoryAccessSources } from "@werkli/database";
 import {
   createGitForgeProvider,
   decryptRepositoryCredential,
@@ -11,7 +8,7 @@ import {
   type GitForgeCoreProvider,
   type GitForgeProviderType,
   type GitForgeRepository,
-} from "@concord/git";
+} from "@werkli/git";
 
 type Executor = Pick<ReturnType<typeof createDatabase>["db"], "execute">;
 type Source = typeof repositoryAccessSources.$inferSelect;

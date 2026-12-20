@@ -1,5 +1,5 @@
 {
-  "name": "@concord/penpot",
+  "name": "@werkli/penpot",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -29,8 +29,8 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "@concord/contracts": "workspace:*",
-    "@concord/database": "workspace:*",
+    "@werkli/contracts": "workspace:*",
+    "@werkli/database": "workspace:*",
     "@modelcontextprotocol/sdk": "1.30.0",
     "drizzle-orm": "^0.44.5"
   }

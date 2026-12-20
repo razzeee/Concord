@@ -1,9 +1,9 @@
 import { useHotkey } from "@tanstack/react-hotkeys";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { PaletteIcon, SearchIcon } from "lucide-react";
-import type { Capability, Session, WorkspaceAction } from "@concord/contracts";
+import type { Capability, Session, WorkspaceAction } from "@werkli/contracts";
 import { toast } from "@/components/ui/toast";
 import { BUILTIN_THEMES } from "@/theme/palettes";
 import { useAccountTheme } from "@/theme/use-account-theme";
@@ -96,7 +96,7 @@ export function CommandPalette({
   });
   const { workspaceSlug, threadNumber } = useParams({ strict: false });
   const navigate = useNavigate();
-  const workspaces = concord.useGetApiWorkspaces({
+  const workspaces = werkli.useGetApiWorkspaces({
     query: {
       enabled: open || Boolean(workspaceSlug),
     },
@@ -119,7 +119,7 @@ export function CommandPalette({
     ),
   );
   const createStory = useCreateStoryDraft(workspace?.id);
-  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+  const repositories = werkli.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId ?? "",
     {
       query: {
@@ -132,7 +132,7 @@ export function CommandPalette({
   const storySourceReady = repositories.data?.some(
     (repo) => repo.kind === "context" && repo.revision,
   );
-  const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const artifacts = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId ?? "",
     undefined,
     {
@@ -141,7 +141,7 @@ export function CommandPalette({
       },
     },
   );
-  const drafts = concord.useGetApiWorkspacesWorkspaceIdDrafts(
+  const drafts = werkli.useGetApiWorkspacesWorkspaceIdDrafts(
     workspaceId ?? "",
     undefined,
     {
@@ -150,7 +150,7 @@ export function CommandPalette({
       },
     },
   );
-  const threads = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+  const threads = werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
     workspaceId ?? "",
     undefined,
     {
@@ -170,7 +170,7 @@ export function CommandPalette({
         )
       : undefined;
   const activeThreadDetail =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
       workspaceId ?? "",
       listedThread?.id ?? threadNumber ?? "",
       {
@@ -342,7 +342,7 @@ export function CommandPalette({
                   onSelect={() => {
                     setOpen(false);
                     window.dispatchEvent(
-                      new CustomEvent("concord:workbench-reset-context"),
+                      new CustomEvent("werkli:workbench-reset-context"),
                     );
                   }}
                 >

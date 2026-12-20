@@ -44,19 +44,19 @@ test("published Compose installation and legacy upgrade", (t) => {
     ).services;
 
   const revision = "a".repeat(40);
-  assert.throws(() => init("latest", "concord.example.org"));
+  assert.throws(() => init("latest", "werkli.example.org"));
   assert.throws(() => init(revision, "example.org\nCOOKIE_SECURE=false"));
-  assert.equal(init(revision, "concord.example.org").length, 0);
+  assert.equal(init(revision, "werkli.example.org").length, 0);
   const original = readFileSync(file, "utf8");
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.throws(() => init("latest"));
   assert.equal(readFileSync(file, "utf8"), original);
   const services = config();
-  assert.equal(services.web.image, `ghcr.io/razzeee/concord-web:${revision}`);
+  assert.equal(services.web.image, `ghcr.io/razzeee/werkli-web:${revision}`);
   const api = services.api.environment;
-  assert.equal(api.WEB_ORIGIN, "https://concord.example.org");
+  assert.equal(api.WEB_ORIGIN, "https://werkli.example.org");
   assert.equal(api.COOKIE_SECURE, "true");
-  assert.equal(api.CONCORD_REGISTRATION_MODE, "closed");
+  assert.equal(api.WERKLI_REGISTRATION_MODE, "closed");
   for (const service of Object.values(services)) {
     for (const port of service.ports ?? [])
       assert.equal(port.host_ip, "127.0.0.1");
@@ -65,7 +65,7 @@ test("published Compose installation and legacy upgrade", (t) => {
   assert.match(password, /^[0-9a-f]{64}$/);
   assert.equal(
     api.DATABASE_URL,
-    `postgres://concord:${password}@postgres:5432/concord`,
+    `postgres://werkli:${password}@postgres:5432/werkli`,
   );
   assert.equal(services.worker.environment.DATABASE_URL, api.DATABASE_URL);
   assert.equal(services.runner.environment.DATABASE_URL, undefined);
@@ -96,7 +96,7 @@ test("published Compose installation and legacy upgrade", (t) => {
   assert.equal(legacy.postgres.ports[0].published, "15432");
   assert.equal(
     legacy.api.environment.DATABASE_URL,
-    "postgres://concord:concord@postgres:5432/concord",
+    "postgres://werkli:@postgres:5432/werkli",
   );
   assert.equal(
     legacy.worker.environment.DATABASE_URL,

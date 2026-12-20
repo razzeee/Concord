@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
-import * as interactive from "@concord/agents/interactive";
-import { createSession, sessionCookieName } from "@concord/auth";
+import * as interactive from "@werkli/agents/interactive";
+import { createSession, sessionCookieName } from "@werkli/auth";
 import {
   auditEvents,
   createDatabase,
@@ -16,7 +16,7 @@ import {
   workspaceAgentProfiles,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
@@ -905,7 +905,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           url: `/api/workspaces/${workspaceId}/workbench/threads`,
           headers: { cookie: readerCookie },
         });
-        expect(rail.headers["x-concord-next-cursor"]).toBeDefined();
+        expect(rail.headers["x-werkli-next-cursor"]).toBeDefined();
         expect(rail.json()).not.toContainEqual(
           expect.objectContaining({ id: historical.id }),
         );

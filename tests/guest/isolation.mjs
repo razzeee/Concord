@@ -47,7 +47,7 @@ export async function checkIsolation(root, image) {
   const other = join(root, "another-workspace");
   mkdirSync(other);
   writeFileSync(join(other, "private"), randomUUID());
-  process.env.CONCORD_CREDENTIAL_CANARY = randomUUID();
+  process.env.WERKLI_CREDENTIAL_CANARY = randomUUID();
   const controller = new AbortController();
   try {
     const guest = await openCommandGuest(
@@ -69,9 +69,9 @@ export async function checkIsolation(root, image) {
         assert.equal(read("/sys/fs/cgroup/concord/command/cgroup.procs"),String(process.pid));
         for(const [file,value] of Object.entries({"cpu.max":"100000 100000","memory.max":"536870912","memory.swap.max":"0","pids.max":"128"}))
           assert.equal(read("/sys/fs/cgroup/concord/command/"+file),value);
-        assert.equal(process.env.CONCORD_CREDENTIAL_CANARY,undefined);
-        assert.equal(process.env.CONCORD_DESTINATION_SOCKET,undefined);
-        assert.equal(process.env.CONCORD_SECRET_FILE,undefined);
+        assert.equal(process.env.WERKLI_CREDENTIAL_CANARY,undefined);
+        assert.equal(process.env.WERKLI_DESTINATION_SOCKET,undefined);
+        assert.equal(process.env.WERKLI_SECRET_FILE,undefined);
         assert.equal(read("story"),"approved");
         for(const path of process.argv.slice(1)) assert(!fs.existsSync(path),path);
         assert.deepEqual(fs.readdirSync("/sys/class/net"),["lo"]);
@@ -138,7 +138,7 @@ export async function checkIsolation(root, image) {
     }
   } finally {
     server.close();
-    delete process.env.CONCORD_CREDENTIAL_CANARY;
+    delete process.env.WERKLI_CREDENTIAL_CANARY;
   }
   const context = join(root, "context");
   mkdirSync(context);

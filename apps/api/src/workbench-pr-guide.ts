@@ -1,10 +1,10 @@
-import type { PrGuide } from "@concord/contracts";
+import type { PrGuide } from "@werkli/contracts";
 import {
   codeReviewFindings as findings,
   codeReviews as reviews,
   type createDatabase,
-} from "@concord/database";
-import type { GitForgeProvider, GitForgeOperations } from "@concord/git";
+} from "@werkli/database";
+import type { GitForgeProvider, GitForgeOperations } from "@werkli/git";
 import { and, eq } from "drizzle-orm";
 
 export async function inspectLinkedPull(

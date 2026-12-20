@@ -1,4 +1,4 @@
-import type { CommandPreparationFailureReason } from "@concord/contracts";
+import type { CommandPreparationFailureReason } from "@werkli/contracts";
 
 export class CommandSourceError extends Error {
   constructor(

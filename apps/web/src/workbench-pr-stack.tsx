@@ -8,7 +8,7 @@ import {
   GitPullRequestIcon,
   GripVerticalIcon,
 } from "lucide-react";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -89,13 +89,13 @@ export function WorkbenchPrStack({
   const dragVersion = useRef<number | undefined>(undefined);
   const client = useQueryClient();
   const stack =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack(
       workspaceId,
       threadId,
       { query: { enabled: open, retry: false, refetchInterval: 15000 } },
     );
   const edit =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack({
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStack({
       mutation: {
         onSuccess: async (data, variables) => {
           await client.cancelQueries({ queryKey: stack.queryKey });
@@ -104,7 +104,7 @@ export function WorkbenchPrStack({
           );
           void client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
                 workspaceId,
                 threadId,
               ),

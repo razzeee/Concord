@@ -1,12 +1,12 @@
 import { and, eq } from "drizzle-orm";
-import type { createDatabase } from "@concord/database";
-import { piDurableOperations } from "@concord/database/schema";
+import type { createDatabase } from "@werkli/database";
+import { piDurableOperations } from "@werkli/database/schema";
 import {
   parsePiDurableTurn,
   PiDurableDriverError,
   type PiDurableJournal,
   type PiDurableTurn,
-} from "@concord/agents/pi-durable";
+} from "@werkli/agents/pi-durable";
 type Database = ReturnType<typeof createDatabase>["db"];
 
 /** Owns a checkpoint only; admission and runtime leases belong to orchestration. */

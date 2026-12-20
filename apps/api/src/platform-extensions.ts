@@ -1,3 +1,4 @@
+import { configuredWorktreeRoot } from "./worktree-root.js";
 import {
   canRecordCodeReview,
   insertCodeReview,
@@ -12,7 +13,7 @@ import {
   latestRunnerEvent,
 } from "./runner-turns.js";
 import { retainParkedQuestion, retainedHistory } from "./workbench-history.js";
-import type { runnerTurnSchema } from "@concord/contracts";
+import type { runnerTurnSchema } from "@werkli/contracts";
 import { disclosureDigest } from "./schedule-disclosures.js";
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
 import { writeWorkbenchCommitMessage } from "./workbench-commit-message.js";
@@ -74,7 +75,7 @@ import {
   workbenchPushPin,
   pushInput,
 } from "./workbench-actions.js";
-import type { SessionUser } from "@concord/auth";
+import type { SessionUser } from "@werkli/auth";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { queueBrowserCheck } from "./browser-check-command.js";
 import {
@@ -94,7 +95,7 @@ import {
   pullRequestsQuerySchema,
 } from "./http-contracts.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { registerScheduleExternalRoutes } from "./schedule-external-routes.js";
 import { createReadStream, existsSync } from "node:fs";
 import { withThreadMutation } from "./workbench-thread-lock.js";
@@ -134,7 +135,6 @@ import {
   reviewPullRequestBody,
 } from "./implementation-mismatches.js";
 import {
-  agentsViewArchiveRoot,
   syncRunnerTranscripts,
   syncReviewTranscripts,
 } from "./agentsview-archive.js";
@@ -157,7 +157,7 @@ import {
   sql,
   gte,
 } from "drizzle-orm";
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import { workbenchPreviews } from "./workbench-preview.js";
 import {
   getSessionContext,
@@ -165,7 +165,7 @@ import {
   repositoryWriteAccess,
   verifyRepositoryAccess,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   omitUndefined,
   agentProfileSchema,
@@ -263,7 +263,7 @@ import {
   type WorkbenchPermissionMode,
   type WorkspaceAccessTokenScope,
   type WorkspaceAction,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -317,13 +317,13 @@ import {
   workspaceAvailable,
   webSearchSettings,
   loadEnabledAgentProfiles,
-} from "@concord/database";
-import type { PenpotObject } from "@concord/penpot";
+} from "@werkli/database";
+import type { PenpotObject } from "@werkli/penpot";
 import {
   loadWorkspaceDesignContext,
   reviewedDesignMappings,
   storyDesignLinkForArtifact,
-} from "@concord/penpot/design-context";
+} from "@werkli/penpot/design-context";
 import {
   completeStoryMockup,
   lockedPenpotDestination,
@@ -354,7 +354,8 @@ import { readAiUsage } from "./ai-usage.js";
 import { ContextSkills, ContextSkillConflict } from "./context-skills.js";
 import {
   authenticateWorkspaceAccessToken,
-  isWorkspaceAccessTokenBearer,
+  isWorkspaceTokenBearer,
+  issueWorkspaceToken,
 } from "./workspace-access-token-auth.js";
 import {
   type ScheduleRouteDependencies,
@@ -401,13 +402,13 @@ import {
   listThreadCommandGrants,
   recordCommandRequest,
   revokeThreadCommandGrant,
-} from "@concord/commands";
-import { requestCommandCancellation } from "@concord/commands/execution";
+} from "@werkli/commands";
+import { requestCommandCancellation } from "@werkli/commands/execution";
 import {
   retainWorkbenchCapture,
   type CommandArtifactStore,
-} from "@concord/commands/artifact-store";
-import { readCommandReceipts } from "@concord/commands/receipts";
+} from "@werkli/commands/artifact-store";
+import { readCommandReceipts } from "@werkli/commands/receipts";
 import {
   commandLimits,
   privateCommandDecisionSchema,
@@ -419,7 +420,7 @@ import {
   isTerminalWorkbenchCommandStatus,
   type CommandReceipt,
   type WorkbenchCommandResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { z, ZodError } from "zod";
 import {
   createWorktreeExecutionEnv,
@@ -446,13 +447,13 @@ import {
   type InteractiveMcpActor,
   type InteractiveMcpTool,
   type InteractiveThreadView,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   createConfiguredModels,
   generateModelText,
   piDurableAdapterName,
   piDurableVersion,
-} from "@concord/agents/pi-durable";
+} from "@werkli/agents/pi-durable";
 import {
   concordCommitAuthor,
   createGitForgeProvider,
@@ -472,13 +473,13 @@ import {
   ExternalResponseTooLargeError,
   ImportSecurityError,
   parseGitForgeType,
-} from "@concord/git";
+} from "@werkli/git";
 import {
   workbenchProfileRestriction,
   decideAnalysisRead,
   decideBrowserCheckRead,
   decideWorkspaceAction,
-} from "@concord/policy";
+} from "@werkli/policy";
 import {
   createContextTargetResolver,
   editableArtifact,
@@ -486,11 +487,11 @@ import {
   storyCriterionPassages,
   parseContextSnapshot,
   renderContextArtifact,
-} from "@concord/context";
+} from "@werkli/context";
 import {
   applyStoryEdit,
   editableArtifactFields,
-} from "@concord/context/editable";
+} from "@werkli/context/editable";
 import {
   compareRequirement,
   requirementVersions,
@@ -514,12 +515,16 @@ import {
   pinWorkbenchCommandApplication,
   threadApplicationRun,
 } from "./workbench-context.js";
-import { requirementImpactSelectionSchema } from "@concord/contracts";
+import { requirementImpactSelectionSchema } from "@werkli/contracts";
 
 type WorkspaceAccess = NonNullable<
   Awaited<ReturnType<typeof loadWorkspaceAccess>>
 >;
 type Database = ReturnType<typeof createDatabase>["db"];
+
+function implementationBranch(slug: string, threadId: string) {
+  return `werkli/impl-${slug}-${threadId.slice(0, 6)}`;
+}
 
 function implementationSlug(value: string) {
   return (
@@ -1035,7 +1040,7 @@ export function registerPlatformExtensionRoutes(
         : "workspace.view";
 
     const authHeader = request.headers.authorization;
-    if (isWorkspaceAccessTokenBearer(authHeader)) {
+    if (isWorkspaceTokenBearer(authHeader, "pat")) {
       if (!patScope) {
         await reply.code(401).send({
           error: {
@@ -1073,10 +1078,7 @@ export function registerPlatformExtensionRoutes(
 
     let user = await requestUser(db, request);
     if (!user && allowBearerMcp) {
-      if (
-        typeof authHeader === "string" &&
-        authHeader.startsWith("Bearer concord_mcp_")
-      ) {
+      if (authHeader && isWorkspaceTokenBearer(authHeader, "mcp")) {
         const raw = authHeader.slice("Bearer ".length).trim();
         const tokenHash = createHash("sha256").update(raw).digest("hex");
         const [tokenRow] = await db
@@ -1606,7 +1608,7 @@ export function registerPlatformExtensionRoutes(
         `Connect a Git forge to submit ${subject} for review.`,
       );
     const operationId = crypto.randomUUID();
-    const branch = `concord/${subject}-${operationId}`;
+    const branch = `werkli/${subject}-${operationId}`;
     return db.transaction(async (tx) => {
       if (!skills) {
         const access = await loadWorkspaceAccess(
@@ -1832,7 +1834,11 @@ export function registerPlatformExtensionRoutes(
           const pr = await provider
             .getPullRequest(repo.fullName, number)
             .catch(() => null);
-          if (!pr || pr.headRef !== `concord/skills-${metadata.operationId}`) {
+          if (
+            !pr ||
+            (pr.headRef !== `werkli/skills-${metadata.operationId}` &&
+              pr.headRef !== `concord/skills-${metadata.operationId}`)
+          ) {
             return typeof metadata.pullRequestUrl === "string"
               ? { number, url: metadata.pullRequestUrl, state: "unavailable" }
               : null;
@@ -6115,7 +6121,10 @@ export function registerPlatformExtensionRoutes(
             ),
             inArray(
               sql<string>`regexp_replace(${branch}, '-[0-9a-f]{6}$', '')`,
-              slugs.map((slug) => `concord/impl-${slug}`),
+              slugs.flatMap((slug) => [
+                `werkli/impl-${slug}`,
+                `concord/impl-${slug}`,
+              ]),
             ),
           ),
         ),
@@ -6647,7 +6656,7 @@ export function registerPlatformExtensionRoutes(
     tx: CheckTransaction,
     workspaceId: string,
     application:
-      import("@concord/contracts").BrowserCheckProposal["application"] | null,
+      import("@werkli/contracts").BrowserCheckProposal["application"] | null,
   ) {
     if (!application)
       return {
@@ -10363,8 +10372,7 @@ export function registerPlatformExtensionRoutes(
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 36) || "task";
-    const branch =
-      body.branch?.trim() || `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+    const branch = body.branch?.trim() || implementationBranch(slug, threadId);
 
     const forgejoToken = decryptRepositoryCredential(
       forgejo.apiTokenEncrypted,
@@ -14501,7 +14509,7 @@ export function registerPlatformExtensionRoutes(
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 32) || "session";
-    const branch = `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+    const branch = implementationBranch(slug, threadId);
 
     const forgejoToken = decryptRepositoryCredential(
       forgejo.apiTokenEncrypted,
@@ -14639,10 +14647,10 @@ export function registerPlatformExtensionRoutes(
           sessions.length +
           (await syncRunnerTranscripts(
             db,
-            agentsViewArchiveRoot(),
+            configuredWorktreeRoot(),
             ctx.workspaceId,
           )) +
-          syncReviewTranscripts(agentsViewArchiveRoot(), ctx.workspaceId),
+          syncReviewTranscripts(configuredWorktreeRoot(), ctx.workspaceId),
       };
     },
   );
@@ -15859,9 +15867,7 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       requireWritableWorkspace(ctx.access);
       const input = createMcpTokenSchema.parse(request.body);
-      const secret = `concord_mcp_${randomBytes(24).toString("hex")}`;
-      const tokenPrefix = secret.slice(0, 18);
-      const tokenHash = createHash("sha256").update(secret).digest("hex");
+      const { secret, tokenPrefix, tokenHash } = issueWorkspaceToken("mcp");
       const created = await db.transaction(async (tx) => {
         requireWritableWorkspace(
           await requireCurrentWorkspaceActor(
@@ -15995,9 +16001,7 @@ export function registerPlatformExtensionRoutes(
           "Token expiry date must be in the future",
         );
       }
-      const secret = `concord_pat_${randomBytes(24).toString("hex")}`;
-      const tokenPrefix = secret.slice(0, 18);
-      const tokenHash = createHash("sha256").update(secret).digest("hex");
+      const { secret, tokenPrefix, tokenHash } = issueWorkspaceToken("pat");
       const created = await db.transaction(async (tx) => {
         requireWritableWorkspace(
           await requireCurrentWorkspaceActor(
@@ -18461,7 +18465,7 @@ export function registerPlatformExtensionRoutes(
           protocolVersion: "2025-03-26",
           capabilities: { tools: {} },
           serverInfo: {
-            name: "concord-mcp",
+            name: "werkli-mcp",
             title: "Werkli MCP",
             version: "0.1.0",
           },
@@ -19015,7 +19019,7 @@ export function registerPlatformExtensionRoutes(
         (tool) => tool.name,
       ),
       ...workbenchActions.keys(),
-      "concord",
+      "werkli",
       "codemode",
       "tool_search",
       "read",

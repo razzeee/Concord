@@ -6,8 +6,8 @@ import {
   type PreviewStep,
   workbenchPreviewSchema,
   type WorkbenchPreview,
-} from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+} from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { EvidenceControls } from "@/components/workbench-evidence";
 import { Input } from "@/components/ui/input";
@@ -191,7 +191,7 @@ export function PreviewDialog({
     let expiry: number | undefined;
     try {
       const response =
-        await concord.postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview(
+        await werkli.postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreview(
           workspaceId,
           threadId,
           { signal: controller.signal },
@@ -231,7 +231,7 @@ export function PreviewDialog({
     )
       return;
     setPending(true);
-    void concord
+    void werkli
       .postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewStep(
         workspaceId,
         threadId,

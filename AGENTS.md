@@ -8,8 +8,8 @@ Werkli is a self-hosted workspace platform for canonical context product specs, 
 
 - **Git** owns published canonical context artifacts and application source code.
 - **PostgreSQL** owns users, sessions, workspaces, memberships, drafts, indexed metadata, audit events, `pg-boss` jobs, analysis session state, and Workbench thread metadata.
-- **Workbench execution journals** under `CONCORD_WORKTREE_ROOT` own Pi Durable conversation history, parked tool calls, and their signals. Recover a thread with its journal; its database row alone cannot resume a pending question.
-- **Local artifact storage** (`CONCORD_ARTIFACT_DIR`) owns Penpot snapshot documents, command worktree captures, and large outputs.
+- **Workbench execution journals** under `WERKLI_WORKTREE_ROOT` own Pi Durable conversation history, parked tool calls, and their signals. Recover a thread with its journal; its database row alone cannot resume a pending question.
+- **Local artifact storage** (`WERKLI_ARTIFACT_DIR`) owns Penpot snapshot documents, command worktree captures, and large outputs.
 
 Drafts and AI agent findings never become authoritative product knowledge merely by being saved or generated. Publication and review determine the authoritative revision.
 
@@ -34,7 +34,7 @@ Use brief animations to show what changed after a user action, such as advancing
 ## Ways to hurt yourself
 
 1. **Killing processes by pattern.** Never run `pkill -f`, `pgrep | kill`, or kill a PID matched by name or worktree string. Your own agent process has this worktree path in its argv, and other dev servers may be running. Kill only a PID you captured at spawn, or confirm `/proc/<pid>/cwd` matches this worktree.
-2. **Stale workspace package builds.** `apps/*` consume compiled outputs from `packages/*`, and `pnpm dev` builds `packages/*` first. After editing a package under `packages/`, rebuild it with `pnpm --filter @concord/<pkg> build` or `pnpm build` before expecting running apps or scripts to reflect the change.
+2. **Stale workspace package builds.** `apps/*` consume compiled outputs from `packages/*`, and `pnpm dev` builds `packages/*` first. After editing a package under `packages/`, rebuild it with `pnpm --filter @werkli/<pkg> build` or `pnpm build` before expecting running apps or scripts to reflect the change.
 3. **API contract drift.** When Fastify routes or Zod schemas in `apps/api` or `packages/contracts` change, regenerate the OpenAPI spec and Orval web client with `pnpm api:generate`. Never hand-edit generated files in `apps/web/src/api/`. Use Orval's hooks for API queries and mutations in React. Use its query options in route loaders and its query keys for cache updates. Use the generated request functions for calls outside React Query, including requests that keep secrets out of the cache.
 4. **Hardcoding dev origins.** Vite proxies `/api` and `/health` to `http://localhost:4100` in dev, and Nginx proxies them in Compose. Keep web API calls relative so local dev and Compose deployments both work.
 
@@ -53,10 +53,10 @@ See [README.md](README.md) for local setup, ports, and Compose profiles.
 
 ## Verifying
 
-- While writing code or fixing review findings, run the checks that cover each change: `pnpm --filter @concord/<pkg> check`, `pnpm --filter @concord/<pkg> test`, or `pnpm exec vitest run <file>`.
+- While writing code or fixing review findings, run the checks that cover each change: `pnpm --filter @werkli/<pkg> check`, `pnpm --filter @werkli/<pkg> test`, or `pnpm exec vitest run <file>`.
 - For code changes, run the full checks once on the final revision: `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, and `pnpm lint`. If API schemas changed, run `pnpm api:generate` before those checks. For documentation-only changes, check the formatting of the files you edited.
 - Run the suites that cover the affected areas:
-  - Database-backed API and worker integration: `TEST_DATABASE_URL=postgres://concord:concord@localhost:5432/concord pnpm test:integration`
+  - Database-backed API and worker integration: `TEST_DATABASE_URL=postgres://werkli:werkli@localhost:5432/werkli pnpm test:integration`
   - Browser flows: run `pnpm test:e2e <spec>` for each affected flow on desktop and narrow screens. Run `pnpm test:e2e` when a change affects behavior shared across flows.
   - Disposable live Penpot 2.19.5 qualification after `pnpm build`: `pnpm test:penpot`
   - Pinned KVM image and disposable `TEST_DATABASE_URL`: `pnpm test:isolation`, `pnpm test:acceptance`. For the full Compose stack use `pnpm test:acceptance:compose`.

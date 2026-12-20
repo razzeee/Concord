@@ -30,10 +30,10 @@ import {
   workspaceScheduleRuns,
   workspaceSchedules,
   workspaces,
-} from "@concord/database";
-import { bootstrapAdministrator } from "@concord/auth";
-import { encryptRepositoryCredential } from "@concord/git";
-import { commandLimits } from "@concord/contracts";
+} from "@werkli/database";
+import { bootstrapAdministrator } from "@werkli/auth";
+import { encryptRepositoryCredential } from "@werkli/git";
+import { commandLimits } from "@werkli/contracts";
 import { createApp } from "./app.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
 import * as workbench from "./interactive-workbench.js";
@@ -42,8 +42,8 @@ import {
   parseWorkbenchCommandLink,
   registerPlatformExtensionRoutes,
 } from "./platform-extensions.js";
-import type { InteractiveSessionHandle } from "@concord/agents/interactive";
-import * as interactive from "@concord/agents/interactive";
+import type { InteractiveSessionHandle } from "@werkli/agents/interactive";
+import * as interactive from "@werkli/agents/interactive";
 
 describe("parseWorkbenchCommandLink", () => {
   test("parses valid workbench:<threadId>:<taskId> links", () => {
@@ -111,7 +111,7 @@ describe("internal Workbench command notify auth", () => {
       url: `/api/internal/workbench/commands/${commandId}/notify`,
       headers: {
         authorization: `Bearer ${internalToken}`,
-        cookie: "concord_session=abc",
+        cookie: "werkli_session=abc",
       },
       payload: {},
     });

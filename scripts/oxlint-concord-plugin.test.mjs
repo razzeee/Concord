@@ -33,20 +33,17 @@ test("direct imports respect workspace boundaries", () => {
   const dir = mkdtempSync(join(tmpdir(), "concord-imports-"));
   try {
     for (const [workspace, source] of [
-      ["apps/web", 'export * from "@concord/reporting/node"'],
-      [
-        "apps/runner",
-        'export type { Account } from "@concord/database/schema"',
-      ],
-      ["packages/contracts", 'export * from "@concord/api"'],
-      ["packages/policy", 'export * from "@concord/auth"'],
+      ["apps/web", 'export * from "@werkli/reporting/node"'],
+      ["apps/runner", 'export type { Account } from "@werkli/database/schema"'],
+      ["packages/contracts", 'export * from "@werkli/api"'],
+      ["packages/policy", 'export * from "@werkli/auth"'],
       [
         "apps/api",
-        'export { createGitHubProvider as factory } from "@concord/git/github"',
+        'export { createGitHubProvider as factory } from "@werkli/git/github"',
       ],
       [
         "apps/worker",
-        'import * as git from "@concord/git"; git.createGitForgeProvider();',
+        'import * as git from "@werkli/git"; git.createGitForgeProvider();',
       ],
     ]) {
       mkdirSync(join(dir, workspace, "src"), { recursive: true });

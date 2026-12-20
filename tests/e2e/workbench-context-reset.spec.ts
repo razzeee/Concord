@@ -240,7 +240,7 @@ test("resets workbench context via thread menu and command palette", async ({
   );
   await page.keyboard.press("Escape");
   await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent("concord:workbench-reset-context")),
+    window.dispatchEvent(new CustomEvent("werkli:workbench-reset-context")),
   );
   await expect(resetDialog).toHaveCount(0);
   await page.getByRole("button", { name: "Switch agent profile" }).click();

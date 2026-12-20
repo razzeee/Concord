@@ -4,7 +4,7 @@ import {
   scheduleInstant,
   formatScheduleMinute,
   type ScheduleTriggerKind,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { ScheduleDisclosures } from "@/components/schedule-disclosures";
 import { ScheduleWebhook } from "@/components/schedule-webhook";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -51,7 +51,7 @@ import {
   usePostApiWorkspacesWorkspaceIdSchedulesScheduleIdResume,
   usePostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunNow,
   usePostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel,
-} from "@/api/generated/concord";
+} from "@/api/generated/werkli";
 import type {
   GetApiWorkspacesWorkspaceIdSchedules200SchedulesItem,
   GetApiWorkspacesWorkspaceIdSchedulesScheduleId200RunsItem,

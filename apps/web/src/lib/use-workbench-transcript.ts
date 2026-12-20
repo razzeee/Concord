@@ -1,10 +1,10 @@
 import {
   workbenchThreadPresenceEventSchema,
   workbenchThreadStreamErrorSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import {
   mergeTranscriptWindow,
   prependEarlierTranscriptPage,
@@ -13,13 +13,13 @@ import {
 } from "@/lib/workbench-transcript";
 
 type ThreadDetail = Awaited<
-  ReturnType<typeof concord.getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId>
+  ReturnType<typeof werkli.getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId>
 >;
 type ThreadView = ThreadDetail["view"];
 type TranscriptItem = ThreadView["items"][number];
 type LinkedMessagePage = Awaited<
   ReturnType<
-    typeof concord.getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId
+    typeof werkli.getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId
   >
 >;
 
@@ -97,7 +97,7 @@ export function useWorkbenchTranscript({
     const refetchDetail = () =>
       client.refetchQueries({ queryKey: detailKey, exact: true });
     const source = new EventSource(
-      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStreamUrl(
+      werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStreamUrl(
         workspaceId,
         threadId,
       ),
@@ -126,13 +126,13 @@ export function useWorkbenchTranscript({
     const refreshIssues = () => {
       void client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStackQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPrStackQueryKey(
             workspaceId,
             threadId,
           ),
       });
       void client.invalidateQueries({
-        queryKey: concord.getGetApiWorkspacesWorkspaceIdForgeIssuesQueryKey(
+        queryKey: werkli.getGetApiWorkspacesWorkspaceIdForgeIssuesQueryKey(
           workspaceId,
           { kind: "thread", id: threadId },
         ),
@@ -143,21 +143,21 @@ export function useWorkbenchTranscript({
       refreshIssues();
       void client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkillsQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkillsQueryKey(
             workspaceId,
             threadId,
           ),
       });
       void client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdToolsQueryKey(
             workspaceId,
             threadId,
           ),
       });
       void client.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceQueryKey(
             workspaceId,
             threadId,
           ),
@@ -288,7 +288,7 @@ export function useWorkbenchTranscript({
       ? earlierRequest.before
       : undefined;
   const earlierPage =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries(
       workspaceId,
       threadId ?? "",
       earlierCursor ? { before: earlierCursor, limit: 50 } : undefined,

@@ -13,9 +13,9 @@ import {
   type commandRequests,
   type commandReviews,
   type createDatabase,
-} from "@concord/database";
-import type { Capability } from "@concord/contracts";
-import { decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/database";
+import type { Capability } from "@werkli/contracts";
+import { decideWorkspaceAction } from "@werkli/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Command = typeof commandRequests.$inferSelect;

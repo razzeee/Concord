@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,13 +14,13 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorAlert, useWorkspace } from "@/lib/page-primitives";
 
-type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
+type Gap = werkli.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
 type Report = Extract<
-  concord.PostApiWorkspacesWorkspaceIdGapsMutationBody,
+  werkli.PostApiWorkspacesWorkspaceIdGapsMutationBody,
   { artifactId: string }
 >;
 type Action =
-  concord.PostApiWorkspacesWorkspaceIdGapsGapIdActionsMutationBody["action"];
+  werkli.PostApiWorkspacesWorkspaceIdGapsGapIdActionsMutationBody["action"];
 type Workspace = { workspaceId: string };
 const impacts = ["High", "Medium", "Low"] as const;
 const kinds = ["missing", "incomplete", "inconsistent", "unlinked"] as const;
@@ -29,7 +29,7 @@ export function useRefreshGaps(workspaceId: string) {
   const client = useQueryClient();
   return () =>
     client.invalidateQueries({
-      queryKey: concord.getGetApiWorkspacesWorkspaceIdGapsQueryKey(workspaceId),
+      queryKey: werkli.getGetApiWorkspacesWorkspaceIdGapsQueryKey(workspaceId),
     });
 }
 
@@ -63,8 +63,7 @@ function ReportGap({
   workspaceId,
   onClose,
 }: Workspace & { onClose: (id?: string) => void }) {
-  const documents =
-    concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
+  const documents = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
   const options = documents.data?.artifacts.filter(
     (item) => item.authoritative && item.id && item.title,
   );
@@ -80,7 +79,7 @@ function ReportGap({
     ? options?.find((item) => item.artifactId === draft.artifactId)
     : options?.[0];
   const refresh = useRefreshGaps(workspaceId);
-  const report = concord.usePostApiWorkspacesWorkspaceIdGaps({
+  const report = werkli.usePostApiWorkspacesWorkspaceIdGaps({
     mutation: { onSuccess: refresh },
   });
   if (documents.error) return <ErrorAlert message={documents.error.message} />;
@@ -259,12 +258,12 @@ export function GapActions({ workspaceId, gap }: Workspace & { gap: Gap }) {
   const { data: workspace } = useWorkspace(workspaceId);
   const editable =
     !!workspace?.actions.includes("product.use") && !workspace.archivedAt;
-  const members = concord.useGetApiWorkspacesWorkspaceIdGapAssignees(
+  const members = werkli.useGetApiWorkspacesWorkspaceIdGapAssignees(
     workspaceId,
     { query: { enabled: editable } },
   );
   const refresh = useRefreshGaps(workspaceId);
-  const change = concord.usePostApiWorkspacesWorkspaceIdGapsGapIdActions({
+  const change = werkli.usePostApiWorkspacesWorkspaceIdGapsGapIdActions({
     mutation: { onSettled: refresh },
   });
   const [edit, setEdit] = useState<{ version: string; action: Action }>();

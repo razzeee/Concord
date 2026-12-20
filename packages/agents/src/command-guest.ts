@@ -12,7 +12,7 @@ import {
   type CommandDestinationResponse,
   type Command,
   type CommandResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { guestConnection } from "./guest-transport.js";
 import {
   copyGuestImage,
@@ -338,8 +338,8 @@ export async function openCommandGuest(
             }),
           ]);
           return await execute(command, undefined, {
-            CONCORD_DESTINATION_ORIGIN: origin,
-            CONCORD_DESTINATION_SOCKET: socket,
+            WERKLI_DESTINATION_ORIGIN: origin,
+            WERKLI_DESTINATION_SOCKET: socket,
           });
         } finally {
           relay.close();

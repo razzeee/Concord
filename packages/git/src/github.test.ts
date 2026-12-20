@@ -243,7 +243,7 @@ test("reports GitHub Enterprise rate limits separately from revoked credentials"
 
 test("rotates the matching webhook and authenticates the exact request bytes", async () => {
   const { provider, send } = setup();
-  const callbackUrl = "https://concord.test/hook";
+  const callbackUrl = "https://werkli.test/hook";
   send
     .mockResolvedValueOnce(
       Response.json([{ id: 2, config: { url: callbackUrl } }]),

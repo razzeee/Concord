@@ -2,13 +2,13 @@ import {
   projectStoryMarkdown,
   publishedStatements,
   ruleKey,
-} from "@concord/context";
+} from "@werkli/context";
 import {
   type createDatabase,
   indexedContextArtifacts as documents,
   indexedContextLinks,
   indexedContextRelationships,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, inArray, or, type SQL } from "drizzle-orm";
 
 type Finding = {

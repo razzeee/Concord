@@ -69,7 +69,7 @@ function createStdioHarness(
   config = {
     url: "http://127.0.0.1:1",
     workspaceId: workspaceOneId,
-    token: "concord_pat_test",
+    token: "werkli_pat_test",
   },
 ) {
   const input = new PassThrough();
@@ -123,25 +123,25 @@ describe("parseBridgeConfig", () => {
   test("rejects remote HTTP endpoints for bearer credentials", () => {
     expect(
       parseBridgeConfig([], {
-        CONCORD_URL: "http://concord.example",
-        CONCORD_WORKSPACE_ID: "workspace",
-        CONCORD_TOKEN: "token",
+        WERKLI_URL: "http://werkli.example",
+        WERKLI_WORKSPACE_ID: "workspace",
+        WERKLI_TOKEN: "token",
       }).kind,
     ).toBe("error");
   });
-  test("reads CONCORD_URL, CONCORD_WORKSPACE_ID, and CONCORD_TOKEN from env and trims trailing slash", () => {
+  test("reads WERKLI_URL, WERKLI_WORKSPACE_ID, and WERKLI_TOKEN from env and trims trailing slash", () => {
     const result = parseBridgeConfig([], {
-      CONCORD_URL: "https://concord.example.com///",
-      CONCORD_WORKSPACE_ID: "ws-123",
-      CONCORD_TOKEN: "concord_pat_secret",
+      WERKLI_URL: "https://werkli.example.com///",
+      WERKLI_WORKSPACE_ID: "ws-123",
+      WERKLI_TOKEN: "werkli_pat_secret",
     });
 
     expect(result).toEqual({
       kind: "config",
       config: {
-        url: "https://concord.example.com",
+        url: "https://werkli.example.com",
         workspaceId: "ws-123",
-        token: "concord_pat_secret",
+        token: "werkli_pat_secret",
       },
     });
   });
@@ -153,12 +153,12 @@ describe("parseBridgeConfig", () => {
         "--workspace-id",
         "ws-override",
         "--token",
-        "concord_pat_cli",
+        "werkli_pat_cli",
       ],
       {
-        CONCORD_URL: "https://ignored.example.com",
-        CONCORD_WORKSPACE_ID: "ws-env",
-        CONCORD_TOKEN: "concord_pat_env",
+        WERKLI_URL: "https://ignored.example.com",
+        WERKLI_WORKSPACE_ID: "ws-env",
+        WERKLI_TOKEN: "werkli_pat_env",
       },
     );
 
@@ -167,7 +167,7 @@ describe("parseBridgeConfig", () => {
       config: {
         url: "http://127.0.0.1:4100",
         workspaceId: "ws-override",
-        token: "concord_pat_cli",
+        token: "werkli_pat_cli",
       },
     });
   });
@@ -176,9 +176,9 @@ describe("parseBridgeConfig", () => {
     const result = parseBridgeConfig([], {});
     expect(result.kind).toBe("error");
     if (result.kind === "error") {
-      expect(result.message).toContain("CONCORD_URL");
-      expect(result.message).toContain("CONCORD_WORKSPACE_ID");
-      expect(result.message).toContain("CONCORD_TOKEN");
+      expect(result.message).toContain("WERKLI_URL");
+      expect(result.message).toContain("WERKLI_WORKSPACE_ID");
+      expect(result.message).toContain("WERKLI_TOKEN");
     }
   });
 
@@ -237,13 +237,13 @@ describe("ACP stdio framing and initialize", () => {
           protocolVersion: 1,
           agentCapabilities: {
             loadSession: true,
-            _meta: { concord: { readReport: "_concord/read_report" } },
+            _meta: { werkli: { readReport: "_werkli/read_report" } },
             sessionCapabilities: {
               list: {},
             },
           },
           agentInfo: {
-            name: "concord-acp",
+            name: "werkli-acp",
             title: "Werkli Workbench",
             version: "0.0.0",
           },
@@ -639,7 +639,7 @@ describe("ACP session/list", () => {
     const h = createStdioHarness({
       url: `${fake.url}/concord`,
       workspaceId: workspaceOneId,
-      token: "concord_pat_list_token",
+      token: "werkli_pat_list_token",
     });
 
     try {
@@ -659,7 +659,7 @@ describe("ACP session/list", () => {
             expect.objectContaining({
               sessionId: collaborativeThreadId,
               _meta: {
-                concord: expect.objectContaining({
+                werkli: expect.objectContaining({
                   url: `${fake.url}/concord/workspace-one/workbench/7`,
                 }),
               },
@@ -681,7 +681,7 @@ describe("ACP session/list", () => {
         {
           method: "GET",
           url: `/concord/api/workspaces/${workspaceOneId}/workbench/threads`,
-          authorization: "Bearer concord_pat_list_token",
+          authorization: "Bearer werkli_pat_list_token",
         },
       ]);
       threads.length = 0;
@@ -715,7 +715,7 @@ describe("ACP session/list", () => {
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_list_token",
+      token: "werkli_pat_list_token",
     });
     try {
       h.send({ jsonrpc: "2.0", id: 10, method: "session/list", params: {} });
@@ -739,7 +739,7 @@ describe("ACP session/list", () => {
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_expired",
+      token: "werkli_pat_expired",
     });
 
     try {
@@ -851,7 +851,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
     const h = createStdioHarness({
       url: fake.url,
       workspaceId,
-      token: "concord_pat_read",
+      token: "werkli_pat_read",
     });
 
     try {
@@ -1032,7 +1032,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_read",
+      token: "werkli_pat_read",
     });
 
     try {
@@ -1125,7 +1125,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const fake = await startFakeConcordServer({
       agents: sampleAgents,
       onCreateThread: (_body, req) => {
-        if (req.authorization === "Bearer concord_pat_readonly") {
+        if (req.authorization === "Bearer werkli_pat_readonly") {
           return {
             status: 403,
             body: {
@@ -1156,7 +1156,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const readOnly = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_readonly",
+      token: "werkli_pat_readonly",
     });
     try {
       readOnly.send({
@@ -1181,7 +1181,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write",
+      token: "werkli_pat_write",
     });
     try {
       h.send({
@@ -1257,7 +1257,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         },
       },
       onPatchThread: (threadId, body, req) => {
-        if (req.authorization === "Bearer concord_pat_readonly") {
+        if (req.authorization === "Bearer werkli_pat_readonly") {
           return {
             status: 403,
             body: {
@@ -1288,7 +1288,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const readOnly = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_readonly",
+      token: "werkli_pat_readonly",
     });
     try {
       readOnly.send({
@@ -1339,7 +1339,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write",
+      token: "werkli_pat_write",
     });
     try {
       h.send({
@@ -1445,7 +1445,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         };
       },
       onPostMessage: (threadId, body, req) => {
-        if (req.authorization === "Bearer concord_pat_readonly") {
+        if (req.authorization === "Bearer werkli_pat_readonly") {
           return {
             status: 403,
             body: {
@@ -1595,7 +1595,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const readOnly = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_readonly",
+      token: "werkli_pat_readonly",
     });
     try {
       readOnly.send({
@@ -1631,7 +1631,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write",
+      token: "werkli_pat_write",
     });
     try {
       h.send({
@@ -1671,7 +1671,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           params: {
             ...prompt,
             ...(clientRequestId
-              ? { _meta: { concord: { requestId: clientRequestId } } }
+              ? { _meta: { werkli: { requestId: clientRequestId } } }
               : {}),
           },
         });
@@ -1769,7 +1769,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_test",
+      token: "werkli_pat_test",
     });
     try {
       const base = {
@@ -1940,7 +1940,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write",
+      token: "werkli_pat_write",
     });
 
     try {
@@ -2064,7 +2064,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         params: {
           sessionId: threadId,
           prompt: [{ type: "text", text: "Follow up after Bob" }],
-          _meta: { concord: { requestId: receiptKeys[0] } },
+          _meta: { werkli: { requestId: receiptKeys[0] } },
         },
       });
       expect(await h.waitForMessage((m) => m.id === 3)).toMatchObject({
@@ -2103,7 +2103,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write",
+      token: "werkli_pat_write",
     });
     try {
       await h.bridge.attachSessionStream({
@@ -2117,7 +2117,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         params: {
           sessionId: promptThreadId,
           prompt: [{ type: "text", text: "Different payload" }],
-          _meta: { concord: { requestId } },
+          _meta: { werkli: { requestId } },
         },
       });
       expect(await h.waitForMessage((m) => m.id === 1)).toMatchObject({
@@ -2186,7 +2186,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       const h = createStdioHarness({
         url: fake.url,
         workspaceId: workspaceOneId,
-        token: "concord_pat_write",
+        token: "werkli_pat_write",
       });
       try {
         const session = await h.bridge.attachSessionStream(thread);
@@ -2351,7 +2351,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           };
         },
         onAbortThread: (tid, req) => {
-          if (req.authorization === "Bearer concord_pat_readonly") {
+          if (req.authorization === "Bearer werkli_pat_readonly") {
             return {
               status: 403,
               body: {
@@ -2386,7 +2386,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       const readOnly = createStdioHarness({
         url: fake.url,
         workspaceId: workspaceOneId,
-        token: "concord_pat_readonly",
+        token: "werkli_pat_readonly",
       });
       try {
         readOnly.send({
@@ -2411,7 +2411,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       const h = createStdioHarness({
         url: fake.url,
         workspaceId: workspaceOneId,
-        token: "concord_pat_write",
+        token: "werkli_pat_write",
       });
       try {
         h.send({
@@ -2490,7 +2490,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
             fake.requests.some(
               (request) =>
                 request.url.endsWith("/abort") &&
-                request.authorization === "Bearer concord_pat_write",
+                request.authorization === "Bearer werkli_pat_write",
             ),
           ).toBe(false);
           admit();
@@ -2531,7 +2531,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           const abortIndex = fake.requests.findIndex(
             (r) =>
               r.url.endsWith("/abort") &&
-              r.authorization === "Bearer concord_pat_write",
+              r.authorization === "Bearer werkli_pat_write",
           );
           expect(receiptIndex).toBeGreaterThan(-1);
           expect(abortIndex).toBeGreaterThan(receiptIndex);
@@ -2604,7 +2604,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write",
+      token: "werkli_pat_write",
     });
 
     try {
@@ -2805,7 +2805,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     const h = createStdioHarness({
       url: `${fake.url}/concord`,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write",
+      token: "werkli_pat_write",
     });
 
     try {
@@ -3031,7 +3031,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_approve",
+      token: "werkli_pat_approve",
     });
 
     try {
@@ -3184,7 +3184,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     const h1 = createStdioHarness({
       url: fake1.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write_only",
+      token: "werkli_pat_write_only",
     });
     try {
       h1.send({
@@ -3252,7 +3252,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     const h2 = createStdioHarness({
       url: fake2.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_write_only",
+      token: "werkli_pat_write_only",
     });
     try {
       h2.send({
@@ -3351,7 +3351,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_approve",
+      token: "werkli_pat_approve",
     });
 
     try {
@@ -3543,7 +3543,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     const h = createStdioHarness({
       url: fake.url,
       workspaceId: workspaceOneId,
-      token: "concord_pat_approve",
+      token: "werkli_pat_approve",
     });
 
     try {
@@ -3617,7 +3617,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
 
 const cliPath = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
-describe.skipIf(!existsSync(cliPath))("concord-acp CLI binary", () => {
+describe.skipIf(!existsSync(cliPath))("werkli-acp CLI binary", () => {
   const servers: FakeConcordServer[] = [];
   afterEach(async () => {
     while (servers.length > 0) {
@@ -3647,7 +3647,7 @@ describe.skipIf(!existsSync(cliPath))("concord-acp CLI binary", () => {
 
     expect(exitCode).toBe(1);
     expect(stdout).toBe("");
-    expect(stderr).toContain("CONCORD_URL");
+    expect(stderr).toContain("WERKLI_URL");
   });
 
   test("runs initialize and session/list over real process stdio and exits cleanly on stdin EOF", async () => {
@@ -3676,7 +3676,7 @@ describe.skipIf(!existsSync(cliPath))("concord-acp CLI binary", () => {
         "--workspace-id",
         cliWorkspaceId,
         "--token",
-        "concord_pat_cli_test",
+        "werkli_pat_cli_test",
       ],
       {
         env: { PATH: process.env.PATH },

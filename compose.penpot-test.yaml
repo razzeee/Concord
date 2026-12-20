@@ -1,8 +1,8 @@
-name: concord-penpot-acceptance
+name: werkli-penpot-acceptance
 
 x-penpot: &penpot
   PENPOT_PUBLIC_URI: http://penpot-frontend:8080
-  PENPOT_SECRET_KEY: disposable-concord-acceptance-not-for-production
+  PENPOT_SECRET_KEY: disposable-werkli-acceptance-not-for-production
   PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-admin-console disable-email-verification disable-secure-session-cookies disable-telemetry
 
 services:
@@ -60,18 +60,18 @@ services:
       - penpot-exporter
     volumes:
       - penpot-assets:/opt/data/assets
-  concord-postgres:
+  werkli-postgres:
     image: postgres:19-alpine
     environment:
-      POSTGRES_DB: concord_acceptance
-      POSTGRES_USER: concord
+      POSTGRES_DB: werkli_acceptance
+      POSTGRES_USER: werkli
       POSTGRES_PASSWORD: disposable
     healthcheck:
-      test: [CMD-SHELL, pg_isready -U concord -d concord_acceptance]
+      test: [CMD-SHELL, pg_isready -U werkli -d werkli_acceptance]
       interval: 2s
       retries: 60
     volumes:
-      - concord-db:/var/lib/postgresql
+      - werkli-db:/var/lib/postgresql
   receiver:
     image: node:26-bookworm
     working_dir: /workspace
@@ -80,16 +80,16 @@ services:
       - runner-workspace:/workspace
       - artifact-data:/var/lib/concord-artifacts
     environment:
-      DATABASE_URL: postgres://concord:disposable@concord-postgres:5432/concord_acceptance
-      CONCORD_ARTIFACT_DIR: /var/lib/concord-artifacts
+      DATABASE_URL: postgres://werkli:disposable@werkli-postgres:5432/werkli_acceptance
+      WERKLI_ARTIFACT_DIR: /var/lib/concord-artifacts
       PENPOT_TEST_URL: http://penpot-frontend:8080
     depends_on:
-      concord-postgres:
+      werkli-postgres:
         condition: service_healthy
 
 volumes:
   runner-workspace:
   penpot-db:
   penpot-assets:
-  concord-db:
+  werkli-db:
   artifact-data:

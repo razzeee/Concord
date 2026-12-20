@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { ProviderUsageReport } from "@concord/contracts";
+import type { ProviderUsageReport } from "@werkli/contracts";
 import { createConfiguredModels } from "./pi-durable.js";
 
 async function configured(provider: string) {

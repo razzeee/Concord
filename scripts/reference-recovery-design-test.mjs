@@ -24,7 +24,7 @@ async function rpc(method, body) {
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        "X-Client": "concord",
+        "X-Client": "werkli",
         ...(token ? { Authorization: `Token ${token}` } : { Cookie: cookie }),
       },
       body: JSON.stringify(body),

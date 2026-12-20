@@ -2,13 +2,13 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
-import { penpotReviewTarget } from "@concord/contracts";
+import { penpotReviewTarget } from "@werkli/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as workbench from "./interactive-workbench.js";
-import * as piDurable from "@concord/agents/pi-durable";
+import * as piDurable from "@werkli/agents/pi-durable";
 import { ContextSkills } from "./context-skills.js";
-import { openInteractivePiSession } from "@concord/agents/interactive";
-import { interactiveThreads } from "@concord/database";
+import { openInteractivePiSession } from "@werkli/agents/interactive";
+import { interactiveThreads } from "@werkli/database";
 import {
   mkdir,
   mkdtemp,
@@ -33,7 +33,7 @@ import {
   penpotSnapshots,
   storyDesignLinks,
   proposalReviewInputs,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   contextDrafts,
   codeReviews,
@@ -50,16 +50,16 @@ import {
   visibleWorkspaceSkills,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
-} from "@concord/git";
+} from "@werkli/git";
 import {
   bootstrapAdministrator,
   createSession,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import { createApp } from "./app.js";
 import { loadThreadSystemContext } from "./workbench-context.js";
 
@@ -357,7 +357,7 @@ describe.skipIf(!url)(
       const oldRevision = "b".repeat(40);
       const otherPath = "context/product/stories/other.md";
       const branch = (number: number, slug = "checkout") =>
-        `concord/impl-${slug}-${number.toString(16).padStart(6, "0")}`;
+        `${number === 11 ? "concord" : "werkli"}/impl-${slug}-${number.toString(16).padStart(6, "0")}`;
       const requested: number[] = [];
       const makePr = (number: number) => ({
         number,
@@ -1188,7 +1188,7 @@ describe.skipIf(!url)(
         })
         .returning();
       const dir = await mkdtemp(join(tmpdir(), "workbench-lifecycle-"));
-      vi.stubEnv("CONCORD_WORKTREE_ROOT", dir);
+      vi.stubEnv("WERKLI_WORKTREE_ROOT", dir);
       vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", otherWorkspaceId);
       try {
         await database.db.insert(workspaceMemberships).values({
@@ -1934,7 +1934,7 @@ describe.skipIf(!url)(
       try {
         const blocked = join(dir, "file");
         await writeFile(blocked, "blocked");
-        vi.stubEnv("CONCORD_ARTIFACT_DIR", blocked);
+        vi.stubEnv("WERKLI_ARTIFACT_DIR", blocked);
         const generate = (revision: string, replaceBoardId?: string) =>
           app.inject({
             method: "POST",
@@ -1990,8 +1990,8 @@ describe.skipIf(!url)(
             mockupSnapshotPending: true,
           },
         ]);
-        vi.stubEnv("CONCORD_ARTIFACT_DIR", dir);
-        vi.stubEnv("CONCORD_STORAGE_WARNINGS", "true");
+        vi.stubEnv("WERKLI_ARTIFACT_DIR", dir);
+        vi.stubEnv("WERKLI_STORAGE_WARNINGS", "true");
         const captures = join(dir, "workspaces", workspaceId);
         await mkdir(captures, { recursive: true });
         const capture = join(captures, "capture");
@@ -2156,7 +2156,7 @@ describe.skipIf(!url)(
         ).toMatchObject([{ penpotObjectId: next.boardId }]);
         expect(writes).toEqual([target.fileId, target.fileId]);
         loseWriteResponse = true;
-        vi.stubEnv("CONCORD_ARTIFACT_DIR", blocked);
+        vi.stubEnv("WERKLI_ARTIFACT_DIR", blocked);
         const ambiguous = await generate(artifactRevision);
         expect(ambiguous.json()).toMatchObject({
           boardWriteConfirmed: false,
@@ -2170,7 +2170,7 @@ describe.skipIf(!url)(
             mockupWriteUnconfirmed: true,
           }),
         );
-        vi.stubEnv("CONCORD_ARTIFACT_DIR", dir);
+        vi.stubEnv("WERKLI_ARTIFACT_DIR", dir);
         const recovered = await app.inject({
           method: "POST",
           url: `${root}/penpot-mockup/${uncertain.resultId}/complete`,
@@ -2831,7 +2831,7 @@ describe.skipIf(!url)(
               "--input-type=module",
               "-e",
               `
-        import { createDatabase, analysisSessionAttempts, jobOutbox } from "@concord/database";
+        import { createDatabase, analysisSessionAttempts, jobOutbox } from "@werkli/database";
         import { desc, eq } from "drizzle-orm";
         import { resolvePiDurableAdapter } from "../worker/src/pi-durable-runtime.ts";
         import { processAnalysisSession } from "../worker/src/service.ts";
@@ -3019,7 +3019,7 @@ describe.skipIf(!url)(
         payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
       });
       expect(mcpInit.statusCode).toBe(200);
-      expect(mcpInit.json().result.serverInfo.name).toBe("concord-mcp");
+      expect(mcpInit.json().result.serverInfo.name).toBe("werkli-mcp");
       expect(mcpInit.json().result.serverInfo.title).toBe("Werkli MCP");
 
       const mcpTools = await app.inject({
@@ -3284,7 +3284,7 @@ describe.skipIf(!url)(
       });
       expect(createTok.statusCode).toBe(201);
       const { token: tokMeta, secret: tokSecret } = createTok.json();
-      expect(tokSecret.startsWith("concord_mcp_")).toBe(true);
+      expect(tokSecret.startsWith("werkli_mcp_")).toBe(true);
 
       const mcpBearer = await app.inject({
         method: "POST",
@@ -3977,6 +3977,7 @@ describe.skipIf(!url)(
           },
         });
         expect(bulk.statusCode, bulk.body).toBe(202);
+        expect(reviewBranch).toMatch(/^werkli\/skills-/);
         const history = await skillApp.inject({
           url: `${path}/reviews`,
           headers,
@@ -3985,6 +3986,12 @@ describe.skipIf(!url)(
         expect(history.json().reviews).toEqual([
           { number: 3, url: reviewResult.reviewUrl, state: "open" },
         ]);
+        reviewBranch = reviewBranch.replace(/^werkli\//, "concord/");
+        const legacyHistory = await skillApp.inject({
+          url: `${path}/reviews`,
+          headers,
+        });
+        expect(legacyHistory.json().reviews).toEqual(history.json().reviews);
         expect(bulk.json()).toEqual({
           ...reviewResult,
           source: "team/skills",
@@ -4494,7 +4501,7 @@ describe.skipIf(!url)(
         .where(eq(users.email, ownerEmail));
       const root = await mkdtemp(join(tmpdir(), "review-transcript-"));
       try {
-        vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+        vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
         vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", ws!.id);
         await database.db
           .insert(workspaceMemberships)

@@ -3,9 +3,9 @@ import { existsSync } from "node:fs";
 import { link, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { InteractiveMcpTool } from "@concord/agents/interactive";
-import { idSchema } from "@concord/contracts";
-import type { interactiveThreads } from "@concord/database";
+import type { InteractiveMcpTool } from "@werkli/agents/interactive";
+import { idSchema } from "@werkli/contracts";
+import type { interactiveThreads } from "@werkli/database";
 import { z } from "zod";
 import { hasWaitJournal, requireWaitJournal } from "./workbench-followups.js";
 

@@ -13,12 +13,12 @@ import { z } from "zod";
 import {
   MAX_MCP_TOOL_OUTPUT_BYTES,
   redactToolSecrets,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   type SessionUser,
   getSessionUser,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   type Capability,
   contextDraftCollectionSchema,
@@ -43,8 +43,8 @@ import {
   updateScheduleInputSchema,
   workbenchSearchQuerySchema,
   workbenchSearchPageSchema,
-} from "@concord/contracts";
-import type { ToolAuthority } from "@concord/database";
+} from "@werkli/contracts";
+import type { ToolAuthority } from "@werkli/database";
 
 abstract class WorkbenchRequest extends IncomingMessage {
   abstract get gapScope():

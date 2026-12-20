@@ -34,7 +34,7 @@ describe("AgentsView review transcripts", () => {
     root = await mkdtemp(join(tmpdir(), "review-transcript-"));
     destination = join(root, "scoped-agentsview", identity.workspaceId);
     path = join(destination, `${identity.runId}.jsonl`);
-    vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+    vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
     vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", identity.workspaceId);
   });
   afterEach(async () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { applicationIndexRuns } from "@concord/database";
+import type { applicationIndexRuns } from "@werkli/database";
 
 export function completedApplicationIndex(
   source: Pick<

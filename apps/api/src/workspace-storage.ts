@@ -1,3 +1,4 @@
+import { artifactRoot } from "@werkli/penpot/design-context";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -20,13 +21,12 @@ async function retainedBytes(path: string): Promise<number> {
 }
 
 export async function workspaceStorage(workspaceId: string) {
-  const root =
-    process.env.CONCORD_ARTIFACT_DIR?.trim() || "/var/lib/concord-artifacts";
+  const root = artifactRoot();
   const bytes =
     (await retainedBytes(join(root, "workspaces", workspaceId))) +
     (await retainedBytes(join(root, "penpot", workspaceId)));
   const warning =
-    process.env.CONCORD_STORAGE_WARNINGS !== "true" || bytes < 900_000_000
+    process.env.WERKLI_STORAGE_WARNINGS !== "true" || bytes < 900_000_000
       ? null
       : bytes < 1_000_000_000
         ? "near"

@@ -1,4 +1,5 @@
-import { reportException } from "@concord/reporting/node";
+import { reportException } from "@werkli/reporting/node";
+import { isDraftReviewBranch } from "@werkli/git";
 import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
@@ -39,7 +40,7 @@ import {
   repositorySnapshotLimits,
   attachmentLimits,
   skillAdoptionsPath,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 const exec = promisify(execFile);
 const repositoryLocks = new Map<string, Promise<void>>();
@@ -233,11 +234,12 @@ async function publishedBranch(
 async function publishDraft(root: string, input: RunnerDraftPublication) {
   if (
     input.reviewTargetRevision &&
-    (!input.advanceSource || !input.ref.startsWith("concord/drafts/"))
+    (!input.advanceSource || !isDraftReviewBranch(input.ref))
   )
     throw new RepositoryError("publication_conflict");
   const mirror = await ensureMirror(root, input.url);
-  const branch = `concord/drafts/${input.draftId}-${input.operationId}`;
+  const suffix = `drafts/${input.draftId}-${input.operationId}`;
+  const branch = `werkli/${suffix}`;
   async function finish(result: {
     branch: string;
     revision: string;
@@ -291,8 +293,27 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
       throw new RepositoryError("publication_conflict");
     }
   }
-  const existing = await publishedBranch(mirror, input, branch);
-  if (existing) return finish(existing);
+  const candidates = [branch, `concord/${suffix}`];
+  const refs = await git(
+    [
+      "ls-remote",
+      "--heads",
+      input.url,
+      ...candidates.map((name) => `refs/heads/${name}`),
+    ],
+    { credential: input.credential },
+  ).catch(() => {
+    throw new RepositoryError("repository_unavailable");
+  });
+  const matches = candidates.filter((name) =>
+    refs.stdout.includes(`\trefs/heads/${name}\n`),
+  );
+  if (matches.length > 1) throw new RepositoryError("publication_conflict");
+  if (matches[0]) {
+    const existing = await publishedBranch(mirror, input, matches[0]);
+    if (!existing) throw new RepositoryError("publication_conflict");
+    return finish(existing);
+  }
   let current: string;
   try {
     await git(["--git-dir", mirror, "fetch", "--force", input.url, input.ref], {

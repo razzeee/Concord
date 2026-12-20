@@ -1,13 +1,13 @@
 import { defineConfig } from "orval";
 
 export default defineConfig({
-  concord: {
+  werkli: {
     input: {
       target: "./openapi.json",
     },
     output: {
       mode: "split",
-      target: "./src/api/generated/concord.ts",
+      target: "./src/api/generated/werkli.ts",
       schemas: "./src/api/generated/models",
       client: "react-query",
       httpClient: "fetch",
@@ -24,7 +24,7 @@ export default defineConfig({
         },
         mutator: {
           path: "./src/lib/api-client.ts",
-          name: "concordFetch",
+          name: "werkliFetch",
         },
         fetch: {
           includeHttpResponseReturnType: false,
