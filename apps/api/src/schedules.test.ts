@@ -582,8 +582,38 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
   );
 
   async function signedWebhook() {
-    const server = await startApi();
-    const origin = await server.listen({ host: "127.0.0.1", port: 0 });
+    let server: Awaited<ReturnType<typeof startApi>> | undefined;
+    let schedule: string | undefined;
+    const close = async () => {
+      try {
+        vi.restoreAllMocks();
+        if (schedule) {
+          await fetch(schedule, {
+            method: "DELETE",
+            headers: { cookie: poCookie },
+          });
+        }
+      } finally {
+        await server?.close();
+      }
+    };
+    try {
+      server = await startApi();
+      const origin = await server.listen({ host: "127.0.0.1", port: 0 });
+      const fixture = await configureWebhook(origin, (url) => {
+        schedule = url;
+      });
+      return { ...fixture, close };
+    } catch (error) {
+      await close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async function configureWebhook(
+    origin: string,
+    onCreated: (url: string) => void,
+  ) {
     const headers = { cookie: poCookie, "content-type": "application/json" };
     const schedules = `${origin}/api/workspaces/${workspaceId}/schedules`;
     const created = await fetch(schedules, {
@@ -599,6 +629,9 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     const { id } = await created.json();
     const schedule = `${schedules}/${id}`;
+    if (id) onCreated(schedule);
+    expect(created.status).toBe(201);
+    expect(id).toBeTruthy();
     const settings = `${schedule}/webhook`;
     const change = (action: string, version: number, extra = {}) =>
       fetch(settings, {
@@ -671,9 +704,12 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     vi.spyOn(workbench, "removeSessionWorktree").mockResolvedValue(undefined);
     vi.spyOn(workbench, "closeInteractiveSession").mockResolvedValue(undefined);
-    expect(created.status).toBe(201);
-    const { signingKey } = await (await change("rotate", 0)).json();
-    await change("select", 1, { fields: ["event"] });
+    const issued = await change("rotate", 0);
+    expect(issued.status).toBe(200);
+    const { signingKey } = await issued.json();
+    expect(signingKey).toHaveLength(64);
+    const selected = await change("select", 1, { fields: ["event"] });
+    expect(selected.status).toBe(200);
     const send = async (
       delivery: string,
       event = "opened",
@@ -704,14 +740,6 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       );
       return { status: response.status, body: await response.json() };
     };
-    const close = async () => {
-      vi.restoreAllMocks();
-      await fetch(schedule, {
-        method: "DELETE",
-        headers: { cookie: poCookie },
-      });
-      await server.close();
-    };
     return {
       schedule,
       readDetail,
@@ -723,7 +751,6 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       role,
       handle,
       signingKey,
-      close,
     };
   }
 
