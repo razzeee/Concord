@@ -1,3 +1,4 @@
+import { sessionKey } from "@/lib/storage-key";
 import { omitUndefined, postWorkbenchMessageSchema } from "@werkli/contracts";
 import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody as MessageBody } from "@/api/generated/models";
 import { createUuid } from "@/lib/uuid";
@@ -18,11 +19,9 @@ export function findingSendKey(
   userId: string,
   threadId: string,
 ) {
-  const tabKey = "werkli.finding-request-tab";
   try {
-    const stored =
-      sessionStorage.getItem(tabKey) ??
-      sessionStorage.getItem("concord.finding-request-tab");
+    const tabKey = sessionKey("werkli.finding-request-tab");
+    const stored = sessionStorage.getItem(tabKey);
     if (stored) return JSON.stringify([stored, workspaceId, userId, threadId]);
     const tabId = createUuid();
     sessionStorage.setItem(tabKey, tabId);
@@ -33,92 +32,79 @@ export function findingSendKey(
 }
 
 const store = "expiring-requests";
-const migrated = "migrated-concord";
+const legacyDatabase = "concord.finding-requests";
 
-async function openDrafts() {
-  const db = await openDB("werkli.finding-requests", 1, {
-    upgrade(db) {
-      db.createObjectStore("expiring-requests").createIndex(
-        "expiresAt",
-        "expiresAt",
-      );
-    },
-  });
-  try {
-    if (await db.get(store, migrated)) return db;
-    if (
-      indexedDB.databases &&
-      !(await indexedDB.databases()).some(
-        ({ name }) => name === "concord.finding-requests",
-      )
-    ) {
-      await db.put(store, true, migrated);
-      return db;
-    }
-    const legacy = await openDB("concord.finding-requests");
+type Change = { save: SavedFindingSend } | { clear: string };
+
+async function accessFindingSend(key: string, change?: Change) {
+  const databases = indexedDB.databases
+    ? await indexedDB.databases()
+    : undefined;
+  for (const name of [legacyDatabase, "werkli.finding-requests"]) {
+    const legacy = name === legacyDatabase;
+    if (legacy && databases && !databases.some((db) => db.name === name))
+      continue;
+    const db = await openDB(name, 1, {
+      upgrade(db) {
+        db.createObjectStore(store).createIndex("expiresAt", "expiresAt");
+      },
+    });
     try {
-      if (legacy.objectStoreNames.contains(store)) {
-        const source = legacy.transaction(store);
-        const [keys, values] = await Promise.all([
-          source.store.getAllKeys(),
-          source.store.getAll(),
-        ]);
-        const tx = db.transaction(store, "readwrite");
-        if (!(await tx.store.get(migrated))) {
-          for (const [i, key] of keys.entries()) {
-            if (
-              values[i]?.expiresAt > Date.now() &&
-              !(await tx.store.count(key))
-            )
-              await tx.store.put(values[i], key);
-          }
-          await tx.store.put(true, migrated);
-        }
-        await tx.done;
-        await legacy.clear(store);
-      } else {
-        await db.put(store, true, migrated);
+      if (legacy && !db.objectStoreNames.contains(store)) continue;
+      const tx = db.transaction(store, "readwrite");
+      const expired = IDBKeyRange.upperBound(Date.now());
+      const index = tx.store.index("expiresAt");
+      for (
+        let cursor = await index.openKeyCursor(expired);
+        cursor;
+        cursor = await cursor.continue()
+      ) {
+        await tx.store.delete(cursor.primaryKey);
       }
+      const previous = savedSendSchema.safeParse(await tx.store.get(key)).data;
+      const clearing = change && "clear" in change ? change.clear : undefined;
+      if (
+        legacy &&
+        (!previous || (clearing && previous.data.requestId !== clearing))
+      ) {
+        await tx.done;
+        continue;
+      }
+      if (change && "save" in change) {
+        if (
+          previous &&
+          previous.expiresAt > Date.now() &&
+          previous.data.requestId !== change.save.data.requestId
+        ) {
+          await tx.done;
+          throw new FindingSendPendingError();
+        }
+        await tx.store.put(change.save, key);
+      } else if (clearing && previous?.data.requestId === clearing) {
+        await tx.store.delete(key);
+      }
+      await tx.done;
+      return previous;
     } finally {
-      legacy.close();
+      db.close();
     }
-    return db;
-  } catch (error) {
-    db.close();
-    throw error;
   }
+  throw new Error("Finding request storage is unavailable");
 }
 
 export async function readFindingSend(key: string) {
-  const db = await openDrafts();
-  try {
-    const tx = db.transaction("expiring-requests", "readwrite");
-    const expired = IDBKeyRange.upperBound(Date.now());
-    const index = tx.store.index("expiresAt");
-    for (
-      let cursor = await index.openKeyCursor(expired);
-      cursor;
-      cursor = await cursor.continue()
-    ) {
-      await tx.store.delete(cursor.primaryKey);
-    }
-    const contents = await tx.store.get(key);
-    await tx.done;
-    const saved = savedSendSchema.safeParse(contents).data;
-    if (!saved || saved.expiresAt <= Date.now()) return null;
-    const { data } = saved;
-    if (!data?.finding || !data.requestId) return null;
-    return {
-      data: {
-        ...omitUndefined({ ...data, images: data.images?.map(omitUndefined) }),
-        finding: data.finding,
-        requestId: data.requestId,
-      },
-      expiresAt: saved.expiresAt,
-    } satisfies SavedFindingSend;
-  } finally {
-    db.close();
-  }
+  const saved = await accessFindingSend(key);
+  if (!saved || saved.expiresAt <= Date.now()) return null;
+  const { data } = saved;
+  if (!data?.finding || !data.requestId) return null;
+  return {
+    data: {
+      ...omitUndefined({ ...data, images: data.images?.map(omitUndefined) }),
+      finding: data.finding,
+      requestId: data.requestId,
+    },
+    expiresAt: saved.expiresAt,
+  } satisfies SavedFindingSend;
 }
 
 export class FindingSendPendingError extends Error {
@@ -127,36 +113,10 @@ export class FindingSendPendingError extends Error {
   }
 }
 
-async function updateFindingSend(
-  key: string,
-  requestId: string,
-  saved?: SavedFindingSend,
-) {
-  const db = await openDrafts();
-  try {
-    const tx = db.transaction("expiring-requests", "readwrite");
-    const previous = savedSendSchema.safeParse(await tx.store.get(key)).data;
-    if (saved) {
-      if (
-        previous &&
-        previous.expiresAt > Date.now() &&
-        previous.data.requestId !== requestId
-      )
-        throw new FindingSendPendingError();
-      await tx.store.put(saved, key);
-    } else if (previous?.data.requestId === requestId) {
-      await tx.store.delete(key);
-    }
-    await tx.done;
-  } finally {
-    db.close();
-  }
+export async function writeFindingSend(key: string, saved: SavedFindingSend) {
+  await accessFindingSend(key, { save: saved });
 }
 
-export function writeFindingSend(key: string, saved: SavedFindingSend) {
-  return updateFindingSend(key, saved.data.requestId, saved);
-}
-
-export function clearFindingSend(key: string, requestId: string) {
-  return updateFindingSend(key, requestId);
+export async function clearFindingSend(key: string, requestId: string) {
+  await accessFindingSend(key, { clear: requestId });
 }

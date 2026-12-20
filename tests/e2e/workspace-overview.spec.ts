@@ -29,20 +29,28 @@ for (const tab of ["Stories", "Documents"]) {
     };
     if (story)
       await page.addInitScript(
-        ({ key, edit }) => {
-          localStorage.setItem(
-            key,
-            JSON.stringify({ edit, savedAt: Date.now() }),
-          );
+        ({ key, edit, copyId }) => {
+          const mapping = `concord:story-copy:${edit.requestId}`;
+          if (!sessionStorage.getItem(mapping)) {
+            sessionStorage.setItem(mapping, copyId);
+            localStorage.setItem(
+              key + copyId,
+              JSON.stringify({ edit, savedAt: Date.now() }),
+            );
+          }
           const setItem = Storage.prototype.setItem;
           Storage.prototype.setItem = function (name, value) {
-            if (name === key.replace("concord:", "werkli:"))
+            if (
+              name === key.replace("concord:", "werkli:") + copyId ||
+              name === `werkli:story-copy:${edit.requestId}`
+            )
               throw new DOMException("Storage full", "QuotaExceededError");
             setItem.call(this, name, value);
           };
         },
         {
-          key: `concord:context-edit:1:${workspaceId}:${encodeURIComponent(email)}:${id}`,
+          key: `concord:context-edit:1:${workspaceId}:${encodeURIComponent(email)}:`,
+          copyId: crypto.randomUUID(),
           edit,
         },
       );
@@ -93,11 +101,13 @@ for (const tab of ["Stories", "Documents"]) {
     await page.goto(
       story ? `/shop/changes/${id}?restore=true` : "/shop/drafts/2",
     );
-    if (story)
-      await expect(page.getByLabel("Description", { exact: true })).toHaveValue(
-        /Limit refunds/,
-      );
-    else await expect(page.getByText(/Last saved by/)).toBeVisible();
+    if (story) {
+      const description = page.getByLabel("Description", { exact: true });
+      await expect(description).toHaveValue(/Limit refunds/);
+      await description.fill("Refund the original amount.");
+      await page.reload();
+      await expect(description).toHaveValue("Refund the original amount.");
+    } else await expect(page.getByText(/Last saved by/)).toBeVisible();
     const navigation = await workspaceNavigation(page);
     await expect(navigation.locator("[aria-current]")).toHaveAccessibleName(
       tab,

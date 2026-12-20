@@ -95,7 +95,7 @@ import {
   pullRequestsQuerySchema,
 } from "./http-contracts.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { registerScheduleExternalRoutes } from "./schedule-external-routes.js";
 import { createReadStream, existsSync } from "node:fs";
 import { withThreadMutation } from "./workbench-thread-lock.js";
@@ -354,7 +354,8 @@ import { readAiUsage } from "./ai-usage.js";
 import { ContextSkills, ContextSkillConflict } from "./context-skills.js";
 import {
   authenticateWorkspaceAccessToken,
-  isWorkspaceAccessTokenBearer,
+  isWorkspaceTokenBearer,
+  issueWorkspaceToken,
 } from "./workspace-access-token-auth.js";
 import {
   type ScheduleRouteDependencies,
@@ -1039,7 +1040,7 @@ export function registerPlatformExtensionRoutes(
         : "workspace.view";
 
     const authHeader = request.headers.authorization;
-    if (isWorkspaceAccessTokenBearer(authHeader)) {
+    if (isWorkspaceTokenBearer(authHeader, "pat")) {
       if (!patScope) {
         await reply.code(401).send({
           error: {
@@ -1077,11 +1078,7 @@ export function registerPlatformExtensionRoutes(
 
     let user = await requestUser(db, request);
     if (!user && allowBearerMcp) {
-      if (
-        typeof authHeader === "string" &&
-        (authHeader.startsWith("Bearer werkli_mcp_") ||
-          authHeader.startsWith("Bearer concord_mcp_"))
-      ) {
+      if (authHeader && isWorkspaceTokenBearer(authHeader, "mcp")) {
         const raw = authHeader.slice("Bearer ".length).trim();
         const tokenHash = createHash("sha256").update(raw).digest("hex");
         const [tokenRow] = await db
@@ -15870,9 +15867,7 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       requireWritableWorkspace(ctx.access);
       const input = createMcpTokenSchema.parse(request.body);
-      const secret = `werkli_mcp_${randomBytes(24).toString("hex")}`;
-      const tokenPrefix = secret.slice(0, 18);
-      const tokenHash = createHash("sha256").update(secret).digest("hex");
+      const { secret, tokenPrefix, tokenHash } = issueWorkspaceToken("mcp");
       const created = await db.transaction(async (tx) => {
         requireWritableWorkspace(
           await requireCurrentWorkspaceActor(
@@ -16006,9 +16001,7 @@ export function registerPlatformExtensionRoutes(
           "Token expiry date must be in the future",
         );
       }
-      const secret = `werkli_pat_${randomBytes(24).toString("hex")}`;
-      const tokenPrefix = secret.slice(0, 18);
-      const tokenHash = createHash("sha256").update(secret).digest("hex");
+      const { secret, tokenPrefix, tokenHash } = issueWorkspaceToken("pat");
       const created = await db.transaction(async (tx) => {
         requireWritableWorkspace(
           await requireCurrentWorkspaceActor(

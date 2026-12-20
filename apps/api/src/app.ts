@@ -399,7 +399,7 @@ import {
 } from "./http-contracts.js";
 import {
   authenticateWorkspaceAccessToken,
-  isWorkspaceAccessTokenBearer,
+  isWorkspaceTokenBearer,
 } from "./workspace-access-token-auth.js";
 import {
   cancelPendingCommands,
@@ -14780,7 +14780,7 @@ export async function createApp(options: AppOptions) {
           };
           const workspaceId = idSchema.parse(params.workspaceId);
           let reviewerUserId: string;
-          if (isWorkspaceAccessTokenBearer(request.headers.authorization)) {
+          if (isWorkspaceTokenBearer(request.headers.authorization, "pat")) {
             const patResult = await authenticateWorkspaceAccessToken(db, {
               workspaceId,
               authorizationHeader: request.headers.authorization,

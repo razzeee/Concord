@@ -169,7 +169,7 @@ Never initialize a fresh journal to replace missing replay records.
 
 Run this once for the original Compose installation with PostgreSQL 19 and local socket trust. Keep the Compose project name, volume names, mount paths and public origin. A different project can start with empty volumes. Keep the old Compose files and `.env` offline with the old release.
 
-1. Follow [Upgrade and rollback](#upgrade-and-rollback) through the cold backup with the old files. Use `-U concord -d concord` for the pending request check. Pause webhook senders and personal runners. Ask users to save edits and reload each open tab after the upgrade. Browser drafts stay on the original origin.
+1. Ask users to save edits now and reload each open tab after the upgrade. Pause webhook senders and Personal runners. Record the workspace count with `docker compose exec -T postgres psql -U concord -d concord -c 'SELECT count(*) FROM workspaces'`. Follow [Upgrade and rollback](#upgrade-and-rollback) through the cold backup with the old files. Use `-U concord -d concord` for the pending request check.
 2. Verify the backup and the existing `postgres-data` volume. With traffic blocked, run `docker compose up -d --wait postgres` using the old configuration. If `CONCORD_DB_PASSWORD` is absent or uses the old default, run `docker compose exec postgres psql -U concord -d postgres`, then `\password concord`. Store a fresh `openssl rand -hex 32` value in the password manager for the next step. Use SCRAM authentication.
 3. Run the candidate's [rename script](../scripts/rename-concord.sql) with the old Compose files:
 
@@ -181,10 +181,11 @@ Run this once for the original Compose installation with PostgreSQL 19 and local
    The script uses a temporary local superuser to rename the database and its owner together. Check for the final `DROP ROLE`. On any error, stop and restore the cold backup before retrying.
 
 4. In a private copy of `.env`, rename each `CONCORD_` setting to `WERKLI_`. Check for duplicate keys and update variable references in overrides and service environments. Preserve all secret values, including the repository encryption key. Set `WERKLI_DB_PASSWORD` to the current password and `WERKLI_IMAGE_TAG` to the candidate commit. Remove the old image prefix override or point it at the matching Werkli images. Install the candidate Compose files and the edited `.env` with mode 600.
-5. Pull the four application images. Start PostgreSQL and check `docker compose exec postgres psql -h 127.0.0.1 -W -U werkli -d werkli -c 'SELECT count(*) FROM workspaces'` against the previous workspace count. Resume the upgrade below at the stores and schema migration. Use the same backup for rollback.
+5. Run `docker compose pull api worker runner web` and `docker compose up -d --wait postgres`. Compare `docker compose exec postgres psql -h 127.0.0.1 -W -U werkli -d werkli -c 'SELECT count(*) FROM workspaces'` with the previous workspace count. If the counts differ, stop and follow the rollback procedure below.
 6. On each Personal runner, back up device state and install the matching checkout and dependencies. Run `pnpm --filter @werkli/agents... build`. Update any CLI version pin to `2` and rename `CONCORD_RUNNER_MODEL*` settings to `WERKLI_RUNNER_MODEL*`. The [signed CLI upgrade](runner-devices.md#upgrade-the-linux-cli) alone leaves the old packages in place.
 7. Rebuild and pin command guest images for `WERKLI_SECRET_FILE` and `WERKLI_DESTINATION_*`. Update external commands that read these variables.
-8. Before reopening traffic, replace the ACP executable and client settings with `werkli-acp` and `WERKLI_*`. Refresh MCP discovery for `werkli-mcp` and the `werkli` namespace. Change Schedule senders to `X-Werkli-Timestamp`, `X-Werkli-Delivery` and `X-Werkli-Signature`. Keep existing signing keys and valid access tokens. Users must sign in again because the session cookie changed.
+8. Replace the ACP executable and client settings with `werkli-acp` and `WERKLI_*`. Change Schedule senders to `X-Werkli-Timestamp`, `X-Werkli-Delivery` and `X-Werkli-Signature`. Keep existing signing keys and valid access tokens.
+9. Resume [Upgrade and rollback](#upgrade-and-rollback) at the stores and schema migration. Use the same backup for rollback. When the API is ready, refresh MCP discovery for `werkli-mcp` and the `werkli` namespace. Users must sign in again because the session cookie changed.
 
 ## Upgrade and rollback
 

@@ -1,3 +1,4 @@
+import { sessionKey } from "@/lib/storage-key";
 import { formatExactTime } from "@/lib/time";
 import { NewThreadDialog } from "@/components/new-thread-dialog";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
@@ -42,7 +43,7 @@ const pendingCheckSchema = z.object({
 function readPendingCheck(key: string) {
   try {
     return pendingCheckSchema.safeParse(
-      JSON.parse(sessionStorage.getItem(key) ?? "null"),
+      JSON.parse(sessionStorage.getItem(sessionKey(key)) ?? "null"),
     ).data;
   } catch {
     return undefined;
@@ -129,7 +130,7 @@ export function StoryBrowserChecks({
   ) {
     const record = { submission, legacyRefused };
     try {
-      sessionStorage.setItem(pendingKey, JSON.stringify(record));
+      sessionStorage.setItem(sessionKey(pendingKey), JSON.stringify(record));
       setPending(record);
       setStorageFailed(false);
       return true;
@@ -141,7 +142,7 @@ export function StoryBrowserChecks({
   function forgetPendingCheck() {
     setPending(undefined);
     try {
-      sessionStorage.removeItem(pendingKey);
+      sessionStorage.removeItem(sessionKey(pendingKey));
     } catch {
       return;
     }

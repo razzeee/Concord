@@ -33,6 +33,9 @@ importers:
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
+      '@werkli/contracts':
+        specifier: workspace:*
+        version: link:packages/contracts
       archunit:
         specifier: ^2.5.5
         version: 2.5.5

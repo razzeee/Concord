@@ -383,6 +383,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { consumeImpersonationReturnPath } from "@/lib/impersonation";
+import { sessionKey } from "@/lib/storage-key";
 import { migrateStorageKeys } from "@/lib/migrate-storage-keys";
 import { ApiError, isNotIndexedError } from "@/lib/api-client";
 import {
@@ -6995,7 +6996,10 @@ function LocalChangeEditor({
   const [initialRouteId] = useState(routeId);
   const [mappedId] = useState(() => {
     try {
-      return sessionStorage.getItem(`werkli:story-copy:${routeId}`) ?? routeId;
+      return (
+        sessionStorage.getItem(sessionKey(`werkli:story-copy:${routeId}`)) ??
+        routeId
+      );
     } catch {
       return routeId;
     }
@@ -7548,15 +7552,16 @@ function LocalChangeEditor({
       storageId,
       { lastSnapshot, origin },
     );
-    if (kept) {
-      clearOriginal();
-      if (story) {
-        try {
-          sessionStorage.setItem(`werkli:story-copy:${routeId}`, storageId);
-        } catch {
-          return;
-        }
+    if (kept && story) {
+      try {
+        sessionStorage.setItem(
+          sessionKey(`werkli:story-copy:${routeId}`),
+          storageId,
+        );
+      } catch {
+        return;
       }
+      clearOriginal();
     }
   };
   function resumeStory(
@@ -7651,7 +7656,7 @@ function LocalChangeEditor({
                   lookupMarker.current,
                 )
               ) {
-                submissionPending(workspaceId, user, requestId, false);
+                if (!clearSubmission(workspaceId, user, requestId)) return;
                 done(receipt.data.number);
               }
             }}

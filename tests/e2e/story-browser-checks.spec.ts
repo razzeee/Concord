@@ -401,6 +401,27 @@ test("review one criterion before each attempt and keep the original evidence af
   await expect(card.getByText("Too many requests")).toBeVisible();
   await expect(select).toBeDisabled();
   if (legacyLink) attempts[0]!.expected = "The list is empty after reload.";
+  const legacyKey = await page.evaluate(() => {
+    const key = Object.keys(sessionStorage).find((key) =>
+      key.startsWith('["werkli.browser-check",'),
+    )!;
+    const legacy = key.replace("werkli", "concord");
+    sessionStorage.setItem(legacy, sessionStorage.getItem(key)!);
+    sessionStorage.removeItem(key);
+    return legacy;
+  });
+  await page.addInitScript((legacy) => {
+    if (!sessionStorage.getItem(legacy)) return;
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (
+        sessionStorage.getItem(legacy) &&
+        key === legacy.replace("concord", "werkli")
+      )
+        throw new DOMException("Storage full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  }, legacyKey);
   await page.reload();
   await expect(
     card.getByText(
@@ -414,6 +435,9 @@ test("review one criterion before each attempt and keep the original evidence af
     path: testInfo.outputPath("recovered-confirmation.png"),
   });
   await card.getByRole("button", { name: "Dismiss proposal" }).click();
+  expect(
+    await page.evaluate((key) => sessionStorage.getItem(key), legacyKey),
+  ).toBeNull();
   const pending = card.getByRole("article").filter({
     hasText: "The confirmed check is waiting for its runner result.",
   });

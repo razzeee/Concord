@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { loadWorkspaceAccess } from "@werkli/auth";
 import type {
@@ -10,17 +10,29 @@ import { decideWorkspaceAction } from "@werkli/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
-export const WORKSPACE_ACCESS_TOKEN_PREFIX = "werkli_pat_";
+type TokenKind = "pat" | "mcp";
 
-export function isWorkspaceAccessTokenBearer(
-  authorizationHeader: string | undefined,
+function tokenPrefix(kind: TokenKind, brand = "werkli") {
+  return `${brand}_${kind}_`;
+}
+
+export function issueWorkspaceToken(kind: TokenKind) {
+  const secret = tokenPrefix(kind) + randomBytes(24).toString("hex");
+  return {
+    secret,
+    tokenPrefix: secret.slice(0, 18),
+    tokenHash: createHash("sha256").update(secret).digest("hex"),
+  };
+}
+
+export function isWorkspaceTokenBearer(
+  header: string | undefined,
+  kind: TokenKind,
 ): boolean {
   return (
-    typeof authorizationHeader === "string" &&
-    (authorizationHeader.startsWith(
-      `Bearer ${WORKSPACE_ACCESS_TOKEN_PREFIX}`,
-    ) ||
-      authorizationHeader.startsWith("Bearer concord_pat_"))
+    typeof header === "string" &&
+    (header.startsWith(`Bearer ${tokenPrefix(kind)}`) ||
+      header.startsWith(`Bearer ${tokenPrefix(kind, "concord")}`))
   );
 }
 
@@ -61,7 +73,7 @@ export async function authenticateWorkspaceAccessToken(
 ): Promise<WorkspaceAccessTokenAuthResult> {
   if (
     typeof input.authorizationHeader !== "string" ||
-    !isWorkspaceAccessTokenBearer(input.authorizationHeader)
+    !isWorkspaceTokenBearer(input.authorizationHeader, "pat")
   ) {
     return {
       ok: false,

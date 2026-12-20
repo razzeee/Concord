@@ -44,6 +44,7 @@
     "@shadcn/lint": "0.2.5",
     "@types/culori": "^4.0.1",
     "@types/node": "^26.6.11",
+    "@werkli/contracts": "workspace:*",
     "archunit": "^2.5.5",
     "culori": "^4.0.2",
     "knip": "^6.56.2",

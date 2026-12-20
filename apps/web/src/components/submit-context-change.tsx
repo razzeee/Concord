@@ -304,7 +304,7 @@ export function SubmitContextChange({
       )
     )
       return;
-    submissionPending(workspaceId, user, requestId, false);
+    if (!clearSubmission(workspaceId, user, requestId)) return;
     if (mounted.current) {
       setUncertain(false);
       onSubmitted(number);
@@ -814,14 +814,10 @@ export function SubmitContextChange({
                             getRecoveryId(),
                             { lastSnapshot, origin },
                           )
-                        )
-                          submissionPending(
-                            workspaceId,
-                            user,
-                            requestId,
-                            false,
-                          );
-                        else
+                        ) {
+                          if (!clearSubmission(workspaceId, user, requestId))
+                            return;
+                        } else
                           retainMissingSubmission(
                             workspaceId,
                             user,
@@ -968,13 +964,8 @@ export function SubmitContextChange({
                             attempt,
                             lastSnapshot,
                           );
-                        else
-                          submissionPending(
-                            workspaceId,
-                            user,
-                            requestId,
-                            false,
-                          );
+                        else if (!clearSubmission(workspaceId, user, requestId))
+                          return;
                       }
                       setUncertain(!error.status || error.status >= 500);
                     },

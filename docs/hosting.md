@@ -65,10 +65,12 @@ Rehearse a [restore](reference-recovery.md#restore-drill) on an isolated host wi
 
 ## Upgrade an existing installation
 
-Follow [upgrade and rollback](reference-recovery.md#upgrade-and-rollback). Take a cold backup first. Keep the project name, `.env`, profiles, volume names and keys. Never run the installer again or use `down -v`. Download the matching Compose files, set `WERKLI_IMAGE_TAG` to the new SHA and run `docker compose pull api worker runner web`. Migrate and verify behind the traffic block. For older image overrides, follow [the migration steps](runner-host.md#upgrade-an-older-compose-installation).
+If the database is named `concord`, follow the [one-time Concord cutover](reference-recovery.md#concord-cutover) before replacing any files. Keep the original Compose project name so the new services use the existing volumes. Never run the installer again or use `down -v`.
 
-If the database is named `concord`, follow the [Concord cutover](reference-recovery.md#concord-cutover) before replacing Compose files. Set `WERKLI_DB_PASSWORD` to the stored password. There is no default. For a first [Penpot install](integrations.md#penpot), generate its secrets separately.
+For later releases, follow [upgrade and rollback](reference-recovery.md#upgrade-and-rollback). Take a cold backup first. Keep the project name, `.env`, profiles, volume names and keys. Download the matching Compose files, set `WERKLI_IMAGE_TAG` to the new SHA and run `docker compose pull api worker runner web`. Keep traffic blocked through migration and verification. For older image overrides, follow [the migration steps](runner-host.md#upgrade-an-older-compose-installation).
 
-Before exposing an older site, set the three HTTPS and registration settings above. If the database used the old default, stop application services, start only PostgreSQL and use `docker compose exec postgres psql -U werkli -d werkli` followed by `\password werkli`. Enter a new `openssl rand -hex 32` value and save the same value as `WERKLI_DB_PASSWORD` in `.env` before restarting. Editing `.env` alone cannot rotate a stored password. Take a new backup after rotation. If the old ports were publicly reachable, investigate possible compromise before reopening.
+`WERKLI_DB_PASSWORD` must match the stored password. There is no default. Editing `.env` alone cannot rotate the password. Take a new backup after rotation. For a first [Penpot install](integrations.md#penpot), generate its secrets separately.
+
+Before exposing an older site, set the three HTTPS and registration settings above. If the old ports were publicly reachable, investigate possible compromise before reopening.
 
 To check the installer and rendered configuration from a source checkout, run `node --test scripts/hosting.test.mjs`. It needs Docker Compose and OpenSSL. It starts no services.
