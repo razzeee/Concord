@@ -11,6 +11,8 @@ import {
   scheduleWebhookSettingsSchema,
   scheduleRunSummarySchema,
   type ScheduleDetailResponse,
+  type ScheduleRunStatus,
+  type ScheduleStatus,
   type ScheduleWebhookReceipt,
 } from "@concord/contracts";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
@@ -710,7 +712,8 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     };
     return {
       schedule,
-      headers,
+      readDetail: async (): Promise<ScheduleDetailResponse> =>
+        (await fetch(schedule, { headers })).json(),
       send,
       read,
       change,
@@ -724,22 +727,11 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
   }
 
   test("signed webhook retries reserve one Run and skipped events stay skipped", async () => {
-    const {
-      schedule,
-      headers,
-      send,
-      read,
-      change,
-      runs,
-      worker,
-      role,
-      handle,
-      signingKey,
-      close,
-    } = await signedWebhook();
+    const fixture = await signedWebhook();
+    const { send, read, change, runs, worker, handle, signingKey } = fixture;
     try {
       await worker();
-      expect(await (await fetch(schedule, { headers })).json()).toMatchObject({
+      expect(await fixture.readDetail()).toMatchObject({
         schedule: { triggerKind: "webhook", nextRunAt: null },
         nextRuns: [],
         runs: [],
@@ -767,7 +759,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect(attempts[1]).toEqual(attempts[0]);
       expect(
         (
-          await fetch(`${schedule}/run-now`, {
+          await fetch(`${fixture.schedule}/run-now`, {
             method: "POST",
             headers: { cookie: poCookie },
           })
@@ -789,7 +781,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         "rejected",
       ]);
       expect(JSON.stringify(receipts)).not.toContain("private");
-      const detail = await (await fetch(schedule, { headers })).json();
+      const detail = await fixture.readDetail();
       expect(detail.runs).toMatchObject([
         {
           id: attempts[0]!.body.runId,
@@ -802,7 +794,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         { status: "skipped", threadId: null },
       ]);
       expect((await send("fourth")).body.outcome).toBe("accepted");
-      await role("product_owner", "viewer");
+      await fixture.role("product_owner", "viewer");
       try {
         await worker();
         expect((await runs())[0]).toMatchObject({
@@ -811,7 +803,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         });
         expect((await send("fifth")).body.outcome).toBe("skipped");
       } finally {
-        await role("viewer", "product_owner");
+        await fixture.role("viewer", "product_owner");
       }
       expect(handle.submitted).toEqual([]);
       expect((await send("before-resume")).body.outcome).toBe("skipped");
@@ -819,7 +811,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         deliveryId: "before-resume",
         reason: "Delivery paused",
       });
-      const resumed = await fetch(`${schedule}/resume`, {
+      const resumed = await fetch(`${fixture.schedule}/resume`, {
         method: "POST",
         headers: { cookie: poCookie },
       });
@@ -841,9 +833,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         expect((await runs())[0].status).toBe("completed"),
       );
       expect((await send("sixth")).body.outcome).toBe("accepted");
-      expect(
-        (await (await fetch(schedule, { headers })).json()).schedule,
-      ).toMatchObject({
+      expect((await fixture.readDetail()).schedule).toMatchObject({
         status: "active",
         nextRunAt: detail.schedule.nextRunAt,
       });
@@ -853,7 +843,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         { status: "skipped" },
       ]);
     } finally {
-      await close();
+      await fixture.close();
     }
   }, 30000);
 
@@ -919,9 +909,10 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     }
   });
 
+  const deliveries = ["first", "second"] as const;
+  const isDelivery = (step: string) => deliveries.some((id) => id === step);
   const action = fc.constantFrom(
-    "first",
-    "second",
+    ...deliveries,
     "pause",
     "resume",
     "cancel",
@@ -940,7 +931,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     histories: {
       arbitrary: fc
         .array(action, { minLength: 3, maxLength: 10 })
-        .filter((steps) => steps.includes("first") && steps.includes("second")),
+        .filter((steps) => deliveries.every((id) => steps.includes(id))),
       fixed: [
         {
           name: "resume after a skipped delivery and retry a cancelled Run",
@@ -966,16 +957,16 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       fixedSeeds: [42],
     },
     async driver(steps, observe) {
-      const { schedule, headers, send, post, dispatch, read, close } =
+      const { readDetail, send, post, dispatch, read, close } =
         await activeWebhook();
       const receipts = new Map<string, ScheduleWebhookReceipt>();
       const threads = new Map<string, string>();
-      let latest: string | undefined;
-      let cancelled: string | undefined;
+      let latestRunId: string | undefined;
+      let cancelledRunId: string | undefined;
       try {
         for (const step of steps) {
           let result: string | number | boolean | null = null;
-          if (step === "first" || step === "second") {
+          if (isDelivery(step)) {
             const { status, body } = await send(step, step);
             expect(status).toBe(200);
             const prior = receipts.get(step);
@@ -987,7 +978,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
               receipts.set(step, receipt);
               if (body.outcome === "accepted") {
                 expect(threads.has(body.runId)).toBe(false);
-                latest = body.runId;
+                latestRunId = body.runId;
                 const threadId = await dispatch(body.runId);
                 expect([...threads.values()]).not.toContain(threadId);
                 threads.set(body.runId, threadId);
@@ -1001,24 +992,22 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
             result = body.outcome;
           } else if (step === "pause" || step === "resume") {
             result = (await post(step)).status;
-          } else if (step === "cancel" && latest) {
-            const response = await post(`runs/${latest}/cancel`);
+          } else if (step === "cancel" && latestRunId) {
+            const response = await post(`runs/${latestRunId}/cancel`);
             result = response.status;
             if (response.ok) {
               expect((await response.json()).run).toMatchObject({
-                id: latest,
+                id: latestRunId,
                 status: "cancelled",
               });
-              cancelled = latest;
+              cancelledRunId = latestRunId;
             }
-          } else if (step === "finalize" && cancelled) {
-            result = await finalizeScheduleRun(database.db, cancelled, {
+          } else if (step === "finalize" && cancelledRunId) {
+            result = await finalizeScheduleRun(database.db, cancelledRunId, {
               status: "cancelled",
             });
           }
-          const detail: ScheduleDetailResponse = await (
-            await fetch(schedule, { headers })
-          ).json();
+          const detail = await readDetail();
           const stored = (await read()).receipts;
           expect(stored).toHaveLength(receipts.size);
           expect(stored).toEqual(
@@ -1039,20 +1028,20 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
           });
         }
       } finally {
-        if (latest)
-          await finalizeScheduleRun(database.db, latest, {
+        if (latestRunId)
+          await finalizeScheduleRun(database.db, latestRunId, {
             status: "cancelled",
           });
         await close();
       }
     },
     model(steps) {
-      const receipts = new Map<string, string>();
-      const statuses: string[] = [];
-      let status = "active";
+      const receipts = new Map<string, ScheduleWebhookReceipt["outcome"]>();
+      const statuses: ScheduleRunStatus[] = [];
+      let status: ScheduleStatus = "active";
       return steps.map((step) => {
         let result: string | number | boolean | null = null;
-        if (step === "first" || step === "second") {
+        if (isDelivery(step)) {
           if (!receipts.has(step)) {
             const eligible =
               status === "active" && !statuses.includes("running");
@@ -1082,7 +1071,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       return steps.flatMap((step, index) => {
         const result = expected[index]!.result;
         if (result === null) return [];
-        if (step === "first" || step === "second") {
+        if (isDelivery(step)) {
           return [
             `${steps.indexOf(step) === index ? "deliver" : "retry"} ${result}`,
           ];

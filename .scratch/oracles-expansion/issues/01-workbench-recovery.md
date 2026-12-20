@@ -17,14 +17,14 @@
 
 ## Evidence
 
-`pnpm test:workspace packages/agents/src/interactive-recovery.oracle.test.ts --reporter=verbose` passed before and after the change. The baseline took 3.52 s for 7 tests and the expanded suite took 3.09 s for 11 tests. Neither skipped a case. Import and transform times varied. The individual tests totaled about 1.22 s before and 2.33 s after.
+`pnpm test:workspace packages/agents/src/interactive-recovery.oracle.test.ts --reporter=verbose` passed before and after the change. The baseline took 3.52 s for 7 tests and the expanded suite took 3.62 s for 11 tests. Neither skipped a case. The individual tests totaled about 1.22 s before and 2.59 s after.
 
-Each seed ran three histories. The baseline used 42 and 1853719765. The expanded run used 42 and -1629525685. Together they exercised Blue, Red, dismissal, abort, `delivered`, `closed` and `not_found`. The fixed histories covered reopening before and after responses, including a late reply, a repeated answer, dismissal and abort. The local workspace job also generated histories with reopening.
+Each seed ran three histories. The baseline used 42 and 1853719765. The expanded run used 42 and -986507271. Together they exercised Blue, Red, dismissal, abort, reopening, `delivered`, `closed` and `not_found`. The oracle checks the transcript after each settled prompt and each reopen. Either participant can choose either color.
 
-Returning `not_found` for closed tasks failed at seed 42. Six shrinks gave path `0:0:3:2:2:0:0`: Alice submits one prompt, answers Blue and repeats Blue for the first task. The second response should be `closed`. This replay failed with the fault and passed after restoration:
+Returning `not_found` for closed tasks failed at seed 42, path `0:0:1:2:2:2`. Alice submits one prompt, aborts, replies Blue to the first task and reopens the thread. At seed 47, five shrinks removed the final reopen. The reply should return `closed`. Both replays failed with the fault and passed after restoration. Replay the shortest case with:
 
 ```sh
-ORACLE_SEED=42 ORACLE_PATH=0:0:3:2:2:0:0 ORACLE_PROPERTY=workbench-journal-recovery ORACLE_UNIT='random seed: generated' pnpm test:workspace interactive-recovery.oracle -t 'random seed: generated'
+ORACLE_SEED=47 ORACLE_PATH=1:0:0:0:1:0 ORACLE_PROPERTY=workbench-journal-recovery ORACLE_UNIT='random seed: generated' pnpm test:workspace interactive-recovery.oracle -t 'random seed: generated'
 ```
 
 The existing HTTP race in `bearer-workbench-write.test.ts` checks one 200, one 409 and the winning author for both readers. Inspection found no missing overlap case. The database test was outside this local run. No product bug surfaced.

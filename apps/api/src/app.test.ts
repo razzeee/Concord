@@ -2957,7 +2957,10 @@ integration("walking-skeleton API", () => {
       });
     });
 
-    async function publicationDraft() {
+    async function sharedDraft(
+      markdown = storyBody(0),
+      owners = ["po@example.com"],
+    ) {
       const base = `/api/workspaces/${workspaceId}/drafts`;
       const id = `story-${crypto.randomUUID()}`;
       const created = await app.inject({
@@ -2972,10 +2975,10 @@ integration("walking-skeleton API", () => {
             type: "story",
             title: "Checkout",
             status: "proposed",
-            owners: ["po@example.com"],
+            owners,
             capabilities: ["product"],
             relationships: [],
-            markdown: storyBody(0),
+            markdown,
           },
         },
       });
@@ -2990,7 +2993,7 @@ integration("walking-skeleton API", () => {
           expect(response.statusCode, response.body).toBe(200);
           return response.json<ContextDraft>();
         },
-        edit: (editor: number, expectedUpdatedAt: string, version: number) =>
+        edit: (editor: number, expectedUpdatedAt: string, markdown: string) =>
           app.inject({
             method: "PATCH",
             url,
@@ -2998,7 +3001,7 @@ integration("walking-skeleton API", () => {
             payload: {
               ...draft.artifact,
               expectedUpdatedAt,
-              markdown: storyBody(version),
+              markdown,
             },
           }),
         preview: async (editor: number) => {
@@ -3036,24 +3039,66 @@ integration("walking-skeleton API", () => {
       return `## Description\nCheckout version ${version}\n\n## Acceptance criteria\n- Payment succeeds\n`;
     }
 
+    async function authoritativeRevision() {
+      const [source] = await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.workspaceId, workspaceId));
+      return source?.currentRevision;
+    }
+
+    function blockedBy(pid: number) {
+      return vi.waitFor(
+        async () => {
+          const result = await database.db.execute<{ pid: number }>(sql`
+          select pid from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`);
+          expect(result.rows).toHaveLength(1);
+          return result.rows[0]!.pid;
+        },
+        { timeout: 5000 },
+      );
+    }
+
+    test("overlapping submissions of the same preview queue one publication", async () => {
+      const { draft, preview, submit, jobs, read } = await sharedDraft();
+      const { contentHash } = await preview(0);
+      const pending = await database.db.transaction(async (tx) => {
+        const lock = await tx.execute<{ pid: number }>(sql`
+          select pg_backend_pid() as pid, pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`);
+        const first = submit(0, contentHash);
+        const firstBackendPid = await blockedBy(lock.rows[0]!.pid);
+        const second = submit(0, contentHash);
+        await blockedBy(firstBackendPid);
+        return { first, second };
+      });
+      const responses = await Promise.all([pending.first, pending.second]);
+      const operationId = (await read(1)).publicationOperationId;
+      expect(operationId).toEqual(expect.any(String));
+      for (const response of responses) {
+        expect(response.statusCode, response.body).toBe(202);
+        expect(response.json()).toMatchObject({
+          id: draft.id,
+          status: "publishing",
+          publicationOperationId: operationId,
+        });
+      }
+      expect(await jobs()).toMatchObject([
+        { id: operationId, payload: { operationId } },
+      ]);
+      expect(await authoritativeRevision()).toBe(pinnedRevision);
+    });
+
     test("publication rejects a preview invalidated by an in-flight save", async () => {
-      const { draft, edit, preview, submit, jobs } = await publicationDraft();
+      const { draft, edit, preview, submit, jobs } = await sharedDraft();
       const { contentHash } = await preview(0);
       const pending = await database.db.transaction(async (tx) => {
         const lock = await tx.execute<{ pid: number }>(
           sql`select pg_backend_pid() as pid from ${contextDrafts} where id = ${draft.id} for update`,
         );
-        const blockedBy = (pid: number) =>
-          vi.waitFor(async () => {
-            const result = await database.db.execute<{ pid: number }>(sql`
-            select pid from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`);
-            expect(result.rows).toHaveLength(1);
-            return result.rows[0]!.pid;
-          });
-        const save = edit(1, draft.updatedAt, 1);
-        const saving = await blockedBy(lock.rows[0]!.pid);
+        const save = edit(1, draft.updatedAt, storyBody(1));
+        const saveBackendPid = await blockedBy(lock.rows[0]!.pid);
         const publish = submit(0, contentHash);
-        await blockedBy(saving);
+        await blockedBy(saveBackendPid);
         return { save, publish };
       });
       expect((await pending.save).statusCode).toBe(200);
@@ -3126,7 +3171,7 @@ integration("walking-skeleton API", () => {
       async driver(rounds, observe) {
         const steps = publicationSteps(rounds);
         const { draft, read, edit, preview, submit, jobs } =
-          await publicationDraft();
+          await sharedDraft();
         const versions = editors.map(() => draft.updatedAt);
         const hashes = new Map<number, string>();
         let operation: string | null = null;
@@ -3138,7 +3183,11 @@ integration("walking-skeleton API", () => {
             reviewed = await preview(editor);
             hashes.set(editor, reviewed.contentHash);
           } else if (action === "edit") {
-            const response = await edit(editor, versions[editor]!, i + 1);
+            const response = await edit(
+              editor,
+              versions[editor]!,
+              storyBody(i + 1),
+            );
             if (response.statusCode === 200) {
               versions[editor] = response.json<ContextDraft>().updatedAt;
             } else {
@@ -3156,8 +3205,7 @@ integration("walking-skeleton API", () => {
                 status: "publishing",
                 publicationOperationId: operation,
               });
-              const receipt = action === "lose" ? undefined : accepted;
-              result = receipt?.publicationOperationId ? "accepted" : "lost";
+              result = action === "lose" ? "lost" : "accepted";
             } else {
               expect(response.statusCode).toBe(409);
               result = response.json().error.code;
@@ -3172,16 +3220,12 @@ integration("walking-skeleton API", () => {
           if (action === "reload") versions[editor] = current.updatedAt;
           if (reviewed) expect(reviewed.markdown).toBe(current.markdown);
           expect(current.publicationOperationId).toBe(operation);
-          const [source] = await database.db
-            .select()
-            .from(repositoryConnections)
-            .where(eq(repositoryConnections.workspaceId, workspaceId));
           observe(`${action}:${result}`, {
             result,
             markdown: current.artifact.markdown,
             queued: queued.length,
             published: current.publishedRevision,
-            revision: source?.currentRevision,
+            revision: await authoritativeRevision(),
           });
         }
       },
@@ -3260,50 +3304,14 @@ integration("walking-skeleton API", () => {
         fixedSeeds: [42],
       },
       async driver(steps, observe) {
-        const base = `/api/workspaces/${workspaceId}`;
-        const id = `story-${crypto.randomUUID()}`;
-        const artifact = {
-          id,
-          type: "story",
-          title: "Checkout",
-          status: "proposed",
-          owners: [],
-          capabilities: ["product"],
-          relationships: [],
-          markdown: "Initial",
-        };
-        const created = await app.inject({
-          method: "POST",
-          url: `${base}/drafts`,
-          headers: { origin, cookie: editors[0] },
-          payload: {
-            path: `context/product/stories/${id}.md`,
-            baseRevision: pinnedRevision,
-            artifact,
-          },
-        });
-        expect(created.statusCode, created.body).toBe(201);
-        const initial = created.json<ContextDraft>();
-        const url = `${base}/drafts/${initial.id}`;
+        const { draft: initial, read, edit } = await sharedDraft("Initial", []);
         const versions = editors.map(() => initial.updatedAt);
         for (const [i, { editor, reload }] of steps.entries()) {
-          const headers = { origin, cookie: editors[editor] };
-          const read = async () =>
-            (await app.inject({ url, headers })).json<ContextDraft>();
-          if (reload) versions[editor] = (await read()).updatedAt;
-          const saved = await app.inject({
-            method: "PATCH",
-            url,
-            headers,
-            payload: {
-              ...artifact,
-              markdown: `Edit ${i}`,
-              expectedUpdatedAt: versions[editor],
-            },
-          });
+          if (reload) versions[editor] = (await read(editor)).updatedAt;
+          const saved = await edit(editor, versions[editor]!, `Edit ${i}`);
           if (saved.statusCode === 200)
             versions[editor] = saved.json<ContextDraft>().updatedAt;
-          const draft = await read();
+          const draft = await read(editor);
           observe("save", {
             status: saved.statusCode,
             error: saved.json().error?.code,
@@ -3311,11 +3319,7 @@ integration("walking-skeleton API", () => {
             published: draft.publishedRevision,
           });
         }
-        const [repository] = await database.db
-          .select()
-          .from(repositoryConnections)
-          .where(eq(repositoryConnections.workspaceId, workspaceId));
-        observe("revision", repository?.currentRevision);
+        observe("revision", await authoritativeRevision());
       },
       model(steps) {
         let lastEditor: number | undefined;

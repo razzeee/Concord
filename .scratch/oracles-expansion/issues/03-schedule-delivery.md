@@ -23,4 +23,6 @@ The `schedule-delivery` oracle ran five histories each with seeds `42` and `-161
 
 Returning a null Run ID for a duplicate failed at seed `42`, path `0:1:1:0`. The shortest history with both IDs was `first, second, first`. The replay failed with the fault and passed after restoring the original Run ID.
 
+After the fixture and model changes, `pnpm test:workspace --project @concord/api apps/api/src/schedules.test.ts -t 'signed webhook retries|webhook retry during cancellation|schedule-delivery' --reporter=verbose --hideSkippedTests` passed 11 tests in 51.87 seconds and excluded 23. Five histories each for seeds `42` and `1804812605` covered accepted and skipped deliveries, retries of both, pause, resume and cancellation. The fixed histories covered repeated finalization.
+
 The local Command grants and schedules job ran `pnpm test:workspace --project @concord/api --project @concord/worker --no-file-parallelism --shard=14/14` with `TEST_DATABASE_URL` set. Before the change, 82 tests passed in 62.54 seconds. After it, 92 passed in 44.06 seconds. Neither run skipped tests. The focused run took 12.48 seconds for the ten new tests. The shard timings varied too much to infer a speedup. Remote CI confirmation remains pending.

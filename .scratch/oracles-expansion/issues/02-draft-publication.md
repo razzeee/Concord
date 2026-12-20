@@ -23,4 +23,6 @@ On disposable PostgreSQL, `pnpm test:workspace --project @concord/api apps/api/s
 
 Binding the preview to the draft ID alone let an edit invalidate the reviewed content without invalidating the preview. Seed `42`, path `0:1:0:1:1:1`, shrank to Alice previewing, editing and submitting. Replay queued one job instead of returning `draft_changed`. Restoring the hash made the same replay pass. Existing stale-preview tests ran sequentially. Removing the freshness check inside the transaction made the new overlapping save and publication return 202 instead of 409. Restoring it left the queue empty.
 
-The local "Drafts and account settings" integration shard `6/14` ran both generated campaigns. It passed 87 cases and excluded 95. Remote CI evidence remains pending for the unpublished branch.
+The same focused command passed 16 tests in 14.92 s after adding the duplicate submission race. It excluded 159 unrelated cases. Publication ran five histories each for seeds `42` and `853229979`. Both requests reached the draft lock before either could queue work. Removing the transaction's duplicate return made the second request return 409. After restoration, both returned 202 with the same operation ID. One outbox row matched it and the authoritative revision stayed unchanged.
+
+Before the duplicate submission test, the local "Drafts and account settings" integration shard `6/14` ran both generated campaigns. It passed 87 cases and excluded 95. Remote CI evidence remains pending for the unpublished branch.

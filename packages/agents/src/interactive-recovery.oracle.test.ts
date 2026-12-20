@@ -17,22 +17,33 @@ import {
 } from "./interactive.js";
 import * as pi from "./pi-durable.js";
 
-const authors = ["Alice", "Bob"].map((name, i) => ({
-  id: `00000000-0000-4000-8000-00000000000${i}`,
-  name,
-}));
-const questions = ["Which color?", "Which backup color?"].map((question) => ({
+const authors = {
+  Alice: { id: "00000000-0000-4000-8000-000000000000", name: "Alice" },
+  Bob: { id: "00000000-0000-4000-8000-000000000001", name: "Bob" },
+};
+const actor = fc.constantFrom("Alice", "Bob");
+const colorQuestion = (question: string) => ({
   id: "color",
   header: "Color",
   question,
   options: [{ label: "Blue" }, { label: "Red" }],
-}));
+});
+const questions = {
+  first: colorQuestion("Which color?"),
+  second: colorQuestion("Which backup color?"),
+};
+type Task = keyof typeof questions;
 
 const actions = fc.array(
   fc.oneof(fc.constantFrom("reopen", "abort"), {
     weight: 3,
     arbitrary: fc.record({
-      task: fc.constantFrom(0, 0, 1, 2),
+      actor,
+      task: fc.oneof(
+        { weight: 2, arbitrary: fc.constant("first" as const) },
+        fc.constant("second" as const),
+        fc.constant("unknown" as const),
+      ),
       reply: fc.constantFrom("Blue", "Red", "dismiss"),
     }),
   }),
@@ -40,7 +51,7 @@ const actions = fc.array(
 );
 const turns = fc.array(
   fc.record({
-    actor: fc.integer({ min: 0, max: authors.length - 1 }),
+    actor,
     reopen: fc.boolean(),
   }),
   { minLength: 1, maxLength: 3 },
@@ -74,14 +85,14 @@ oracleProperty({
         name: "Bob's late Red leaves Alice's Blue and the second task intact",
         history: {
           turns: [
-            { actor: 0, reopen: false },
-            { actor: 1, reopen: true },
+            { actor: "Alice", reopen: false },
+            { actor: "Bob", reopen: true },
           ],
           actions: [
-            { task: 0, reply: "Blue" },
+            { actor: "Alice", task: "first", reply: "Blue" },
             "reopen",
-            { task: 0, reply: "Red" },
-            { task: 1, reply: "Red" },
+            { actor: "Bob", task: "first", reply: "Red" },
+            { actor: "Bob", task: "second", reply: "Red" },
             "reopen",
           ],
         },
@@ -89,28 +100,28 @@ oracleProperty({
       {
         name: "dismissal and retries survive reopening",
         history: {
-          turns: [{ actor: 1, reopen: false }],
+          turns: [{ actor: "Bob", reopen: false }],
           actions: [
             "reopen",
-            { task: 2, reply: "Red" },
-            { task: 0, reply: "dismiss" },
+            { actor: "Bob", task: "unknown", reply: "Red" },
+            { actor: "Alice", task: "first", reply: "dismiss" },
             "reopen",
-            { task: 0, reply: "Blue" },
-            { task: 1, reply: "Red" },
+            { actor: "Bob", task: "first", reply: "Blue" },
+            { actor: "Alice", task: "second", reply: "Red" },
             "reopen",
-            { task: 1, reply: "Red" },
+            { actor: "Alice", task: "second", reply: "Red" },
           ],
         },
       },
       {
         name: "abort preserves Bob's answer and closes the second question",
         history: {
-          turns: [{ actor: 0, reopen: false }],
+          turns: [{ actor: "Alice", reopen: false }],
           actions: [
-            { task: 0, reply: "Red" },
+            { actor: "Bob", task: "first", reply: "Red" },
             "abort",
             "reopen",
-            { task: 1, reply: "Blue" },
+            { actor: "Alice", task: "second", reply: "Blue" },
           ],
         },
       },
@@ -145,7 +156,7 @@ oracleProperty({
       });
       faux.setResponses([
         ...turns.slice(1).map((_, i) => fauxAssistantMessage(`Reply ${i}`)),
-        ...questions.map((question) =>
+        ...Object.values(questions).map((question) =>
           fauxAssistantMessage(
             fauxToolCall("question", { questions: [question] }),
             {
@@ -160,37 +171,24 @@ oracleProperty({
         .spyOn(pi, "createConfiguredModelsWithStore")
         .mockResolvedValue(models);
       session = await openInteractivePiSession(config);
-      for (const [i, turn] of turns.entries()) {
-        if (turn.reopen) {
-          await session.close();
-          session = await openInteractivePiSession(config);
-        }
-        await session.submit(
-          "Check the build",
-          "follow-up",
-          authors[turn.actor],
-        );
-        if (i < turns.length - 1)
-          await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
-      }
-      const tasks: string[] = [];
+      const tasks = new Map<string, Task>();
       async function waitForQuestion(active: InteractiveSessionHandle) {
         const task = await vi.waitFor(
           async () => {
             const [pending] = (await active.snapshot()).pendingQuestions;
-            if (!pending || tasks.includes(pending.taskId))
+            if (!pending || tasks.has(pending.taskId))
               throw new Error("Expected a new pending question");
             return pending.taskId;
           },
           { timeout: 3000 },
         );
-        tasks.push(task);
+        tasks.set(task, tasks.size === 0 ? "first" : "second");
       }
       async function record(active: InteractiveSessionHandle) {
         const { pendingQuestions, items } = await active.snapshot();
         observe("snapshot", {
           pending: pendingQuestions.map(({ taskId, questions }) => ({
-            task: tasks.indexOf(taskId),
+            task: tasks.get(taskId),
             questions,
           })),
           exchanges: items
@@ -204,8 +202,22 @@ oracleProperty({
             .map(({ kind, text, author }) => ({ kind, text, author })),
         });
       }
-      await waitForQuestion(session);
-      await record(session);
+      for (const [i, turn] of turns.entries()) {
+        if (turn.reopen) {
+          await session.close();
+          session = await openInteractivePiSession(config);
+          await record(session);
+        }
+        await session.submit(
+          "Check the build",
+          "follow-up",
+          authors[turn.actor],
+        );
+        if (i < turns.length - 1)
+          await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+        else await waitForQuestion(session);
+        await record(session);
+      }
       for (const action of actions) {
         if (action === "reopen") {
           await session.close();
@@ -214,18 +226,19 @@ oracleProperty({
           await session.abort();
         } else {
           const result = await session.respond(
-            tasks[action.task] ?? "999999",
+            [...tasks].find(([, name]) => name === action.task)?.[0] ??
+              "999999",
             action.reply === "dismiss"
               ? { kind: "dismissed" }
               : {
                   kind: "answered",
                   answers: [{ id: "color", values: [action.reply] }],
                 },
-            authors[action.reply === "Blue" ? 0 : 1],
+            authors[action.actor],
           );
           observe("response", result);
           if (result === "delivered") {
-            if (tasks.length < questions.length) await waitForQuestion(session);
+            if (tasks.size === 1) await waitForQuestion(session);
             else await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
           }
         }
@@ -246,25 +259,12 @@ oracleProperty({
       NormalizedTranscriptItem,
       "kind" | "text" | "author"
     >[] = [];
-    for (const [i, turn] of turns.entries()) {
-      messages.push({
-        kind: "user",
-        text: "Check the build",
-        author: authors[turn.actor],
-      });
-      if (i < turns.length - 1)
-        messages.push({
-          kind: "assistant",
-          text: `Reply ${i}`,
-          author: undefined,
-        });
-    }
     const exchanges: Pick<
       NormalizedTranscriptItem,
       "questionAnswers" | "author"
     >[] = [];
-    let pending: number | undefined = 0;
-    const closed = new Set<number>();
+    let pending: Task | undefined;
+    const closed = new Set<Task>();
     const snapshot = () => ({
       checkpoint: "snapshot",
       value: {
@@ -276,29 +276,46 @@ oracleProperty({
         messages: [...messages],
       },
     });
-    const trace: { checkpoint: string; value: unknown }[] = [snapshot()];
+    const trace: { checkpoint: string; value: unknown }[] = [];
+    for (const [i, turn] of turns.entries()) {
+      if (turn.reopen) trace.push(snapshot());
+      messages.push({
+        kind: "user",
+        text: "Check the build",
+        author: authors[turn.actor],
+      });
+      if (i < turns.length - 1)
+        messages.push({
+          kind: "assistant",
+          text: `Reply ${i}`,
+          author: undefined,
+        });
+      else pending = "first";
+      trace.push(snapshot());
+    }
     for (const action of actions) {
       if (action === "abort") {
         if (pending !== undefined) closed.add(pending);
         pending = undefined;
       } else if (action !== "reopen") {
         const { task, reply } = action;
-        const result = closed.has(task)
-          ? "closed"
-          : task === pending
-            ? "delivered"
-            : "not_found";
+        const result =
+          task !== "unknown" && closed.has(task)
+            ? "closed"
+            : task === pending
+              ? "delivered"
+              : "not_found";
         trace.push({ checkpoint: "response", value: result });
-        if (result === "delivered") {
+        if (result === "delivered" && task !== "unknown") {
           closed.add(task);
           if (reply !== "dismiss")
             exchanges.push({
               questionAnswers: [
-                { prompt: questions[task]!.question, answer: reply },
+                { prompt: questions[task].question, answer: reply },
               ],
-              author: authors[reply === "Blue" ? 0 : 1]!,
+              author: authors[action.actor],
             });
-          pending = task === 0 ? 1 : undefined;
+          pending = task === "first" ? "second" : undefined;
           if (pending === undefined)
             messages.push({
               kind: "assistant",
