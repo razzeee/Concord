@@ -140,7 +140,7 @@ test("review one criterion before each attempt and keep the original evidence af
             outcome: reordered ? "Pending" : "Blocked",
             observation: reordered
               ? "The confirmed check is waiting for its runner result."
-              : "This application has no configured preview.",
+              : "This application revision has no indexed werkli-draft-preview.json.",
             hasScreenshot: false,
           });
           confirmations.set(confirmationId, attempts[0]!);
@@ -348,7 +348,7 @@ test("review one criterion before each attempt and keep the original evidence af
   expect(attempts).toHaveLength(1);
   await expect(
     card.getByRole("heading", {
-      name: "Blocked This application has no configured preview.",
+      name: "Blocked This application revision has no indexed werkli-draft-preview.json.",
     }),
   ).toBeVisible();
   expect(attempts[0]).toMatchObject({

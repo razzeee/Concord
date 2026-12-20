@@ -19,7 +19,7 @@ const TINY_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 test("submits user images with and without text and retrieves image bytes by entry", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-images-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-images-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -119,7 +119,7 @@ test("submits user images with and without text and retrieves image bytes by ent
 });
 
 test("rejects image submission when the active model does not support images", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-images-text-only-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-images-text-only-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -152,7 +152,7 @@ test("rejects image submission when the active model does not support images", a
 });
 
 test("fits image tool results returned by the read tool via createNodePiImages", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-images-read-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-images-read-"));
   await writeFile(
     join(storageDir, "screenshot.png"),
     Buffer.from(TINY_PNG_BASE64, "base64"),

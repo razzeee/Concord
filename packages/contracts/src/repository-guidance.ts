@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-export const skillAdoptionsPath = ".concord/skill-adoptions.json";
+export const skillAdoptionsPath = ".werkli/skill-adoptions.json";
+export const skillAdoptionPaths = [
+  skillAdoptionsPath,
+  ".concord/skill-adoptions.json",
+];
 export const repositorySnapshotLimits = {
   maxFiles: 500,
   maxFileBytes: 512 * 1024,
@@ -15,8 +19,11 @@ const skillAdoptionsSchema = z.record(
 export function readSkillAdoptions(
   files: readonly { path: string; content: string }[],
 ) {
-  const file = files.find((item) => item.path === skillAdoptionsPath);
-  return file ? skillAdoptionsSchema.parse(JSON.parse(file.content)) : {};
+  for (const path of skillAdoptionPaths) {
+    const file = files.find((item) => item.path === path);
+    if (file) return skillAdoptionsSchema.parse(JSON.parse(file.content));
+  }
+  return {};
 }
 
 export const repoSkillRoots = [
@@ -52,7 +59,7 @@ export function isRepoSkillPath(path: string) {
 
 export function isRepositoryGuidancePath(path: string) {
   return (
-    path === skillAdoptionsPath ||
+    skillAdoptionPaths.includes(path) ||
     path === "skills-lock.json" ||
     projectInstructionNames.some((name) => name === path) ||
     isRepoSkillPath(path)

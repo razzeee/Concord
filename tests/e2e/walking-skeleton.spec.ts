@@ -234,7 +234,7 @@ test("administrator creates a workspace and replays its durable activity", async
   const managedRevision = await pinnedRevision.textContent();
   await contextSource
     .getByLabel("Repository URL")
-    .fill("/tmp/concord-context-fixture");
+    .fill("/tmp/werkli-context-fixture");
   await contextSource.getByLabel("Reference").fill("main");
   await contextSource
     .getByRole("button", { name: "Update connection" })
@@ -254,7 +254,7 @@ test("administrator creates a workspace and replays its durable activity", async
   const managedApplicationRevision = await applicationRevision.textContent();
   await applicationSource
     .getByLabel("Repository URL")
-    .fill("/tmp/concord-application-fixture");
+    .fill("/tmp/werkli-application-fixture");
   await applicationSource.getByLabel("Reference").fill("main");
   await applicationSource
     .getByRole("button", { name: "Update connection" })

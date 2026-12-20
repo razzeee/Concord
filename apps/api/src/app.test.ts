@@ -132,10 +132,10 @@ integration("walking-skeleton API", () => {
   );
   const pinnedRevision = "a".repeat(40);
   const fakeExecutionProvenance = {
-    agent: "concord-analysis-agent",
+    agent: "werkli-analysis-agent",
     adapter: "deterministic-fake",
     model: "deterministic-v1",
-    provider: "concord",
+    provider: "werkli",
   };
   let repositoryFiles: { path: string; content: string }[] = [];
   let attachmentReader: RepositorySnapshotReader | undefined;

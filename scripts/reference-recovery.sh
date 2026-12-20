@@ -88,7 +88,7 @@ elif [[ $mode == restore ]]; then
     volume=${name#"${project}_"}
     if [[ $volume != "$name" && $volume =~ $index_pattern ]]; then die "Destination already contains $name"; fi
   done <<< "$names"
-  stage=$(mktemp -d "$(dirname "$envfile")/.concord-restore.XXXXXXXX")
+  stage=$(mktemp -d "$(dirname "$envfile")/.werkli-restore.XXXXXXXX")
   decrypt "$bundle/deployment.env.gpg" > "$stage/deployment.env"
   for volume in "${volumes[@]}"; do
     name="${project}_$volume"
@@ -97,9 +97,9 @@ elif [[ $mode == restore ]]; then
     owner=$(cat /proc/sys/kernel/random/uuid)
     volume_key=$volume
     if [[ $volume =~ $index_pattern ]]; then volume_key=agentsview-data; fi
-    "$engine" volume create --label "concord.restore=$owner" --label "com.docker.compose.project=$project" \
+    "$engine" volume create --label "werkli.restore=$owner" --label "com.docker.compose.project=$project" \
       --label "com.docker.compose.volume=$volume_key" "$name" >/dev/null
-    [[ $("$engine" volume inspect -f '{{index .Labels "concord.restore"}}' "$name") == "$owner" ]] || die "Destination volume claimed concurrently"
+    [[ $("$engine" volume inspect -f '{{index .Labels "werkli.restore"}}' "$name") == "$owner" ]] || die "Destination volume claimed concurrently"
     created+=("$name")
     decrypt "$bundle/$volume.tar.gpg" | "$engine" run --rm -i --network none --read-only --user 0 \
       --security-opt no-new-privileges -v "$name:/volume:rw" --entrypoint tar "$helper" --acls --numeric-owner -C /volume -xpf -

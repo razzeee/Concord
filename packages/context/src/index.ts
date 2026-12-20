@@ -142,8 +142,11 @@ export function renderContextArtifact(
   ) {
     throw new Error("Base artifact front matter is invalid");
   }
-  if (value?.concord_version === undefined) {
-    document.set("concord_version", 1);
+  if (
+    value?.werkli_version === undefined &&
+    value?.concord_version === undefined
+  ) {
+    document.set("werkli_version", 1);
   }
   if (input.type === "story" && input.targetRepositoryId !== undefined) {
     if (input.targetRepositoryId === null)

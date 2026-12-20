@@ -12,7 +12,7 @@ const exec = promisify(execFile);
 const token = "runner-test-token-at-least-24-characters";
 
 async function createSeedBareRepo(branch = "main") {
-  const dir = await mkdtemp(join(tmpdir(), "concord-target-"));
+  const dir = await mkdtemp(join(tmpdir(), "werkli-target-"));
   const work = join(dir, "work");
   const bare = join(dir, "target.git");
   await exec("git", ["init", "--bare", `--initial-branch=${branch}`, bare]);
@@ -36,7 +36,7 @@ async function createExternalSourceRepo(
   options: { defaultBranch?: string; empty?: boolean } = {},
 ) {
   const defaultBranch = options.defaultBranch ?? "main";
-  const dir = await mkdtemp(join(tmpdir(), "concord-source-"));
+  const dir = await mkdtemp(join(tmpdir(), "werkli-source-"));
   const bare = join(dir, "source.git");
   await exec("git", [
     "init",
@@ -165,7 +165,7 @@ describe("runner workspace import endpoints", () => {
   test("imports branches and tags, excludes refs/pull/*, enforces --force-with-lease, and handles default branch mismatch", async () => {
     const target = await createSeedBareRepo("main");
     const source = await createExternalSourceRepo({ defaultBranch: "master" });
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-import-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-runner-import-"));
     cleanups.push(
       () => rm(target.dir, { recursive: true, force: true }),
       () => rm(source.dir, { recursive: true, force: true }),
@@ -228,7 +228,7 @@ describe("runner workspace import endpoints", () => {
   test("rejects 0-commit external repository fail-closed without modifying target", async () => {
     const target = await createSeedBareRepo("main");
     const source = await createExternalSourceRepo({ empty: true });
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-empty-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-runner-empty-"));
     cleanups.push(
       () => rm(target.dir, { recursive: true, force: true }),
       () => rm(source.dir, { recursive: true, force: true }),
@@ -259,7 +259,7 @@ describe("runner workspace import endpoints", () => {
   test("enforces --force-with-lease when seed branch changed concurrently unless replaceExisting is true", async () => {
     const target = await createSeedBareRepo("main");
     const source = await createExternalSourceRepo({ defaultBranch: "main" });
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-lease-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-runner-lease-"));
     cleanups.push(
       () => rm(target.dir, { recursive: true, force: true }),
       () => rm(source.dir, { recursive: true, force: true }),
@@ -310,7 +310,7 @@ describe("runner workspace import endpoints", () => {
   test("uses URL-scoped x-access-token Basic auth over HTTP and blocks redirects without leaking secrets", async () => {
     const target = await createSeedBareRepo("main");
     const source = await createExternalSourceRepo({ defaultBranch: "main" });
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-http-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-runner-http-"));
     const httpServer = await startGitHttpServer(source.dir);
     const redirectServer = await startGitHttpServer(source.dir, {
       redirectAll: true,
@@ -364,7 +364,7 @@ describe("runner workspace import endpoints", () => {
 
   test("publishes a multi-file canonical context batch atomically (review branch & direct advance)", async () => {
     const target = await createSeedBareRepo("main");
-    const root = await mkdtemp(join(tmpdir(), "concord-runner-batch-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-runner-batch-"));
     cleanups.push(
       () => rm(target.dir, { recursive: true, force: true }),
       () => rm(root, { recursive: true, force: true }),

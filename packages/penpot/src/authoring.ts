@@ -100,7 +100,9 @@ function applyBoard(
   if (penpot.currentFile?.id !== target.fileId || page?.id !== target.pageId)
     throw new Error("penpot_target_changed");
   const key = `operation-${target.operationId}`;
-  const existing = page.getSharedPluginData("concord", key);
+  const existing =
+    page.getSharedPluginData("werkli", key) ||
+    page.getSharedPluginData("concord", key);
   if (existing) {
     const saved = JSON.parse(existing);
     if (saved.requestChecksum !== requestChecksum)
@@ -160,14 +162,14 @@ function applyBoard(
   }
   // Write before creating any shape. Never automatically replay a partial write.
   page.setSharedPluginData(
-    "concord",
+    "werkli",
     key,
     JSON.stringify({ phase: "applying", requestChecksum }),
   );
   const board = penpot.createBoard();
   const shapeIds: string[] = [];
   page.setSharedPluginData(
-    "concord",
+    "werkli",
     key,
     JSON.stringify({
       phase: "applying",
@@ -187,7 +189,7 @@ function applyBoard(
     if (!shape) throw new Error("penpot_shape_creation_failed");
     shapeIds.push(shape.id);
     page.setSharedPluginData(
-      "concord",
+      "werkli",
       key,
       JSON.stringify({
         phase: "applying",
@@ -211,7 +213,7 @@ function applyBoard(
     throw new Error("penpot_target_changed");
   const result = { ...target, boardId: board.id, shapeIds, requestChecksum };
   page.setSharedPluginData(
-    "concord",
+    "werkli",
     key,
     JSON.stringify({ phase: "applied", ...result }),
   );

@@ -115,7 +115,7 @@ function run(command, args, options = {}) {
 
 function makeWorkDir() {
   try {
-    return mkdtempSync(path.join(tmpdir(), "concord-pr-evidence-"));
+    return mkdtempSync(path.join(tmpdir(), "werkli-pr-evidence-"));
   } catch (error) {
     if (
       error &&
@@ -125,7 +125,7 @@ function makeWorkDir() {
     ) {
       const fallback = path.join(homedir(), ".cache");
       mkdirSync(fallback, { recursive: true });
-      return mkdtempSync(path.join(fallback, "concord-pr-evidence-"));
+      return mkdtempSync(path.join(fallback, "werkli-pr-evidence-"));
     }
     throw error;
   }

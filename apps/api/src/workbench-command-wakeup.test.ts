@@ -153,7 +153,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
 
   beforeAll(async () => {
     await migrateDatabase(url!);
-    tempDir = await mkdtemp(join(tmpdir(), "concord-wb-cmd-api-"));
+    tempDir = await mkdtemp(join(tmpdir(), "werkli-wb-cmd-api-"));
     const ownerEmail = `wb-cmd-${randomUUID()}@example.test`;
     await bootstrapAdministrator(
       database.db,

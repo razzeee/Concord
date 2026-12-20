@@ -56,7 +56,7 @@ export async function fetchGitHubSkillText(url: string, fetchImpl = fetch) {
       const response = await fetchImpl(url, {
         headers: {
           Accept: "text/plain, text/markdown",
-          "User-Agent": "concord-skills",
+          "User-Agent": "werkli-skills",
         },
         redirect: "error",
         signal,

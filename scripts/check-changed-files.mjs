@@ -111,7 +111,7 @@ if (target !== "--staged") {
 } else if (files.length === 0) {
   console.log("No changed files to check.");
 } else {
-  const tempDir = mkdtempSync(join(tmpdir(), "concord-staged-lint-"));
+  const tempDir = mkdtempSync(join(tmpdir(), "werkli-staged-lint-"));
   try {
     writeFileSync(
       join(tempDir, ".oxlintrc.json"),

@@ -54,7 +54,7 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
     path: testInfo.outputPath("setup.png"),
     scale: "css",
   });
-  const home = await mkdtemp(join(tmpdir(), "concord-device-"));
+  const home = await mkdtemp(join(tmpdir(), "werkli-device-"));
   const device = spawn(
     process.execPath,
     ["scripts/personal-runner.mjs", "pair", baseURL!, "  Linux laptop  "],

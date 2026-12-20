@@ -42,7 +42,7 @@ export async function withTemporaryWorkbenchIndex<T>(
   const [objects, index] = stdout.trimEnd().split("\n");
   if (!objects || !index)
     throw new Error("Missing Git index or object directory");
-  const directory = await mkdtemp(join(dirname(objects), "concord-index-"));
+  const directory = await mkdtemp(join(dirname(objects), "werkli-index-"));
   const env = {
     GIT_INDEX_FILE: join(directory, "index"),
     GIT_OBJECT_DIRECTORY: join(directory, "objects"),

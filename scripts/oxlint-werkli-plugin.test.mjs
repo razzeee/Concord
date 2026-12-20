@@ -30,7 +30,7 @@ function createFixtureRunner(dir, config = ".oxlintrc.json") {
 }
 
 test("direct imports respect workspace boundaries", () => {
-  const dir = mkdtempSync(join(tmpdir(), "concord-imports-"));
+  const dir = mkdtempSync(join(tmpdir(), "werkli-imports-"));
   try {
     for (const [workspace, source] of [
       ["apps/web", 'export * from "@werkli/reporting/node"'],
@@ -50,7 +50,7 @@ test("direct imports respect workspace boundaries", () => {
       writeFileSync(join(dir, workspace, "src/imports.ts"), source);
     }
     mkdirSync(join(dir, "scripts"));
-    for (const file of [".oxlintrc.json", "scripts/oxlint-concord-plugin.mjs"])
+    for (const file of [".oxlintrc.json", "scripts/oxlint-werkli-plugin.mjs"])
       copyFileSync(join(repoRoot, file), join(dir, file));
     const result = spawnSync(
       join(repoRoot, "node_modules/.bin/oxlint"),
@@ -69,7 +69,7 @@ test("direct imports respect workspace boundaries", () => {
 });
 
 test("React Compiler opt-ins require stricter lint checks", () => {
-  const dir = mkdtempSync(join(tmpdir(), "concord-compiler-"));
+  const dir = mkdtempSync(join(tmpdir(), "werkli-compiler-"));
   try {
     writeFileSync(
       join(dir, ".oxlintrc.json"),
@@ -94,7 +94,7 @@ test("React Compiler opt-ins require stricter lint checks", () => {
     assert.deepEqual(
       diagnostics.map(({ filename, code }) => `${filename}: ${code}`).sort(),
       [
-        "apps/web/src/clock.tsx: concord(require-compiler-lint)",
+        "apps/web/src/clock.tsx: werkli(require-compiler-lint)",
         "apps/web/src/formatted-message.tsx: react(purity)",
       ],
     );
@@ -191,7 +191,7 @@ test("UI lint enforces shared styling and accessible composition", () => {
 });
 
 test("oxlint flags explicit any and double type assertions in non-test files", () => {
-  const dir = mkdtempSync(join(tmpdir(), "concord-oxlint-"));
+  const dir = mkdtempSync(join(tmpdir(), "werkli-oxlint-"));
   try {
     const lintFixture = createFixtureRunner(dir);
 
@@ -200,7 +200,7 @@ test("oxlint flags explicit any and double type assertions in non-test files", (
       `export function parse(v: { a: number }) {\n  return (v as unknown as { b: string }).b;\n}\n`,
     );
     assert.notEqual(doubleCast.status, 0);
-    assert.match(doubleCast.output, /concord\(no-double-type-assertion\)/);
+    assert.match(doubleCast.output, /werkli\(no-double-type-assertion\)/);
 
     const parenthesizedCast = lintFixture(
       "paren-cast.ts",
@@ -209,7 +209,7 @@ test("oxlint flags explicit any and double type assertions in non-test files", (
     assert.notEqual(parenthesizedCast.status, 0);
     assert.match(
       parenthesizedCast.output,
-      /concord\(no-double-type-assertion\)/,
+      /werkli\(no-double-type-assertion\)/,
     );
 
     const nonUnknownDoubleCast = lintFixture(
@@ -219,7 +219,7 @@ test("oxlint flags explicit any and double type assertions in non-test files", (
     assert.notEqual(nonUnknownDoubleCast.status, 0);
     assert.match(
       nonUnknownDoubleCast.output,
-      /concord\(no-double-type-assertion\)/,
+      /werkli\(no-double-type-assertion\)/,
     );
 
     const explicitAny = lintFixture(

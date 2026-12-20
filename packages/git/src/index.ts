@@ -24,7 +24,7 @@ import {
   type RunnerPublishBatchResponse,
 } from "@werkli/contracts";
 
-export function concordCommitAuthor(displayName: string) {
+export function werkliCommitAuthor(displayName: string) {
   return {
     name: sharedDisplayNameSchema.parse(displayName),
     email: "werkli@werkli.invalid",

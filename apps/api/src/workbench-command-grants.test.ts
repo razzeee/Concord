@@ -132,7 +132,7 @@ describe.skipIf(!url)(
 
     beforeAll(async () => {
       await migrateDatabase(url!);
-      tempRoot = await mkdtemp(join(tmpdir(), "concord-grants-api-"));
+      tempRoot = await mkdtemp(join(tmpdir(), "werkli-grants-api-"));
       worktreePath = join(tempRoot, "worktree");
       storagePath = join(tempRoot, "storage");
       await execFileAsync("git", ["init", "-b", "main", worktreePath]);

@@ -1,8 +1,8 @@
 #!/bin/bash
 set -eu
-group=/sys/fs/cgroup/concord/command
+group=/sys/fs/cgroup/werkli/command
 echo $$ > "$group/cgroup.procs"
-[[ $(</proc/self/cgroup) == 0::/concord/command ]]
+[[ $(</proc/self/cgroup) == 0::/werkli/command ]]
 [[ $(<"$group/cpu.max") == '100000 100000' ]]
 [[ $(<"$group/memory.max") == 536870912 ]]
 [[ $(<"$group/memory.swap.max") == 0 ]]

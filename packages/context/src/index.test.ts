@@ -726,7 +726,7 @@ describe("parseContextSnapshot", () => {
 describe("renderContextArtifact", () => {
   test("updates canonical fields while preserving unowned front matter and Markdown bytes", () => {
     const original =
-      "---\n# keep this comment\nid: feature-old\ntype: feature\ntitle: Old title\nstatus: proposed\nowners: [old@example.com]\ncapabilities: [product]\ncustom:\n  nested: value\n---\n# Body\n\nKeep **all** of this.\n";
+      "---\n# keep this comment\nconcord_version: 1\nid: feature-old\ntype: feature\ntitle: Old title\nstatus: proposed\nowners: [old@example.com]\ncapabilities: [product]\ncustom:\n  nested: value\n---\n# Body\n\nKeep **all** of this.\n";
 
     const rendered = renderContextArtifact(original, {
       id: "feature-checkout",
@@ -740,6 +740,8 @@ describe("renderContextArtifact", () => {
     });
 
     expect(rendered).toContain("# keep this comment");
+    expect(rendered).toContain("concord_version: 1");
+    expect(rendered).not.toContain("werkli_version:");
     expect(rendered).toContain("custom:\n  nested: value");
     expect(rendered).toContain(
       "relationships:\n  - type: implements\n    target: requirement-checkout",
@@ -768,7 +770,7 @@ describe("renderContextArtifact", () => {
     });
 
     expect(rendered).toBe(
-      "---\nconcord_version: 1\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: proposed\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships: []\n---\nDescribe checkout.\n",
+      "---\nwerkli_version: 1\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: proposed\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships: []\n---\nDescribe checkout.\n",
     );
   });
 });

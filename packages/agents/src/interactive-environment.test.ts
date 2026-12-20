@@ -29,7 +29,7 @@ import {
 import { expect, test, vi } from "vitest";
 import {
   classifyRunFailure,
-  createConcordMcpExtension,
+  createWerkliMcpExtension,
   MAX_MCP_TOOL_OUTPUT_BYTES,
   normalizeConversationView,
   openInteractivePiSession,
@@ -41,7 +41,7 @@ import * as pi from "./pi-durable.js";
 test.each(["answer", "dismiss", "abort"] as const)(
   "reopens a parked question and handles %s",
   async (outcome) => {
-    const storageDir = await mkdtemp(join(tmpdir(), "concord-question-"));
+    const storageDir = await mkdtemp(join(tmpdir(), "werkli-question-"));
     const config = {
       storageDir,
       worktreeDir: storageDir,
@@ -150,7 +150,7 @@ test.each(["answer", "dismiss", "abort"] as const)(
 );
 
 test("a reviewed Workbench session requests exact argv without executing a shell in the editing guest", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-reviewed-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-reviewed-"));
   const config = { storageDir, model: "fixture", provider: "fixture" };
   const models = await pi.createConfiguredModelsWithStore(config);
   const faux = fauxProvider({
@@ -230,7 +230,7 @@ test("a reviewed Workbench session requests exact argv without executing a shell
 });
 
 test("reopening a saved Workbench thread runs tools in the supplied environment", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-thread-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-thread-"));
   const config = { storageDir, model: "fixture", provider: "fixture" };
   const models = await pi.createConfiguredModelsWithStore(config);
   const faux = fauxProvider({
@@ -280,7 +280,7 @@ test("reopening a saved Workbench thread runs tools in the supplied environment"
 });
 
 test("records and recovers multiplayer user author metadata in the Workbench journal", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-author-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-author-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -689,8 +689,8 @@ test("normalizeConversationView renders pi.reset entries as visible system divid
 });
 
 test("reviewed Workbench session provides read-only ls, find, and grep tools without shell exec", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-search-tools-"));
-  const worktreeDir = await mkdtemp(join(tmpdir(), "concord-search-wt-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-search-tools-"));
+  const worktreeDir = await mkdtemp(join(tmpdir(), "werkli-search-wt-"));
   await mkdir(join(worktreeDir, "src"), { recursive: true });
   await writeFile(
     join(worktreeDir, "src", "hello.ts"),
@@ -775,7 +775,7 @@ test("reviewed Workbench session provides read-only ls, find, and grep tools wit
 });
 
 test("submit primes @file and @symbol mentions alongside $skill references and supports workspace_context lookup", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-prime-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-prime-"));
   const storageDir = join(root, "storage");
   const worktreeDir = join(root, "worktree");
   await mkdir(join(worktreeDir, "src"), { recursive: true });
@@ -853,7 +853,7 @@ test("submit primes @file and @symbol mentions alongside $skill references and s
 test.each(["early", "missed", "live"])(
   "a child wait produces one result after a %s notification",
   async (event) => {
-    const storageDir = await mkdtemp(join(tmpdir(), "concord-child-signal-"));
+    const storageDir = await mkdtemp(join(tmpdir(), "werkli-child-signal-"));
     const config = {
       storageDir,
       worktreeDir: storageDir,
@@ -974,7 +974,7 @@ test.each(["early", "missed", "live"])(
 );
 
 test("a draft save waits for the participant even with a schedule approval", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-draft-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-draft-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -1059,7 +1059,7 @@ test("a draft save waits for the participant even with a schedule approval", asy
 });
 
 test("a parked thread wait rechecks the child as the original participant", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "concord-child-wait-"));
+  const dir = await mkdtemp(join(tmpdir(), "werkli-child-wait-"));
   const name = "wait_for_workbench_thread";
   const actor = { kind: "user" as const, userId: crypto.randomUUID() };
   const resolveActor = vi.fn(async () => actor);
@@ -1074,7 +1074,7 @@ test("a parked thread wait rechecks the child as the original participant", asyn
   const registry = createRegistry();
   registry.install(createToolSearchExtension());
   registry.install(
-    createConcordMcpExtension(
+    createWerkliMcpExtension(
       {
         tools: [
           {
@@ -1156,7 +1156,7 @@ test("replays an interrupted MCP send with the original actor and request ID", a
   const registry = createRegistry();
   registry.install(createToolSearchExtension());
   registry.install(
-    createConcordMcpExtension(
+    createWerkliMcpExtension(
       {
         tools: [
           {
@@ -1364,7 +1364,7 @@ test("exposes Werkli MCP tools to interactive sessions with submitting actor att
 });
 
 test("refreshes dynamic workspace context between turns without reopening the session", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-dynamic-ctx-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-dynamic-ctx-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -1468,7 +1468,7 @@ test("classifyRunFailure distinguishes context-limit, transient, and non-retryab
 });
 
 test("surfaces provider errors in runFailure, recovers with continue(), and notifies subscribers on close", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-recovery-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-recovery-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -1535,7 +1535,7 @@ test("surfaces provider errors in runFailure, recovers with continue(), and noti
 });
 
 test("compactAndContinue compacts and resumes a failed turn asynchronously", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-compact-retry-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-compact-retry-"));
   const lookupWorkspaceContext = vi.fn(async () => ({ text: "Penpot brief" }));
   const actorId = "b1f81802-5de3-43f2-b641-237319c9388a";
   const config = {
@@ -1606,7 +1606,7 @@ test("compactAndContinue compacts and resumes a failed turn asynchronously", asy
 });
 
 test("preserves previous models on mid-thread setModel, rejects invalid switches, and syncs model on reopen", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-model-switch-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-model-switch-"));
   const initialConfig = {
     storageDir,
     worktreeDir: storageDir,
@@ -1659,7 +1659,7 @@ test("preserves previous models on mid-thread setModel, rejects invalid switches
 });
 
 test("scales automatic compaction thresholds to the active model contextWindow on open and model switch", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-compaction-scale-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-compaction-scale-"));
   let session;
   try {
     session = await openInteractivePiSession({
@@ -1735,7 +1735,7 @@ test("scales automatic compaction thresholds to the active model contextWindow o
 });
 
 test("forwards Pi Durable runtime reports to onReport and exposes harness.closed on the handle", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-on-report-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-on-report-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -1768,7 +1768,7 @@ test("forwards Pi Durable runtime reports to onReport and exposes harness.closed
     expect(onReport).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "extension_error",
-        extension: "concord-context",
+        extension: "werkli-context",
         error: expect.objectContaining({
           message: "context store unavailable",
         }),
@@ -1786,8 +1786,8 @@ test("forwards Pi Durable runtime reports to onReport and exposes harness.closed
   }
 });
 
-test("keeps concord-workspace-context deterministic across turns without appending redundant system entries", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-cache-hygiene-"));
+test("keeps werkli-workspace-context deterministic across turns without appending redundant system entries", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-cache-hygiene-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -1854,7 +1854,7 @@ test("keeps concord-workspace-context deterministic across turns without appendi
 });
 
 test("replaces effective Workbench context across reopen and reset", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-context-lifecycle-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-context-lifecycle-"));
   const parentDir = join(root, "parent");
   await mkdir(parentDir);
   const config = { worktreeDir: root, model: "fixture", provider: "fixture" };
@@ -1922,7 +1922,7 @@ test("replaces effective Workbench context across reopen and reset", async () =>
 });
 
 test("stores interactive threads in SQLite and reads pending questions read-only without creating files", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-sqlite-storage-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-sqlite-storage-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -2025,7 +2025,7 @@ test("normalizeConversationView exposes beforeEntryId and hasEarlier from Conver
 });
 
 test("snapshot stays bounded to the watch window and entries() pages full history backward across multiple pages", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-paging-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-paging-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -2102,7 +2102,7 @@ test("snapshot stays bounded to the watch window and entries() pages full histor
 });
 
 test("defers werkli-mcp tools behind tool_search while keeping core and workbench tools eager", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-tool-search-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-tool-search-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -2249,7 +2249,7 @@ test("defers werkli-mcp tools behind tool_search while keeping core and workbenc
 });
 
 test("codemode directly invokes deferred werkli-mcp tools in the werkli namespace without tool_search and keeps supervised core tools eager", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-codemode-mcp-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-codemode-mcp-"));
   const config = {
     storageDir,
     env: new NodeExecutionEnv({ cwd: storageDir }),
@@ -2392,7 +2392,7 @@ test("codemode directly invokes deferred werkli-mcp tools in the werkli namespac
 });
 
 test("subagent parks durably on SubmissionSettled and survives close and reopen without duplicating the child submission", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-subagent-park-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-subagent-park-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -2510,7 +2510,7 @@ test("subagent parks durably on SubmissionSettled and survives close and reopen 
 });
 
 test("subagent returns an error tool result when the child conversation settles without an answer", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-subagent-err-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-subagent-err-"));
   const config = {
     storageDir,
     worktreeDir: storageDir,
@@ -2568,8 +2568,8 @@ test("subagent returns an error tool result when the child conversation settles 
 });
 
 test("reset clears prior model context, carries optional handoff forward, and renders a reset divider", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-reset-"));
-  const worktreeDir = await mkdtemp(join(tmpdir(), "concord-reset-wt-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-reset-"));
+  const worktreeDir = await mkdtemp(join(tmpdir(), "werkli-reset-wt-"));
   const config = {
     storageDir,
     worktreeDir,
@@ -2653,7 +2653,7 @@ test("reset clears prior model context, carries optional handoff forward, and re
 });
 
 test("guard blocks write/edit to protected worktree paths and symlink escapes while allowing normal files", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-write-guard-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-write-guard-"));
   const storageDir = join(root, "storage");
   const worktreeDir = join(root, "worktree");
   const outsideDir = join(root, "outside");
@@ -2802,7 +2802,7 @@ test("guard blocks write/edit to protected worktree paths and symlink escapes wh
 });
 
 test("defaults Anthropic Workbench requests to long prompt cache retention while leaving other providers unset unless overridden", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-cache-ret-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-cache-ret-"));
   const anthropicConfig = {
     storageDir,
     worktreeDir: storageDir,

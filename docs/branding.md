@@ -38,3 +38,7 @@ Edit the [overview SVG](werkli-overview.svg) with Liberation Sans and Liberation
 Werkli uses `WERKLI_` environment variables, `@werkli/` packages, the `werkli-acp` command, `ghcr.io/razzeee/werkli-*` images and `X-Werkli-` headers. For an existing Concord installation, follow the [one-time upgrade](reference-recovery.md#concord-cutover). Existing theme files still import.
 
 New branches use `werkli/`. Keep existing `concord/` branches in place for open reviews and retries. If your Git host has rules for `concord/*`, apply the same rules to `werkli/*`.
+
+New context documents use `werkli_version`. Editing an existing document preserves `concord_version`. Browser checks prefer `werkli-draft-preview.json` and skill adoption uses `.werkli/skill-adoptions.json`. Werkli reads the corresponding Concord file when the new file is absent.
+
+Session exports use `werkli-session-archive-v1`. New Workbench reports use `application/vnd.werkli.report+json`. Existing reports still open.

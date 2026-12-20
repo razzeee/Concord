@@ -33,7 +33,13 @@ export async function readStoredReport(
     diskPath: string;
   } | null,
 ) {
-  if (!file || file.mimeType !== reportType || file.sizeBytes > 256000)
+  if (
+    !file ||
+    ![reportType, "application/vnd.concord.report+json"].includes(
+      file.mimeType,
+    ) ||
+    file.sizeBytes > 256000
+  )
     return null;
   const text = await readFile(file.diskPath, "utf8").catch(() => null);
   if (!text) return null;

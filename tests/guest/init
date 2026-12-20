@@ -25,7 +25,7 @@ cd /workspace
 
 mount -t cgroup2 none /sys/fs/cgroup
 echo '+cpu +pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
-parent=/sys/fs/cgroup/concord
+parent=/sys/fs/cgroup/werkli
 mkdir "$parent"
 echo '+cpu +pids +memory' > "$parent/cgroup.subtree_control"
 group=$parent/command

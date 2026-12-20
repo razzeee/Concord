@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { readSkillAdoptions } from "./repository-guidance.js";
 import {
   addWorkspaceMemberSchema,
   sanitizeRunnerText,
@@ -84,6 +85,22 @@ it("requires a successful MCP initialization with server metadata", () => {
   ]) {
     expect(mcpInitializeResponseSchema.safeParse(invalid).success).toBe(false);
   }
+});
+
+it("reads legacy skill adoptions until the Werkli file supersedes them", () => {
+  const id = crypto.randomUUID();
+  const adoptions = { [id]: ".agents/skills/ship/SKILL.md" };
+  const legacy = {
+    path: ".concord/skill-adoptions.json",
+    content: JSON.stringify(adoptions),
+  };
+  expect(readSkillAdoptions([legacy])).toEqual(adoptions);
+  expect(
+    readSkillAdoptions([
+      legacy,
+      { path: ".werkli/skill-adoptions.json", content: "{}" },
+    ]),
+  ).toEqual({});
 });
 
 describe("workspace contract", () => {

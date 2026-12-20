@@ -205,7 +205,7 @@ const requireCompilerLint = {
 
 export default {
   meta: {
-    name: "concord",
+    name: "werkli",
   },
   rules: {
     "no-double-type-assertion": noDoubleTypeAssertion,

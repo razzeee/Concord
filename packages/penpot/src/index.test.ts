@@ -225,7 +225,7 @@ describe("Penpot provider", () => {
       modifiedAt: "2026-09-06T12:00:00Z",
     };
     const changed = fileFixture();
-    changed.data.pluginData["concord/test"].permissions = "a design edit";
+    changed.data.pluginData["werkli/test"].permissions = "a design edit";
     const arrayChanged = fileFixture();
     arrayChanged.data.pagesIndex[ids.page]!.objects[ids.board]!.shapes = [
       ids.shape,

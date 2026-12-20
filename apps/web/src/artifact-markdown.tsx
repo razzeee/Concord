@@ -74,7 +74,7 @@ function renderableMarkdown(artifact: IndexedContextArtifact) {
     .toSorted((a, b) => a.start - b.start)) {
     if (link.start < cursor) continue;
     markdown += artifact.markdown.slice(cursor, link.start);
-    markdown += `[${escapedLabel(link.label)}](#concord-${link.kind}-${link.start})`;
+    markdown += `[${escapedLabel(link.label)}](#werkli-${link.kind}-${link.start})`;
     cursor = link.end;
   }
   return markdown + artifact.markdown.slice(cursor);
@@ -94,15 +94,14 @@ export function ArtifactMarkdown({
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const components: Components = {
     a: ({ href, children }) => {
-      const concordLink = /^#concord-(wikilink|embed)-(\d+)$/.exec(href ?? "");
+      const werkliLink = /^#werkli-(wikilink|embed)-(\d+)$/.exec(href ?? "");
       let decodedHref = href;
       try {
         decodedHref = href ? decodeURIComponent(href) : href;
       } catch {}
       const link = artifact.links.find((item) =>
-        concordLink
-          ? item.kind === concordLink[1] &&
-            item.start === Number(concordLink[2])
+        werkliLink
+          ? item.kind === werkliLink[1] && item.start === Number(werkliLink[2])
           : item.target === decodedHref,
       );
       if (link?.kind === "embed")

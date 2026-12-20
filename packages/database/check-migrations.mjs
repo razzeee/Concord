@@ -116,7 +116,7 @@ async function main() {
     throw new Error(
       "Set TEST_DATABASE_URL to a disposable local PostgreSQL instance",
     );
-  const temp = mkdtempSync(join(tmpdir(), "concord-migrations-"));
+  const temp = mkdtempSync(join(tmpdir(), "werkli-migrations-"));
   try {
     const prefix = join(temp, "drizzle");
     mkdirSync(join(prefix, "meta"), { recursive: true });

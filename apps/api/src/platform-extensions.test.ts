@@ -3009,7 +3009,7 @@ describe.skipIf(!url)(
         headers: { cookie: ownerCookie },
       });
       expect(exported.statusCode).toBe(200);
-      expect(exported.json().format).toBe("concord-session-archive-v1");
+      expect(exported.json().format).toBe("werkli-session-archive-v1");
 
       // MCP initialize, tools/list, and tools/call
       const mcpInit = await app.inject({
@@ -4151,7 +4151,7 @@ describe.skipIf(!url)(
           })
           .returning();
         mainFiles.set(
-          ".concord/skill-adoptions.json",
+          ".werkli/skill-adoptions.json",
           JSON.stringify({ [justDeleted!.id]: null }),
         );
         const disconnected = await skillApp.inject({

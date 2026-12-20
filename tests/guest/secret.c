@@ -14,7 +14,7 @@ int main(int argc, char **argv) {
         size += n;
     }
     if (argc < 2 || !size || size == sizeof bytes) return 125;
-    int fd = memfd_create("concord", MFD_ALLOW_SEALING);
+    int fd = memfd_create("werkli", MFD_ALLOW_SEALING);
     if (fd < 0 || write(fd, bytes, size) != (ssize_t)size ||
         fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK) ||
         dup2(fd, 3) < 0 || setenv("WERKLI_SECRET_FILE", "/proc/self/fd/3", 1))

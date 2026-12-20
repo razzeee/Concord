@@ -33,10 +33,10 @@ const input: AgentSessionInput = {
 };
 
 const defaultExecutionProvenance = {
-  agent: "concord-analysis-agent",
+  agent: "werkli-analysis-agent",
   adapter: "deterministic-fake",
   model: "deterministic-v1",
-  provider: "concord",
+  provider: "werkli",
 };
 const activeSignal = new AbortController().signal;
 

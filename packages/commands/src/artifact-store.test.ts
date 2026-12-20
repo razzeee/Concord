@@ -33,7 +33,7 @@ test("capture admission counts retained data across workspaces without blocking 
 });
 
 test("local filesystem artifact store stores complete binary output and rejects mismatched checksum or traversal", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "concord-artifacts-test-"));
+  const rootDir = await mkdtemp(join(tmpdir(), "werkli-artifacts-test-"));
   const store = createCommandArtifactStore({ WERKLI_ARTIFACT_DIR: rootDir })!;
   const key = "test/stdout";
   const bytes = Buffer.from([0, 255, 10, 32, 65]);

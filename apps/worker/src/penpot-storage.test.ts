@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { createPenpotDocumentStorage } from "./penpot-storage.js";
 
 test("concurrent imports retain one complete document and leave no temporary files", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-documents-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-documents-"));
   try {
     const storage = await createPenpotDocumentStorage({
       WERKLI_ARTIFACT_DIR: root,
@@ -23,7 +23,7 @@ test("concurrent imports retain one complete document and leave no temporary fil
 });
 
 test("an unusable artifact directory fails at write time", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-documents-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-documents-"));
   try {
     const file = join(root, "file");
     await writeFile(file, "");

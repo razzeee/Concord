@@ -585,7 +585,7 @@ export async function provisionPenpotUser(input: {
   const fetcher = input.fetchImplementation ?? fetch;
   const password =
     input.password ??
-    `concord-${createHash("sha256").update(`${input.email}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 20)}`;
+    `werkli-${createHash("sha256").update(`${input.email}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 20)}`;
   let cookie = "";
 
   async function rpc(

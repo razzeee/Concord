@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { expect, test, vi } from "vitest";
-import { createConcordSkillsExtension } from "./interactive.js";
+import { createWerkliSkillsExtension } from "./interactive.js";
 import {
   discoverWorktreeContext,
   expandInvokedSkills,
@@ -15,7 +15,7 @@ import {
 } from "./skills.js";
 
 test("discoverWorktreeContext reads the worktree, skips symlinked and oversized files, and separates project instructions from skills", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-skills-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-skills-"));
   try {
     const worktree = join(root, "worktree");
     await mkdir(join(worktree, "skills", "review"), { recursive: true });
@@ -80,7 +80,7 @@ test("discoverWorktreeContext reads the worktree, skips symlinked and oversized 
 });
 
 test("discoverWorktreeContext uses declared frontmatter name for root SKILL.md and parses descriptions", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-worktree-skills-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-worktree-skills-"));
   try {
     const worktree = join(root, "worktree");
     await mkdir(join(worktree, ".agents", "skills", "code-review"), {
@@ -252,8 +252,8 @@ test("expands the selected repository skill instead of the workspace copy and es
   expect(expanded.match(/<\/skill_content>/g)).toHaveLength(2);
 });
 
-test("createConcordSkillsExtension exposes compact catalog and loads full instructions via skill tool", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-ext-skills-"));
+test("createWerkliSkillsExtension exposes compact catalog and loads full instructions via skill tool", async () => {
+  const root = await mkdtemp(join(tmpdir(), "werkli-ext-skills-"));
   try {
     const worktree = join(root, "worktree");
     await mkdir(join(worktree, ".agents", "skills", "tdd"), {
@@ -285,7 +285,7 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
         "context",
       ),
     );
-    const ext = createConcordSkillsExtension({
+    const ext = createWerkliSkillsExtension({
       loadContextGuidance,
       loadWorkspaceSkills: async () => [
         {
@@ -302,7 +302,7 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
     });
 
     const instructionsSection = ext.sections?.find(
-      (s) => s.key === "concord-repository-guidance",
+      (s) => s.key === "werkli-repository-guidance",
     );
     expect(instructionsSection).toBeDefined();
 
@@ -368,8 +368,8 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
   }
 });
 
-test("createConcordSkillsExtension registers read-only workspace_context tool when lookup is provided", async () => {
-  const ext = createConcordSkillsExtension({
+test("createWerkliSkillsExtension registers read-only workspace_context tool when lookup is provided", async () => {
+  const ext = createWerkliSkillsExtension({
     lookupWorkspaceContext: async (input) => ({
       text: `lookup:${input.action}:${input.query ?? input.idOrPath ?? ""}`,
     }),

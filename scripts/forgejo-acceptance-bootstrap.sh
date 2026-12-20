@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
 # This file is sourced by acceptance.sh so its exports reach the test process.
-FORGEJO_ADMIN_USERNAME="${FORGEJO_ADMIN_USERNAME:-concord-admin}"
+FORGEJO_ADMIN_USERNAME="${FORGEJO_ADMIN_USERNAME:-werkli-admin}"
 FORGEJO_ADMIN_PASSWORD="${FORGEJO_ADMIN_PASSWORD:-acceptance-admin-password}"
-FORGEJO_TEST_USERNAME="${FORGEJO_TEST_USERNAME:-concord-provider}"
+FORGEJO_TEST_USERNAME="${FORGEJO_TEST_USERNAME:-werkli-provider}"
 FORGEJO_TEST_PASSWORD="${FORGEJO_TEST_PASSWORD:-acceptance-provider-password}"
 FORGEJO_CONTEXT_REPOSITORY_NAME="${FORGEJO_CONTEXT_REPOSITORY_NAME:-context-repository}"
 FORGEJO_APPLICATION_REPOSITORY_NAME="${FORGEJO_APPLICATION_REPOSITORY_NAME:-application-repository}"
@@ -42,8 +42,8 @@ forgejo_api() {
 FORGEJO_TEST_TOKEN="$(forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" POST "/users/$FORGEJO_TEST_USERNAME/tokens" '{"name":"werkli-acceptance","scopes":["all"]}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).sha1')"
 export FORGEJO_TEST_TOKEN
 
-FORGEJO_REVOKED_TEST_TOKEN="$(forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" POST "/users/$FORGEJO_TEST_USERNAME/tokens" '{"name":"concord-revoked","scopes":["all"]}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).sha1')"
-forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" DELETE "/users/$FORGEJO_TEST_USERNAME/tokens/concord-revoked" >/dev/null
+FORGEJO_REVOKED_TEST_TOKEN="$(forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" POST "/users/$FORGEJO_TEST_USERNAME/tokens" '{"name":"werkli-revoked","scopes":["all"]}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).sha1')"
+forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" DELETE "/users/$FORGEJO_TEST_USERNAME/tokens/werkli-revoked" >/dev/null
 export FORGEJO_REVOKED_TEST_TOKEN
 
 create_repository() {

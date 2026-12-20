@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { loadBrowserRuntime } from "/opt/concord/browser-qa/node_modules/specpi-browser-qa/src/core.mjs";
+import { loadBrowserRuntime } from "/opt/werkli/browser-qa/node_modules/specpi-browser-qa/src/core.mjs";
 
 const server = spawn(
   process.execPath,

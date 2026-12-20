@@ -358,7 +358,7 @@ test("a reviewer opens Chromium evidence from a confirmed story check", async ({
         [
           "draft-preview.html",
           "draft-preview.mjs",
-          "concord-draft-preview.json",
+          "werkli-draft-preview.json",
         ].map((file) => [file, `tests/isolation/${file}`] as const),
       ],
     ] as const;
@@ -367,7 +367,7 @@ test("a reviewer opens Chromium evidence from a confirmed story check", async ({
       const repo = (await repositories()).find((repo) => repo.kind === kind)!;
       const remote = new URL(repo.url).pathname.replace(/\.git$/, "");
       for (const [path, fixture] of entries) {
-        if (path === "concord-draft-preview.json") {
+        if (path === "werkli-draft-preview.json") {
           await post(
             page.request,
             baseURL,
@@ -408,7 +408,7 @@ test("a reviewer opens Chromium evidence from a confirmed story check", async ({
           expect(blocked).toMatchObject({
             outcome: "Blocked",
             observation:
-              "This application revision has no indexed concord-draft-preview.json.",
+              "This application revision has no indexed werkli-draft-preview.json.",
             hasScreenshot: false,
           });
           const requirePackage = createRequire(
@@ -819,7 +819,7 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
           });
           expect(result.changedFiles).toEqual({
             complete: true,
-            files: [{ path: "concord-analysis.txt", change: "added" }],
+            files: [{ path: "werkli-analysis.txt", change: "added" }],
           });
           for (const action of [
             "command.review_approved",
@@ -844,7 +844,7 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
               artifact.checksum,
             );
             if (name === "diff")
-              expect(bytes.toString()).toContain("concord-analysis.txt");
+              expect(bytes.toString()).toContain("werkli-analysis.txt");
           }
           expect((await read()).commands[0].execution.result).toEqual(result);
         }

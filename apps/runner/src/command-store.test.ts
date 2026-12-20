@@ -116,7 +116,7 @@ test("guest cutover refuses unresolved pool work and retains receipts and nonce 
 });
 
 test("one-shot signed initialization persists schema without runtime or listeners", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-bootstrap-"));
+  const root = await mkdtemp(join(tmpdir(), "werkli-bootstrap-"));
   try {
     const state = await openCommandStore(root);
     state.prepare("INSERT INTO nonces VALUES(?)").run("retained-nonce");

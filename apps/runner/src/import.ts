@@ -676,7 +676,7 @@ export async function publishContextBatch(
       throw new ImportRunnerError("stale_base");
     }
 
-    workDir = await mkdtemp(join(tmpdir(), "concord-batch-publish-"));
+    workDir = await mkdtemp(join(tmpdir(), "werkli-batch-publish-"));
     const clone = await runHardenedGit(
       ["clone", "--no-checkout", mirror, workDir],
       {

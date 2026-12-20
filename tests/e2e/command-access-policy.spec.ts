@@ -154,7 +154,7 @@ for (const scenario of ["destination", "secret", "execution"] as const)
           }),
         ]);
         if (scenario === "execution") {
-          const root = await mkdtemp(join(tmpdir(), "concord-scoped-command-"));
+          const root = await mkdtemp(join(tmpdir(), "werkli-scoped-command-"));
           const req = createRequire(
             `${process.cwd()}/apps/worker/package.json`,
           );

@@ -4,7 +4,7 @@
   "jsPlugins": ["@shadcn/lint"],
   "ignorePatterns": ["apps/web/src/api/generated/**"],
   "rules": {
-    "concord/ui-composition": "error",
+    "werkli/ui-composition": "error",
     "no-restricted-imports": [
       "error",
       {
@@ -154,7 +154,7 @@
       "files": ["apps/web/src/components/ui/**"],
       "rules": {
         "no-restricted-imports": "off",
-        "concord/ui-composition": "off",
+        "werkli/ui-composition": "off",
         "shadcn/no-restyle": "off",
         "shadcn/no-arbitrary-values": "off"
       }

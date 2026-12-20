@@ -1105,7 +1105,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
             {
               path: "context/product/stories/gh-55-direct-mode-story.md",
               content:
-                '---\nconcord_version: 1\nid: gh-55-direct-mode-story\ntype: story\ntitle: Edited\nstatus: approved\nowners:\n  - pm\ncapabilities:\n  - product\nrelationships: []\nexternal_source: github\nexternal_id: "#55"\n---\n## Description\n\nEdited\n\n## Acceptance criteria\n\n- Kept\n',
+                '---\nwerkli_version: 1\nid: gh-55-direct-mode-story\ntype: story\ntitle: Edited\nstatus: approved\nowners:\n  - pm\ncapabilities:\n  - product\nrelationships: []\nexternal_source: github\nexternal_id: "#55"\n---\n## Description\n\nEdited\n\n## Acceptance criteria\n\n- Kept\n',
             },
           ],
         }),

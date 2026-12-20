@@ -138,7 +138,7 @@ export function reviewTranscript(
         version: 3,
         id: input.runId,
         timestamp: new Date().toISOString(),
-        cwd: `/concord/${input.workspaceId}`,
+        cwd: `/werkli/${input.workspaceId}`,
         name: `${name} ${input.runId}`,
       };
       writeFileSync(path, `${JSON.stringify(header)}\n`, {

@@ -208,9 +208,7 @@ test("request_command parks durably across close/reopen and resumes when signale
 test.each([false, true])(
   "three parked commands resume from stored results without a notification (reopened: %s)",
   async (reopen) => {
-    const storageDir = await mkdtemp(
-      join(tmpdir(), "concord-queued-commands-"),
-    );
+    const storageDir = await mkdtemp(join(tmpdir(), "werkli-queued-commands-"));
     const config = { storageDir, model: "fixture", provider: "fixture" };
     const models = await pi.createConfiguredModelsWithStore(config);
     const faux = fauxProvider({

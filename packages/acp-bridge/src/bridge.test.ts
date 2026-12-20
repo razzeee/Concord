@@ -11,7 +11,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createAcpBridge } from "./bridge.js";
-import { consumeSseStream } from "./concord-client.js";
+import { consumeSseStream } from "./werkli-client.js";
 import { parseBridgeConfig } from "./config.js";
 
 test("delivers split UTF-8 events with CR and CRLF delimiters in order", async () => {
@@ -267,16 +267,16 @@ describe("ACP stdio framing and initialize", () => {
   });
 });
 
-interface FakeConcordRequest {
+interface FakeWerkliRequest {
   method: string;
   url: string;
   authorization?: string;
   body?: unknown;
 }
 
-interface FakeConcordServer {
+interface FakeWerkliServer {
   url: string;
-  requests: FakeConcordRequest[];
+  requests: FakeWerkliRequest[];
   sseClients: Map<string, Set<ServerResponse>>;
   pushSse: (threadId: string, event: string, data: unknown) => void;
   close: () => Promise<void>;
@@ -287,10 +287,10 @@ interface FakeRouteResult {
   body: unknown;
 }
 
-async function startFakeConcordServer(handlers: {
+async function startFakeWerkliServer(handlers: {
   basePath?: string;
   stallRequest?: (
-    request: FakeConcordRequest,
+    request: FakeWerkliRequest,
     response: ServerResponse,
   ) => boolean;
   threads?: unknown[];
@@ -300,40 +300,40 @@ async function startFakeConcordServer(handlers: {
   authStatus?: { status: number; code: string; message: string };
   onCreateThread?: (
     body: unknown,
-    req: FakeConcordRequest,
+    req: FakeWerkliRequest,
   ) => FakeRouteResult | Promise<FakeRouteResult>;
   onPatchThread?: (
     threadId: string,
     body: unknown,
-    req: FakeConcordRequest,
+    req: FakeWerkliRequest,
   ) => FakeRouteResult | Promise<FakeRouteResult>;
   onPostMessage?: (
     threadId: string,
     body: unknown,
-    req: FakeConcordRequest,
+    req: FakeWerkliRequest,
   ) => FakeRouteResult | Promise<FakeRouteResult>;
   messageReceipt?: (
     requestId: string,
   ) => FakeRouteResult | Promise<FakeRouteResult>;
   onAbortThread?: (
     threadId: string,
-    req: FakeConcordRequest,
+    req: FakeWerkliRequest,
   ) => FakeRouteResult | Promise<FakeRouteResult>;
   onRespondQuestion?: (
     threadId: string,
     taskId: string,
     body: unknown,
-    req: FakeConcordRequest,
+    req: FakeWerkliRequest,
   ) => FakeRouteResult | Promise<FakeRouteResult>;
   onReviewCommand?: (
     sessionId: string,
     commandId: string,
     action: "approve" | "deny",
     body: unknown,
-    req: FakeConcordRequest,
+    req: FakeWerkliRequest,
   ) => FakeRouteResult | Promise<FakeRouteResult>;
-}): Promise<FakeConcordServer> {
-  const requests: FakeConcordRequest[] = [];
+}): Promise<FakeWerkliServer> {
+  const requests: FakeWerkliRequest[] = [];
   const sseClients = new Map<string, Set<ServerResponse>>();
 
   const readJsonBody = async (req: IncomingMessage): Promise<unknown> => {
@@ -354,7 +354,7 @@ async function startFakeConcordServer(handlers: {
         req.method === "POST" || req.method === "PATCH"
           ? await readJsonBody(req)
           : undefined;
-      const recorded: FakeConcordRequest = {
+      const recorded: FakeWerkliRequest = {
         method: req.method ?? "GET",
         url: reqUrl,
         ...(req.headers.authorization !== undefined
@@ -584,7 +584,7 @@ async function startFakeConcordServer(handlers: {
 }
 
 describe("ACP session/list", () => {
-  const servers: FakeConcordServer[] = [];
+  const servers: FakeWerkliServer[] = [];
   afterEach(async () => {
     while (servers.length > 0) {
       await servers.pop()!.close();
@@ -630,14 +630,14 @@ describe("ACP session/list", () => {
         updatedAt: "2026-12-01T02:15:00.000Z",
       },
     ];
-    const fake = await startFakeConcordServer({
-      basePath: "/concord",
+    const fake = await startFakeWerkliServer({
+      basePath: "/werkli",
       threads,
     });
     servers.push(fake);
 
     const h = createStdioHarness({
-      url: `${fake.url}/concord`,
+      url: `${fake.url}/werkli`,
       workspaceId: workspaceOneId,
       token: "werkli_pat_list_token",
     });
@@ -660,7 +660,7 @@ describe("ACP session/list", () => {
               sessionId: collaborativeThreadId,
               _meta: {
                 werkli: expect.objectContaining({
-                  url: `${fake.url}/concord/workspace-one/workbench/7`,
+                  url: `${fake.url}/werkli/workspace-one/workbench/7`,
                 }),
               },
               cwd: "/",
@@ -680,7 +680,7 @@ describe("ACP session/list", () => {
       expect(fake.requests).toEqual([
         {
           method: "GET",
-          url: `/concord/api/workspaces/${workspaceOneId}/workbench/threads`,
+          url: `/werkli/api/workspaces/${workspaceOneId}/workbench/threads`,
           authorization: "Bearer werkli_pat_list_token",
         },
       ]);
@@ -697,7 +697,7 @@ describe("ACP session/list", () => {
   });
 
   test("rejects a noncanonical Workbench browser path", async () => {
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       threads: [
         {
           ...threadDefaults,
@@ -727,7 +727,7 @@ describe("ACP session/list", () => {
   });
 
   test("returns clear ACP auth error when Werkli rejects the token", async () => {
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       authStatus: {
         status: 401,
         code: "token_expired",
@@ -764,7 +764,7 @@ describe("ACP session/list", () => {
 });
 
 describe("ACP session/load replay, live SSE streaming, and path stripping", () => {
-  const servers: FakeConcordServer[] = [];
+  const servers: FakeWerkliServer[] = [];
   afterEach(async () => {
     while (servers.length > 0) {
       await servers.pop()!.close();
@@ -815,7 +815,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
       },
     ];
 
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       earlierPages: {
         "3": { items: initialItems.slice(0, 2), beforeEntryId: null },
       },
@@ -1026,7 +1026,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
   });
 
   test("returns -32602 for missing sessionId and -32002 for unknown thread", async () => {
-    const fake = await startFakeConcordServer({ threadDetails: {} });
+    const fake = await startFakeWerkliServer({ threadDetails: {} });
     servers.push(fake);
 
     const h = createStdioHarness({
@@ -1066,7 +1066,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
 });
 
 describe("ACP interactive turns — session/new, session/prompt, session/cancel, configOptions", () => {
-  const servers: FakeConcordServer[] = [];
+  const servers: FakeWerkliServer[] = [];
   afterEach(async () => {
     while (servers.length > 0) {
       await servers.pop()!.close();
@@ -1122,7 +1122,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
   ];
 
   test("session/new creates an idle Workbench thread, subscribes to SSE, returns sessionId + configOptions, and rejects read-only tokens", async () => {
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       agents: sampleAgents,
       onCreateThread: (_body, req) => {
         if (req.authorization === "Bearer werkli_pat_readonly") {
@@ -1230,7 +1230,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
   test("session/load returns configOptions and session/set_config_option updates the profile and rejects read-only tokens", async () => {
     const patchedBodies: Array<{ threadId: string; body: unknown }> = [];
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       agents: sampleAgents,
       threadDetails: {
         [configThreadId]: {
@@ -1389,7 +1389,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
   test("session/prompt posts prompt, streams thought/tool/text updates, resolves with end_turn, and rejects read-only tokens", async () => {
     const postedMessages: Array<{ threadId: string; body: unknown }> = [];
     const finished = new Set<string>();
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       agents: sampleAgents,
       threadDetails: {
         [promptThreadId]: {
@@ -1751,7 +1751,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
   });
 
   test("a bounded stream snapshot fills the journal gap before advancing the receipt cursor", async () => {
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       earlierPages: {
         "16": {
           items: [{ id: "16", kind: "assistant", text: "First answer" }],
@@ -1867,7 +1867,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       text: "Done with Bob's task.",
     };
 
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       agents: sampleAgents,
       earlierPages: {
         "34": {
@@ -2084,7 +2084,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
   test("a caller-supplied key with a different payload requires POST confirmation", async () => {
     const requestId = crypto.randomUUID();
     const bodies: unknown[] = [];
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       messageReceipt: () => ({
         status: 200,
         body: { submissionId: "original", status: "done", answerEntryId: "1" },
@@ -2153,7 +2153,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       };
       let reconnecting = false;
       const blocked: ServerResponse[] = [];
-      const fake = await startFakeConcordServer({
+      const fake = await startFakeWerkliServer({
         threadDetails: {
           [thread.id]: {
             thread,
@@ -2267,7 +2267,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         phase === "admission backoff" || phase === "receipt backoff";
       const threadId = "10000000-0000-4000-8000-000000000052";
 
-      const fake = await startFakeConcordServer({
+      const fake = await startFakeWerkliServer({
         agents: sampleAgents,
         threadDetails: {
           [threadId]: {
@@ -2554,7 +2554,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 });
 
 describe("ACP parked questions, command approvals, and multiplayer cancellation", () => {
-  const servers: FakeConcordServer[] = [];
+  const servers: FakeWerkliServer[] = [];
   afterEach(async () => {
     while (servers.length > 0) {
       await servers.pop()!.close();
@@ -2569,7 +2569,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       body: unknown;
     }> = [];
 
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       threadDetails: {
         [threadId]: {
           thread: {
@@ -2769,8 +2769,8 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       body: unknown;
     }> = [];
 
-    const fake = await startFakeConcordServer({
-      basePath: "/concord",
+    const fake = await startFakeWerkliServer({
+      basePath: "/werkli",
       threadDetails: {
         [threadId]: {
           thread: {
@@ -2803,7 +2803,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     servers.push(fake);
 
     const h = createStdioHarness({
-      url: `${fake.url}/concord`,
+      url: `${fake.url}/werkli`,
       workspaceId: workspaceOneId,
       token: "werkli_pat_write",
     });
@@ -2937,7 +2937,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       ).update.content.text;
       expect(noticeText).toContain("Enter the release summary text:");
       expect(noticeText).toContain(
-        `${fake.url}/concord/workspace-one/workbench/22`,
+        `${fake.url}/werkli/workspace-one/workbench/22`,
       );
       expect(h.received.some((m) => m.method === "elicitation/create")).toBe(
         false,
@@ -3010,7 +3010,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       },
     };
 
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       threadDetails,
       onReviewCommand: (sessionId, commandId, action, body) => {
         reviewCalls.push({ sessionId, commandId, action, body });
@@ -3153,7 +3153,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       },
     };
 
-    const fake1 = await startFakeConcordServer({
+    const fake1 = await startFakeWerkliServer({
       threadDetails: {
         [threadId]: {
           thread: {
@@ -3213,7 +3213,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       await h1.close();
     }
 
-    const fake2 = await startFakeConcordServer({
+    const fake2 = await startFakeWerkliServer({
       threadDetails: {
         [threadId]: {
           thread: {
@@ -3345,7 +3345,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       },
     };
 
-    const fake = await startFakeConcordServer({ threadDetails });
+    const fake = await startFakeWerkliServer({ threadDetails });
     servers.push(fake);
 
     const h = createStdioHarness({
@@ -3490,7 +3490,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       },
     };
 
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       threadDetails: {
         [threadId]: {
           thread: {
@@ -3618,7 +3618,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
 const cliPath = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
 describe.skipIf(!existsSync(cliPath))("werkli-acp CLI binary", () => {
-  const servers: FakeConcordServer[] = [];
+  const servers: FakeWerkliServer[] = [];
   afterEach(async () => {
     while (servers.length > 0) {
       await servers.pop()!.close();
@@ -3651,7 +3651,7 @@ describe.skipIf(!existsSync(cliPath))("werkli-acp CLI binary", () => {
   });
 
   test("runs initialize and session/list over real process stdio and exits cleanly on stdin EOF", async () => {
-    const fake = await startFakeConcordServer({
+    const fake = await startFakeWerkliServer({
       threads: [
         {
           ...threadDefaults,

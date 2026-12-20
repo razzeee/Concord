@@ -476,10 +476,10 @@ const maxContextArtifacts = 500;
 const maxNeighborhoodEdges = 1_000;
 const maxApplicationFiles = 500;
 const deterministicFakeExecutionProvenance = {
-  agent: "concord-analysis-agent",
+  agent: "werkli-analysis-agent",
   adapter: "deterministic-fake",
   model: "deterministic-v1",
-  provider: "concord",
+  provider: "werkli",
 };
 
 function sameRoles(left: WorkspaceRole[], right: WorkspaceRole[]) {

@@ -29,7 +29,7 @@ describe("extractCodeMentions", () => {
 
 describe("expandMentionedContext", () => {
   test("resolves files and symbol windows safely inside the worktree and blocks symlinks/binary files", async () => {
-    const root = await mkdtemp(join(tmpdir(), "concord-mentions-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-mentions-"));
     try {
       const worktree = join(root, "worktree");
       await mkdir(join(worktree, "src"), { recursive: true });
@@ -91,7 +91,7 @@ describe("expandMentionedContext", () => {
   });
 
   test("truncates oversized files to line and char budgets", async () => {
-    const root = await mkdtemp(join(tmpdir(), "concord-mentions-budget-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-mentions-budget-"));
     try {
       const worktree = join(root, "worktree");
       await mkdir(join(worktree, "src"), { recursive: true });
@@ -119,7 +119,7 @@ describe("expandMentionedContext", () => {
   });
 
   test("skips symbol/line mentions that lie past the 256 KB read cap instead of attaching wrong lines", async () => {
-    const root = await mkdtemp(join(tmpdir(), "concord-mentions-huge-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-mentions-huge-"));
     try {
       const worktree = join(root, "worktree");
       await mkdir(join(worktree, "src"), { recursive: true });
@@ -141,7 +141,7 @@ describe("expandMentionedContext", () => {
   });
 
   test("does not let non-file @tokens exhaust the resolved mention cap before a real file", async () => {
-    const root = await mkdtemp(join(tmpdir(), "concord-mentions-nonfile-"));
+    const root = await mkdtemp(join(tmpdir(), "werkli-mentions-nonfile-"));
     try {
       const worktree = join(root, "worktree");
       await mkdir(join(worktree, "src"), { recursive: true });

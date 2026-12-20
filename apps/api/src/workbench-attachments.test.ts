@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readStoredReport } from "./workbench-files.js";
+import { reportType } from "./workbench-reports.js";
 import {
   claimPendingWorkbenchAttachments,
   deletePendingWorkbenchAttachment,
@@ -22,7 +24,7 @@ describe("workbench-attachments store", () => {
   const tempDirs: string[] = [];
 
   async function makeStorageDir(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), "concord-attachments-"));
+    const dir = await mkdtemp(join(tmpdir(), "werkli-attachments-"));
     tempDirs.push(dir);
     return dir;
   }
@@ -32,6 +34,29 @@ describe("workbench-attachments store", () => {
       const dir = tempDirs.pop()!;
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("reads both generations of Workbench reports", async () => {
+    const diskPath = join(await makeStorageDir(), "report.json");
+    const data = {
+      version: 1,
+      authorId: crypto.randomUUID(),
+      threadId: crypto.randomUUID(),
+      title: "Review",
+      summary: "Ready",
+      sections: [{ heading: "Changes", text: "Updated the Story." }],
+    };
+    const text = JSON.stringify(data);
+    await writeFile(diskPath, text);
+    const file = { diskPath, sizeBytes: Buffer.byteLength(text) };
+    expect(reportType).toBe("application/vnd.werkli.report+json");
+    for (const mimeType of [reportType, "application/vnd.concord.report+json"])
+      expect((await readStoredReport({ ...file, mimeType }))?.data).toEqual(
+        data,
+      );
+    expect(
+      await readStoredReport({ ...file, mimeType: "application/json" }),
+    ).toBeNull();
   });
 
   it("rechecks source access when a copied file is sent", async () => {

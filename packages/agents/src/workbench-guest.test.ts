@@ -32,7 +32,7 @@ function pausedTurn() {
 test.runIf(process.env.TEST_WORKBENCH_GUEST)(
   "a pinned guest shares edits, forks independently and refuses replacement",
   async () => {
-    const root = await mkdtemp(join(homedir(), ".concord-edit-"));
+    const root = await mkdtemp(join(homedir(), ".werkli-edit-"));
     const tree = join(root, "tree");
     const storage = join(root, "journal");
     const git = (...args: string[]) =>

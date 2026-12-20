@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { expect, test } from "vitest";
-import { consumeSseStream, type SseEvent } from "./concord-client.js";
+import { consumeSseStream, type SseEvent } from "./werkli-client.js";
 
 test("Workbench events survive arbitrary stream chunk boundaries", async () => {
   const payloads = fc.array(fc.string({ unit: "grapheme" }), {

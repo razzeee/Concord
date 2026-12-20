@@ -17,8 +17,8 @@ import {
   type WorkbenchImageInput,
 } from "@werkli/contracts";
 import {
-  ConcordApiError,
-  ConcordClient,
+  WerkliApiError,
+  WerkliClient,
   isTransientHttpError,
   type InteractiveThreadView,
   type ThreadStreamSubscription,
@@ -27,7 +27,7 @@ import {
   type WorkbenchPendingQuestion,
   type WorkbenchQuestionResponse,
   type WorkbenchThreadSummary,
-} from "./concord-client.js";
+} from "./werkli-client.js";
 import { BRIDGE_NAME, BRIDGE_VERSION, type BridgeConfig } from "./config.js";
 import {
   buildCommandPermissionParams,
@@ -75,12 +75,12 @@ export interface AcpBridgeOptions {
   input: Readable;
   output: Writable;
   stderr?: Writable;
-  client?: ConcordClient;
+  client?: WerkliClient;
 }
 
-export function mapConcordErrorToJsonRpc(error: unknown): JsonRpcError {
+export function mapWerkliErrorToJsonRpc(error: unknown): JsonRpcError {
   if (error instanceof JsonRpcError) return error;
-  if (error instanceof ConcordApiError) {
+  if (error instanceof WerkliApiError) {
     if (error.status === 401 || error.status === 403) {
       return new JsonRpcError(JSON_RPC_ERRORS.AUTH_REQUIRED, error.message, {
         status: error.status,
@@ -264,7 +264,7 @@ function parsePromptBlocks(rawPrompt: unknown): {
 
 export class AcpBridge {
   readonly config: BridgeConfig;
-  readonly client: ConcordClient;
+  readonly client: WerkliClient;
   readonly transport: JsonRpcTransport;
   private readonly requestHandlers = new Map<string, RequestHandler>();
   private readonly notificationHandlers = new Map<
@@ -281,7 +281,7 @@ export class AcpBridge {
 
   constructor(options: AcpBridgeOptions) {
     this.config = options.config;
-    this.client = options.client ?? new ConcordClient(options.config);
+    this.client = options.client ?? new WerkliClient(options.config);
     this.transport = new JsonRpcTransport({
       input: options.input,
       output: options.output,
@@ -571,7 +571,7 @@ export class AcpBridge {
     try {
       return await handler(params, id);
     } catch (error) {
-      throw mapConcordErrorToJsonRpc(error);
+      throw mapWerkliErrorToJsonRpc(error);
     }
   }
 
@@ -745,7 +745,7 @@ export class AcpBridge {
     try {
       await this.client.respondToQuestion(session.threadId, taskId, response);
     } catch (error) {
-      if (error instanceof ConcordApiError) {
+      if (error instanceof WerkliApiError) {
         if (error.status === 404 || error.status === 409) {
           this.transport.log(
             `Question ${taskId} already resolved (${error.code})`,
@@ -907,7 +907,7 @@ export class AcpBridge {
             );
           }
         } catch (error) {
-          if (error instanceof ConcordApiError) {
+          if (error instanceof WerkliApiError) {
             if (
               error.status === 404 ||
               (error.status === 409 &&
@@ -1016,7 +1016,7 @@ export class AcpBridge {
     const [agents, detail] = await Promise.all([
       this.client.listAgents(),
       this.client.getThread(created.id).catch((error) => {
-        if (error instanceof ConcordApiError && error.status === 404) {
+        if (error instanceof WerkliApiError && error.status === 404) {
           return null;
         }
         throw error;

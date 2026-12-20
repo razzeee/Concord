@@ -3,7 +3,7 @@ export {
   MODEL_CONFIG_OPTION_ID,
   buildModelConfigOptions,
   createAcpBridge,
-  mapConcordErrorToJsonRpc,
+  mapWerkliErrorToJsonRpc,
   type AcpBridgeOptions,
   type AcpClientCapabilities,
   type AcpConfigOption,
@@ -13,8 +13,8 @@ export {
   type PendingPrompt,
 } from "./bridge.js";
 export {
-  ConcordApiError,
-  ConcordClient,
+  WerkliApiError,
+  WerkliClient,
   consumeSseStream,
   type CommandReviewInput,
   type CreateWorkbenchThreadInput,
@@ -36,7 +36,7 @@ export {
   type WorkbenchThreadDetailResponse,
   type WorkbenchThreadSummary,
   type WorkbenchViewItem,
-} from "./concord-client.js";
+} from "./werkli-client.js";
 export {
   BRIDGE_NAME,
   BRIDGE_VERSION,

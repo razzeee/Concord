@@ -171,7 +171,7 @@ import {
   GitForgeError,
   getGitForgeWebhookAdapter,
   parseGitForgeType,
-  concordCommitAuthor,
+  werkliCommitAuthor,
   isDraftReviewBranch,
   pullRequestAttribution,
   RepositoryPublicationError,
@@ -5006,7 +5006,7 @@ export async function processContextDraftPublication(
         ))
       )
         throw new RepositoryPublicationError("repository_unavailable");
-      const author = concordCommitAuthor(prepared.author.name);
+      const author = werkliCommitAuthor(prepared.author.name);
       const result = await publisher({
         url: connection.url!,
         ref: reviewToUpdate?.headBranch ?? connection.ref!,

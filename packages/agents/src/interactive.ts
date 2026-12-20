@@ -367,7 +367,7 @@ async function checkWritePathPolicy(
     ) {
       return OUTSIDE_WORKTREE_REASON;
     }
-    const syntheticRoot = resolve("/concord-worktree");
+    const syntheticRoot = resolve("/werkli-worktree");
     const syntheticTarget = resolve(syntheticRoot, normalized);
     if (!isRelativePathWithinRoot(relative(syntheticRoot, syntheticTarget))) {
       return OUTSIDE_WORKTREE_REASON;
@@ -432,9 +432,9 @@ async function checkWritePathPolicy(
   return undefined;
 }
 
-export function createConcordGuardExtension(options?: { env?: ExecutionEnv }) {
+export function createWerkliGuardExtension(options?: { env?: ExecutionEnv }) {
   return defineExtension({
-    name: "concord-guard",
+    name: "werkli-guard",
     hooks: [
       hook(ToolTask, {
         beforeTool: async (call, _api, context) => {
@@ -501,9 +501,9 @@ export function createConcordGuardExtension(options?: { env?: ExecutionEnv }) {
   });
 }
 
-export function createConcordSubagentExtension(): Extension {
+export function createWerkliSubagentExtension(): Extension {
   const Subagent: Extension = defineExtension({
-    name: "concord-subagent",
+    name: "werkli-subagent",
     tools: [
       defineTool({
         name: "subagent",
@@ -602,7 +602,7 @@ export function createConcordSubagentExtension(): Extension {
   return Subagent;
 }
 
-export function createConcordSkillsExtension(input: {
+export function createWerkliSkillsExtension(input: {
   restrictions?: () => Promise<(name: string) => string | null>;
   reviewedCommands?: boolean;
   systemContext?: string;
@@ -614,10 +614,10 @@ export function createConcordSkillsExtension(input: {
 }) {
   const lookupWorkspaceContext = input.lookupWorkspaceContext;
   return defineExtension({
-    name: "concord-context",
+    name: "werkli-context",
     sections: [
       section(
-        "concord-preamble",
+        "werkli-preamble",
         () =>
           [
             "You are a Werkli interactive coding agent working in a git worktree.",
@@ -637,7 +637,7 @@ export function createConcordSkillsExtension(input: {
         { tag: false },
       ),
       section(
-        "concord-workspace-context",
+        "werkli-workspace-context",
         async () => {
           const content = input.loadSystemContext
             ? await input.loadSystemContext()
@@ -647,7 +647,7 @@ export function createConcordSkillsExtension(input: {
         },
         { tag: false },
       ),
-      section("concord-repository-guidance", async ({ env }, context) => {
+      section("werkli-repository-guidance", async ({ env }, context) => {
         const { projectInstructions, skills } = await resolveWorkbenchGuidance(
           input.loadWorkspaceSkills,
           env,
@@ -2643,7 +2643,7 @@ const questionSignal = defineSignal({
   schema: workbenchQuestionSignalSchema.toJSONSchema(),
 });
 const questionExtension = defineExtension({
-  name: "concord-question",
+  name: "werkli-question",
   tools: [
     defineTool({
       name: "question",
@@ -2946,7 +2946,7 @@ async function requestDisclosure(
   };
 }
 
-export function createConcordMcpExtension(
+export function createWerkliMcpExtension(
   mcp: InteractiveMcpBridge,
   resolveActor?: () => Promise<InteractiveMcpActor>,
   onError?: (error: unknown, toolName: string) => void,
@@ -2965,7 +2965,7 @@ export function createConcordMcpExtension(
     },
     sections: [
       section(
-        "concord-product-tracking",
+        "werkli-product-tracking",
         () =>
           "Track bugs and user outcomes in Werkli Stories by default. Check `list_context_drafts` for existing work. Preview the requested scope with `preview_gap_scan` before starting a gap scan. Use `prepare_story_proposal`, `prepare_document_proposal` or `suggest_document_changes` for unsaved proposals. Show sources, questions and related work before requesting a save with `create_context_draft` or `update_context_draft`. Only the requester can confirm a save. Drafts are unpublished. Use external forge issues only when the user explicitly asks for external tracking or refers to a specific external issue. Check `list_thread_forge_issues` and use `link_forge_issue` to connect an existing issue to the current thread and its Story. Keep requirements and acceptance criteria in Werkli rather than copying them into the issue.",
       ),
@@ -3442,7 +3442,7 @@ export async function openInteractivePiSession(
                   ).catch((error) => {
                     config.onReport?.({
                       kind: "extension_error",
-                      extension: "concord-request-command",
+                      extension: "werkli-request-command",
                       conversationId: conversation.id,
                       error,
                     });
@@ -3548,10 +3548,10 @@ export async function openInteractivePiSession(
     registry.install(createCodemodeExtension({ sandbox }));
     registry.install(createToolSearchExtension());
   }
-  registry.install(createConcordGuardExtension({ env }));
+  registry.install(createWerkliGuardExtension({ env }));
   registry.install(questionExtension);
   if (!runnerTurn) {
-    registry.install(createConcordSubagentExtension());
+    registry.install(createWerkliSubagentExtension());
   }
   const childSubscriptions = new Map<TaskId, () => Promise<void>>();
   function closeChildSubscriptions() {
@@ -3560,7 +3560,7 @@ export async function openInteractivePiSession(
   }
   if (config.mcp && config.mcp.tools.length > 0) {
     registry.install(
-      createConcordMcpExtension(
+      createWerkliMcpExtension(
         config.mcp,
         resolveActiveActor,
         config.onMcpError,
@@ -3597,7 +3597,7 @@ export async function openInteractivePiSession(
     }
   };
   registry.install(
-    createConcordSkillsExtension(
+    createWerkliSkillsExtension(
       omitUndefined({
         restrictions: policy,
         reviewedCommands: Boolean(requestCommand),
@@ -3624,7 +3624,7 @@ export async function openInteractivePiSession(
     };
     registry.install(
       defineExtension({
-        name: "concord-tool-access",
+        name: "werkli-tool-access",
         wraps: [
           ...registry
             .snapshot()
@@ -3864,7 +3864,7 @@ export async function openInteractivePiSession(
       } catch (error) {
         config.onReport?.({
           kind: "extension_error",
-          extension: "concord-request-command",
+          extension: "werkli-request-command",
           conversationId: conversation.id,
           error,
         });

@@ -1,17 +1,17 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "jsPlugins": ["./scripts/oxlint-concord-plugin.mjs"],
+  "jsPlugins": ["./scripts/oxlint-werkli-plugin.mjs"],
   "ignorePatterns": ["apps/web/src/api/generated/**", "**/dist/**"],
   "rules": {
     "typescript/no-explicit-any": "error",
-    "concord/no-double-type-assertion": "error"
+    "werkli/no-double-type-assertion": "error"
   },
   "overrides": [
     {
       "files": ["apps/web/src/**"],
       "plugins": ["unicorn", "typescript", "oxc", "react"],
       "rules": {
-        "concord/require-compiler-lint": "error",
+        "werkli/require-compiler-lint": "error",
         "react/rules-of-hooks": "error",
         "react/set-state-in-render": "error",
         "react/static-components": "error",
@@ -29,7 +29,7 @@
       ],
       "plugins": ["unicorn", "typescript", "oxc", "react"],
       "rules": {
-        "concord/require-compiler-lint": "off",
+        "werkli/require-compiler-lint": "off",
         "react/error-boundaries": "error",
         "react/exhaustive-deps": "error",
         "react/hooks": "error",
@@ -117,7 +117,7 @@
         "**/*.spec.tsx"
       ],
       "rules": {
-        "concord/no-double-type-assertion": "off",
+        "werkli/no-double-type-assertion": "off",
         "no-restricted-imports": "off"
       }
     }

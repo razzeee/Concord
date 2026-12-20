@@ -151,7 +151,7 @@ export async function syncRunnerTranscripts(
         version: 3,
         id,
         timestamp: first.createdAt,
-        cwd: `/concord/${workspaceId}`,
+        cwd: `/werkli/${workspaceId}`,
         name: sanitizeRunnerText(first.title ?? id),
       }),
     ];

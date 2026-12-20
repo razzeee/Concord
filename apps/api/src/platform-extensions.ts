@@ -455,7 +455,7 @@ import {
   piDurableVersion,
 } from "@werkli/agents/pi-durable";
 import {
-  concordCommitAuthor,
+  werkliCommitAuthor,
   createGitForgeProvider,
   pullRequestAttribution,
   createGitForgeOperations,
@@ -1674,7 +1674,7 @@ export function registerPlatformExtensionRoutes(
         );
       let published;
       try {
-        const author = concordCommitAuthor(ctx.user.name);
+        const author = werkliCommitAuthor(ctx.user.name);
         published = await publishBatch({
           url,
           ref,
@@ -6663,8 +6663,12 @@ export function registerPlatformExtensionRoutes(
         config: null,
         reason: "No synchronized application revision is available.",
       };
+    const previewPath = "werkli-draft-preview.json";
     const [manifest] = await tx
-      .select({ content: indexedApplicationFiles.content })
+      .select({
+        path: indexedApplicationFiles.path,
+        content: indexedApplicationFiles.content,
+      })
       .from(indexedApplicationFiles)
       .innerJoin(
         applicationIndexRuns,
@@ -6678,15 +6682,18 @@ export function registerPlatformExtensionRoutes(
           eq(applicationIndexRuns.revision, application.revision),
           eq(applicationIndexRuns.status, "completed"),
           eq(applicationIndexRuns.current, true),
-          eq(indexedApplicationFiles.path, "concord-draft-preview.json"),
+          inArray(indexedApplicationFiles.path, [
+            previewPath,
+            "concord-draft-preview.json",
+          ]),
         ),
       )
+      .orderBy(desc(sql`${indexedApplicationFiles.path} = ${previewPath}`))
       .limit(1);
     if (!manifest)
       return {
         config: null,
-        reason:
-          "This application revision has no indexed concord-draft-preview.json.",
+        reason: `This application revision has no indexed ${previewPath}.`,
       };
     try {
       return {
@@ -6696,7 +6703,7 @@ export function registerPlatformExtensionRoutes(
     } catch {
       return {
         config: null,
-        reason: "The application's concord-draft-preview.json is invalid.",
+        reason: `The application's ${manifest.path} is invalid.`,
       };
     }
   }
@@ -10395,7 +10402,7 @@ export function registerPlatformExtensionRoutes(
           branch,
           username: gitHttpUsername(
             parseGitForgeType(forgejo.provider),
-            forgejo.accountUsername || "concord-provider",
+            forgejo.accountUsername || "werkli-provider",
           ),
           token: forgejoToken,
         },
@@ -14543,7 +14550,7 @@ export function registerPlatformExtensionRoutes(
         branch,
         username: gitHttpUsername(
           parseGitForgeType(forgejo.provider),
-          forgejo.accountUsername || "concord-provider",
+          forgejo.accountUsername || "werkli-provider",
         ),
         token: forgejoToken,
       },
@@ -15336,7 +15343,7 @@ export function registerPlatformExtensionRoutes(
         ? "x-access-token"
         : gitHttpUsername(
             parseGitForgeType(forgejo.provider),
-            forgejo.accountUsername || "concord-provider",
+            forgejo.accountUsername || "werkli-provider",
           );
       let draft:
         Awaited<ReturnType<typeof draftWorkbenchPullRequest>> | undefined;
@@ -15430,7 +15437,7 @@ export function registerPlatformExtensionRoutes(
                 await db.transaction(requirePushAccess);
               },
               commitMessage,
-              author: concordCommitAuthor(ctx.user.name),
+              author: werkliCommitAuthor(ctx.user.name),
               username,
               token: forgejoToken,
             });
@@ -15704,7 +15711,7 @@ export function registerPlatformExtensionRoutes(
           .orderBy(desc(codeReviews.createdAt)),
       ]);
       return {
-        format: "concord-session-archive-v1",
+        format: "werkli-session-archive-v1",
         workspaceId: ctx.workspaceId,
         exportedAt: new Date().toISOString(),
         sessions: sessions.map((session) => ({
