@@ -4,18 +4,18 @@ Concord is a self-hosted workspace for teams that write product specs in Git. Li
 
 ## Run with Compose
 
-On x86-64 Linux, download [`compose.yaml`](compose.yaml) and [`.env.example`](.env.example) from the same successful [image build](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml). Save `.env.example` as `.env` next to `compose.yaml`.
+For an invite-only site, follow [Host Concord with HTTPS](docs/hosting.md). For an existing installation, [keep your environment and volumes](docs/hosting.md#upgrade-an-existing-installation).
 
-Set `CONCORD_IMAGE_TAG` to the build's full commit SHA. Generate `REPOSITORY_ENCRYPTION_KEY` with `openssl rand -base64 32` and `RUNNER_TOKEN` with `openssl rand -hex 32`. For private images, run `docker login ghcr.io` with a classic GitHub token that has `read:packages` access.
+For local use on x86-64 Linux, download [`compose.yaml`](compose.yaml) and [`init-env.sh`](scripts/init-env.sh) from the same successful [image build](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml). In a new directory, run these commands with the build's full commit SHA and your email. For private images, first run `docker login ghcr.io` with a classic GitHub token with `read:packages`.
 
-Start Concord and create the first admin account. Replace the example email and password:
-
-```sh
+```bash
+bash init-env.sh FULL_COMMIT_SHA
 docker compose up -d --wait
-docker compose run --rm \
-  -e BOOTSTRAP_EMAIL=admin@example.com \
-  -e BOOTSTRAP_PASSWORD='replace-with-a-long-password' \
+read -rsp 'Admin password (12+ characters): ' BOOTSTRAP_PASSWORD; echo
+export BOOTSTRAP_PASSWORD
+docker compose exec -e BOOTSTRAP_EMAIL=admin@example.com -e BOOTSTRAP_PASSWORD \
   api node packages/auth/dist/bootstrap.js
+unset BOOTSTRAP_PASSWORD
 ```
 
 Sign in at <http://localhost:4180>. If you change `WEB_PORT`, update `WEB_ORIGIN` to match. For the optional Penpot profile, follow [Penpot setup](docs/integrations.md#penpot).
@@ -36,7 +36,7 @@ For automatic Git setup, [configure Forgejo](docs/integrations.md#automatic-work
 
 To build containers from a checkout, add `COMPOSE_FILE=compose.yaml:compose.build.yaml` to `.env`. Run `CONCORD_BUILD_COMMIT="$(git rev-parse HEAD)" docker compose up -d --build`. **Admin > System settings** shows the web commit, or `Unknown` if you omit `CONCORD_BUILD_COMMIT`. The commit excludes uncommitted edits.
 
-Install Node.js 26, pnpm 10, and Docker with Compose. Prepare `.env` as described above. In `.env`, replace `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` with your admin email and a password of at least 12 characters. Quote shell metacharacters because the commands below load `.env` in your shell.
+Install Node.js 26, pnpm 10, and Docker with Compose. For a fresh checkout, run `bash scripts/init-env.sh latest`. Add `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to `.env` for `pnpm db:bootstrap`. Use at least 12 characters and quote shell metacharacters. See [`.env.example`](.env.example) for optional settings.
 
 ```sh
 docker compose up -d postgres
@@ -45,7 +45,7 @@ pnpm --filter './packages/*' build
 set -a
 . ./.env
 set +a
-export DATABASE_URL="postgres://concord:concord@localhost:${POSTGRES_PORT:-5432}/concord"
+export DATABASE_URL="postgres://concord:${CONCORD_DB_PASSWORD:-concord}@127.0.0.1:${POSTGRES_PORT:-5432}/concord"
 export RUNNER_URL="http://127.0.0.1:${RUNNER_PORT:-4102}"
 pnpm db:migrate
 pnpm db:bootstrap

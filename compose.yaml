@@ -4,9 +4,9 @@ services:
     environment:
       POSTGRES_DB: concord
       POSTGRES_USER: concord
-      POSTGRES_PASSWORD: concord
+      POSTGRES_PASSWORD: ${CONCORD_DB_PASSWORD:-}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U concord -d concord"]
       interval: 2s
@@ -26,7 +26,7 @@ services:
       FORGEJO__security__INSTALL_LOCK: "true"
       FORGEJO__webhook__ALLOWED_HOST_LIST: api
     ports:
-      - "${FORGEJO_PORT:-3000}:3000"
+      - "127.0.0.1:${FORGEJO_PORT:-3000}:3000"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/api/healthz"]
       interval: 3s
@@ -38,7 +38,7 @@ services:
   api:
     image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-api:${CONCORD_IMAGE_TAG:-latest}
     environment:
-      DATABASE_URL: postgres://concord:concord@postgres:5432/concord
+      DATABASE_URL: &database-url postgres://concord:${CONCORD_DB_PASSWORD:-concord}@postgres:5432/concord
       API_PORT: 4100
       AGENTSVIEW_WORKSPACE_ID: ${AGENTSVIEW_WORKSPACE_ID:-}
       AGENTSVIEW_AUTH_CONFIGURED: ${AGENTSVIEW_AUTH_TOKEN:+true}
@@ -72,7 +72,7 @@ services:
       CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS: ${CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS:-}
       CONCORD_WEB_FETCH_ALLOWED_ORIGINS: ${CONCORD_WEB_FETCH_ALLOWED_ORIGINS:-}
     ports:
-      - "${API_HOST_PORT:-4100}:4100"
+      - "127.0.0.1:${API_HOST_PORT:-4100}:4100"
     volumes:
       - worktree-data:/var/lib/concord-worktrees
       - artifact-data:/var/lib/concord-artifacts
@@ -96,7 +96,7 @@ services:
   worker:
     image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-worker:${CONCORD_IMAGE_TAG:-latest}
     environment:
-      DATABASE_URL: postgres://concord:concord@postgres:5432/concord
+      DATABASE_URL: *database-url
       WORKER_PORT: 4101
       CONCORD_FAIR_DISPATCH: ${CONCORD_FAIR_DISPATCH:-false}
       INTERNAL_API_URL: http://api:4100
@@ -167,7 +167,7 @@ services:
   web:
     image: ${CONCORD_IMAGE_PREFIX:-ghcr.io/razzeee/concord}-web:${CONCORD_IMAGE_TAG:-latest}
     ports:
-      - "${WEB_PORT:-4180}:8080"
+      - "127.0.0.1:${WEB_PORT:-4180}:8080"
     environment:
       AGENTSVIEW_AUTH_TOKEN: ${AGENTSVIEW_AUTH_TOKEN:-}
     depends_on:
@@ -225,7 +225,7 @@ services:
     environment:
       POSTGRES_DB: penpot
       POSTGRES_USER: penpot
-      POSTGRES_PASSWORD: ${PENPOT_DB_PASSWORD:-concord-penpot-local}
+      POSTGRES_PASSWORD: ${PENPOT_DB_PASSWORD:-}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U penpot -d penpot"]
       interval: 2s
@@ -285,7 +285,7 @@ services:
       PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
       PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
     ports:
-      - "${PENPOT_PORT:-9090}:8080"
+      - "127.0.0.1:${PENPOT_PORT:-9090}:8080"
     depends_on:
       - penpot-backend
       - penpot-exporter

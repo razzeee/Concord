@@ -1,0 +1,9 @@
+{
+	log default {
+		exclude http
+	}
+}
+
+concord.example.org {
+	reverse_proxy 127.0.0.1:4180
+}
