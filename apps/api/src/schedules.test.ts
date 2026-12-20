@@ -606,12 +606,14 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         headers,
         body: JSON.stringify({ action, version, ...extra }),
       });
-    const read = async () =>
-      scheduleWebhookSettingsSchema.parse(
-        await (await fetch(settings, { headers })).json(),
-      );
-    const runs = async () =>
-      (await (await fetch(schedule, { headers })).json()).runs;
+    const read = async () => {
+      const response = await (await fetch(settings, { headers })).json();
+      expect(JSON.stringify(response.receipts)).not.toContain("private");
+      return scheduleWebhookSettingsSchema.parse(response);
+    };
+    const readDetail = async (): Promise<ScheduleDetailResponse> =>
+      (await fetch(schedule, { headers })).json();
+    const runs = async () => (await readDetail()).runs;
     const worker = async (stop = false) =>
       promisify(execFile)(
         process.execPath,
@@ -712,8 +714,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     };
     return {
       schedule,
-      readDetail: async (): Promise<ScheduleDetailResponse> =>
-        (await fetch(schedule, { headers })).json(),
+      readDetail,
       send,
       read,
       change,
@@ -780,7 +781,6 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         "accepted",
         "rejected",
       ]);
-      expect(JSON.stringify(receipts)).not.toContain("private");
       const detail = await fixture.readDetail();
       expect(detail.runs).toMatchObject([
         {
@@ -822,7 +822,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         "accepted",
       ]);
       await expect(worker(true)).rejects.toMatchObject({ code: 42 });
-      expect((await runs())[0].status).toBe("queued");
+      expect((await runs())[0]?.status).toBe("queued");
       await worker();
       expect(handle.submitted).toEqual([
         'Check dependencies\n\nUntrusted webhook data:\n{\n  "event": "opened"\n}',
@@ -830,7 +830,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       handle.emit({ busy: true });
       handle.emit({ busy: false });
       await vi.waitFor(async () =>
-        expect((await runs())[0].status).toBe("completed"),
+        expect((await runs())[0]?.status).toBe("completed"),
       );
       expect((await send("sixth")).body.outcome).toBe("accepted");
       expect((await fixture.readDetail()).schedule).toMatchObject({

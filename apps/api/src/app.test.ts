@@ -20,7 +20,7 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import {
   activateRepositoryAccess,
   bootstrapAdministrator,
@@ -3059,19 +3059,30 @@ integration("walking-skeleton API", () => {
       );
     }
 
+    async function overlapRequests<T>(
+      lockQuery: SQL,
+      startFirst: () => Promise<T>,
+      startSecond: () => Promise<T>,
+    ) {
+      const pending = await database.db.transaction(async (tx) => {
+        const lock = await tx.execute<{ pid: number }>(lockQuery);
+        const first = startFirst();
+        const firstBackendPid = await blockedBy(lock.rows[0]!.pid);
+        const second = startSecond();
+        await blockedBy(firstBackendPid);
+        return [first, second] as const;
+      });
+      return Promise.all(pending);
+    }
+
     test("overlapping submissions of the same preview queue one publication", async () => {
       const { draft, preview, submit, jobs, read } = await sharedDraft();
       const { contentHash } = await preview(0);
-      const pending = await database.db.transaction(async (tx) => {
-        const lock = await tx.execute<{ pid: number }>(sql`
-          select pg_backend_pid() as pid, pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`);
-        const first = submit(0, contentHash);
-        const firstBackendPid = await blockedBy(lock.rows[0]!.pid);
-        const second = submit(0, contentHash);
-        await blockedBy(firstBackendPid);
-        return { first, second };
-      });
-      const responses = await Promise.all([pending.first, pending.second]);
+      const responses = await overlapRequests(
+        sql`select pg_backend_pid() as pid, pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`,
+        () => submit(0, contentHash),
+        () => submit(0, contentHash),
+      );
       const operationId = (await read(1)).publicationOperationId;
       expect(operationId).toEqual(expect.any(String));
       for (const response of responses) {
@@ -3091,18 +3102,12 @@ integration("walking-skeleton API", () => {
     test("publication rejects a preview invalidated by an in-flight save", async () => {
       const { draft, edit, preview, submit, jobs } = await sharedDraft();
       const { contentHash } = await preview(0);
-      const pending = await database.db.transaction(async (tx) => {
-        const lock = await tx.execute<{ pid: number }>(
-          sql`select pg_backend_pid() as pid from ${contextDrafts} where id = ${draft.id} for update`,
-        );
-        const save = edit(1, draft.updatedAt, storyBody(1));
-        const saveBackendPid = await blockedBy(lock.rows[0]!.pid);
-        const publish = submit(0, contentHash);
-        await blockedBy(saveBackendPid);
-        return { save, publish };
-      });
-      expect((await pending.save).statusCode).toBe(200);
-      const publication = await pending.publish;
+      const [save, publication] = await overlapRequests(
+        sql`select pg_backend_pid() as pid from ${contextDrafts} where id = ${draft.id} for update`,
+        () => edit(1, draft.updatedAt, storyBody(1)),
+        () => submit(0, contentHash),
+      );
+      expect(save.statusCode).toBe(200);
       expect(publication.statusCode).toBe(409);
       expect(publication.json().error.code).toBe("draft_changed");
       expect(await jobs()).toEqual([]);
