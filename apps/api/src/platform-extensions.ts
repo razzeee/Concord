@@ -257,6 +257,7 @@ import {
   documentDirectories,
   type MergeReceipt,
   mergeReceiptSchema,
+  mcpInitializeResponseSchema,
   followUpStoryPath,
   reviewCitationSideSchema,
   type WorkbenchPermissionMode,
@@ -18453,7 +18454,7 @@ export function registerPlatformExtensionRoutes(
     }
     const id = rpc.id ?? null;
     if (rpc.method === "initialize") {
-      return {
+      return mcpInitializeResponseSchema.parse({
         jsonrpc: "2.0",
         id,
         result: {
@@ -18465,7 +18466,7 @@ export function registerPlatformExtensionRoutes(
             version: "0.1.0",
           },
         },
-      };
+      });
     }
     if (rpc.method === "notifications/initialized") {
       return reply.code(202).send();

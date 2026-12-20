@@ -758,7 +758,6 @@ export function createPiDurableDriver<
   };
 }
 
-/** Runs a single-turn text completion through a configured Werkli agent profile. */
 export async function generateModelText(
   input: ConfiguredModel & {
     prompt: string;

@@ -12,7 +12,6 @@ export const GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdTools200ToolsIte
   Remote: 'Remote',
   Workbench: 'Workbench',
   Concord: 'Concord',
-  Werkli: 'Werkli',
   Repository_skill: 'Repository skill',
   Workspace_skill: 'Workspace skill',
 } as const;

@@ -405,7 +405,8 @@ import {
   studioContainer,
   traceabilityRow,
   useDocumentTitle,
-  Wordmark,
+  BrandArtwork,
+  HorizontalLogo,
   useWorkspace,
   WorkspaceShell,
   WorkspaceTabContext,
@@ -1540,7 +1541,7 @@ function AppLayout() {
             to="/"
             className="flex shrink-0 items-center rounded-sm no-underline"
           >
-            <Wordmark />
+            <HorizontalLogo />
           </Link>
           {!narrow && (
             <div className="flex min-w-0 border-s border-sidebar-border ps-3 empty:hidden">
@@ -1845,16 +1846,7 @@ function WorkspaceList({
         {firstUse && (
           <Empty variant="outline">
             <EmptyHeader>
-              <img
-                className="size-20 dark:hidden"
-                src="/brand/werkli-mascot-on-light.svg"
-                alt=""
-              />
-              <img
-                className="hidden size-20 dark:block"
-                src="/brand/werkli-mascot-on-dark.svg"
-                alt=""
-              />
+              <BrandArtwork variant="mascot" className="size-20" />
               <EmptyTitle>
                 {canCreate
                   ? "Create your first workspace"

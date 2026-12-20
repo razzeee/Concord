@@ -173,13 +173,15 @@ export const CONCORD_DEFAULT_DARK: ThemeColors = {
   sidebarRing: "#58d3a1",
 };
 
+export const DEFAULT_THEME = {
+  id: "default",
+  label: "Werkli Default",
+  light: CONCORD_DEFAULT_LIGHT,
+  dark: CONCORD_DEFAULT_DARK,
+} satisfies BuiltinThemePreset;
+
 export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
-  {
-    id: "default",
-    label: "Werkli Default",
-    light: CONCORD_DEFAULT_LIGHT,
-    dark: CONCORD_DEFAULT_DARK,
-  },
+  DEFAULT_THEME,
   {
     id: "catppuccin",
     label: "Catppuccin",
@@ -734,7 +736,9 @@ export function getThemeLabel(
 ): string {
   const builtin = builtinMap.get(themeId);
   if (builtin) return builtin.label;
-  return customThemes.find((t) => t.id === themeId)?.name ?? "Werkli Default";
+  return (
+    customThemes.find((t) => t.id === themeId)?.name ?? DEFAULT_THEME.label
+  );
 }
 
 const CHART_CSS_VAR_KEYS: ReadonlyArray<readonly [string, ThemeColorKey]> = [

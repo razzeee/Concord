@@ -27,7 +27,7 @@ import {
   displayTitle,
   ErrorAlert,
   useDocumentTitle,
-  Wordmark,
+  HorizontalLogo,
 } from "@/lib/page-primitives";
 
 function WorkflowShowcase() {
@@ -391,7 +391,7 @@ export function LoginPage({
   return (
     <main className="grid min-h-dvh grid-cols-1 content-center gap-6 bg-sidebar px-5 py-8 lg:grid-cols-[1.1fr_minmax(420px,.9fr)] lg:gap-0 lg:p-0">
       <div className="flex flex-col items-center justify-center gap-8 lg:min-h-dvh lg:items-start lg:border-e lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-10">
-        <Wordmark large />
+        <HorizontalLogo large />
         <div className="hidden max-w-xl flex-col gap-6 lg:flex">
           <p className={`${displayTitle} max-w-[22ch]`}>
             Follow a story through design and code.

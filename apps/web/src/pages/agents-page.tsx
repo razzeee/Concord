@@ -1,4 +1,5 @@
 import {
+  mcpInitializeResponseSchema,
   omitUndefined,
   WORKSPACE_PROMPT_DEFINITIONS,
 } from "@concord/contracts";
@@ -512,6 +513,10 @@ function useProviderConnectionState(initial: {
   };
 }
 
+function agentNamePlaceholder(scope: AgentProfile["scope"]) {
+  return scope === "workspace_bot" ? "Werkli Workspace Bot" : "My Coding Agent";
+}
+
 function ProvidersTab({
   workspace,
   workspaceId,
@@ -733,11 +738,7 @@ function ProvidersTab({
                   <Input
                     id="agent-name"
                     name="name"
-                    placeholder={
-                      effectiveScope === "workspace_bot"
-                        ? "Werkli Workspace Bot"
-                        : "My Coding Agent"
-                    }
+                    placeholder={agentNamePlaceholder(effectiveScope)}
                     required
                   />
                 </Field>
@@ -1222,11 +1223,7 @@ function EditAgentForm({
               name="name"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
-              placeholder={
-                agent.scope === "workspace_bot"
-                  ? "Werkli Workspace Bot"
-                  : "My Coding Agent"
-              }
+              placeholder={agentNamePlaceholder(agent.scope)}
               required
             />
           </Field>
@@ -3065,11 +3062,14 @@ function McpServerSection({
         method: "initialize",
         params: {},
       });
-      const result = res?.result as
-        { serverInfo?: { title?: string; version?: string } } | undefined;
+      const handshake = mcpInitializeResponseSchema.safeParse(res);
+      if (!handshake.success || handshake.data.id !== 1) {
+        throw new Error("Invalid MCP handshake response.");
+      }
+      const { name, title, version } = handshake.data.result.serverInfo;
       setMcpStatus({
         state: "ok",
-        message: `Connected: ${result?.serverInfo?.title ?? "Werkli MCP"} v${result?.serverInfo?.version ?? "0.1.0"}`,
+        message: `Connected: ${title ?? name} v${version}`,
       });
     } catch (err) {
       setMcpStatus({

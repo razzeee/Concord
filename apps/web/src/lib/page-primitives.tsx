@@ -117,19 +117,35 @@ export function RequestErrorAlert({
   );
 }
 
-export function Wordmark({ large = false }: { large?: boolean }) {
+export function BrandArtwork({
+  variant,
+  className = "",
+}: {
+  variant: "horizontal-logo" | "mascot";
+  className?: string;
+}) {
+  const asset = variant === "mascot" ? "werkli-mascot" : "werkli";
+  const alt = variant === "mascot" ? "" : "Werkli";
+  return (
+    <>
+      <img
+        className={`${className} dark:hidden`}
+        src={`/brand/${asset}-on-light.svg`}
+        alt={alt}
+      />
+      <img
+        className={`${className} hidden dark:block`}
+        src={`/brand/${asset}-on-dark.svg`}
+        alt={alt}
+      />
+    </>
+  );
+}
+
+export function HorizontalLogo({ large = false }: { large?: boolean }) {
   return (
     <span className={large ? "w-48" : "w-28"}>
-      <img
-        className="dark:hidden"
-        src="/brand/werkli-on-light.svg"
-        alt="Werkli"
-      />
-      <img
-        className="hidden dark:block"
-        src="/brand/werkli-on-dark.svg"
-        alt="Werkli"
-      />
+      <BrandArtwork variant="horizontal-logo" />
     </span>
   );
 }

@@ -27,6 +27,8 @@ The default app theme uses pine for actions and focus rings in light mode and gr
 
 On the [error pages](../apps/web/src/components/error-page.tsx), the sparrow [chases a runaway page](../apps/web/public/brand/werkli-404.webp) for 404 and [unplugs the server](../apps/web/public/brand/werkli-500.webp) for 500. Each animation plays once. For reduced motion, use the final pose from the editable [404](../apps/web/public/brand/werkli-404.svg) and [500](../apps/web/public/brand/werkli-500.svg) illustrations.
 
+Edit the [animation source](../scripts/werkli-error-art.py) to change the chase in `getaway` or the tumble in `unplug`. Both functions take time in seconds. Run `python3 scripts/werkli-error-art.py` from the repository root to regenerate both WebPs and their final SVG poses. The script needs Pycairo, PyGObject with librsvg 2.0 and Pillow with animated WebP support.
+
 ## Existing installations
 
 Werkli was previously called Concord. Keep the `CONCORD_` environment variables, `@concord` package names, `concord-acp` command, image names and `X-Concord-` headers when configuring an installation. Existing theme files still import.

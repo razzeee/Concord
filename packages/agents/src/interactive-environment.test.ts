@@ -2200,6 +2200,10 @@ test("defers concord-mcp tools behind tool_search while keeping core and workben
         callTool,
       },
     });
+    expect(session.tools).toContainEqual({
+      name: "start_workbench_thread",
+      source: "Concord",
+    });
     await session.submit("Spawn a workbench thread");
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
 

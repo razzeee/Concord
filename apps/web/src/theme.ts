@@ -8,6 +8,7 @@ import {
 } from "@concord/contracts";
 import {
   ALL_THEME_CSS_VARS,
+  DEFAULT_THEME,
   resolveThemeColors,
   themeColorsToCssVars,
 } from "./theme/palettes";
@@ -181,11 +182,7 @@ export function createThemeController(
     applyCssVars(activeColors);
 
     if (themeColor) {
-      themeColor.content = activeColors
-        ? activeColors.sidebar
-        : dark
-          ? "#0b1917"
-          : "#eef5f1";
+      themeColor.content = (activeColors ?? DEFAULT_THEME[appearance]).sidebar;
     }
   };
 

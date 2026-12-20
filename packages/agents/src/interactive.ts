@@ -2578,7 +2578,7 @@ export async function readInteractiveModelContext(conversation: Conversation) {
 
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
-  readonly tools?: readonly { name: string; source: "Werkli" | "Workbench" }[];
+  readonly tools?: readonly { name: string; source: "Concord" | "Workbench" }[];
   respond(
     taskId: string,
     response: QuestionResponse,
@@ -3919,7 +3919,7 @@ export async function openInteractivePiSession(
       .tools()
       .map(({ tool, extension }) => ({
         name: tool.name,
-        source: extension.name === "concord-mcp" ? "Werkli" : "Workbench",
+        source: extension.name === "concord-mcp" ? "Concord" : "Workbench",
       })),
     conversation,
     async findSubmission(actorId, requestId) {
