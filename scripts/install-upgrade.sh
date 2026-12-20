@@ -85,6 +85,10 @@ fixture() {
   compose exec -T api node --input-type=module - "$@" <scripts/install-upgrade.mjs
 }
 start() {
+  if grep -q CONCORD_DB_PASSWORD "$dir/compose.yaml"; then
+    sed -i '/^CONCORD_DB_PASSWORD=/d' "$dir/settings"
+    echo "CONCORD_DB_PASSWORD=$(openssl rand -hex 32)" >>"$dir/settings"
+  fi
   up postgres runner api web model forgejo worker
   test "$("$engine" network inspect --format '{{.Internal}}' "${project}_default")" = true
   compose stop worker

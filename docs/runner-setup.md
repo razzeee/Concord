@@ -21,13 +21,13 @@ Download [compose.runner-kvm.yaml](../compose.runner-kvm.yaml) from the same com
 
 ## Initialize and verify
 
-[Stop the Compose services](runner-host.md#stop-compose-services-before-changing-kvm-access) before initializing the journals. Use the database credentials from your installation. The standard configuration uses:
+[Stop the Compose services](runner-host.md#stop-compose-services-before-changing-kvm-access) before initializing the journals. Pass the API's database URL only to the offline journal command:
 
 ```sh
 docker compose up --wait postgres
 docker compose run --rm --no-deps api node packages/database/dist/migrate.js
-docker compose run --rm --no-deps \
-  -e DATABASE_URL=postgres://concord:concord@postgres:5432/concord \
+DATABASE_URL="$(docker compose run --rm --no-deps -T api printenv DATABASE_URL)" \
+  docker compose run --rm --no-deps -e DATABASE_URL \
   runner node scripts/command-journal.mjs fresh
 docker compose up --no-build --wait runner api web
 docker compose exec api node scripts/runner-status.mjs

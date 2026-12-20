@@ -19,7 +19,8 @@ export MEMBER_EMAIL="${MEMBER_EMAIL:-member@example.com}"
 export RUNNER_ALLOW_LOCAL_REPOSITORIES=true
 export POSTGRES_PORT="${POSTGRES_PORT:-5432}"
 export WEB_PORT="${WEB_PORT:-4180}"
-export TEST_DATABASE_URL="postgres://concord:concord@localhost:${POSTGRES_PORT}/concord"
+export CONCORD_DB_PASSWORD="$(openssl rand -hex 32)"
+export TEST_DATABASE_URL="postgres://concord:${CONCORD_DB_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/concord"
 export WEB_ORIGIN="${WEB_ORIGIN:-http://localhost:${WEB_PORT}}"
 export PLAYWRIGHT_BASE_URL="${PLAYWRIGHT_BASE_URL:-$WEB_ORIGIN}"
 export FORGEJO_PORT="${FORGEJO_PORT:-3000}"
@@ -39,7 +40,8 @@ source scripts/forgejo-acceptance-bootstrap.sh
 export PROVISIONING_FORGEJO_URL="$FORGEJO_INTERNAL_URL"
 export PROVISIONING_FORGEJO_TOKEN="$FORGEJO_TEST_TOKEN"
 docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
-docker compose run --rm --build --no-deps -e DATABASE_URL=postgres://concord:concord@postgres:5432/concord runner node scripts/command-journal.mjs fresh
+DATABASE_URL="postgres://concord:${CONCORD_DB_PASSWORD}@postgres:5432/concord" \
+  docker compose run --rm --build --no-deps -e DATABASE_URL runner node scripts/command-journal.mjs fresh
 docker compose up --build --wait
 running_services="$(docker compose ps --status running --services)"
 for service in postgres forgejo api worker runner web; do
