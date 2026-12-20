@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import { openDB } from "idb";
 import { expect, test } from "vitest";
 import {
   clearFindingSend,
@@ -21,6 +22,28 @@ function request(expiresAt = Date.now() + findingSendLifetimeMs) {
     },
   };
 }
+
+test("migrates pending sends once across tabs and keeps discards final", async () => {
+  const legacy = await openDB("concord.finding-requests", 1, {
+    upgrade(db) {
+      db.createObjectStore("expiring-requests").createIndex(
+        "expiresAt",
+        "expiresAt",
+      );
+    },
+  });
+  const send = request();
+  await legacy.put("expiring-requests", send, "pending");
+  await legacy.put("expiring-requests", request(1), "expired");
+  expect(
+    await Promise.all([readFindingSend("pending"), readFindingSend("pending")]),
+  ).toEqual([send, send]);
+  expect(await readFindingSend("expired")).toBeNull();
+  expect(await legacy.count("expiring-requests")).toBe(0);
+  await clearFindingSend("pending", send.data.requestId);
+  expect(await readFindingSend("pending")).toBeNull();
+  legacy.close();
+});
 
 test("concurrent finding requests leave exactly one recoverable send", async () => {
   const key = crypto.randomUUID();

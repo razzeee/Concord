@@ -5,8 +5,8 @@ import {
   projectProgressSchema,
   suggestionPolicySchema,
   workbenchPermissionModeSchema,
-} from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+} from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { SuggestionReviews } from "./suggestion-reviews";
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -24,7 +24,7 @@ import type {
   PublicationPreview,
   RepositoryConnection,
   Workspace,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -85,7 +85,7 @@ const optionalCapabilities: Array<{
 ];
 
 function WorkspaceStorage({ workspaceId }: { workspaceId: string }) {
-  const { data, error } = concord.useGetApiWorkspacesWorkspaceIdStorage(
+  const { data, error } = werkli.useGetApiWorkspacesWorkspaceIdStorage(
     workspaceId,
     {
       query: { refetchInterval: 60_000, gcTime: 0 },
@@ -124,13 +124,13 @@ function WorkspaceStorage({ workspaceId }: { workspaceId: string }) {
 
 function WebSearchSettings({ workspaceId }: { workspaceId: string }) {
   const { data, error, refetch } =
-    concord.useGetApiWorkspacesWorkspaceIdWebSearch(workspaceId);
+    werkli.useGetApiWorkspacesWorkspaceIdWebSearch(workspaceId);
   const [saving, setSaving] = useState(false);
   async function save(credential: string | null) {
     if (!data) return;
     setSaving(true);
     try {
-      await concord.putApiWorkspacesWorkspaceIdWebSearch(
+      await werkli.putApiWorkspacesWorkspaceIdWebSearch(
         workspaceId,
         credential === null
           ? { provider: null, version: data.version }
@@ -223,19 +223,19 @@ function WebSearchSettings({ workspaceId }: { workspaceId: string }) {
 function DeleteWorkspace({ workspace }: { workspace: Workspace }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const owned = concord.useGetApiOwnedWorkspaces({
+  const owned = werkli.useGetApiOwnedWorkspaces({
     query: { refetchInterval: 5000 },
   });
-  const remove = concord.useDeleteApiWorkspacesWorkspaceId({
+  const remove = werkli.useDeleteApiWorkspacesWorkspaceId({
     mutation: {
       onSuccess: async () => {
         await navigate({ to: "/", replace: true });
         await Promise.all([
           client.invalidateQueries({
-            queryKey: concord.getGetApiWorkspacesQueryKey(),
+            queryKey: werkli.getGetApiWorkspacesQueryKey(),
           }),
           client.invalidateQueries({
-            queryKey: concord.getGetApiOwnedWorkspacesQueryKey(),
+            queryKey: werkli.getGetApiOwnedWorkspacesQueryKey(),
           }),
         ]);
       },
@@ -323,8 +323,8 @@ export function WorkspaceSettingsPage({
 }) {
   const client = useQueryClient();
   const { workspaceSlug } = useWorkspaceRoute();
-  const session = concord.useGetApiSession();
-  const workspaces = concord.useGetApiWorkspaces();
+  const session = werkli.useGetApiSession();
+  const workspaces = werkli.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canSetup = workspace?.actions.includes("workspace.setup") ?? false;
   const directAdmin = workspace?.roles.includes("admin");
@@ -346,10 +346,10 @@ export function WorkspaceSettingsPage({
 
   const invalidateWorkspaces = () =>
     client.invalidateQueries({
-      queryKey: concord.getGetApiWorkspacesQueryKey(),
+      queryKey: werkli.getGetApiWorkspacesQueryKey(),
     });
 
-  const renameMutation = concord.usePatchApiWorkspacesWorkspaceId({
+  const renameMutation = werkli.usePatchApiWorkspacesWorkspaceId({
     mutation: {
       onSuccess: async () => {
         setNameDraft(null);
@@ -359,7 +359,7 @@ export function WorkspaceSettingsPage({
     },
   });
 
-  const capabilitiesMutation = concord.usePatchApiWorkspacesWorkspaceId({
+  const capabilitiesMutation = werkli.usePatchApiWorkspacesWorkspaceId({
     mutation: {
       onSuccess: async () => {
         setCapabilitiesDraft(null);
@@ -369,7 +369,7 @@ export function WorkspaceSettingsPage({
     },
   });
 
-  const lifecycleMutation = concord.usePatchApiWorkspacesWorkspaceId({
+  const lifecycleMutation = werkli.usePatchApiWorkspacesWorkspaceId({
     mutation: {
       onSuccess: async (updated) => {
         setArchiveOpen(false);
@@ -385,7 +385,7 @@ export function WorkspaceSettingsPage({
     },
   });
 
-  const savePublicationMode = concord.usePatchApiWorkspacesWorkspaceId({
+  const savePublicationMode = werkli.usePatchApiWorkspacesWorkspaceId({
     mutation: {
       onSuccess: async () => {
         toast({ title: "Publication policy saved" });
@@ -394,7 +394,7 @@ export function WorkspaceSettingsPage({
     },
   });
 
-  const saveWorkbenchPermissionMode = concord.usePatchApiWorkspacesWorkspaceId({
+  const saveWorkbenchPermissionMode = werkli.usePatchApiWorkspacesWorkspaceId({
     mutation: {
       onSuccess: async () => {
         toast({ title: "Workbench permission default saved" });
@@ -403,7 +403,7 @@ export function WorkspaceSettingsPage({
     },
   });
 
-  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+  const repositories = werkli.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     {
       query: {
@@ -412,7 +412,7 @@ export function WorkspaceSettingsPage({
       },
     },
   );
-  const forgejo = concord.useGetApiWorkspacesWorkspaceIdGitForge(workspaceId, {
+  const forgejo = werkli.useGetApiWorkspacesWorkspaceIdGitForge(workspaceId, {
     query: {
       enabled: !workspace?.inheritedOnly,
       select: (connection) => gitForgeConnectionSchema.parse(connection),
@@ -881,11 +881,11 @@ export function WorkspaceSettingsPage({
 }
 
 function SuggestionPolicyField({ workspaceId }: { workspaceId: string }) {
-  const policy = concord.useGetApiWorkspacesWorkspaceIdSuggestionPolicy(
+  const policy = werkli.useGetApiWorkspacesWorkspaceIdSuggestionPolicy(
     workspaceId,
     { query: { refetchInterval: 10000 } },
   );
-  const change = concord.usePutApiWorkspacesWorkspaceIdSuggestionPolicy({
+  const change = werkli.usePutApiWorkspacesWorkspaceIdSuggestionPolicy({
     mutation: { onSettled: () => policy.refetch() },
   });
   const error = policy.error ?? change.error;
@@ -931,13 +931,13 @@ function SuggestionPolicyField({ workspaceId }: { workspaceId: string }) {
 }
 
 function FederationSection({ workspaceId }: { workspaceId: string }) {
-  const identity = concord.useGetApiWorkspacesWorkspaceIdFederation(
+  const identity = werkli.useGetApiWorkspacesWorkspaceIdFederation(
     workspaceId,
     {
       query: { gcTime: 0, refetchInterval: 10000 },
     },
   );
-  const change = concord.usePutApiWorkspacesWorkspaceIdFederation({
+  const change = werkli.usePutApiWorkspacesWorkspaceIdFederation({
     mutation: { onSettled: () => identity.refetch() },
   });
   const status = identity.data;
@@ -1049,7 +1049,7 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
 
 function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
   const [choices, setChoices] = useState<PublicationPreview["choices"]>([]);
-  const preview = concord.usePostApiWorkspacesWorkspaceIdPublicationPreview({
+  const preview = werkli.usePostApiWorkspacesWorkspaceIdPublicationPreview({
     mutation: {
       gcTime: 0,
       onSuccess: (result) => setChoices(result.choices),
@@ -1058,7 +1058,7 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
   });
   const result = preview.data;
   const project = preview.variables?.data.project;
-  const progress = concord.useGetApiWorkspacesWorkspaceIdPublicProject(
+  const progress = werkli.useGetApiWorkspacesWorkspaceIdPublicProject(
     workspaceId,
     { query: { gcTime: 0, refetchInterval: 10000 } },
   );
@@ -1067,14 +1067,14 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
     onSuccess: closePreview,
     onSettled: () => progress.refetch(),
   };
-  const publishProject = concord.usePostApiWorkspacesWorkspaceIdPublicProject({
+  const publishProject = werkli.usePostApiWorkspacesWorkspaceIdPublicProject({
     mutation: projectChanges,
   });
   const withdrawProject =
-    concord.useDeleteApiWorkspacesWorkspaceIdPublicProjectRevision({
+    werkli.useDeleteApiWorkspacesWorkspaceIdPublicProjectRevision({
       mutation: projectChanges,
     });
-  const stories = concord.useGetApiWorkspacesWorkspaceIdPublicStories(
+  const stories = werkli.useGetApiWorkspacesWorkspaceIdPublicStories(
     workspaceId,
     { query: { gcTime: 0, refetchInterval: 10000 } },
   );
@@ -1087,11 +1087,11 @@ function PublicationPreviewSection({ workspaceId }: { workspaceId: string }) {
     onSuccess: closePreview,
     onSettled: () => stories.refetch(),
   };
-  const publish = concord.usePostApiWorkspacesWorkspaceIdPublicStories({
+  const publish = werkli.usePostApiWorkspacesWorkspaceIdPublicStories({
     mutation: changes,
   });
   const withdraw =
-    concord.useDeleteApiWorkspacesWorkspaceIdPublicStoriesStoryIdRevision({
+    werkli.useDeleteApiWorkspacesWorkspaceIdPublicStoriesStoryIdRevision({
       mutation: changes,
     });
   const busy =
@@ -1464,7 +1464,7 @@ function PublicationPolicySection({
   forgejo: GitForgeConnection | undefined;
   contextRepository: RepositoryConnection | undefined;
   isArchived: boolean;
-  save: ReturnType<typeof concord.usePatchApiWorkspacesWorkspaceId<ApiError>>;
+  save: ReturnType<typeof werkli.usePatchApiWorkspacesWorkspaceId<ApiError>>;
 }) {
   const reviewAvailable =
     forgejo?.status === "current" &&
@@ -1579,7 +1579,7 @@ function WorkbenchPermissionsSection({
   workspaceId: string;
   workspace: Workspace | undefined;
   isArchived: boolean;
-  save: ReturnType<typeof concord.usePatchApiWorkspacesWorkspaceId<ApiError>>;
+  save: ReturnType<typeof werkli.usePatchApiWorkspacesWorkspaceId<ApiError>>;
 }) {
   const currentMode = workspace?.workbenchPermissionMode ?? "supervised";
   const canChange = workspace?.roles.includes("admin") ?? false;
@@ -1678,12 +1678,12 @@ function CommandAccessPolicySection({
 }) {
   const client = useQueryClient();
   const key =
-    concord.getGetApiWorkspacesWorkspaceIdCommandAccessPolicyQueryKey(
+    werkli.getGetApiWorkspacesWorkspaceIdCommandAccessPolicyQueryKey(
       workspaceId,
     );
   const policy =
-    concord.useGetApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId);
-  const save = concord.usePutApiWorkspacesWorkspaceIdCommandAccessPolicy({
+    werkli.useGetApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId);
+  const save = werkli.usePutApiWorkspacesWorkspaceIdCommandAccessPolicy({
     mutation: {
       onSuccess: (data) => {
         client.setQueryData(key, data);

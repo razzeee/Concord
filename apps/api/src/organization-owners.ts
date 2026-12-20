@@ -1,4 +1,4 @@
-import type { createDatabase } from "@concord/database";
+import type { createDatabase } from "@werkli/database";
 import { sql } from "drizzle-orm";
 
 type Transaction = Parameters<

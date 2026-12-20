@@ -19,9 +19,9 @@ import {
   penpotSources,
   penpotWebhookDeliveries,
   workspaces,
-} from "@concord/database";
-import { encryptRepositoryCredential } from "@concord/git";
-import type { PenpotProvider, PenpotSnapshot } from "@concord/penpot";
+} from "@werkli/database";
+import { encryptRepositoryCredential } from "@werkli/git";
+import type { PenpotProvider, PenpotSnapshot } from "@werkli/penpot";
 import {
   cleanupPenpotDocuments,
   processPenpotSynchronization,

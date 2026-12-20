@@ -2,15 +2,15 @@ import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import pLimit from "p-limit";
 import { z } from "zod";
-import { recordAudit } from "@concord/audit";
-import { parseSkillDocument } from "@concord/agents/interactive";
+import { recordAudit } from "@werkli/audit";
+import { parseSkillDocument } from "@werkli/agents/interactive";
 import {
   visibleWorkspaceSkills,
   workspaceAgentSkills,
   type createDatabase,
-} from "@concord/database";
-import type { AgentSkillUseCase } from "@concord/contracts";
-import { readBoundedText } from "@concord/git";
+} from "@werkli/database";
+import type { AgentSkillUseCase } from "@werkli/contracts";
+import { readBoundedText } from "@werkli/git";
 import { fetchGitHubSkillText } from "./upstream-fetch.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];

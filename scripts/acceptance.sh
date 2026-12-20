@@ -7,7 +7,7 @@ export COMPOSE_FILE=compose.yaml:compose.build.yaml:compose.runner-kvm.yaml:comp
 export ACCEPTANCE_PROXY_TOKEN="${ACCEPTANCE_PROXY_TOKEN:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')}"
 export COMMAND_PROXY_URL="http://127.0.0.1:${COMMAND_PROXY_PORT:-4103}"
 
-export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-concord-acceptance}"
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-werkli-acceptance}"
 export RUNNER_TOKEN="${RUNNER_TOKEN:-acceptance-runner-token-long-enough}"
 export RUNNER_SIGNING_KEY="${RUNNER_SIGNING_KEY:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64"))')}"
 export RUNNER_VERIFICATION_TOKEN="${RUNNER_VERIFICATION_TOKEN:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')}"
@@ -19,8 +19,8 @@ export MEMBER_EMAIL="${MEMBER_EMAIL:-member@example.com}"
 export RUNNER_ALLOW_LOCAL_REPOSITORIES=true
 export POSTGRES_PORT="${POSTGRES_PORT:-5432}"
 export WEB_PORT="${WEB_PORT:-4180}"
-export CONCORD_DB_PASSWORD="$(openssl rand -hex 32)"
-export TEST_DATABASE_URL="postgres://concord:${CONCORD_DB_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/concord"
+export WERKLI_DB_PASSWORD="$(openssl rand -hex 32)"
+export TEST_DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/werkli"
 export WEB_ORIGIN="${WEB_ORIGIN:-http://localhost:${WEB_PORT}}"
 export PLAYWRIGHT_BASE_URL="${PLAYWRIGHT_BASE_URL:-$WEB_ORIGIN}"
 export FORGEJO_PORT="${FORGEJO_PORT:-3000}"
@@ -40,7 +40,7 @@ source scripts/forgejo-acceptance-bootstrap.sh
 export PROVISIONING_FORGEJO_URL="$FORGEJO_INTERNAL_URL"
 export PROVISIONING_FORGEJO_TOKEN="$FORGEJO_TEST_TOKEN"
 docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
-DATABASE_URL="postgres://concord:${CONCORD_DB_PASSWORD}@postgres:5432/concord" \
+DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@postgres:5432/werkli" \
   docker compose run --rm --build --no-deps -e DATABASE_URL runner node scripts/command-journal.mjs fresh
 docker compose up --build --wait
 running_services="$(docker compose ps --status running --services)"
@@ -95,7 +95,7 @@ for attempt in 1 2; do
     api node packages/auth/dist/bootstrap.js
 done
 
-test "$(docker compose exec -T postgres psql -U concord -d concord -tAc "select count(*) from users where lower(email) = lower('$BOOTSTRAP_EMAIL')")" -eq 1
+test "$(docker compose exec -T postgres psql -U werkli -d werkli -tAc "select count(*) from users where lower(email) = lower('$BOOTSTRAP_EMAIL')")" -eq 1
 docker compose run --rm \
   -e BOOTSTRAP_EMAIL="$MEMBER_EMAIL" \
   -e BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD" \
@@ -105,4 +105,4 @@ pnpm test:e2e
 
 docker compose stop worker api web runner
 pnpm test:integration
-pnpm --filter @concord/git test:forgejo
+pnpm --filter @werkli/git test:forgejo

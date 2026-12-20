@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import type { ScheduleRunOutcome } from "@concord/contracts";
+import type { ScheduleRunOutcome } from "@werkli/contracts";
 import type { createDatabase } from "./index.js";
 import { workspaceSchedules } from "./schema.js";
 

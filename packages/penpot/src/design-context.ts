@@ -12,7 +12,7 @@ import {
   penpotSnapshots,
   penpotSources,
   storyDesignLinks,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   extractPenpotDesignBrief,
   formatDesignBriefsForPrompt,
@@ -152,7 +152,7 @@ export async function readPenpotSnapshotDocument(
   if (snapshot.documentBytes < 0 || snapshot.documentBytes > MAX_SNAPSHOT_BYTES)
     return null;
   const rootDir = resolve(
-    (env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim() ||
+    (env.WERKLI_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim() ||
       "/var/lib/concord-artifacts",
   );
   const relativeKey = snapshot.documentKey.replace(/^\/+/, "");
@@ -179,10 +179,10 @@ export async function readPenpotSnapshotDocument(
 }
 
 export interface LoadedWorkspaceDesignContext {
-  confirmedObjects: (import("@concord/contracts").PenpotReviewObject & {
+  confirmedObjects: (import("@werkli/contracts").PenpotReviewObject & {
     artifactRevision: string | null;
   })[];
-  objects: import("@concord/contracts").PenpotReviewObject[];
+  objects: import("@werkli/contracts").PenpotReviewObject[];
   gaps: string[];
   briefs: PenpotDesignBrief[];
   promptBlock: string;
@@ -195,7 +195,7 @@ export async function loadWorkspaceDesignContext(
   workspaceId: string,
   options?: {
     storyArtifactId?: string | undefined;
-    publishedObjects?: import("@concord/contracts").PenpotReviewObject[];
+    publishedObjects?: import("@werkli/contracts").PenpotReviewObject[];
     fullBriefs?: boolean;
   },
 ): Promise<LoadedWorkspaceDesignContext> {

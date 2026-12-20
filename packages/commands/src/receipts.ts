@@ -8,12 +8,12 @@ import {
   commandSourceTargets,
   users,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   commandAuditMetadataSchema,
   commandReceiptSchema,
   type CommandReceipt,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { matchesWorkbenchReceipt } from "./workbench-capture.js";
 
 export async function readCommandReceipts(

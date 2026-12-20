@@ -1,8 +1,8 @@
-import { initReporting, reportException } from "@concord/reporting/node";
+import { initReporting, reportException } from "@werkli/reporting/node";
 import { createRunnerApp } from "./app.js";
 import { createWorkbenchRuntime } from "./workbench-runtime.js";
-import { commandSigningKeys } from "@concord/commands/protocol";
-import { commandVerificationOutcomeSchema } from "@concord/contracts";
+import { commandSigningKeys } from "@werkli/commands/protocol";
+import { commandVerificationOutcomeSchema } from "@werkli/contracts";
 import { join } from "node:path";
 import { createCommandSources } from "./command-sources.js";
 import {

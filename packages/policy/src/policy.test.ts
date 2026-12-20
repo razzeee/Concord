@@ -4,7 +4,7 @@ import type {
   OrganizationRole,
   WorkspaceAction,
   WorkspaceRole,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   canChangeOrganizationRole,
   decideAnalysisRead,

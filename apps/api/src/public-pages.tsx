@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type {
   publicProjectRevisions,
   publicStoryRevisions,
-} from "@concord/database";
+} from "@werkli/database";
 import type { visibleComments } from "./discussions.js";
 
 type StoryRevision = typeof publicStoryRevisions.$inferSelect;

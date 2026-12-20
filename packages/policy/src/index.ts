@@ -6,12 +6,12 @@ import type {
   SystemAction,
   WorkspaceAction,
   WorkspaceRole,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   getRoleActions,
   getRolesForAction,
   roleAllowsAction,
-} from "@concord/auth/workspace-roles";
+} from "@werkli/auth/workspace-roles";
 
 export { decideCommand } from "./commands.js";
 

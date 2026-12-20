@@ -1,6 +1,6 @@
-import { workbenchThreadNextCursorHeader } from "@concord/contracts";
+import { workbenchThreadNextCursorHeader } from "@werkli/contracts";
 import type { HistoryState, RouterHistory } from "@tanstack/react-router";
-import { getApiWorkspacesWorkspaceIdWorkbenchThreads } from "@/api/generated/concord";
+import { getApiWorkspacesWorkspaceIdWorkbenchThreads } from "@/api/generated/werkli";
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams } from "@/api/generated/models";
 
 export function parseDiffMode(value: unknown) {

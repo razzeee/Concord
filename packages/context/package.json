@@ -1,5 +1,5 @@
 {
-  "name": "@concord/context",
+  "name": "@werkli/context",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -22,7 +22,7 @@
     "test": "vitest run --exclude 'dist/**'"
   },
   "dependencies": {
-    "@concord/contracts": "workspace:*",
+    "@werkli/contracts": "workspace:*",
     "mdast-util-from-markdown": "^2.0.2",
     "mdast-util-to-string": "^4.0.0",
     "node-diff3": "^3.2.1",

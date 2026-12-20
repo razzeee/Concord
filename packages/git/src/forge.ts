@@ -2,7 +2,7 @@ import type {
   CommitStatus,
   GitForgeErrorCode as ContractGitForgeErrorCode,
   GitForgeProviderType,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export type { GitForgeProviderType };
 

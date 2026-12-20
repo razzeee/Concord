@@ -1,4 +1,4 @@
-import type { AnalysisSessionFinding } from "@concord/contracts";
+import type { AnalysisSessionFinding } from "@werkli/contracts";
 import { AiSourcesTrace } from "@/components/ai-elements";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";

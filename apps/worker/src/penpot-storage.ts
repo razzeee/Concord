@@ -9,7 +9,7 @@ export async function createPenpotDocumentStorage(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<PenpotDocumentStorage> {
   const rootDir = resolve(
-    (env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim(),
+    (env.WERKLI_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim(),
   );
   return {
     retention: createObjectRetention(env, "penpot/"),

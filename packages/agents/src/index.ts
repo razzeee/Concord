@@ -11,7 +11,7 @@ import type {
   CommandResult,
   CommandTerminalStatus,
   CommandPreparationFailureReason,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export { piDurableAdapterName, piDurableVersion } from "./pi-durable.js";
 

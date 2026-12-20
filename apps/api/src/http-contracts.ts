@@ -1,4 +1,4 @@
-import * as c from "@concord/contracts";
+import * as c from "@werkli/contracts";
 import { z } from "zod";
 
 const string = z.string();
@@ -240,9 +240,9 @@ const internalVerification = {
 };
 
 const scheduleWebhookHeaders = z.looseObject({
-  "x-concord-timestamp": string,
-  "x-concord-delivery": string,
-  "x-concord-signature": string,
+  "x-werkli-timestamp": string,
+  "x-werkli-delivery": string,
+  "x-werkli-signature": string,
 });
 export const publicContracts: Record<string, HttpContract> = {
   "GET /api/public/projects/:projectId": {
@@ -851,7 +851,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /drafts": {
     ...response(201, c.contextDraftSchema, c.createContextDraftSchema),
     headers: z.looseObject({
-      "x-concord-story-autosave": z
+      "x-werkli-story-autosave": z
         .literal("1")
         .optional()
         .describe("Reject a second shared edit of the same published story."),

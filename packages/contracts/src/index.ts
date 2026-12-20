@@ -73,7 +73,7 @@ const runnerModelSchema = z.string().min(1).max(160);
 export function sanitizeRunnerText(text: string) {
   return text
     .replace(
-      /\b(?:Basic|Bearer)\s+\S+|\b(?:sk-|concord_pat_|concord_mcp_|ghp_|github_pat_|glpat-)[\w.~-]+/gi,
+      /\b(?:Basic|Bearer)\s+\S+|\b(?:sk-|(?:werkli|concord)_(?:pat|mcp)_|ghp_|github_pat_|glpat-)[\w.~-]+/gi,
       "[redacted]",
     )
     .replace(
@@ -685,7 +685,7 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
   },
 );
 export const workbenchThreadListSchema = z.array(workbenchThreadSummarySchema);
-export const workbenchThreadNextCursorHeader = "x-concord-next-cursor";
+export const workbenchThreadNextCursorHeader = "x-werkli-next-cursor";
 export const workbenchMessageRequestIdSchema = idSchema
   .toLowerCase()
   .describe("Reuse this ID when retrying the same message in this thread.");
@@ -3990,7 +3990,7 @@ export const threadToolsSchema = z.object({
       source: z.enum([
         "Remote",
         "Workbench",
-        "Concord",
+        "Werkli",
         "Repository skill",
         "Workspace skill",
       ]),

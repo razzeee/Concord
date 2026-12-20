@@ -1,5 +1,5 @@
 import { useState } from "react";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { ApiError } from "@/lib/api-client";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -7,9 +7,9 @@ import { SelectedDraft, useSaveGapDraft } from "./gap-remedies";
 import { useRefreshGaps } from "./gap-triage";
 import { Textarea } from "./ui/textarea";
 
-type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
+type Gap = werkli.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
 export type SelectedGap = Pick<Gap, "id" | "version"> & { requestId: string };
-type Draft = concord.PostApiWorkspacesWorkspaceIdDraftsMutationBody;
+type Draft = werkli.PostApiWorkspacesWorkspaceIdDraftsMutationBody;
 type Action = "Preview drafts" | "Dismiss" | "Resolve";
 
 function failure(error: unknown) {
@@ -44,7 +44,7 @@ export function GapSelection({
   const [busy, setBusy] = useState(false);
   const save = useSaveGapDraft(workspaceId);
   const refresh = useRefreshGaps(workspaceId);
-  const change = concord.usePostApiWorkspacesWorkspaceIdGapsGapIdActions();
+  const change = werkli.usePostApiWorkspacesWorkspaceIdGapsGapIdActions();
   const preview = action === "Preview drafts";
   const rows = selection.map(({ id, version, requestId }) => {
     const gap = items.find((item) => item.id === id);

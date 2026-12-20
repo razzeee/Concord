@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { RepositoryCredential } from "@concord/contracts";
+import type { RepositoryCredential } from "@werkli/contracts";
 import {
   createForgejoProvider,
   createGitForgeOperations,
@@ -441,7 +441,7 @@ describe("createForgejoProvider", () => {
             id: 72,
             type: "gitea",
             active: true,
-            config: { url: "https://concord.example.test/webhooks/forgejo" },
+            config: { url: "https://werkli.example.test/webhooks/forgejo" },
           },
         ]),
       )
@@ -453,7 +453,7 @@ describe("createForgejoProvider", () => {
       request,
     ).ensureRepositoryWebhook({
       fullName: "product team/context repo",
-      callbackUrl: "https://concord.example.test/webhooks/forgejo",
+      callbackUrl: "https://werkli.example.test/webhooks/forgejo",
       secret: "webhook-secret",
     });
 
@@ -474,7 +474,7 @@ describe("createForgejoProvider", () => {
       body: JSON.stringify({
         active: true,
         config: {
-          url: "https://concord.example.test/webhooks/forgejo",
+          url: "https://werkli.example.test/webhooks/forgejo",
           content_type: "json",
           secret: "webhook-secret",
         },
@@ -495,7 +495,7 @@ describe("createForgejoProvider", () => {
       id: 91,
       type: "forgejo",
       active: true,
-      config: { url: "https://concord.example.test/hook" },
+      config: { url: "https://werkli.example.test/hook" },
     };
     const request = vi
       .fn<typeof fetch>()
@@ -505,13 +505,13 @@ describe("createForgejoProvider", () => {
             id: 5,
             type: "slack",
             active: true,
-            config: { url: "https://concord.example.test/webhooks/forgejo" },
+            config: { url: "https://werkli.example.test/webhooks/forgejo" },
           },
           {
             id: 6,
             type: "forgejo",
             active: false,
-            config: { url: "https://concord.example.test/webhooks/forgejo" },
+            config: { url: "https://werkli.example.test/webhooks/forgejo" },
           },
         ]),
       )
@@ -525,7 +525,7 @@ describe("createForgejoProvider", () => {
       request,
     ).ensureRepositoryWebhook({
       fullName: "team/context",
-      callbackUrl: "https://concord.example.test/hook",
+      callbackUrl: "https://werkli.example.test/hook",
       secret: "secret",
     });
 
@@ -540,7 +540,7 @@ describe("createForgejoProvider", () => {
         type: "forgejo",
         active: true,
         config: {
-          url: "https://concord.example.test/hook",
+          url: "https://werkli.example.test/hook",
           content_type: "json",
           secret: "secret",
         },
@@ -561,7 +561,7 @@ describe("createForgejoProvider", () => {
       id: 17,
       type: "forgejo",
       active: true,
-      config: { url: "https://concord.example.test/hook" },
+      config: { url: "https://werkli.example.test/hook" },
     };
     const request = vi
       .fn<typeof fetch>()
@@ -578,7 +578,7 @@ describe("createForgejoProvider", () => {
     );
     const input = {
       fullName: "team/context",
-      callbackUrl: "https://concord.example.test/hook",
+      callbackUrl: "https://werkli.example.test/hook",
       secret: "rotated-secret",
     };
 
@@ -598,7 +598,7 @@ describe("createForgejoProvider", () => {
   });
 
   it("converges concurrent matching callbacks to the lowest Forgejo hook ID", async () => {
-    const callbackUrl = "https://concord.example.test/hook";
+    const callbackUrl = "https://werkli.example.test/hook";
     const canonical = {
       id: 17,
       type: "forgejo",
@@ -764,7 +764,7 @@ describe("createForgejoProvider", () => {
       await expect(
         provider.ensureRepositoryWebhook({
           fullName,
-          callbackUrl: "https://concord.example.test/hook",
+          callbackUrl: "https://werkli.example.test/hook",
           secret: "secret",
         }),
       ).rejects.toThrow("Invalid Forgejo repository full name");
@@ -793,7 +793,7 @@ describe("createForgejoProvider", () => {
       )
         .ensureRepositoryWebhook({
           fullName: "team/context",
-          callbackUrl: "https://concord.example.test/hook",
+          callbackUrl: "https://werkli.example.test/hook",
           secret: "secret",
         })
         .catch((caught: unknown) => caught);

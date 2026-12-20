@@ -10,22 +10,22 @@ for (const stream of ["stdout", "stderr"] as const)
   }) => {
     const workspaceId = process.env.OUTPUT_CLEANUP_WORKSPACE;
     const url = process.env.OUTPUT_CLEANUP_DATABASE;
-    const root = process.env.CONCORD_ARTIFACT_DIR!;
+    const root = process.env.WERKLI_ARTIFACT_DIR!;
     test.skip(
       !root || !workspaceId || !url || url !== process.env.DATABASE_URL,
       "Requires a disposable worker, database and artifact directory",
     );
     test.setTimeout(90_000);
     const req = createRequire(`${process.cwd()}/apps/worker/package.json`);
-    const d = await import(req.resolve("@concord/database"));
+    const d = await import(req.resolve("@werkli/database"));
     const { commandLimits, commandObjectPrefix } = await import(
-      req.resolve("@concord/contracts")
+      req.resolve("@werkli/contracts")
     );
     const { recordCommandRequest } = await import(
-      req.resolve("@concord/commands")
+      req.resolve("@werkli/commands")
     );
     const { prepareCommandExecution, finishCommandExecution } = await import(
-      req.resolve("@concord/commands/execution")
+      req.resolve("@werkli/commands/execution")
     );
     const { PgBoss } = req("pg-boss");
     const database = d.createDatabase(url);

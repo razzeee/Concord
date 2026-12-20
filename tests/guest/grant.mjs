@@ -8,7 +8,7 @@ assert.throws(() => writeFileSync("/inputs/code/pin", "changed"));
 
 function read(url) {
   return new Promise((resolve, reject) => {
-    const client = connect(process.env.CONCORD_DESTINATION_SOCKET, () =>
+    const client = connect(process.env.WERKLI_DESTINATION_SOCKET, () =>
       client.write(url + "\n"),
     );
     let data = "";
@@ -18,9 +18,9 @@ function read(url) {
   });
 }
 
-if (process.env.CONCORD_SECRET_FILE) {
-  assert.equal(process.env.CONCORD_DESTINATION_SOCKET, undefined);
-  const file = process.env.CONCORD_SECRET_FILE;
+if (process.env.WERKLI_SECRET_FILE) {
+  assert.equal(process.env.WERKLI_DESTINATION_SOCKET, undefined);
+  const file = process.env.WERKLI_SECRET_FILE;
   const value = readFileSync(file);
   const digest = createHash("sha256").update(value).digest("hex");
   const second = digest === process.argv[3];
@@ -31,7 +31,7 @@ if (process.env.CONCORD_SECRET_FILE) {
   writeFileSync(value.toString(), value);
   process.exitCode = second ? 17 : Number(process.argv[2]);
 } else {
-  const url = process.env.CONCORD_DESTINATION_ORIGIN + "/allowed";
+  const url = process.env.WERKLI_DESTINATION_ORIGIN + "/allowed";
   assert.equal((await read("https://denied.invalid/")).status, 403);
   const response = await read(url);
   assert.equal(response.status, 200);

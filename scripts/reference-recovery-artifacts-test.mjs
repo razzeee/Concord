@@ -35,7 +35,7 @@ try {
     where l.story_artifact_id = 'refunds'`);
   const document = await readFile(join(directory, "design.json"));
   if (mode === "seed") {
-    const target = join(process.env.CONCORD_ARTIFACT_DIR, snapshot.documentKey);
+    const target = join(process.env.WERKLI_ARTIFACT_DIR, snapshot.documentKey);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, document);
 

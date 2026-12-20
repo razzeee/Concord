@@ -1,7 +1,7 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import type { Capability } from "@concord/contracts";
+import type { Capability } from "@werkli/contracts";
 import { Button } from "@/components/ui/button";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 
@@ -26,12 +26,12 @@ export function SaveImpactDraft({
   const queryClient = useQueryClient();
   const { workspaceId, owners, capabilities } = context;
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const save = concord.usePostApiWorkspacesWorkspaceIdImpactReportsDrafts({
+  const save = werkli.usePostApiWorkspacesWorkspaceIdImpactReportsDrafts({
     mutation: {
       onSuccess: async (draft) => {
         await queryClient.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         await navigate({
           to: "/$workspaceSlug/drafts/$draftNumber",

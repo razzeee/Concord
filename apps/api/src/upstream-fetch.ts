@@ -3,10 +3,10 @@ import {
   fetchSafeExternalUrl,
   parseAllowedPrivateHosts,
   readBoundedText,
-} from "@concord/git";
+} from "@werkli/git";
 import { z } from "zod";
 import pRetry from "p-retry";
-import { discoveredAgentModelsSchema } from "@concord/contracts";
+import { discoveredAgentModelsSchema } from "@werkli/contracts";
 
 const MAX_SKILL_BYTES = 1024 * 1024;
 const MAX_MODEL_LIST_BYTES = 4 * 1024 * 1024;
@@ -81,7 +81,7 @@ export async function fetchModelList(
   timeoutMs: number,
 ) {
   const allowedPrivateHosts = parseAllowedPrivateHosts(
-    process.env.CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS,
+    process.env.WERKLI_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS,
   );
   allowedPrivateHosts.hostnames.add("host.docker.internal");
   const response = await fetchPinnedExternalUrl(

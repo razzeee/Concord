@@ -1,5 +1,5 @@
-import { readInteractiveTaskStatus } from "@concord/agents/interactive";
-import type { WorkbenchTask, workbenchWaitSchema } from "@concord/contracts";
+import { readInteractiveTaskStatus } from "@werkli/agents/interactive";
+import type { WorkbenchTask, workbenchWaitSchema } from "@werkli/contracts";
 import type { z } from "zod";
 import {
   type createDatabase,
@@ -11,7 +11,7 @@ import {
   analysisSessions,
   commandRequests,
   auditEvents,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, or, sql, inArray, desc, isNull } from "drizzle-orm";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { getCachedInteractiveSession } from "./interactive-workbench.js";

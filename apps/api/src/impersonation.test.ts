@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { hashPassword, sessionCookieName } from "@concord/auth";
+import { hashPassword, sessionCookieName } from "@werkli/auth";
 import {
   auditEvents,
   createDatabase,
@@ -7,8 +7,8 @@ import {
   sessions,
   users,
   workspaces,
-} from "@concord/database";
-import { createGitForgeProvider } from "@concord/git";
+} from "@werkli/database";
+import { createGitForgeProvider } from "@werkli/git";
 import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";

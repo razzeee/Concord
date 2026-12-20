@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(dirname "$(dirname "$(realpath "$0")")")"
-COMPOSE=(docker compose --project-name concord-penpot-acceptance --file "$ROOT/compose.penpot-test.yaml")
+COMPOSE=(docker compose --project-name werkli-penpot-acceptance --file "$ROOT/compose.penpot-test.yaml")
 if [[ "${1:-}" == "down" ]]; then
   "${COMPOSE[@]}" down --volumes --remove-orphans
   exit

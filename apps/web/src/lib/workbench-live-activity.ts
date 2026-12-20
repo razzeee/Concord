@@ -1,7 +1,7 @@
 import type {
   InteractiveActiveTool,
   InteractiveNestedTool,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { differenceInSeconds } from "date-fns";
 import { formatMinutesAndSeconds } from "./time";
 

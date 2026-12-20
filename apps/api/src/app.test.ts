@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import sharp from "sharp";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
-import type { RepositorySnapshotReader } from "@concord/git";
+import type { RepositorySnapshotReader } from "@werkli/git";
 import {
   afterAll,
   beforeAll,
@@ -25,7 +25,7 @@ import {
   activateRepositoryAccess,
   bootstrapAdministrator,
   withRepositoryVerification,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   DEFAULT_THEME_CONFIG,
   commandLimits,
@@ -33,16 +33,16 @@ import {
   type ContextDraft,
   type ContextDraftPreview,
   type DraftArtifactInput,
-} from "@concord/contracts";
-import { recordCommandRequest } from "@concord/commands";
-import { prepareCommandExecution } from "@concord/commands/execution";
-import { recordCommandSourceDelivery } from "@concord/commands/source-preparation";
-import { commandBodyDigest } from "@concord/commands/protocol";
+} from "@werkli/contracts";
+import { recordCommandRequest } from "@werkli/commands";
+import { prepareCommandExecution } from "@werkli/commands/execution";
+import { recordCommandSourceDelivery } from "@werkli/commands/source-preparation";
+import { commandBodyDigest } from "@werkli/commands/protocol";
 import {
   commandJobSchema,
   gapCollectionSchema,
   type GapScanSelection,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   auditEvents,
   backfillWorkspaceOwners,
@@ -82,16 +82,16 @@ import {
   workspaceAgentProfiles,
   workspaceProvisioning,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
   ForgejoError,
   type ForgejoProvider,
   type ForgejoRepository,
-} from "@concord/git";
+} from "@werkli/git";
 import { createApp } from "./app.js";
-import { updateStoryMarkdown } from "@concord/context";
+import { updateStoryMarkdown } from "@werkli/context";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -918,7 +918,7 @@ integration("walking-skeleton API", () => {
     };
     const first = (await login()).cookies[0]!.value;
     const second = (await login()).cookies[0]!.value;
-    const reader = `concord_session=${first}`;
+    const reader = `werkli_session=${first}`;
     expect((await change(reader, suspend)).statusCode).toBe(403);
     expect(
       (await change(cookie, { suspension: { suspended: true, reason: " " } }))
@@ -938,7 +938,7 @@ integration("walking-skeleton API", () => {
       ).statusCode,
     ).toBe(200);
     for (const token of [first, second])
-      expect((await organizations(`concord_session=${token}`)).statusCode).toBe(
+      expect((await organizations(`werkli_session=${token}`)).statusCode).toBe(
         401,
       );
     expect((await login()).json().user.name).toBe("Casey");
@@ -6795,7 +6795,7 @@ integration("walking-skeleton API", () => {
       }),
     );
     vi.stubEnv(
-      "CONCORD_GITHUB_APP",
+      "WERKLI_GITHUB_APP",
       JSON.stringify({
         workspaceId,
         repositoryId: 71,
@@ -8524,7 +8524,7 @@ integration("walking-skeleton API", () => {
       payload: { email, password },
     });
     expect(
-      (await deleteAccount(`concord_session=${login.cookies[0]!.value}`, email))
+      (await deleteAccount(`werkli_session=${login.cookies[0]!.value}`, email))
         .statusCode,
     ).toBe(204);
     await verify("Ghost");
@@ -9417,7 +9417,7 @@ integration("walking-skeleton API", () => {
             "--input-type=module",
             "-e",
             `
-              import { createDatabase } from "@concord/database";
+              import { createDatabase } from "@werkli/database";
               import { PgBoss } from "pg-boss";
               import { createWorkerQueues } from "./src/queue-bootstrap.ts";
               import { deliverStoryNotification } from "./src/story-notifications.ts";
@@ -9851,7 +9851,7 @@ integration("walking-skeleton API", () => {
       {
         markdown: `[Details](data:text/plain;base64,${Buffer.from("password=private-value").toString("base64")})`,
       },
-      { markdown: "All clear", title: "concord_pat_private-value" },
+      { markdown: "All clear", title: "werkli_pat_private-value" },
     ]) {
       await database.db
         .update(indexedContextArtifacts)

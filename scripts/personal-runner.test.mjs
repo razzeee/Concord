@@ -188,9 +188,9 @@ for (const key of ["", "provider-fixture-secret"]) {
           env: {
             XDG_STATE_HOME: root,
             HOME: root,
-            CONCORD_RUNNER_MODEL: "fixture",
-            CONCORD_RUNNER_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
-            CONCORD_RUNNER_MODEL_KEY: key,
+            WERKLI_RUNNER_MODEL: "fixture",
+            WERKLI_RUNNER_MODEL_URL: `http://127.0.0.1:${model.address().port}/v1`,
+            WERKLI_RUNNER_MODEL_KEY: key,
           },
         }),
         /Connection denied/,

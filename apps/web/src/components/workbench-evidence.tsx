@@ -4,8 +4,8 @@ import { CameraIcon, ImagesIcon, VideoIcon } from "lucide-react";
 import {
   recordingLimits,
   type PreviewEvidenceRequest,
-} from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+} from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -26,7 +26,7 @@ export function EvidenceControls({
 }: Thread & { id: string; pending: boolean }) {
   const client = useQueryClient();
   const action =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence();
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence();
   const [recording, setRecording] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
@@ -55,7 +55,7 @@ export function EvidenceControls({
           );
           void client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceQueryKey(
                 workspaceId,
                 threadId,
               ),
@@ -121,7 +121,7 @@ export function EvidenceControls({
 
 function Playback({ workspaceId, threadId, id }: Thread & { id: string }) {
   const frames =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceEvidenceId(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidenceEvidenceId(
       workspaceId,
       threadId,
       id,
@@ -188,7 +188,7 @@ function Playback({ workspaceId, threadId, id }: Thread & { id: string }) {
 
 function History({ workspaceId, threadId }: Thread) {
   const list =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence(
+    werkli.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPreviewEvidence(
       workspaceId,
       threadId,
       { query: { gcTime: 0, retry: false } },

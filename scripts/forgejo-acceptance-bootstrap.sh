@@ -39,7 +39,7 @@ forgejo_api() {
   curl "${arguments[@]}" "$FORGEJO_HOST_URL/api/v1$path"
 }
 
-FORGEJO_TEST_TOKEN="$(forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" POST "/users/$FORGEJO_TEST_USERNAME/tokens" '{"name":"concord-acceptance","scopes":["all"]}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).sha1')"
+FORGEJO_TEST_TOKEN="$(forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" POST "/users/$FORGEJO_TEST_USERNAME/tokens" '{"name":"werkli-acceptance","scopes":["all"]}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).sha1')"
 export FORGEJO_TEST_TOKEN
 
 FORGEJO_REVOKED_TEST_TOKEN="$(forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" POST "/users/$FORGEJO_TEST_USERNAME/tokens" '{"name":"concord-revoked","scopes":["all"]}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).sha1')"

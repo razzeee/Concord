@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   addWorkspaceMemberSchema,
+  sanitizeRunnerText,
   mcpInitializeResponseSchema,
   threadToolsSchema,
   adminUserSchema,
@@ -53,17 +54,22 @@ import {
   workspaceSchema,
 } from "./index.js";
 
-it("keeps the original Workbench MCP source on the wire", () => {
+it("redacts both generations of workspace and MCP credentials", () => {
+  expect(
+    sanitizeRunnerText("concord_pat_a werkli_pat_b concord_mcp_c werkli_mcp_d"),
+  ).toBe("[redacted] [redacted] [redacted] [redacted]");
+});
+
+it("identifies built-in MCP tools as Werkli", () => {
   const source = threadToolsSchema.shape.tools.element.shape.source;
-  expect(source.parse("Concord")).toBe("Concord");
-  expect(source.safeParse("Werkli").success).toBe(false);
+  expect(source.parse("Werkli")).toBe("Werkli");
 });
 
 it("requires a successful MCP initialization with server metadata", () => {
   const result = {
     protocolVersion: "2025-03-26",
     capabilities: { tools: {} },
-    serverInfo: { name: "concord-mcp", version: "1" },
+    serverInfo: { name: "werkli-mcp", version: "1" },
   };
   const response = { jsonrpc: "2.0", id: 1, result };
   expect(mcpInitializeResponseSchema.parse(response)).toEqual(response);

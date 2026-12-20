@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import type { GetApiAuthOptions200OperatorLinks } from "@/api/generated/models";
 import { useEffect, useState } from "react";
 import { toast } from "@/components/ui/toast";
@@ -141,7 +141,7 @@ function SignupPage({
   oidc,
   links,
 }: LinkProps & { version: string; oidc: boolean }) {
-  const signup = concord.usePostApiAuthSignupRequest();
+  const signup = werkli.usePostApiAuthSignupRequest();
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-6">
       <Card className="w-full max-w-md">
@@ -249,7 +249,7 @@ function CreateAccountPage({
             const data = new FormData(event.currentTarget);
             setPending(true);
             try {
-              await concord.postApiAuthSignupVerify({
+              await werkli.postApiAuthSignupVerify({
                 token,
                 name: String(data.get("name")),
                 email: String(data.get("email")),
@@ -348,13 +348,13 @@ export function LoginPage({
     window.addEventListener("hashchange", readFragment);
     return () => window.removeEventListener("hashchange", readFragment);
   }, []);
-  const signup = concord.useGetApiAuthSignup({
+  const signup = werkli.useGetApiAuthSignup({
     query: { enabled: !token, retry: false, refetchInterval: 10_000 },
   });
   useDocumentTitle(token || form ? "Create an account" : "Sign in");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { data: options } = concord.useGetApiAuthOptions();
+  const { data: options } = werkli.useGetApiAuthOptions();
   const [message, setMessage] = useState(() =>
     new URLSearchParams(window.location.search).get("github") === "failed"
       ? "GitHub sign-in failed. Sign in another way and check your GitHub link in Account settings."
@@ -362,14 +362,14 @@ export function LoginPage({
         ? "Single sign-on failed. Try again, use your password, or ask your administrator to check your account link."
         : "",
   );
-  const login = concord.usePostApiAuthLogin({
+  const login = werkli.usePostApiAuthLogin({
     mutation: {
       onSuccess: async (session) => {
         onApplyTheme({
           themePreference: session.user.themePreference,
           themeConfig: session.user.themeConfig,
         });
-        queryClient.setQueryData(concord.getGetApiSessionQueryKey(), session);
+        queryClient.setQueryData(werkli.getGetApiSessionQueryKey(), session);
         await navigate({ to: "/" });
       },
       onError: (error) => setMessage(error.message),

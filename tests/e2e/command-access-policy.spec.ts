@@ -160,10 +160,10 @@ for (const scenario of ["destination", "secret", "execution"] as const)
           );
           const { Pool } = req("pg");
           const { commandBodyDigest, signCommandRequest } = req(
-            "@concord/commands/protocol",
+            "@werkli/commands/protocol",
           );
           const { commandExecutionRequestSchema, commandObjectPrefix } =
-            req("@concord/contracts");
+            req("@werkli/contracts");
           const { createRunnerApp } = await import(
             `${process.cwd()}/apps/runner/dist/app.js`
           );

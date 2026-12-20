@@ -1,10 +1,10 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { createContext, useContext, useEffect, useLayoutEffect } from "react";
 import type {
   ArtifactCollection,
   RepositoryConnection,
   Workspace,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { RefreshCwIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -45,7 +45,7 @@ export const statusVariant = (
 export const sessionOptions = { query: { retry: false } } as const;
 
 export function useWorkspace(workspaceId: string) {
-  return concord.useGetApiWorkspaces({
+  return werkli.useGetApiWorkspaces({
     query: {
       select: (workspaces) =>
         workspaces.find((workspace) => workspace.id === workspaceId),

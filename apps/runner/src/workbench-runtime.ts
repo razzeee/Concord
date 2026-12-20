@@ -1,34 +1,34 @@
 import { createHash } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { openCommandGuest } from "@concord/agents/command-guest";
+import { openCommandGuest } from "@werkli/agents/command-guest";
 import {
   createCommandArtifactStore,
   type CommandArtifactStore,
   readWorkbenchCapture,
-} from "@concord/commands/artifact-store";
+} from "@werkli/commands/artifact-store";
 import {
   commandLimits,
   commandResultSchema,
   type CommandResult,
   type CommandExecutionRequest,
   type WorkbenchExecutionRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type { createSecretDelivery } from "./command-secret.js";
 import type { createDestinationReader } from "./command-destination.js";
 import { retainCommandOutput } from "./artifacts.js";
 import type { WorkbenchRuntime } from "./commands.js";
 
 export function commandGuestConfiguration() {
-  const directory = process.env.CONCORD_WORKBENCH_GUEST_DIR;
-  const digest = process.env.CONCORD_WORKBENCH_GUEST_SHA256;
+  const directory = process.env.WERKLI_WORKBENCH_GUEST_DIR;
+  const digest = process.env.WERKLI_WORKBENCH_GUEST_SHA256;
   const store = createCommandArtifactStore();
   if (!directory || !digest || !/^[a-f0-9]{128}$/.test(digest) || !store)
     return;
   return {
     image: { directory, digest },
     store,
-    artifactRoot: process.env.CONCORD_ARTIFACT_DIR!.trim(),
+    artifactRoot: process.env.WERKLI_ARTIFACT_DIR!.trim(),
   };
 }
 

@@ -1,6 +1,6 @@
-import { loadWorkspaceMembership, verifyRepositoryAccess } from "@concord/auth";
-import { storyCoverage } from "@concord/context";
-import { gapScanJobSchema, missingStoryAssessment } from "@concord/contracts";
+import { loadWorkspaceMembership, verifyRepositoryAccess } from "@werkli/auth";
+import { storyCoverage } from "@werkli/context";
+import { gapScanJobSchema, missingStoryAssessment } from "@werkli/contracts";
 import {
   contextIndexRuns,
   type createDatabase,
@@ -14,8 +14,8 @@ import {
   indexedContextRelationships,
   repositoryConnections,
   users,
-} from "@concord/database";
-import { decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/database";
+import { decideWorkspaceAction } from "@werkli/policy";
 import {
   and,
   arrayContained,

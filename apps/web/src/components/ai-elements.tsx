@@ -1,6 +1,6 @@
-import type { AnalysisSessionEvidenceReference } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
-import type { InteractiveContextUsage } from "@concord/contracts";
+import type { AnalysisSessionEvidenceReference } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
+import type { InteractiveContextUsage } from "@werkli/contracts";
 import * as React from "react";
 import {
   CheckIcon,
@@ -74,7 +74,7 @@ export type SelectedModel = {
  * Shared hook to fetch discovered models for all connected providers in a workspace.
  */
 export function useWorkspaceModels(workspaceId: string, enabled = true) {
-  return concord.useGetApiWorkspacesWorkspaceIdAgentsModels(workspaceId, {
+  return werkli.useGetApiWorkspacesWorkspaceIdAgentsModels(workspaceId, {
     query: {
       staleTime: (query) => (query.state.data?.length ? 5 * 60_000 : 0),
       enabled,

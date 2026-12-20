@@ -211,7 +211,7 @@ describe("createGitLabProvider", () => {
     await expect(
       provider403.ensureRepositoryWebhook({
         fullName: "org/sub/repo",
-        callbackUrl: "https://concord.example/api/webhooks/git-forge/123",
+        callbackUrl: "https://werkli.example/api/webhooks/git-forge/123",
         secret: "hook-secret",
       }),
     ).rejects.toMatchObject({
@@ -430,13 +430,13 @@ describe("createGitLabProvider", () => {
 
     const hook = await provider.ensureRepositoryWebhook({
       fullName: "org/sub/repo",
-      callbackUrl: "https://concord.example/api/webhooks/git-forge/abc",
+      callbackUrl: "https://werkli.example/api/webhooks/git-forge/abc",
       secret: "wh-secret",
     });
     expect(hook).toEqual({ id: 91 });
     expect(createdHooks).toEqual([
       {
-        url: "https://concord.example/api/webhooks/git-forge/abc",
+        url: "https://werkli.example/api/webhooks/git-forge/abc",
         token: "wh-secret",
         push_events: true,
         merge_requests_events: true,

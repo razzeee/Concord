@@ -8,9 +8,9 @@ import {
   type AnalysisSessionPinnedSource,
   type ContextArtifact,
   type ContextDraft,
-} from "@concord/contracts";
-import { editableArtifactFields } from "@concord/context/editable";
-import * as concord from "@/api/generated/concord";
+} from "@werkli/contracts";
+import { editableArtifactFields } from "@werkli/context/editable";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { isSharedStoryEdit } from "@/components/context-review-list";
 import {
@@ -38,8 +38,8 @@ export function FindingProposal({
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const navigate = useNavigate();
   const client = useQueryClient();
-  const create = concord.usePostApiWorkspacesWorkspaceIdDrafts();
-  const update = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+  const create = werkli.usePostApiWorkspacesWorkspaceIdDrafts();
+  const update = werkli.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
   const [target, setTarget] = useState<string>();
   const [preview, setPreview] = useState<{
     draft: ContextDraft | undefined;
@@ -101,16 +101,16 @@ export function FindingProposal({
       onSuccess: (saved: ContextDraft) => {
         void client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         void client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
               workspaceId,
             ),
         });
         void client.invalidateQueries({
-          queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+          queryKey: werkli.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
             workspaceId,
             String(saved.number),
           ),
@@ -123,11 +123,11 @@ export function FindingProposal({
       onError: () => {
         void client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         void client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
               workspaceId,
               sessionId,
             ),
@@ -241,13 +241,12 @@ function FindingSource({
   artifactId: string;
 }) {
   const { workspaceId } = useWorkspaceRoute();
-  const detail =
-    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
-      workspaceId,
-      source.sessionId,
-      { artifactId },
-      { query: { staleTime: 0, retry: false } },
-    );
+  const detail = werkli.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
+    workspaceId,
+    source.sessionId,
+    { artifactId },
+    { query: { staleTime: 0, retry: false } },
+  );
   if (detail.error) return <p>Validation unavailable.</p>;
   if (!detail.data) return <p>Loading findings...</p>;
   const { session, findings } = detail.data;
@@ -292,7 +291,7 @@ function Evidence({
   const range = pin.kind === "code" && /:(\d+):\d+-\d+:\d+$/.exec(reference);
   const path = range ? reference.slice(0, range.index) : reference;
   const search = { connectionId, revision, path };
-  const context = concord.useGetApiWorkspacesWorkspaceIdContextEvidence(
+  const context = werkli.useGetApiWorkspacesWorkspaceIdContextEvidence(
     workspaceId,
     search,
     {
@@ -303,7 +302,7 @@ function Evidence({
       },
     },
   );
-  const code = concord.useGetApiWorkspacesWorkspaceIdCodeFile(
+  const code = werkli.useGetApiWorkspacesWorkspaceIdCodeFile(
     workspaceId,
     { ...search, sourceGeneration: String(sourceGeneration) },
     {

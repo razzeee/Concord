@@ -1,5 +1,5 @@
 import { isAbsolute, join, relative } from "node:path";
-import { workbenchAttachmentIdSchema } from "@concord/contracts";
+import { workbenchAttachmentIdSchema } from "@werkli/contracts";
 
 export function claimedDir(storagePath: string) {
   return join(storagePath, "attachments", "claimed");

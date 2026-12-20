@@ -33,6 +33,10 @@ git archive "$previous" -- apps/api apps/worker apps/runner packages tsconfig.js
 ln -s "$PWD/node_modules" "$base/node_modules"
 for package in apps/api apps/worker apps/runner packages/*; do
   if [[ -d $package/node_modules ]]; then cp -a "$package/node_modules" "$base/$package/"; fi
+  modules="$base/$package/node_modules"
+  if [[ -d $modules/@werkli && ! -e $modules/@concord ]]; then
+    ln -s @werkli "$modules/@concord"
+  fi
 done
 pnpm --dir "$base" --filter @concord/api... --filter @concord/worker... --filter @concord/runner... build
 cp scripts/reference-recovery-{artifacts,workbench}-test.mjs "$base/scripts/"
@@ -149,18 +153,19 @@ INSERT INTO story_design_links (workspace_id,story_artifact_id,penpot_source_id,
  VALUES (:'wid','refunds',:'source',:'file_id','file','Refund dialog','https://design.example',:'snapshot',:'uid');
 COMMIT;
 SQL
-DATABASE_URL="postgres://postgres:fixture@${port}/postgres" CONCORD_ARTIFACT_DIR="$dir/source-artifacts" \
+DATABASE_URL="postgres://postgres:fixture@${port}/postgres" WERKLI_ARTIFACT_DIR="$dir/source-artifacts" CONCORD_ARTIFACT_DIR="$dir/source-artifacts" \
   node "$base/scripts/reference-recovery-artifacts-test.mjs" seed "$dir"
 "$engine" cp "$dir/source-artifacts/." "$src:/artifacts/"
-export CONCORD_WORKTREE_ROOT="$dir/worktrees"
+export WERKLI_WORKTREE_ROOT="$dir/worktrees"
+export CONCORD_WORKTREE_ROOT="$WERKLI_WORKTREE_ROOT"
 workbench() {
-  CONCORD_ARTIFACT_DIR="$dir/$2-artifacts" FIXTURE_FORGE_URL="$forgejo_url" \
+  WERKLI_ARTIFACT_DIR="$dir/$2-artifacts" CONCORD_ARTIFACT_DIR="$dir/$2-artifacts" FIXTURE_FORGE_URL="$forgejo_url" \
     DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$1" 5432/tcp)/postgres" \
     node --env-file="$dir/$2.env" "$4/scripts/reference-recovery-workbench-test.mjs" "$3" "$dir"
 }
 FIXTURE_FORGE_TOKEN="$token" workbench "$src" source park "$base"
-"$engine" cp "$CONCORD_WORKTREE_ROOT/." "$src:/worktrees/"
-mv "$CONCORD_WORKTREE_ROOT" "$dir/offline-source-worktrees"
+"$engine" cp "$WERKLI_WORKTREE_ROOT/." "$src:/worktrees/"
+mv "$WERKLI_WORKTREE_ROOT" "$dir/offline-source-worktrees"
 query="select s.id, a.markdown, u.email, j.id, e.action from analysis_sessions s join analysis_session_sources p on p.analysis_session_id=s.id join indexed_context_artifacts a on a.run_id=p.context_index_run_id join users u on u.id=s.requested_by_user_id join job_outbox j on j.payload->>'analysisSessionId'=s.id::text and j.queue='analysis-session' join audit_events e on e.target_id=s.id::text"
 evidence() { "$engine" exec "$1" psql -XAt -U postgres -c "$query"; }
 before=$(evidence "$src")
@@ -184,10 +189,10 @@ start_forgejo "$src"
 migrate "$src" .
 upgraded=$(schema "$src")
 [[ $upgraded -gt $baseline ]]
-"$engine" cp "$src:/worktrees" "$CONCORD_WORKTREE_ROOT"
+"$engine" cp "$src:/worktrees" "$WERKLI_WORKTREE_ROOT"
 workbench "$src" source upgrade .
 "$engine" stop "$src" "${src}_git" >/dev/null
-mv "$CONCORD_WORKTREE_ROOT" "$dir/upgraded-worktrees"
+mv "$WERKLI_WORKTREE_ROOT" "$dir/upgraded-worktrees"
 mv "$dir/recovered" "$dir/upgraded-repo"
 echo "PASS: upgraded $baseline to $upgraded. Stopped before worker dispatch."
 if grep -aFq -- "$(cat "$dir/source.env")" "$dir/bundle/"*; then echo "Deployment key exposed in backup" >&2; exit 1; fi
@@ -211,11 +216,11 @@ cmp "$dir/source.env" "$dir/restored.env"
   'grep -qx runner /data/acl-probe/result; echo app >> /data/acl-probe/result'
 start_db "$dst"
 [[ $(evidence "$dst") == "$before" ]]
-"$engine" cp "$dst:/worktrees" "$CONCORD_WORKTREE_ROOT"
+"$engine" cp "$dst:/worktrees" "$WERKLI_WORKTREE_ROOT"
 [[ $(schema "$dst") == "$baseline" ]]
 "$engine" cp "$dst:/artifacts" "$dir/restored-artifacts"
 verify_artifacts() {
-  DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" CONCORD_ARTIFACT_DIR="$dir/restored-artifacts" \
+  DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" WERKLI_ARTIFACT_DIR="$dir/restored-artifacts" CONCORD_ARTIFACT_DIR="$dir/restored-artifacts" \
     node "$1/scripts/reference-recovery-artifacts-test.mjs" verify "$dir"
 }
 verify_artifacts "$base"

@@ -1,4 +1,4 @@
-import type { QuestionResponse } from "@concord/contracts";
+import type { QuestionResponse } from "@werkli/contracts";
 
 export type QuestionAnswer = Extract<
   QuestionResponse,

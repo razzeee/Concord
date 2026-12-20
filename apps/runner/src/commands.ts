@@ -1,4 +1,4 @@
-import { reportException } from "@concord/reporting/node";
+import { reportException } from "@werkli/reporting/node";
 import { openCommandStore } from "./command-store.js";
 import { type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,11 +15,11 @@ import {
   type CommandExecutionRequest,
   type CommandNotStarted,
   type CommandResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   signWorkbenchReceipt,
   verifyCommandSignature,
-} from "@concord/commands/protocol";
+} from "@werkli/commands/protocol";
 import {
   commandSourcePreparationSchema,
   commandSourceFailureSchema,
@@ -31,7 +31,7 @@ import {
   digestCommandSourceDescriptor,
   type CommandPreparationVerification,
   type CommandSourceFailure,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   createCommandSources,
   CommandSourceError,
@@ -49,7 +49,7 @@ import {
 import {
   workbenchExecutionRequestSchema,
   type WorkbenchExecutionRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 // Runtime implementations must reconcile by executionOperationId after a crash.
 // Resolving execute means artifacts and cleanup are complete, not just process exit.
@@ -359,7 +359,7 @@ export async function registerCommandRoutes(
       const signed = (receipt: CommandResult | CommandNotStarted) => {
         const bytes = JSON.stringify(receipt);
         reply.header(
-          "x-concord-receipt",
+          "x-werkli-receipt",
           signWorkbenchReceipt(
             options.signingKeys[auth.keyId]!,
             auth.bodyDigest,

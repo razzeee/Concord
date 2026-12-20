@@ -9,12 +9,12 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "concord_session"
+        "name": "werkli_session"
       },
       "scheduleSignature": {
         "type": "apiKey",
         "in": "header",
-        "name": "X-Concord-Signature"
+        "name": "X-Werkli-Signature"
       },
       "forgejoSignature": {
         "type": "apiKey",
@@ -20810,7 +20810,7 @@
             "in": "query",
             "name": "cursor",
             "required": false,
-            "description": "Continuation from the previous page's x-concord-next-cursor response header. The final page omits this header."
+            "description": "Continuation from the previous page's x-werkli-next-cursor response header. The final page omits this header."
           },
           {
             "schema": {
@@ -20863,7 +20863,7 @@
           "200": {
             "description": "Default Response",
             "headers": {
-              "x-concord-next-cursor": {
+              "x-werkli-next-cursor": {
                 "schema": {
                   "type": "string"
                 },
@@ -27475,7 +27475,7 @@
                             "enum": [
                               "Remote",
                               "Workbench",
-                              "Concord",
+                              "Werkli",
                               "Repository skill",
                               "Workspace skill"
                             ]
@@ -34089,7 +34089,7 @@
               "type": "string"
             },
             "in": "header",
-            "name": "x-concord-timestamp",
+            "name": "x-werkli-timestamp",
             "required": true
           },
           {
@@ -34097,7 +34097,7 @@
               "type": "string"
             },
             "in": "header",
-            "name": "x-concord-delivery",
+            "name": "x-werkli-delivery",
             "required": true
           },
           {
@@ -34105,7 +34105,7 @@
               "type": "string"
             },
             "in": "header",
-            "name": "x-concord-signature",
+            "name": "x-werkli-signature",
             "required": true
           }
         ],
@@ -34257,7 +34257,7 @@
               "type": "string"
             },
             "in": "header",
-            "name": "x-concord-timestamp",
+            "name": "x-werkli-timestamp",
             "required": true
           },
           {
@@ -34265,7 +34265,7 @@
               "type": "string"
             },
             "in": "header",
-            "name": "x-concord-delivery",
+            "name": "x-werkli-delivery",
             "required": true
           },
           {
@@ -34273,7 +34273,7 @@
               "type": "string"
             },
             "in": "header",
-            "name": "x-concord-signature",
+            "name": "x-werkli-signature",
             "required": true
           }
         ],
@@ -55476,7 +55476,7 @@
                       "credential": {
                         "type": "string",
                         "maxLength": 4096,
-                        "pattern": "^(?!concord_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$"
+                        "pattern": "^(?!(?:werkli|concord)_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$"
                       }
                     },
                     "required": [
@@ -55954,7 +55954,7 @@
                   "credential": {
                     "type": "string",
                     "maxLength": 4096,
-                    "pattern": "^(?!concord_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$"
+                    "pattern": "^(?!(?:werkli|concord)_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$"
                   }
                 },
                 "required": [
@@ -56342,7 +56342,7 @@
                           {
                             "type": "string",
                             "maxLength": 4096,
-                            "pattern": "^(?!concord_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$"
+                            "pattern": "^(?!(?:werkli|concord)_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$"
                           },
                           {
                             "type": "null"
@@ -75450,7 +75450,7 @@
               ]
             },
             "in": "header",
-            "name": "x-concord-story-autosave",
+            "name": "x-werkli-story-autosave",
             "required": false,
             "description": "Reject a second shared edit of the same published story."
           }

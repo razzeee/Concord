@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, inArray } from "drizzle-orm";
-import { createSession, sessionCookieName } from "@concord/auth";
+import { createSession, sessionCookieName } from "@werkli/auth";
 import {
   createDatabase,
   jobOutbox,
@@ -18,7 +18,7 @@ import {
   users,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import { expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
 
@@ -34,8 +34,8 @@ test.skipIf(!databaseUrl)(
       await database.pool.end();
       await rm(root, { recursive: true, force: true });
     });
-    vi.stubEnv("CONCORD_ARTIFACT_DIR", root);
-    vi.stubEnv("CONCORD_STORAGE_WARNINGS", undefined);
+    vi.stubEnv("WERKLI_ARTIFACT_DIR", root);
+    vi.stubEnv("WERKLI_STORAGE_WARNINGS", undefined);
     await migrateDatabase(databaseUrl!);
     const workspaceId = randomUUID();
     const other = randomUUID();
@@ -100,7 +100,7 @@ test.skipIf(!databaseUrl)(
       warning: null,
     });
     expect((await read(other)).statusCode).toBe(404);
-    vi.stubEnv("CONCORD_STORAGE_WARNINGS", "true");
+    vi.stubEnv("WERKLI_STORAGE_WARNINGS", "true");
     expect((await read()).json()).toEqual({
       bytes: 900_000_000,
       warning: "near",
@@ -119,7 +119,7 @@ test.skipIf(!databaseUrl)(
     });
     await rm(file);
     expect((await read()).json()).toEqual({ bytes: 2, warning: null });
-    vi.stubEnv("CONCORD_ARTIFACT_DIR", snapshot);
+    vi.stubEnv("WERKLI_ARTIFACT_DIR", snapshot);
     const unavailable = await read();
     expect(unavailable.statusCode).toBe(503);
     expect(unavailable.body).not.toContain(root);

@@ -1,5 +1,5 @@
 import { formatExactTime } from "@/lib/time";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import {
   deliveryPullRequestSearch,
   matchesStoryPullRequest,
@@ -53,7 +53,7 @@ import {
   penpotReviewTarget,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   ReviewFindingsBar,
   type ReviewFindingFilter,
@@ -84,7 +84,7 @@ import type {
   CodeReviewFinding,
   ConnectedRepositoryKind,
   Workspace,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
@@ -251,14 +251,14 @@ export function RequirementImpactCard({
   workspace: Workspace;
 }) {
   const revisions =
-    concord.useGetApiWorkspacesWorkspaceIdRequirementsStableIdRevisions(
+    werkli.useGetApiWorkspacesWorkspaceIdRequirementsStableIdRevisions(
       workspaceId,
       stableId,
     );
   const [before, setBefore] = useState("");
   const [after, setAfter] = useState("");
   const report =
-    concord.usePostApiWorkspacesWorkspaceIdRequirementsStableIdImpact();
+    werkli.usePostApiWorkspacesWorkspaceIdRequirementsStableIdImpact();
   const links = report.data && impactEvidenceLinks(workspace.slug, report.data);
   return (
     <Card variant="surface">
@@ -594,11 +594,11 @@ export function DraftAiReviewCard({
   const queryClient = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const reviewKey =
-    concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewQueryKey(
+    werkli.getGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewQueryKey(
       workspaceId,
       draftId,
     );
-  const retained = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
+  const retained = werkli.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
     workspaceId,
     draftId,
     {
@@ -615,12 +615,9 @@ export function DraftAiReviewCard({
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
   );
-  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(
-    workspaceId,
-    {
-      query: { enabled: aiValidationEnabled },
-    },
-  );
+  const agentsQuery = werkli.useGetApiWorkspacesWorkspaceIdAgents(workspaceId, {
+    query: { enabled: aiValidationEnabled },
+  });
   const enabledAgents = (agentsQuery.data ?? []).filter(
     (a) => a.enabled && a.allowedCapabilities.includes("product"),
   );
@@ -637,7 +634,7 @@ export function DraftAiReviewCard({
     ...(kind === "feature" ? { reviewKind } : {}),
   };
   const preflight =
-    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewPreflight(
+    werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewPreflight(
       workspaceId,
       draftId,
       selection,
@@ -652,7 +649,7 @@ export function DraftAiReviewCard({
   const refreshReview = () =>
     queryClient.invalidateQueries({ queryKey: reviewKey });
   const reviewMutation =
-    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReview({
+    werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReview({
       mutation: {
         onSuccess: refreshReview,
         onError: () => {
@@ -664,11 +661,11 @@ export function DraftAiReviewCard({
   const session = retained.data?.session;
   const active = session?.status === "queued" || session?.status === "running";
   const cancel =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
+    werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
       mutation: { onSuccess: refreshReview },
     });
   const retry =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
+    werkli.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
       mutation: { onSuccess: refreshReview },
     });
   const sessionAction = cancel.submittedAt > retry.submittedAt ? cancel : retry;
@@ -1541,7 +1538,7 @@ export function ImplementStoryCard({
     activeThreadNumber === undefined &&
     !readiness.checking &&
     !readiness.missing;
-  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
+  const promptsQuery = werkli.useGetApiWorkspacesWorkspaceIdPrompts(
     workspaceId,
     {
       query: {
@@ -1553,7 +1550,7 @@ export function ImplementStoryCard({
     select: (location) => productNavigation(location.search),
   });
   const startInteractiveMutation =
-    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
+    werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
       mutation: {
         onSuccess: (res) => {
           void navigate({
@@ -1764,7 +1761,7 @@ function MappingHistory({
 }) {
   const [open, setOpen] = useState(false);
   const history =
-    concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
+    werkli.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
       workspaceId,
       sourceId,
       {
@@ -1883,12 +1880,12 @@ export function StoryDesignLinksCard({
   const [mockupSourceId, setMockupSourceId] = useState("");
   const [mockupRevision, setMockupRevision] = useState("");
   const queryKey =
-    concord.getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksQueryKey(
+    werkli.getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksQueryKey(
       workspaceId,
       storyArtifactId,
     );
   const linksQuery =
-    concord.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks(
+    werkli.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks(
       workspaceId,
       storyArtifactId,
       { query: { refetchInterval: 15_000 } },
@@ -1899,11 +1896,11 @@ export function StoryDesignLinksCard({
     (source) => source.sourceId === mockupSourceId,
   );
   const completeMockup =
-    concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete(
+    werkli.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete(
       { mutation: { onSuccess: () => client.invalidateQueries({ queryKey }) } },
     );
   const generateMockupMutation =
-    concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup({
+    werkli.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup({
       mutation: {
         onSuccess: async (result) => {
           toast({
@@ -1943,7 +1940,7 @@ export function StoryDesignLinksCard({
   }
 
   const linkMutation =
-    concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks({
+    werkli.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks({
       mutation: {
         onSuccess: async () => {
           setSelectedKey("");
@@ -1972,7 +1969,7 @@ export function StoryDesignLinksCard({
   }
 
   const unlinkMutation =
-    concord.useDeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId(
+    werkli.useDeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId(
       {
         mutation: {
           onSuccess: async () => {
@@ -1982,9 +1979,9 @@ export function StoryDesignLinksCard({
       },
     );
 
-  const createUnlinkDraft = concord.usePostApiWorkspacesWorkspaceIdDrafts();
+  const createUnlinkDraft = werkli.usePostApiWorkspacesWorkspaceIdDrafts();
   const patchUnlinkDraft =
-    concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+    werkli.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
 
   async function unlinkReviewedMapping(target: string, name: string) {
     if (!artifactPath || unlinkingTarget) return;
@@ -2012,11 +2009,11 @@ export function StoryDesignLinksCard({
       await Promise.all([
         client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         }),
         client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
               workspaceId,
             ),
         }),
@@ -2607,30 +2604,29 @@ function DeliveryPrDiffPanel({
   const [showReviewSummary, setShowReviewSummary] = useState(false);
   const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
 
-  const diffQuery =
-    concord.useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff(
-      workspaceId,
-      String(prNumber),
-      omitUndefined({
-        ...source,
-        repositoryKind,
-        expectedPullRequestUrl: prUrl,
-        expectedHeadRevision: headRevision ?? undefined,
-      }),
-    );
+  const diffQuery = werkli.useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff(
+    workspaceId,
+    String(prNumber),
+    omitUndefined({
+      ...source,
+      repositoryKind,
+      expectedPullRequestUrl: prUrl,
+      expectedHeadRevision: headRevision ?? undefined,
+    }),
+  );
   const comparisonKey = diffQuery.data?.comparisonKey ?? "";
-  const seenQuery = concord.useGetApiAccountDiffSeenComparisonKey(
+  const seenQuery = werkli.useGetApiAccountDiffSeenComparisonKey(
     comparisonKey,
     {
       query: { enabled: Boolean(comparisonKey) },
     },
   );
   const seenPaths = useMemo(() => new Set(seenQuery.data), [seenQuery.data]);
-  const saveSeen = concord.usePutApiAccountDiffSeenComparisonKey({
+  const saveSeen = werkli.usePutApiAccountDiffSeenComparisonKey({
     mutation: {
       onSuccess: async ({ path, seen }, { comparisonKey }) => {
         const queryKey =
-          concord.getGetApiAccountDiffSeenComparisonKeyQueryKey(comparisonKey);
+          werkli.getGetApiAccountDiffSeenComparisonKeyQueryKey(comparisonKey);
         await client.cancelQueries({ queryKey });
         client.setQueryData<string[]>(queryKey, (previous = []) =>
           seen
@@ -2929,7 +2925,7 @@ export function DeliveryHubView({
     select: (location) => location.state.storyFilters,
   });
   const pinnedFinding =
-    concord.useGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
+    werkli.useGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
       workspaceId,
       initialFindingId ?? "",
       undefined,
@@ -2943,7 +2939,7 @@ export function DeliveryHubView({
     );
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const repositories =
-    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
+    werkli.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const [expandedDiffPrs, setExpandedDiffPrs] = useState<
     Record<number, boolean>
   >({});
@@ -2955,7 +2951,7 @@ export function DeliveryHubView({
     state: Record<number, boolean> = expandedDiffPrs,
   ) => state[prNumber] ?? initialPrNumber === prNumber;
 
-  const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const storiesQuery = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     { type: "story" },
     {
@@ -2965,7 +2961,7 @@ export function DeliveryHubView({
       },
     },
   );
-  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+  const prsQuery = werkli.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
     omitUndefined({
       delivery: "true",
@@ -3028,7 +3024,7 @@ export function DeliveryHubView({
     (prsQuery.isSuccess &&
       (historyPinned || (!historyConnectionId && !forgeUnavailable))) ||
     (historyPinned && forgeUnavailable);
-  const queueSummary = concord.useGetApiWorkspacesWorkspaceIdCodeReviewsSummary(
+  const queueSummary = werkli.useGetApiWorkspacesWorkspaceIdCodeReviewsSummary(
     workspaceId,
     { ...historySource, pullRequestNumbers: prs.map((pr) => pr.number) },
     {
@@ -3039,7 +3035,7 @@ export function DeliveryHubView({
       },
     },
   );
-  const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
+  const reviewsQuery = werkli.useGetApiWorkspacesWorkspaceIdCodeReviews(
     workspaceId,
     omitUndefined({
       ...historySource,
@@ -3057,13 +3053,13 @@ export function DeliveryHubView({
       },
     },
   );
-  const reviewPrMutation =
-    concord.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
+  const reviewPrMutation = werkli.usePostApiWorkspacesWorkspaceIdCodeReviewsRun(
+    {
       mutation: {
         onSuccess: async (_data, variables) => {
           await client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
                 workspaceId,
               ),
           });
@@ -3072,7 +3068,8 @@ export function DeliveryHubView({
         },
         onSettled: () => setReviewingPr(null),
       },
-    });
+    },
+  );
   function submitReviewPrMutation(
     pullRequestNumber: number,
     expectedPullRequestUrl: string,

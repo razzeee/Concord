@@ -1,27 +1,26 @@
 import { createHash } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import { loadWorkspaceAccess } from "@concord/auth";
+import { loadWorkspaceAccess } from "@werkli/auth";
 import type {
   WorkspaceAccessTokenScope,
   WorkspaceAction,
-} from "@concord/contracts";
-import {
-  createDatabase,
-  users,
-  workspaceAccessTokens,
-} from "@concord/database";
-import { decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/contracts";
+import { createDatabase, users, workspaceAccessTokens } from "@werkli/database";
+import { decideWorkspaceAction } from "@werkli/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
-export const WORKSPACE_ACCESS_TOKEN_PREFIX = "concord_pat_";
+export const WORKSPACE_ACCESS_TOKEN_PREFIX = "werkli_pat_";
 
 export function isWorkspaceAccessTokenBearer(
   authorizationHeader: string | undefined,
 ): boolean {
   return (
     typeof authorizationHeader === "string" &&
-    authorizationHeader.startsWith(`Bearer ${WORKSPACE_ACCESS_TOKEN_PREFIX}`)
+    (authorizationHeader.startsWith(
+      `Bearer ${WORKSPACE_ACCESS_TOKEN_PREFIX}`,
+    ) ||
+      authorizationHeader.startsWith("Bearer concord_pat_"))
   );
 }
 

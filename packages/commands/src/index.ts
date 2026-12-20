@@ -9,7 +9,7 @@ import {
   type WorkbenchPermissionMode,
   type Capability,
   type NormalizedCommandRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -30,8 +30,8 @@ import {
   workspaceMemberships,
   workspaces,
   workspaceAvailable,
-} from "@concord/database";
-import { decideCommand, decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/database";
+import { decideCommand, decideWorkspaceAction } from "@werkli/policy";
 import {
   matchesRecordedRequest,
   recordedRequestDigest,

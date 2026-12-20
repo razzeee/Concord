@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { useWorkspace } from "@/lib/page-primitives";
 import { useWorkspaceRoute } from "@/lib/workspace-route";
@@ -11,7 +11,7 @@ type Props = {
 
 export type GapScanSetup = { documentIds?: string[] };
 type ScanStatus =
-  concord.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["status"];
+  werkli.GetApiWorkspacesWorkspaceIdGapScansScanIdQueryResult["status"];
 
 export const gapScanStatusLabels = {
   queued: "Scan queued",
@@ -43,7 +43,7 @@ export function canScanGaps(
 }
 
 export function useGapScanHistory(workspaceId: string, enabled: boolean) {
-  return concord.useGetApiWorkspacesWorkspaceIdGapScans(workspaceId, {
+  return werkli.useGetApiWorkspacesWorkspaceIdGapScans(workspaceId, {
     query: {
       enabled,
       refetchInterval: (query) =>

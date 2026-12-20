@@ -10,14 +10,14 @@ Check that `/dev/kvm` exists and prepare a [trusted guest image](runner-host.md#
 
 Download [compose.runner-kvm.yaml](../compose.runner-kvm.yaml) from the same commit as `compose.yaml`. Set these values in `.env`:
 
-| Variable                         | Value                                                                                                                         |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `COMPOSE_FILE`                   | Use `compose.yaml:compose.runner-kvm.yaml`. For source builds, use `compose.yaml:compose.build.yaml:compose.runner-kvm.yaml`. |
-| `KVM_GID`                        | Use the output of `stat -c %g /dev/kvm` on the host.                                                                          |
-| `CONCORD_WORKBENCH_GUEST_DIR`    | Use the absolute host path to the directory containing `kernel` and `boot.cpio`.                                              |
-| `CONCORD_WORKBENCH_GUEST_SHA256` | Join the independently verified lowercase SHA-256 digests of `kernel` and `boot.cpio` in that order without a separator.      |
-| `RUNNER_SIGNING_KEY`             | Generate a key with `openssl rand -base64 32`.                                                                                |
-| `RUNNER_VERIFICATION_TOKEN`      | Generate a separate token with `openssl rand -hex 32`.                                                                        |
+| Variable                        | Value                                                                                                                         |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_FILE`                  | Use `compose.yaml:compose.runner-kvm.yaml`. For source builds, use `compose.yaml:compose.build.yaml:compose.runner-kvm.yaml`. |
+| `KVM_GID`                       | Use the output of `stat -c %g /dev/kvm` on the host.                                                                          |
+| `WERKLI_WORKBENCH_GUEST_DIR`    | Use the absolute host path to the directory containing `kernel` and `boot.cpio`.                                              |
+| `WERKLI_WORKBENCH_GUEST_SHA256` | Join the independently verified lowercase SHA-256 digests of `kernel` and `boot.cpio` in that order without a separator.      |
+| `RUNNER_SIGNING_KEY`            | Generate a key with `openssl rand -base64 32`.                                                                                |
+| `RUNNER_VERIFICATION_TOKEN`     | Generate a separate token with `openssl rand -hex 32`.                                                                        |
 
 ## Initialize and verify
 

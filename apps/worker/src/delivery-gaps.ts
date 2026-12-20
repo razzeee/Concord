@@ -1,16 +1,16 @@
-import { projectStoryMarkdown } from "@concord/context";
+import { projectStoryMarkdown } from "@werkli/context";
 import {
   commitShaSchema,
   draftMergeReceiptSchema,
   type GapAssessment,
   type GapScanSelection,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   auditEvents,
   deliverySources,
   type createDatabase,
   type indexedContextArtifacts,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, inArray } from "drizzle-orm";
 import { currentDocument, type Finding } from "./document-gaps.js";
 

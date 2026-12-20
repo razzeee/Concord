@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Link } from "@tanstack/react-router";
 import { useDocumentTitle, pagePad, pageTitle } from "@/lib/page-primitives";
 import { RouteNotFound } from "@/components/error-page";
@@ -12,7 +12,7 @@ import {
   type Session,
   type ThemePreference,
   type UpdateThemePreference,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   ArrowLeftIcon,
   UserRoundIcon,
@@ -121,7 +121,7 @@ function downloadThemeJson(theme: CustomTheme) {
 function DeleteAccount({ email }: { email: string }) {
   const [confirming, setConfirming] = useState(false);
   const [confirmation, setConfirmation] = useState("");
-  const deletion = concord.usePostApiAccountDelete({
+  const deletion = werkli.usePostApiAccountDelete({
     mutation: { onSuccess: () => window.location.replace("/") },
   });
   function changeConfirmation(open: boolean) {
@@ -236,13 +236,13 @@ export function AccountSettingsPage({
   const [importOpen, setImportOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const identitiesQuery = concord.useGetApiAccountIdentities({
+  const identitiesQuery = werkli.useGetApiAccountIdentities({
     query: { enabled: section === "security" },
   });
 
   const patchSessionUser = useCallback(
     async (patch: Partial<Session["user"]>) => {
-      const queryKey = concord.getGetApiSessionQueryKey();
+      const queryKey = werkli.getGetApiSessionQueryKey();
       await client.cancelQueries({ queryKey });
       client.setQueryData<Session>(queryKey, (session) =>
         session ? { ...session, user: { ...session.user, ...patch } } : session,
@@ -274,7 +274,7 @@ export function AccountSettingsPage({
     onError: (msg) => setLocalError(msg),
   });
 
-  const updateAvatar = concord.usePatchApiAccountAvatar({
+  const updateAvatar = werkli.usePatchApiAccountAvatar({
     mutation: {
       onMutate: () => setLocalError(null),
       onSuccess: async ({ avatarUrl }) => {

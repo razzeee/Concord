@@ -35,6 +35,6 @@ Edit the [overview SVG](werkli-overview.svg) with Liberation Sans and Liberation
 
 ## Existing installations
 
-Werkli was previously called Concord. Keep the `CONCORD_` environment variables, `@concord` package names, `concord-acp` command, image names and `X-Concord-` headers when configuring an installation. Existing theme files still import.
+Werkli uses `WERKLI_` environment variables, `@werkli/` packages, the `werkli-acp` command, `ghcr.io/razzeee/werkli-*` images and `X-Werkli-` headers. For an existing Concord installation, follow the [one-time upgrade](reference-recovery.md#concord-cutover). Existing theme files still import.
 
 New branches use `werkli/`. Keep existing `concord/` branches in place for open reviews and retries. If your Git host has rules for `concord/*`, apply the same rules to `werkli/*`.

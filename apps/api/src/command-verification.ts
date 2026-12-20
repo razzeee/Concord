@@ -1,16 +1,16 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import type { createDatabase } from "@concord/database";
+import type { createDatabase } from "@werkli/database";
 import {
   commandVerificationRequestSchema,
   commandPreparationVerificationSchema,
   idSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   verifyExecutionAuthority,
   consumePrivateResponse,
   verifyCommandPreparationAuthority,
-} from "@concord/commands/execution";
+} from "@werkli/commands/execution";
 
 export function registerCommandVerification(
   app: FastifyInstance,

@@ -1,12 +1,12 @@
 import {
   registrationModeSchema,
   registrationPolicySchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   registrationPolicy,
   signupPolicy,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import { eq, sql } from "drizzle-orm";
 
 type Reader = Pick<ReturnType<typeof createDatabase>["db"], "select">;

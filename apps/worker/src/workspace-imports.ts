@@ -9,12 +9,12 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import {
   loadWorkspaceAccess,
   repositoryWriteAccess,
   verifyRepositoryAccess,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   cancellableWorkspaceImportStages,
   omitUndefined,
@@ -22,7 +22,7 @@ import {
   type Capability,
   type WorkspaceImportSourceConfig,
   type WorkspaceImportSummary,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   createDatabase,
   enqueueRepositoryReindex,
@@ -33,7 +33,7 @@ import {
   workspaceImports,
   workspaceProvisioning,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   decryptRepositoryCredential,
   gitForgeCommitUrl,
@@ -49,8 +49,8 @@ import {
   type RepositoryImporter,
   type RepositoryRefsInspector,
   type RepositorySnapshotReader,
-} from "@concord/git";
-import { decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/git";
+import { decideWorkspaceAction } from "@werkli/policy";
 import { fetchGitHubIssues } from "./imports/github.js";
 import { fetchJiraIssues } from "./imports/jira.js";
 import { fetchGitLabIssues } from "./imports/gitlab.js";
@@ -78,10 +78,10 @@ function ownedImport(row: ImportRow) {
 export interface WorkspaceImportWorkerDeps {
   encryptionKey: string;
   gitForgeProviderFactory: (
-    provider: import("@concord/git").GitForgeProviderType,
+    provider: import("@werkli/git").GitForgeProviderType,
     baseUrl: string,
     token: string,
-  ) => import("@concord/git").GitForgeCoreProvider;
+  ) => import("@werkli/git").GitForgeCoreProvider;
   repositoryImporter: RepositoryImporter;
   refsInspector?: RepositoryRefsInspector | undefined;
   snapshotReader: RepositorySnapshotReader;

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useWorkspaceToolEvents } from "@/hooks/use-workspace-tool-events";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import {
@@ -17,7 +17,7 @@ export function ScheduleDisclosures({
   scheduleId: string;
 }) {
   const { data, refetch, error } =
-    concord.useGetApiWorkspacesWorkspaceIdSchedulesScheduleIdDisclosures(
+    werkli.useGetApiWorkspacesWorkspaceIdSchedulesScheduleIdDisclosures(
       workspaceId,
       scheduleId,
     );
@@ -25,7 +25,7 @@ export function ScheduleDisclosures({
   const [fields, setFields] = useState("");
   const [invalid, setInvalid] = useState(false);
   const change =
-    concord.usePostApiWorkspacesWorkspaceIdSchedulesScheduleIdDisclosures({
+    werkli.usePostApiWorkspacesWorkspaceIdSchedulesScheduleIdDisclosures({
       mutation: {
         onSuccess: async (_, variables) => {
           if (variables.data.action !== "preview") {

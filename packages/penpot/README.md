@@ -9,7 +9,7 @@ Read-only Penpot 2.17.2 JSON RPC adapter. `createPenpotProvider(baseUrl, token, 
 
 `PenpotError.code` is `penpot_credential_revoked`, `penpot_rate_limited`, `penpot_unavailable`, or `penpot_invalid_response`. Messages contain no upstream body, URL, token or exception cause. HTTP 401/403 mean invalid credentials or insufficient permission, not proof that the PAT was revoked. HTTP 404 is unavailable, since Penpot also uses it to hide inaccessible files.
 
-Requests use `Authorization: Token <PAT>`, JSON POST bodies, `Accept: application/json`, and `X-Client: concord`. Base URL path prefixes are preserved. Credentials, query strings, fragments and non-HTTP protocols in base URLs are rejected. Redirects are not followed. Each request has a 15-second deadline covering headers and streamed body reads, with a 32 MiB decoded-body byte limit. Callers remain responsible for deployment-level outbound network restrictions on owner-supplied URLs.
+Requests use `Authorization: Token <PAT>`, JSON POST bodies, `Accept: application/json`, and `X-Client: werkli`. Base URL path prefixes are preserved. Credentials, query strings, fragments and non-HTTP protocols in base URLs are rejected. Redirects are not followed. Each request has a 15-second deadline covering headers and streamed body reads, with a 32 MiB decoded-body byte limit. Callers remain responsible for deployment-level outbound network restrictions on owner-supplied URLs.
 
 ## Snapshot semantics
 
@@ -27,7 +27,7 @@ External library references remain intact in `document.data`. This adapter does 
 
 ## Verification
 
-Run `pnpm --filter @concord/penpot test`, `pnpm --filter @concord/penpot check`, and `pnpm --filter @concord/penpot build`.
+Run `pnpm --filter @werkli/penpot test`, `pnpm --filter @werkli/penpot check`, and `pnpm --filter @werkli/penpot build`.
 
 The fixture tests use the injected fetch seam. Fixtures are reduced, source-derived JSON examples, not claimed live captures. For the read-only live test, prepare a disposable Penpot 2.17.2 deployment with a PAT and an accessible file containing at least one saved version. Set all three variables:
 
@@ -35,7 +35,7 @@ The fixture tests use the injected fetch seam. Fixtures are reduced, source-deri
 - `PENPOT_TEST_TOKEN`: personal access token with access to the file.
 - `PENPOT_TEST_FILE_ID`: UUID of that file.
 
-Run `pnpm --filter @concord/penpot test:penpot`. Without all three variables the live test is skipped. The test reads the actual profile, current file, snapshot list and a historical snapshot twice; it does not provision or mutate the deployment.
+Run `pnpm --filter @werkli/penpot test:penpot`. Without all three variables the live test is skipped. The test reads the actual profile, current file, snapshot list and a historical snapshot twice; it does not provision or mutate the deployment.
 
 ## Primary sources
 

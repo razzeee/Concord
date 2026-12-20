@@ -6,18 +6,18 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { redactWorkbenchCredentials } from "./workbench-text.js";
-import { commitShaSchema, idSchema } from "@concord/contracts";
-import { pullRequestAttribution } from "@concord/git";
+import { commitShaSchema, idSchema } from "@werkli/contracts";
+import { pullRequestAttribution } from "@werkli/git";
 import {
   MAX_MCP_TOOL_OUTPUT_BYTES,
   withWorkbenchFiles,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   interactiveThreads as threads,
   repositoryConnections as repositories,
   workspaceAgentProfiles as profiles,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { readableProfile } from "./workbench-followups.js";
 import type { pushInput } from "./workbench-actions.js";

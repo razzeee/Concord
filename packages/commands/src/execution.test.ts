@@ -19,8 +19,8 @@ import {
   users,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
-import { commandLimits, commandRequestSchema } from "@concord/contracts";
+} from "@werkli/database";
+import { commandLimits, commandRequestSchema } from "@werkli/contracts";
 import { recordCommandRequest } from "./index.js";
 import {
   prepareCommandExecution,

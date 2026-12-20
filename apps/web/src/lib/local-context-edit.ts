@@ -3,7 +3,7 @@ import {
   documentDirectories,
   contextChangeSchema,
   storyAssistanceSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { useRef, useState, useEffect, useSyncExternalStore } from "react";
 import {
   defaultParseSearch,
@@ -67,7 +67,7 @@ export function retainedInputs(
       .parse(
         JSON.parse(
           localStorage.getItem(
-            `concord:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
+            `werkli:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
           ) ?? "[]",
         ),
       );
@@ -90,7 +90,7 @@ export function retainInput(
   ];
   try {
     localStorage.setItem(
-      `concord:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
+      `werkli:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
       JSON.stringify(inputs),
     );
   } catch {
@@ -100,11 +100,11 @@ export function retainInput(
 }
 
 function prefix(workspaceId: string, user: string) {
-  return `concord:context-edit:1:${workspaceId}:${encodeURIComponent(user)}:`;
+  return `werkli:context-edit:1:${workspaceId}:${encodeURIComponent(user)}:`;
 }
 
 function receiptPrefix(workspaceId: string, user: string) {
-  return `concord:submission:${workspaceId}:${encodeURIComponent(user)}:`;
+  return `werkli:submission:${workspaceId}:${encodeURIComponent(user)}:`;
 }
 
 function validTimestamp(value: unknown): value is number {
@@ -757,14 +757,14 @@ export function submissionRecord(
 
 export function submitting(id: string) {
   try {
-    return localStorage.getItem(`concord:submitting:${id}`) !== null;
+    return localStorage.getItem(`werkli:submitting:${id}`) !== null;
   } catch {
     return false;
   }
 }
 
 export function beginPublication(id: string) {
-  const key = `concord:submitting:${id}`;
+  const key = `werkli:submitting:${id}`;
   const token = createUuid();
   try {
     localStorage.setItem(key, token);

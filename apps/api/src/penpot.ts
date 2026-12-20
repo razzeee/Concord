@@ -1,4 +1,4 @@
-import { designLinkArtifactId } from "@concord/penpot/design-context";
+import { designLinkArtifactId } from "@werkli/penpot/design-context";
 import { lockActiveAccount } from "./account-lock.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -14,12 +14,12 @@ import {
   inArray,
   sql,
 } from "drizzle-orm";
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import {
   getSessionUser,
   loadWorkspaceAccess,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   addPenpotSourceSchema,
   idSchema,
@@ -32,7 +32,7 @@ import {
   provisionUserPenpotSchema,
   savePenpotConnectionSchema,
   userPenpotAccountSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   contextIndexRuns,
   createDatabase,
@@ -48,18 +48,18 @@ import {
   userPenpotAccounts,
   workspaces,
   workspaceAvailable,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
-} from "@concord/git";
+} from "@werkli/git";
 import {
   inviteUserToPenpotTeam,
   provisionPenpotUser,
   provisionWorkspacePenpotProject,
   type PenpotProvider,
-} from "@concord/penpot";
-import { decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/penpot";
+import { decideWorkspaceAction } from "@werkli/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];

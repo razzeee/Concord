@@ -5,14 +5,14 @@ import {
   idSchema,
   reviewRecheckVerdictSchema,
   type ProviderUsageReport,
-} from "@concord/contracts";
-import { GitForgeRequestError } from "@concord/git";
+} from "@werkli/contracts";
+import { GitForgeRequestError } from "@werkli/git";
 import {
   createPiDurableDriver,
   type createConfiguredModels,
   type PiDurableTurn,
-} from "@concord/agents/pi-durable";
-import { redactToolSecrets } from "@concord/agents/interactive";
+} from "@werkli/agents/pi-durable";
+import { redactToolSecrets } from "@werkli/agents/interactive";
 import type { reviewRunRequestSchema } from "./http-contracts.js";
 import { z } from "zod";
 import {

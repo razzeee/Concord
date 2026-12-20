@@ -8,7 +8,7 @@ import {
   type ImpersonationActor,
   type User,
   type WorkspaceRole,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   sessions,
   users,
@@ -16,7 +16,7 @@ import {
   workspaceAvailable,
   workspaces,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import { verifyRepositoryAccess } from "./repository-access.js";
 export * from "./repository-access.js";
 export { activateRepositoryAccess } from "./repository-activation.js";
@@ -27,7 +27,7 @@ type Database = ReturnType<typeof createDatabase>["db"];
 type SqlExecutor = Pick<Database, "execute">;
 const sessionLifetimeMs = 1000 * 60 * 60 * 24 * 14;
 export const impersonationLifetimeMs = 1000 * 60 * 60;
-export const sessionCookieName = "concord_session";
+export const sessionCookieName = "werkli_session";
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 

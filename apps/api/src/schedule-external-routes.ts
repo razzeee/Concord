@@ -1,7 +1,7 @@
-import { loadWorkspaceAccess } from "@concord/auth";
-import { idSchema } from "@concord/contracts";
-import { workspaceSchedules, type createDatabase } from "@concord/database";
-import { decideWorkspaceAction } from "@concord/policy";
+import { loadWorkspaceAccess } from "@werkli/auth";
+import { idSchema } from "@werkli/contracts";
+import { workspaceSchedules, type createDatabase } from "@werkli/database";
+import { decideWorkspaceAction } from "@werkli/policy";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";

@@ -14,14 +14,14 @@ import {
   type ScheduleRunStatus,
   type ScheduleStatus,
   type ScheduleWebhookReceipt,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
 import { workbenchActions } from "./workbench-actions.js";
 import {
   scheduleDispatchToken,
   workbenchNotificationToken,
-} from "@concord/commands/protocol";
+} from "@werkli/commands/protocol";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { and, desc, eq } from "drizzle-orm";
 import {
@@ -42,20 +42,20 @@ import {
   workspaceScheduleRuns,
   workspaceSchedules,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   createGitForgeProvider,
   encryptRepositoryCredential,
-} from "@concord/git";
+} from "@werkli/git";
 import {
   bootstrapAdministrator,
   createSession,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import type {
   InteractiveSessionHandle,
   InteractiveThreadView,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import * as workbench from "./interactive-workbench.js";
 import { pinWorkbenchCommandApplication } from "./workbench-context.js";
 import * as threadStorage from "./thread-storage.js";
@@ -78,7 +78,7 @@ function sweepInWorker(now: string, mode: "race" | "replay") {
       "--input-type=module",
       "-e",
       `
-        import { createDatabase } from "@concord/database";
+        import { createDatabase } from "@werkli/database";
         import { sweepDueSchedules } from "../worker/src/schedules.ts";
         const database = createDatabase(process.env.TEST_DATABASE_URL);
         const race = process.argv[2] === "race";
@@ -656,7 +656,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
           "--input-type=module",
           "-e",
           `
-        import { createDatabase } from "@concord/database";
+        import { createDatabase } from "@werkli/database";
         import { sweepDueSchedules, createHttpScheduleRunDispatcher } from "../worker/src/schedules.ts";
         const database = createDatabase(process.env.TEST_DATABASE_URL);
         const dispatch = createHttpScheduleRunDispatcher(process.argv[1], process.argv[2]);
@@ -730,9 +730,9 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
           body,
           headers: {
             "content-type": "application/json",
-            "x-concord-timestamp": String(timestamp),
-            "x-concord-delivery": delivery,
-            "x-concord-signature": createHmac("sha256", key)
+            "x-werkli-timestamp": String(timestamp),
+            "x-werkli-delivery": delivery,
+            "x-werkli-signature": createHmac("sha256", key)
               .update(`${purpose}.${timestamp}.${delivery}.${body}`)
               .digest("hex"),
           },
@@ -1203,9 +1203,9 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
           body: payload,
           headers: {
             "content-type": "application/json",
-            "x-concord-timestamp": String(timestamp),
-            "x-concord-delivery": "sample-1",
-            "x-concord-signature": createHmac("sha256", secret)
+            "x-werkli-timestamp": String(timestamp),
+            "x-werkli-delivery": "sample-1",
+            "x-werkli-signature": createHmac("sha256", secret)
               .update(`preview.${timestamp}.sample-1.${payload}`)
               .digest("hex"),
             ...overrides,
@@ -1220,17 +1220,17 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect((await send(key, body, now - 301)).statusCode).toBe(401);
       expect((await send(key, body, now + 301)).statusCode).toBe(401);
       expect(
-        (await send(key, body, now, { "x-concord-delivery": "other" }))
+        (await send(key, body, now, { "x-werkli-delivery": "other" }))
           .statusCode,
       ).toBe(401);
       expect(
-        (await send(key, body, now, { "x-concord-timestamp": String(now - 1) }))
+        (await send(key, body, now, { "x-werkli-timestamp": String(now - 1) }))
           .statusCode,
       ).toBe(401);
       expect(
         (
           await send(key, body, now, {
-            "x-concord-signature": createHmac("sha256", key)
+            "x-werkli-signature": createHmac("sha256", key)
               .update(`preview.${now}.sample-1.${body} `)
               .digest("hex"),
           })
@@ -1883,7 +1883,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     const open = vi
       .spyOn(workbench, "getOrOpenInteractiveSession")
       .mockResolvedValue(handle);
-    vi.stubEnv("CONCORD_WORKTREE_ROOT", worktreeTempDir);
+    vi.stubEnv("WERKLI_WORKTREE_ROOT", worktreeTempDir);
     return {
       checkout,
       handle,

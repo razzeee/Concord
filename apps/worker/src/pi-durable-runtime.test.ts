@@ -15,8 +15,8 @@ import {
   workspaceAgentProfiles,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
-import { encryptRepositoryCredential } from "@concord/git";
+} from "@werkli/database";
+import { encryptRepositoryCredential } from "@werkli/git";
 import { processAnalysisSession } from "./service.js";
 import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
 

@@ -24,12 +24,12 @@ import {
   commandRequestSchema,
   digestCommandRequest,
   type CommandResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   commandBodyDigest,
   readRunnerCapabilities,
   signCommandRequest,
-} from "@concord/commands/protocol";
+} from "@werkli/commands/protocol";
 import {
   createRunnerApp as createProductionRunnerApp,
   type RunnerAppOptions,
@@ -599,9 +599,9 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
 test("missing guest image disables execution even with signing, verification and an initialized journal", async () => {
   const root = await mkdtemp(join(tmpdir(), "guest-unavailable-"));
   try {
-    vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", join(root, "missing"));
-    vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", "a".repeat(128));
-    vi.stubEnv("CONCORD_ARTIFACT_DIR", root);
+    vi.stubEnv("WERKLI_WORKBENCH_GUEST_DIR", join(root, "missing"));
+    vi.stubEnv("WERKLI_WORKBENCH_GUEST_SHA256", "a".repeat(128));
+    vi.stubEnv("WERKLI_ARTIFACT_DIR", root);
     await expect(createHostCommandRuntime({ root })).rejects.toThrow();
     await initializeGuestJournal(root, "fresh");
     const runtime = await createHostCommandRuntime({ root });

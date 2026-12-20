@@ -36,7 +36,7 @@ docker compose --env-file .env.local -p concord-demo stop
 To rebuild after a source change:
 
 ```sh
-CONCORD_BUILD_COMMIT="$(git rev-parse HEAD)" \
+WERKLI_BUILD_COMMIT="$(git rev-parse HEAD)" \
   docker compose --env-file .env.local -p concord-demo up -d --build
 ```
 

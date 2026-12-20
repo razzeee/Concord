@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { toast } from "@/components/ui/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -14,7 +14,7 @@ import {
   type ThemeConfig,
   type ThemePreference,
   type UpdateThemePreference,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { resolvePreferenceAppearance } from "@/theme";
 import { slugifyThemeId } from "./import-export";
 
@@ -86,7 +86,7 @@ export function useAccountTheme(
     user?.themeConfig ?? DEFAULT_THEME_CONFIG,
   );
 
-  const mutation = concord.usePatchApiAccountTheme({
+  const mutation = werkli.usePatchApiAccountTheme({
     mutation: {
       onMutate: ({ data }) => {
         options?.onOptimisticApply?.({
@@ -102,10 +102,10 @@ export function useAccountTheme(
       onSuccess: async ({ themePreference, themeConfig }) => {
         toast({ title: "Appearance updated" });
         await client.cancelQueries({
-          queryKey: concord.getGetApiSessionQueryKey(),
+          queryKey: werkli.getGetApiSessionQueryKey(),
         });
         client.setQueryData<Session>(
-          concord.getGetApiSessionQueryKey(),
+          werkli.getGetApiSessionQueryKey(),
           (session) =>
             session
               ? {

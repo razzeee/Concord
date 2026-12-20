@@ -3,12 +3,12 @@ import {
   runnerReservation,
   runnerWaitMessage,
   type RunnerJob,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   personalRunnerGrants,
   personalRunners as runners,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq } from "drizzle-orm";
 import { ExtensionHttpError } from "./extension-http-error.js";
 

@@ -1,4 +1,4 @@
-import { type createDatabase, users } from "@concord/database";
+import { type createDatabase, users } from "@werkli/database";
 import { and, eq, isNull } from "drizzle-orm";
 import { ExtensionHttpError } from "./extension-http-error.js";
 

@@ -1,10 +1,10 @@
 import {
   getGetApiWorkspacesWorkspaceIdEventsUrl,
   useGetApiWorkspacesWorkspaceIdForgeIssues,
-} from "@/api/generated/concord";
+} from "@/api/generated/werkli";
 import { useEffect } from "react";
 import { browserForgeUrl } from "@/lib/git-forge";
-import type { ForgeIssueSelection } from "@concord/contracts";
+import type { ForgeIssueSelection } from "@werkli/contracts";
 
 export function ForgeIssueLinks({
   workspaceId,

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { PenpotSource, PenpotSnapshotMetadata } from "@concord/contracts";
+import type { PenpotSource, PenpotSnapshotMetadata } from "@werkli/contracts";
 import { workspaceNavigation } from "./workspace-navigation";
 
 const workspaceId = "10000000-0000-4000-8000-000000000001";
@@ -434,7 +434,7 @@ test("callback generation is explicit, rotates, clears on save and never follows
 }) => {
   await fixtures(page);
   let generations = 0;
-  const secret = `https://concord.example/api/webhooks/penpot/${fileId}/${"fixture-secret".repeat(20)}`;
+  const secret = `https://werkli.example/api/webhooks/penpot/${fileId}/${"fixture-secret".repeat(20)}`;
   const messages: string[] = [];
   page.on("console", (message) => messages.push(message.text()));
   await page.route(`**${base}/webhook`, (route) => {

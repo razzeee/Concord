@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import type { CodeReview, ConnectedRepositoryKind } from "@concord/contracts";
+import type { CodeReview, ConnectedRepositoryKind } from "@werkli/contracts";
 import type { PostApiWorkspacesWorkspaceIdCodeReviewsRunBody } from "@/api/generated/models";
 
 export type FindingRecheckTarget = Required<

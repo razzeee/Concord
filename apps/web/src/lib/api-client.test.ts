@@ -1,11 +1,11 @@
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { concordFetch } from "./api-client";
+import { werkliFetch } from "./api-client";
 
 const server = setupServer();
-const story = "https://concord.test/api/public/stories/example";
-const screenshot = "https://concord.test/private/screenshot";
+const story = "https://werkli.test/api/public/stories/example";
+const screenshot = "https://werkli.test/private/screenshot";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
@@ -24,7 +24,7 @@ test.each([
         }),
     ),
   );
-  expect(await concordFetch<string>(story)).toBe(body);
+  expect(await werkliFetch<string>(story)).toBe(body);
 });
 
 test("the web client returns protected PNG bytes without JSON decoding", async () => {
@@ -36,7 +36,7 @@ test("the web client returns protected PNG bytes without JSON decoding", async (
         new HttpResponse(bytes, { headers: { "content-type": "image/png" } }),
     ),
   );
-  const image = await concordFetch<Blob>(screenshot);
+  const image = await werkliFetch<Blob>(screenshot);
   expect(image.type).toBe("image/png");
   expect(new Uint8Array(await image.arrayBuffer())).toEqual(bytes);
 });
@@ -56,7 +56,7 @@ test("the web client preserves the request ID on access errors", async () => {
       ),
     ),
   );
-  await expect(concordFetch(screenshot)).rejects.toMatchObject({
+  await expect(werkliFetch(screenshot)).rejects.toMatchObject({
     code: "forbidden",
     status: 403,
     requestId: "request-42",

@@ -8,10 +8,10 @@ import {
   type DraftPreviewRecord,
   type BrowserCheckProposal,
   type CommandResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type { CommandArtifactStore } from "./artifact-store.js";
 import { and, eq } from "drizzle-orm";
-import { storyBrowserChecks, type createDatabase } from "@concord/database";
+import { storyBrowserChecks, type createDatabase } from "@werkli/database";
 
 type Transaction = Parameters<
   Parameters<ReturnType<typeof createDatabase>["db"]["transaction"]>[0]

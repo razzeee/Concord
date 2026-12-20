@@ -10,7 +10,7 @@ if (parsed.kind === "help" || parsed.kind === "version") {
 }
 
 if (parsed.kind === "error") {
-  process.stderr.write(`[concord-acp] ${parsed.message}\n`);
+  process.stderr.write(`[werkli-acp] ${parsed.message}\n`);
   process.exit(1);
 }
 

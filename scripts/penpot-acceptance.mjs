@@ -28,7 +28,7 @@ assert.equal(
   "http://penpot-frontend:8080",
   "Run inside the disposable compose receiver",
 );
-assert.equal(new URL(process.env.DATABASE_URL).hostname, "concord-postgres");
+assert.equal(new URL(process.env.DATABASE_URL).hostname, "werkli-postgres");
 let cookie = "";
 let token;
 async function rpc(method, body = {}) {
@@ -37,7 +37,7 @@ async function rpc(method, body = {}) {
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
-      "X-Client": "concord",
+      "X-Client": "werkli",
       ...(token ? { Authorization: `Token ${token}` } : { Cookie: cookie }),
     },
     body: JSON.stringify(body),
@@ -313,7 +313,7 @@ try {
   );
   assert(evidence.length >= 2);
   for (const snapshot of evidence) {
-    const path = join(process.env.CONCORD_ARTIFACT_DIR, snapshot.document_key);
+    const path = join(process.env.WERKLI_ARTIFACT_DIR, snapshot.document_key);
     const content = await readFile(path);
     assert.equal(
       createHash("sha256").update(content).digest("hex"),
@@ -416,8 +416,8 @@ try {
   await reconcilePenpotSources(db);
   const prior = (await sourceRow()).current_snapshot_id;
   const failingStorage = await createPenpotDocumentStorage({
-    CONCORD_ARTIFACT_DIR: join(
-      process.env.CONCORD_ARTIFACT_DIR,
+    WERKLI_ARTIFACT_DIR: join(
+      process.env.WERKLI_ARTIFACT_DIR,
       evidence[0].document_key,
     ),
   });

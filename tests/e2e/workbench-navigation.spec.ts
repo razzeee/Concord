@@ -494,7 +494,7 @@ for (const { theme, closedDiff } of [
       await expect.poll(width).toBe(initial - 100);
       await expect
         .poll(() =>
-          page.evaluate(() => localStorage.getItem("concord.diffSheetWidth")),
+          page.evaluate(() => localStorage.getItem("werkli.diffSheetWidth")),
         )
         .toBe(String(initial - 100));
       await resize.press("Escape");

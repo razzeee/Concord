@@ -1,5 +1,5 @@
-import { recordAudit } from "@concord/audit";
-import { sharedDisplayNameSchema } from "@concord/contracts";
+import { recordAudit } from "@werkli/audit";
+import { sharedDisplayNameSchema } from "@werkli/contracts";
 import {
   type createDatabase,
   personalRunnerGrants as grants,
@@ -9,7 +9,7 @@ import {
   organizations,
   workspaceOwners,
   workspaceMemberships,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, isNull, or, sql, gt } from "drizzle-orm";
 import { authentic } from "./personal-runners.js";
 import {
@@ -23,7 +23,7 @@ import type {
   claimRunnerWorktreeSchema,
   personalRunnerGrantSchema,
   personalRunnerPreferenceSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type { z } from "zod";
 
 type Database = ReturnType<typeof createDatabase>["db"];

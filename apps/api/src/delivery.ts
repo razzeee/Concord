@@ -1,12 +1,9 @@
-import {
-  repositoryFullNameSchema,
-  type CommitStatus,
-} from "@concord/contracts";
+import { repositoryFullNameSchema, type CommitStatus } from "@werkli/contracts";
 import {
   createGitForgeProvider,
   GitForgeRequestError,
   parseGitForgeType,
-} from "@concord/git";
+} from "@werkli/git";
 
 export class DeliveryError extends Error {
   constructor(

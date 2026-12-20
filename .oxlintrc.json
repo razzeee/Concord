@@ -48,10 +48,10 @@
           "error",
           {
             "patterns": [
-              "@concord/api",
-              "@concord/web",
-              "@concord/runner",
-              "@concord/worker"
+              "@werkli/api",
+              "@werkli/web",
+              "@werkli/runner",
+              "@werkli/worker"
             ]
           }
         ]
@@ -63,14 +63,14 @@
         "no-restricted-imports": [
           "error",
           {
-            "paths": ["@concord/auth", "@concord/reporting/node"],
+            "paths": ["@werkli/auth", "@werkli/reporting/node"],
             "patterns": [
-              "@concord/api",
-              "@concord/web",
-              "@concord/runner",
-              "@concord/worker",
-              "@concord/database",
-              "@concord/database/**",
+              "@werkli/api",
+              "@werkli/web",
+              "@werkli/runner",
+              "@werkli/worker",
+              "@werkli/database",
+              "@werkli/database/**",
               "node:*"
             ]
           }
@@ -84,9 +84,9 @@
           "error",
           {
             "patterns": [
-              "@concord/git/forgejo",
-              "@concord/git/github",
-              "@concord/git/gitlab"
+              "@werkli/git/forgejo",
+              "@werkli/git/github",
+              "@werkli/git/gitlab"
             ]
           }
         ]
@@ -99,11 +99,11 @@
           "error",
           {
             "patterns": [
-              "@concord/database",
-              "@concord/database/**",
-              "@concord/git/forgejo",
-              "@concord/git/github",
-              "@concord/git/gitlab"
+              "@werkli/database",
+              "@werkli/database/**",
+              "@werkli/git/forgejo",
+              "@werkli/git/github",
+              "@werkli/git/gitlab"
             ]
           }
         ]

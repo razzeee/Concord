@@ -4,12 +4,12 @@ import type {
   InteractiveSessionHandle,
   InteractiveSubscribeOptions,
   InteractiveThreadView,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 
 const openInteractivePiSessionMock = vi.fn();
 const readInteractivePendingQuestionsMock = vi.fn().mockResolvedValue([]);
 
-vi.mock("@concord/agents/interactive", () => ({
+vi.mock("@werkli/agents/interactive", () => ({
   openInteractivePiSession: (...args: unknown[]) =>
     openInteractivePiSessionMock(...args),
   readInteractivePendingQuestions: (...args: unknown[]) =>

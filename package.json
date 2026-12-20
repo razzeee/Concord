@@ -1,5 +1,5 @@
 {
-  "name": "concord",
+  "name": "werkli",
   "private": true,
   "packageManager": "pnpm@10.33.2",
   "scripts": {
@@ -10,7 +10,7 @@
     "lint": "node scripts/check-changed-files.mjs lint",
     "audit:unused": "knip --no-exit-code",
     "lint:ui": "oxlint --deny-warnings --config .oxlintrc.ui.json apps/web/src",
-    "api:generate": "pnpm --filter @concord/api openapi:export && pnpm --filter @concord/web api:generate",
+    "api:generate": "pnpm --filter @werkli/api openapi:export && pnpm --filter @werkli/web api:generate",
     "dev": "pnpm --filter './packages/*' build && pnpm --parallel --filter './apps/*' dev",
     "test": "pnpm test:runner-host && pnpm test:scripts && pnpm test:workspace",
     "test:workspace": "vitest run --config vitest.workspace.config.ts --exclude '**/dist/**'",
@@ -19,19 +19,19 @@
     "migrations:check": "node packages/database/check-migrations.mjs",
     "tickets:report": "node scripts/check-report.mjs",
     "tickets:check": "node scripts/check-tickets.mjs",
-    "context:check": "pnpm --filter @concord/context... build && node scripts/check-context.mjs",
+    "context:check": "pnpm --filter @werkli/context... build && node scripts/check-context.mjs",
     "verify:local": "bash scripts/verify-local.sh",
     "test:isolation": "node tests/guest/probe.mjs --pinned",
     "test:guest": "node tests/guest/probe.mjs",
     "test:guest:integrations": "node tests/guest/probe.mjs --integrations",
-    "test:integration": "pnpm --filter @concord/api test && pnpm --filter @concord/worker test",
+    "test:integration": "pnpm --filter @werkli/api test && pnpm --filter @werkli/worker test",
     "test:e2e": "playwright test",
     "test:acceptance": "node tests/guest/probe.mjs --pinned --integrations",
     "test:acceptance:compose": "bash scripts/acceptance.sh",
     "test:penpot": "bash scripts/penpot-acceptance.sh",
-    "db:generate": "pnpm --filter @concord/database generate",
-    "db:migrate": "pnpm --filter @concord/database migrate",
-    "db:bootstrap": "pnpm --filter @concord/auth bootstrap"
+    "db:generate": "pnpm --filter @werkli/database generate",
+    "db:migrate": "pnpm --filter @werkli/database migrate",
+    "db:bootstrap": "pnpm --filter @werkli/auth bootstrap"
   },
   "dependencies": {
     "ws": "8.23.0"

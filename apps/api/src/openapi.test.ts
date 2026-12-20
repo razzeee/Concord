@@ -1,6 +1,6 @@
 import { Validator } from "@seriousme/openapi-schema-validator";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { createGitForgeProvider } from "@concord/git";
+import { createGitForgeProvider } from "@werkli/git";
 import { createApp } from "./app.js";
 import { publicContracts, workspaceContracts } from "./http-contracts.js";
 
@@ -71,7 +71,7 @@ test("publishes a valid public OpenAPI contract for every registered operation",
   expect(
     document.paths["/api/workspaces/{workspaceId}/workbench/threads"].get
       .responses["200"].headers,
-  ).toMatchObject({ "x-concord-next-cursor": { schema: { type: "string" } } });
+  ).toMatchObject({ "x-werkli-next-cursor": { schema: { type: "string" } } });
   expect(
     document.paths[
       "/api/workspaces/{workspaceId}/workbench/threads/{threadId}/attachments"

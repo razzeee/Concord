@@ -8,7 +8,7 @@ See the [brand guide](docs/branding.md) for the logo, mascot and editable SVGs.
 
 For an invite-only site, follow [Host Werkli with HTTPS](docs/hosting.md). For an existing installation, [keep your environment and volumes](docs/hosting.md#upgrade-an-existing-installation).
 
-For local use on x86-64 Linux, download [`compose.yaml`](compose.yaml) and [`init-env.sh`](scripts/init-env.sh) from the same successful [image build](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml). In a new directory, run these commands with the build's full commit SHA and your email. For private images, first run `docker login ghcr.io` with a classic GitHub token with `read:packages`.
+For local use on x86-64 Linux, download [`compose.yaml`](compose.yaml) and [`init-env.sh`](scripts/init-env.sh) from the same successful [image build](https://github.com/razzeee/Werkli/actions/workflows/publish-images.yml). In a new directory, run these commands with the build's full commit SHA and your email. For private images, first run `docker login ghcr.io` with a classic GitHub token with `read:packages`.
 
 ```bash
 bash init-env.sh FULL_COMMIT_SHA
@@ -36,7 +36,7 @@ For automatic Git setup, [configure Forgejo](docs/integrations.md#automatic-work
 
 ## Develop locally
 
-To build containers from a checkout, add `COMPOSE_FILE=compose.yaml:compose.build.yaml` to `.env`. Run `CONCORD_BUILD_COMMIT="$(git rev-parse HEAD)" docker compose up -d --build`. **Admin > System settings** shows the web commit, or `Unknown` if you omit `CONCORD_BUILD_COMMIT`. The commit excludes uncommitted edits.
+To build containers from a checkout, add `COMPOSE_FILE=compose.yaml:compose.build.yaml` to `.env`. Run `WERKLI_BUILD_COMMIT="$(git rev-parse HEAD)" docker compose up -d --build`. **Admin > System settings** shows the web commit, or `Unknown` if you omit `WERKLI_BUILD_COMMIT`. The commit excludes uncommitted edits.
 
 Install Node.js 26, pnpm 10, and Docker with Compose. For a fresh checkout, run `bash scripts/init-env.sh latest`. Add `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to `.env` for `pnpm db:bootstrap`. Use at least 12 characters and quote shell metacharacters. See [`.env.example`](.env.example) for optional settings.
 
@@ -47,7 +47,7 @@ pnpm --filter './packages/*' build
 set -a
 . ./.env
 set +a
-export DATABASE_URL="postgres://concord:${CONCORD_DB_PASSWORD:-concord}@127.0.0.1:${POSTGRES_PORT:-5432}/concord"
+export DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@127.0.0.1:${POSTGRES_PORT:-5432}/werkli"
 export RUNNER_URL="http://127.0.0.1:${RUNNER_PORT:-4102}"
 pnpm db:migrate
 pnpm db:bootstrap
@@ -56,7 +56,7 @@ pnpm dev
 
 Open <http://localhost:5173>. For local Git hosting, also start `docker compose up -d forgejo`.
 
-The web image includes the `concord-acp` downloads under workspace **Settings > Connections**. To include them when running Vite from a checkout, install Bun 1.4.5 and `zip`, then run `sh scripts/build-acp-downloads.sh` before starting Vite.
+The web image includes the `werkli-acp` downloads under workspace **Settings > Connections**. To include them when running Vite from a checkout, install Bun 1.4.5 and `zip`, then run `sh scripts/build-acp-downloads.sh` before starting Vite.
 
 | Service    | Default port                         | Configuration                                |
 | ---------- | ------------------------------------ | -------------------------------------------- |
@@ -72,12 +72,12 @@ The web image includes the `concord-acp` downloads under workspace **Settings > 
 
 The [architecture diagram](docs/werkli-overview.png) shows how the React app, Fastify API and worker fit together. The worker runs repository sync, indexing, Penpot imports and agent analysis through `pg-boss`. The Instance runner manages isolated Git checkouts.
 
-| Where                   | What to keep                                                                                             |
-| ----------------------- | -------------------------------------------------------------------------------------------------------- |
-| Git repositories        | Published product specs and application source                                                           |
-| PostgreSQL              | Accounts, workspaces, drafts, indexes, audit events, jobs, analysis state, and Workbench thread metadata |
-| `CONCORD_WORKTREE_ROOT` | Workbench journals with conversation history, pending tool calls, and their signals                      |
-| `CONCORD_ARTIFACT_DIR`  | Penpot snapshots, command worktree captures, and large outputs                                           |
+| Where                  | What to keep                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| Git repositories       | Published product specs and application source                                                           |
+| PostgreSQL             | Accounts, workspaces, drafts, indexes, audit events, jobs, analysis state, and Workbench thread metadata |
+| `WERKLI_WORKTREE_ROOT` | Workbench journals with conversation history, pending tool calls, and their signals                      |
+| `WERKLI_ARTIFACT_DIR`  | Penpot snapshots, command worktree captures, and large outputs                                           |
 
 To resume a pending Workbench question after a restore, recover its journal and its database record from the same stopped interval.
 
@@ -93,7 +93,7 @@ Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, `pnpm lint`, a
 | Test the API and worker with PostgreSQL   | Set `TEST_DATABASE_URL` to a migrated, disposable local database and run `pnpm test:integration`.                                                                                          |
 | Test desktop and narrow layouts           | Install Chromium with `pnpm exec playwright install chromium`, then run `pnpm test:e2e` against Compose. Set `PLAYWRIGHT_BASE_URL`, `BOOTSTRAP_EMAIL`, and `BOOTSTRAP_PASSWORD` as needed. |
 | Test a live Penpot import                 | Build first, then run `pnpm test:penpot` against its disposable stack.                                                                                                                     |
-| Test command isolation and the full stack | Run `pnpm test:acceptance` with a pinned guest and disposable `TEST_DATABASE_URL`. `pnpm test:acceptance:compose` rebuilds the separate `concord-acceptance` Compose project.              |
+| Test command isolation and the full stack | Run `pnpm test:acceptance` with a pinned guest and disposable `TEST_DATABASE_URL`. `pnpm test:acceptance:compose` rebuilds the separate `werkli-acceptance` Compose project.               |
 
 ## Guides
 

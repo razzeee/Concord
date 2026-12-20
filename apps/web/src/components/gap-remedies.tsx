@@ -4,14 +4,14 @@ import {
   documentDirectories,
   omitUndefined,
   type DraftArtifactInput,
-} from "@concord/contracts";
-import { editableArtifactFields } from "@concord/context/editable";
+} from "@werkli/contracts";
+import { editableArtifactFields } from "@werkli/context/editable";
 import {
   projectStoryMarkdown,
   updateStoryMarkdown,
-} from "@concord/context/story";
+} from "@werkli/context/story";
 import { useQueryClient } from "@tanstack/react-query";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -26,9 +26,9 @@ import { ErrorAlert, useWorkspace } from "@/lib/page-primitives";
 import { createUuid } from "@/lib/uuid";
 import { useRefreshGaps } from "./gap-triage";
 
-type Gap = concord.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
+type Gap = werkli.GetApiWorkspacesWorkspaceIdGapsQueryResult["items"][number];
 type Document =
-  concord.GetApiWorkspacesWorkspaceIdArtifactsQueryResult["artifacts"][number];
+  werkli.GetApiWorkspacesWorkspaceIdArtifactsQueryResult["artifacts"][number];
 type Remedy = "new" | "edit" | "criteria" | "link" | "choose";
 type Preview = { remedy: Remedy; gap: Gap; requestId: string; label: string };
 
@@ -230,22 +230,22 @@ function proposal(
   return { path: document.path, artifact, existing: true, original };
 }
 
-type Draft = concord.PostApiWorkspacesWorkspaceIdDraftsMutationBody;
+type Draft = werkli.PostApiWorkspacesWorkspaceIdDraftsMutationBody;
 
 export function useSaveGapDraft(workspaceId: string, close?: () => void) {
   const refresh = useRefreshGaps(workspaceId);
   const client = useQueryClient();
-  return concord.usePostApiWorkspacesWorkspaceIdDrafts({
+  return werkli.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       ...(close && { onSettled: refresh }),
       onSuccess: () => {
         void client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         void client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
               workspaceId,
             ),
         });
@@ -320,9 +320,8 @@ function Review({
     }
 )) {
   const { gap, requestId, remedy } = preview;
-  const session = concord.useGetApiSession();
-  const documents =
-    concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
+  const session = werkli.useGetApiSession();
+  const documents = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId);
   const [selection, select] = useState("");
   const [text, edit] = useState<string>();
   const save = useSaveGapDraft(workspaceId, close);

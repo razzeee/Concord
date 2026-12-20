@@ -1,5 +1,5 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
-import type { ArtifactValidationError } from "@concord/contracts";
+import type { ArtifactValidationError } from "@werkli/contracts";
 export { createContextTargetResolver } from "./targets.js";
 
 const headings = {

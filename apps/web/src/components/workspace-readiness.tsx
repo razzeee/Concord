@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useState } from "react";
-import type { RepositoryConnection } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import type { RepositoryConnection } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { useWorkspace } from "@/lib/page-primitives";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { useWorkspaceModels } from "@/components/ai-elements";
@@ -34,7 +34,7 @@ const authoringRefresh = {
 } as const;
 
 export function useAuthoringWorkspace(workspaceId: string) {
-  return concord.useGetApiWorkspaces({
+  return werkli.useGetApiWorkspaces({
     query: {
       ...authoringRefresh,
       select: (workspaces) =>
@@ -47,7 +47,7 @@ export function useAuthoringRepositories(
   workspaceId: string,
   enabled: boolean,
 ) {
-  return concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId, {
+  return werkli.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId, {
     query: {
       enabled,
       ...authoringRefresh,
@@ -129,7 +129,7 @@ export function useWorkbenchReadiness(
   checkModels = true,
   repositoryId?: string,
 ) {
-  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+  const repositories = werkli.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     { query: { enabled } },
   );

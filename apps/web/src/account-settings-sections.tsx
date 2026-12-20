@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import type {
   GetApiAccountIdentities200Github,
   GetApiAccountRunners200ItemCapacity,
@@ -7,8 +7,8 @@ import type {
 import { toast } from "@/components/ui/toast";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { AdminUserOidcIdentity, Session } from "@concord/contracts";
-import { runnerWaitMessage, runnerReservation } from "@concord/contracts";
+import type { AdminUserOidcIdentity, Session } from "@werkli/contracts";
+import { runnerWaitMessage, runnerReservation } from "@werkli/contracts";
 import {
   KeyRoundIcon,
   LaptopIcon,
@@ -38,7 +38,7 @@ import {
 function RunnerCommand({ id }: { id?: string }) {
   const command = id
     ? `node scripts/personal-runner.mjs connect ${id}`
-    : `pnpm --filter @concord/agents... build &&\nnode scripts/personal-runner.mjs pair '${window.location.origin.replaceAll("'", "'\\''")}'`;
+    : `pnpm --filter @werkli/agents... build &&\nnode scripts/personal-runner.mjs pair '${window.location.origin.replaceAll("'", "'\\''")}'`;
   return (
     <CodeBlock className="bg-muted/50">
       <CodeBlockHeader>
@@ -87,7 +87,7 @@ function RunnerCapacity({
 }) {
   const { limits, active, blocked, failures, revision } = capacity;
   const [draft, setDraft] = useState<typeof capacity | null>(null);
-  const save = concord.usePostApiAccountRunnersRunnerIdLimits({
+  const save = werkli.usePostApiAccountRunnersRunnerIdLimits({
     mutation: {
       onSuccess: async () => {
         setDraft(null);
@@ -222,17 +222,17 @@ function RunnerCapacity({
 }
 
 export function AccountRunnersSection() {
-  const organizations = concord.useGetApiOrganizations();
+  const organizations = werkli.useGetApiOrganizations();
   const managed = organizations.data?.organizations.filter(
     (o) => o.role !== "member",
   );
-  const workspaces = concord.useGetApiWorkspaces();
+  const workspaces = werkli.useGetApiWorkspaces();
   const eligible = workspaces.data?.filter(
     (w) => !w.archivedAt && w.actions.includes("engineering.use"),
   );
   const [workspace, setWorkspace] = useState("");
   const workspaceId = eligible?.find((w) => w.id === workspace)?.id ?? "";
-  const choices = concord.useGetApiWorkspacesWorkspaceIdPersonalRunners(
+  const choices = werkli.useGetApiWorkspacesWorkspaceIdPersonalRunners(
     workspaceId,
     { query: { enabled: Boolean(workspaceId), refetchInterval: 5000 } },
   );
@@ -247,25 +247,25 @@ export function AccountRunnersSection() {
     },
     onError: (err: Error) => setError(err.message),
   };
-  const grant = concord.usePostApiWorkspacesWorkspaceIdPersonalRunnersGrants({
+  const grant = werkli.usePostApiWorkspacesWorkspaceIdPersonalRunnersGrants({
     mutation,
   });
   const remove =
-    concord.useDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId({
+    werkli.useDeleteApiWorkspacesWorkspaceIdPersonalRunnersGrantsGrantId({
       mutation,
     });
   const prefer =
-    concord.usePostApiWorkspacesWorkspaceIdPersonalRunnersPreference({
+    werkli.usePostApiWorkspacesWorkspaceIdPersonalRunnersPreference({
       mutation,
     });
   const request =
-    concord.usePostApiWorkspacesWorkspaceIdPersonalRunnersWorktrees({
+    werkli.usePostApiWorkspacesWorkspaceIdPersonalRunnersWorktrees({
       mutation: { onError: mutation.onError },
     });
-  const runners = concord.useGetApiAccountRunners({
+  const runners = werkli.useGetApiAccountRunners({
     query: { refetchInterval: 5000 },
   });
-  const shareWorkspace = concord.usePostApiAccountRunnersRunnerIdWorkspaces({
+  const shareWorkspace = werkli.usePostApiAccountRunnersRunnerIdWorkspaces({
     mutation: {
       onError: mutation.onError,
       onSuccess: async () => {
@@ -278,7 +278,7 @@ export function AccountRunnersSection() {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [pairing, setPairing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const revoke = concord.useDeleteApiAccountRunnersRunnerId({
+  const revoke = werkli.useDeleteApiAccountRunnersRunnerId({
     mutation: {
       onSuccess: async () => {
         setConfirmId(null);
@@ -361,7 +361,7 @@ export function AccountRunnersSection() {
               setError(null);
               setPairing(true);
               try {
-                await concord.postApiAccountRunners({
+                await werkli.postApiAccountRunners({
                   code,
                   ...(organizationId ? { organizationId } : {}),
                 });
@@ -793,7 +793,7 @@ export function AccountProfileSection({
   onError: (message: string | null) => void;
 }) {
   const [nameDraft, setNameDraft] = useState<string | null>(null);
-  const updateProfile = concord.usePatchApiAccountProfile({
+  const updateProfile = werkli.usePatchApiAccountProfile({
     mutation: {
       onMutate: () => onError(null),
       onSuccess: async ({ name }) => {
@@ -877,14 +877,14 @@ export function AccountGithubSection({
     history.replaceState(history.state, "", url);
   }, []);
   const onError = (err: Error) => setError(err.message);
-  const link = concord.usePostApiAccountGithubLink({
+  const link = werkli.usePostApiAccountGithubLink({
     mutation: { onSuccess: ({ url }) => window.location.assign(url), onError },
   });
-  const unlink = concord.usePostApiAccountGithubUnlink({
+  const unlink = werkli.usePostApiAccountGithubUnlink({
     mutation: {
       onSuccess: async () => {
         await client.invalidateQueries({
-          queryKey: concord.getGetApiAccountIdentitiesQueryKey(),
+          queryKey: werkli.getGetApiAccountIdentitiesQueryKey(),
         });
         toast({ title: "GitHub unlinked" });
       },
@@ -981,7 +981,7 @@ export function AccountPasswordSection({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
-  const changePassword = concord.usePostApiAccountPassword({
+  const changePassword = werkli.usePostApiAccountPassword({
     mutation: {
       onMutate: () => setPasswordError(null),
       onSuccess: () => {
@@ -1225,8 +1225,8 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
   const [busy, setBusy] = useState<"" | "provision" | "credentials">("");
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const penpotQueryKey = concord.getGetApiAccountPenpotQueryKey();
-  const penpotQuery = concord.useGetApiAccountPenpot(undefined, {
+  const penpotQueryKey = werkli.getGetApiAccountPenpotQueryKey();
+  const penpotQuery = werkli.useGetApiAccountPenpot(undefined, {
     query: { enabled: open },
   });
 
@@ -1235,7 +1235,7 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
     setBusy("provision");
     setActionError(null);
     try {
-      const res = await concord.postApiAccountPenpotProvision(
+      const res = await werkli.postApiAccountPenpotProvision(
         baseUrl ? { baseUrl } : {},
       );
       if (res.credentials) {
@@ -1268,7 +1268,7 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
     setBusy("credentials");
     setActionError(null);
     try {
-      const res = await concord.postApiAccountPenpotCredentials();
+      const res = await werkli.postApiAccountPenpotCredentials();
       setCredentials(res);
       setShowCredentials(true);
     } catch (err) {

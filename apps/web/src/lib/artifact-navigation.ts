@@ -2,7 +2,7 @@ import {
   artifactTypeSchema,
   artifactStatusSchema,
   capabilitySchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { productSearch } from "@/story-order";
 import type { gapSearch } from "@/pages/gaps-page";
 

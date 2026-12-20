@@ -7,6 +7,6 @@ export default defineConfig({
   dbCredentials: {
     url:
       process.env.DATABASE_URL ??
-      "postgres://concord:concord@localhost:5432/concord",
+      "postgres://werkli:werkli@localhost:5432/werkli",
   },
 });

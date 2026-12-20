@@ -1,4 +1,4 @@
-import type { CodeReviewFinding } from "@concord/contracts";
+import type { CodeReviewFinding } from "@werkli/contracts";
 
 export function FindingEvidence({
   citation,

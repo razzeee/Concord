@@ -1,4 +1,4 @@
-import { createGitForgeOperations } from "@concord/git";
+import { createGitForgeOperations } from "@werkli/git";
 import { expect, test } from "vitest";
 import { callForge, inspectPullRequest } from "./workbench-forge.js";
 

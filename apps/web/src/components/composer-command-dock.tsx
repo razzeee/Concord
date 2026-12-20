@@ -13,7 +13,7 @@ import {
 import type {
   WorkbenchCommandGrant,
   WorkbenchPermissionMode,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { CommandReceiptCard, commandRecoveryBlocker } from "@/command-receipts";
 import { Badge } from "@/components/ui/badge";

@@ -1,7 +1,7 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
 import WebSocket from "ws";
-import { bootstrapAdministrator } from "@concord/auth";
+import { bootstrapAdministrator } from "@werkli/auth";
 import {
   createDatabase,
   migrateDatabase,
@@ -9,7 +9,7 @@ import {
   workspaceSchedules,
   workspaceScheduleRuns,
   interactiveThreads,
-} from "@concord/database";
+} from "@werkli/database";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
 import { hasPersonalRunnerLease } from "./personal-runners.js";
@@ -18,7 +18,7 @@ import { reserve as reserveCapacity } from "./runner-capacity.js";
 const databaseUrl = process.env.TEST_DATABASE_URL;
 describe.skipIf(!databaseUrl)("Personal runner pairing", () => {
   const database = createDatabase(databaseUrl ?? "postgres://localhost/unused");
-  const origin = "https://concord.example.org";
+  const origin = "https://werkli.example.org";
   const options = {
     databaseUrl: databaseUrl!,
     webOrigin: origin,

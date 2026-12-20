@@ -13,7 +13,7 @@ import {
   idSchema,
   sanitizeRunnerText,
   type ProviderUsageReport,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { copyFile, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
@@ -24,10 +24,10 @@ import {
   createDatabase,
   interactiveThreads,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 
 export function agentsViewArchiveRoot() {
-  return process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees";
+  return process.env.WERKLI_WORKTREE_ROOT || "/var/lib/concord-worktrees";
 }
 
 export function piUsage(

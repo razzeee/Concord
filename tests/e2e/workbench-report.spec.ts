@@ -23,14 +23,14 @@ test("report controls run in isolation and report content stays text", async ({
       },
     ],
   });
-  await page.route("https://concord.test/report", (route) =>
+  await page.route("https://werkli.test/report", (route) =>
     route.fulfill({
       contentType: "text/html",
       headers: { "Content-Security-Policy": reportPolicy },
       body: report,
     }),
   );
-  await page.goto("https://concord.test/report");
+  await page.goto("https://werkli.test/report");
   const frame = page.frameLocator("iframe");
   await expect(frame.getByText(summary)).toBeVisible();
   await expect(frame.locator("img")).toHaveCount(0);

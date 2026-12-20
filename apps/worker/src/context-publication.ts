@@ -1,6 +1,6 @@
-import { contextDrafts, enqueueRepositoryReindex } from "@concord/database";
+import { contextDrafts, enqueueRepositoryReindex } from "@werkli/database";
 import { eq } from "drizzle-orm";
-import type { ContextDraftPublicationJob } from "@concord/contracts";
+import type { ContextDraftPublicationJob } from "@werkli/contracts";
 
 export async function recordPublishedContextDraft(
   tx: Parameters<typeof enqueueRepositoryReindex>[0],

@@ -5,7 +5,7 @@ import {
   type ThemeAppearance,
   type ThemeColorKey,
   type ThemeColors,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   ChevronDownIcon,
   MoonIcon,

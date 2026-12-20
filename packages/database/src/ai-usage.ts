@@ -1,4 +1,4 @@
-import type { AiUsageKind, ProviderUsageReport } from "@concord/contracts";
+import type { AiUsageKind, ProviderUsageReport } from "@werkli/contracts";
 import { and, eq, isNull, lt } from "drizzle-orm";
 import type { createDatabase } from "./index.js";
 import {

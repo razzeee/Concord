@@ -1,8 +1,8 @@
 import { access, constants, lstat, mkdir, rm, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { imageDigest, openCommandGuest } from "@concord/agents/command-guest";
-import { commandResultSchema } from "@concord/contracts";
+import { imageDigest, openCommandGuest } from "@werkli/agents/command-guest";
+import { commandResultSchema } from "@werkli/contracts";
 import {
   createCommandAdmission,
   type ExecutionIdentity,
@@ -42,8 +42,8 @@ export async function createHostCommandRuntime({
   const config = commandGuestConfiguration();
   if (!config) {
     if (
-      process.env.CONCORD_WORKBENCH_GUEST_DIR ||
-      process.env.CONCORD_WORKBENCH_GUEST_SHA256
+      process.env.WERKLI_WORKBENCH_GUEST_DIR ||
+      process.env.WERKLI_WORKBENCH_GUEST_SHA256
     )
       throw Error("command_runtime_configuration_invalid");
     return;

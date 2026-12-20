@@ -8,7 +8,7 @@ import {
   vi,
 } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { bootstrapAdministrator } from "@concord/auth";
+import { bootstrapAdministrator } from "@werkli/auth";
 import {
   auditEvents,
   createDatabase,
@@ -22,8 +22,8 @@ import {
   users,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
-import { decryptRepositoryCredential } from "@concord/git";
+} from "@werkli/database";
+import { decryptRepositoryCredential } from "@werkli/git";
 import { Writable } from "node:stream";
 import { createApp } from "./app.js";
 

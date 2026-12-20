@@ -3,7 +3,7 @@ import {
   workspaceActionSchema,
   workspaceRoleSchema,
   type WorkspaceAction,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
 import { decideWorkspaceAction, getWorkspaceActions } from "./index.js";

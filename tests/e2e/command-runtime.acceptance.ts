@@ -19,7 +19,7 @@ test("workspace overview reconnects and applies a missed setup event", async ({
     `${process.cwd()}/apps/api/package.json`,
   );
   const { createDatabase, sessionEvents } = (await import(
-    requireWorkspacePackage.resolve("@concord/database")
+    requireWorkspacePackage.resolve("@werkli/database")
   )) as typeof import("../../packages/database/src/index.js");
   const { db, pool } = createDatabase(databaseUrl);
   let streamPath: string;
@@ -415,7 +415,7 @@ test("a reviewer opens Chromium evidence from a confirmed story check", async ({
             `${process.cwd()}/apps/api/package.json`,
           );
           const { createDatabase } = (await import(
-            requirePackage.resolve("@concord/database")
+            requirePackage.resolve("@werkli/database")
           )) as typeof import("../../packages/database/src/index.js");
           const { pool } = createDatabase(process.env.TEST_DATABASE_URL!);
           try {

@@ -34,7 +34,7 @@ export function isNotIndexedError(error: unknown) {
   );
 }
 
-export async function concordFetch<T>(
+export async function werkliFetch<T>(
   path: string,
   {
     onHeaders,

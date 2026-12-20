@@ -11,7 +11,7 @@ it("notifies the watched Pi directory when a published review receives a reply",
   const runId = randomUUID();
   const name = `${runId}.jsonl`;
   const destination = join(root, "scoped-agentsview", workspaceId);
-  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
   vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", workspaceId);
   try {
     const transcript = reviewTranscript({

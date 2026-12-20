@@ -30,7 +30,7 @@ import {
   type Storage,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import type { ProviderUsageReport } from "@concord/contracts";
+import type { ProviderUsageReport } from "@werkli/contracts";
 import { withUsageAccounting } from "./provider-usage.js";
 import { withProviderStreamTimeouts } from "./provider-stream-timeouts.js";
 import { runnerStreams, type RunnerCompletion } from "./runner-streams.js";

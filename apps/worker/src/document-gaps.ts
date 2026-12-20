@@ -4,13 +4,13 @@ import {
   documentDirectories,
   type Capability,
   type GapAssessment,
-} from "@concord/contracts";
-import type { indexedContextArtifacts } from "@concord/database";
+} from "@werkli/contracts";
+import type { indexedContextArtifacts } from "@werkli/database";
 import {
   projectStoryMarkdown,
   publishedStatements as statements,
   ruleKey,
-} from "@concord/context";
+} from "@werkli/context";
 
 type Artifact = typeof indexedContextArtifacts.$inferSelect;
 export type Finding = {

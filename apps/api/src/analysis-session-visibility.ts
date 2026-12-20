@@ -3,7 +3,7 @@ import {
   contextDrafts,
   proposalReviewInputs,
   storyBrowserChecks,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, sql } from "drizzle-orm";
 
 export function visibleWorkspaceAnalysisSessions(

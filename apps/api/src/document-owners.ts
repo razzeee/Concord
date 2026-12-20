@@ -1,12 +1,12 @@
 import { createHmac } from "node:crypto";
-import type { ContextDraftConflict } from "@concord/contracts";
+import type { ContextDraftConflict } from "@werkli/contracts";
 import {
   type createDatabase,
   organizationMemberships,
   users,
   workspaceMemberships,
   workspaceOwners,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, inArray, isNull, or } from "drizzle-orm";
 
 type Database = ReturnType<typeof createDatabase>["db"];

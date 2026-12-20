@@ -2,7 +2,7 @@ import {
   replaceWorkbenchPromptBlocks,
   readWorkbenchPromptAttribute,
   type CodeMentionItem,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export type ActiveMention = {
   start: number;

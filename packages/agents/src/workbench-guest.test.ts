@@ -66,7 +66,7 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
         baseRevision: git("rev-parse", "HEAD"),
       };
       await writeFile(join(tree, "story"), "draft");
-      vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", "0".repeat(128));
+      vi.stubEnv("WERKLI_WORKBENCH_GUEST_SHA256", "0".repeat(128));
       await expect(openEditingGuest(thread)).rejects.toThrow(/digest/);
       vi.unstubAllEnvs();
       await mkdir(join(tree, "ignored"));
@@ -457,8 +457,8 @@ test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       } finally {
         reopened.closeEnvironment();
       }
-      vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", undefined);
-      vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", undefined);
+      vi.stubEnv("WERKLI_WORKBENCH_GUEST_DIR", undefined);
+      vi.stubEnv("WERKLI_WORKBENCH_GUEST_SHA256", undefined);
       await expect(openEditingGuest(thread)).rejects.toThrow(/required/);
     } finally {
       vi.unstubAllEnvs();

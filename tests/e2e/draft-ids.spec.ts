@@ -336,7 +336,7 @@ for (const kind of ["story", "document"]) {
     }[] = [];
     await page.route(`${base}/drafts`, (route) => {
       if (route.request().method() !== "POST") return route.fallback();
-      if (route.request().headers()["x-concord-story-autosave"])
+      if (route.request().headers()["x-werkli-story-autosave"])
         return route.fallback();
       saves.push(route.request().postDataJSON());
       if (saves.length === 2)
@@ -1837,7 +1837,7 @@ for (const scenario of [
       await page.addInitScript(() => {
         const write = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
-          if (key.startsWith("concord:context-edit:"))
+          if (key.startsWith("werkli:context-edit:"))
             throw new DOMException("Full", "QuotaExceededError");
           write.call(this, key, value);
         };
@@ -1856,9 +1856,9 @@ for (const scenario of [
     if (scenario === "invalid receipt date") {
       await page.evaluate(() => {
         for (const key of Object.keys(localStorage)) {
-          if (key.startsWith("concord:context-edit:"))
+          if (key.startsWith("werkli:context-edit:"))
             localStorage.removeItem(key);
-          if (key.startsWith("concord:submission:")) {
+          if (key.startsWith("werkli:submission:")) {
             const record = JSON.parse(localStorage.getItem(key)!);
             localStorage.setItem(
               key,
@@ -1884,7 +1884,7 @@ for (const scenario of [
       await page.evaluate(() => {
         const remove = Storage.prototype.removeItem;
         Storage.prototype.removeItem = function (key) {
-          if (key.startsWith("concord:submission:"))
+          if (key.startsWith("werkli:submission:"))
             throw new DOMException("Blocked");
           remove.call(this, key);
         };
@@ -2217,7 +2217,7 @@ test("reverting after a failed write clears the last saved local copy", async ({
   await page.evaluate(() => {
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
-      if (key.startsWith("concord:context-edit:"))
+      if (key.startsWith("werkli:context-edit:"))
         throw new DOMException("Full", "QuotaExceededError");
       write.call(this, key, value);
     };
@@ -3108,14 +3108,14 @@ test("a failed submission marker write prevents publication but failed cleanup p
     const write = Storage.prototype.setItem;
     const remove = Storage.prototype.removeItem;
     Storage.prototype.setItem = function (key, value) {
-      if (key.startsWith("concord:submitting:")) {
+      if (key.startsWith("werkli:submitting:")) {
         Storage.prototype.setItem = write;
         throw new DOMException("Full", "QuotaExceededError");
       }
       write.call(this, key, value);
     };
     Storage.prototype.removeItem = function (key) {
-      if (key.startsWith("concord:submitting:"))
+      if (key.startsWith("werkli:submitting:"))
         throw new DOMException("Blocked");
       remove.call(this, key);
     };
@@ -3226,7 +3226,7 @@ for (const scenario of [
           .poll(() =>
             other.evaluate(async () =>
               (await navigator.locks.query()).pending?.some((lock) =>
-                lock.name?.startsWith("concord:submission:"),
+                lock.name?.startsWith("werkli:submission:"),
               ),
             ),
           )
@@ -3429,7 +3429,7 @@ test("compares restored edits with a competing save and saves a separate proposa
     await other.goto("/product-workspace/artifacts");
     await other.evaluate(() => {
       for (const key of Object.keys(localStorage))
-        if (key.startsWith("concord:context-edit:"))
+        if (key.startsWith("werkli:context-edit:"))
           localStorage.removeItem(key);
     });
     await other.close();

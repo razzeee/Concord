@@ -36,7 +36,7 @@ for (const tab of ["Stories", "Documents"]) {
           );
         },
         {
-          key: `concord:context-edit:1:${workspaceId}:${encodeURIComponent(email)}:${id}`,
+          key: `werkli:context-edit:1:${workspaceId}:${encodeURIComponent(email)}:${id}`,
           edit,
         },
       );
@@ -117,7 +117,7 @@ test("the overview retries missing decisions and shows a scheduled question only
     ) {
       if (!searchParams.has("cursor"))
         return route.fulfill({
-          headers: { "x-concord-next-cursor": "older" },
+          headers: { "x-werkli-next-cursor": "older" },
           json: [
             {
               id: "idle",

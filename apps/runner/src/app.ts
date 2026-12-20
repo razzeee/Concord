@@ -1,5 +1,5 @@
-import { reportException } from "@concord/reporting/node";
-import { isDraftReviewBranch } from "@concord/git";
+import { reportException } from "@werkli/reporting/node";
+import { isDraftReviewBranch } from "@werkli/git";
 import { registerPreview } from "./preview.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
@@ -40,7 +40,7 @@ import {
   repositorySnapshotLimits,
   attachmentLimits,
   skillAdoptionsPath,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 const exec = promisify(execFile);
 const repositoryLocks = new Map<string, Promise<void>>();

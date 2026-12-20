@@ -4,7 +4,7 @@ import type {
   RequestPermissionOutcome,
   RequestPermissionRequest,
 } from "@agentclientprotocol/sdk";
-import { questionOptionValue } from "@concord/contracts";
+import { questionOptionValue } from "@werkli/contracts";
 import { z } from "zod";
 import type {
   CommandReviewInput,
@@ -135,7 +135,7 @@ export function parseElicitationResult(
   return { kind: "answered", answers };
 }
 
-const QUESTION_DISMISS_OPTION_ID = "__concord_dismiss__";
+const QUESTION_DISMISS_OPTION_ID = "__werkli_dismiss__";
 
 export function isSingleChoiceQuestion(
   pending: WorkbenchPendingQuestion,

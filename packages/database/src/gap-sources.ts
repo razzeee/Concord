@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { GapScanSelection } from "@concord/contracts";
+import type { GapScanSelection } from "@werkli/contracts";
 import type { createDatabase } from "./index.js";
 import {
   applicationIndexRuns as app,

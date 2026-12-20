@@ -4,7 +4,7 @@ import {
   recoverImpactDraft,
 } from "./recover-impact-draft";
 import type { GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200 as DesignLinks } from "../../apps/web/src/api/generated/models";
-import type { PenpotSnapshotHistory } from "@concord/contracts";
+import type { PenpotSnapshotHistory } from "@werkli/contracts";
 import { expect, test } from "@playwright/test";
 import { selectComboboxOption } from "./combobox";
 import { createRequire } from "node:module";

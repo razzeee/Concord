@@ -8,14 +8,17 @@
     <link rel="apple-touch-icon" href="/brand/werkli-icon-180.png" />
     <meta id="theme-color" name="theme-color" content="#eef5f1" />
     <script>
-      window.concordThemeReady = (async () => {
+      window.werkliThemeReady = (async () => {
         const isLogin = location.pathname === "/login";
         const root = document.documentElement;
         const meta = document.querySelector("#theme-color");
         let cached;
         if (!isLogin) {
           try {
-            cached = JSON.parse(localStorage.getItem("concord:theme-boot:v1"));
+            cached = JSON.parse(
+              localStorage.getItem("werkli:theme-boot:v1") ??
+                localStorage.getItem("concord:theme-boot:v1"),
+            );
           } catch {}
         }
         const applied = [];

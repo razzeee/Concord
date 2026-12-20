@@ -16,13 +16,13 @@ import {
   commandArtifactSchema,
   commandLimits,
   type CommandArtifact,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   digestWorkbenchCommandRequest,
   workbenchCaptureSchema,
   type NormalizedCommandRequest,
   type WorkbenchExecutionRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export interface CommandArtifactStore {
   bucket: string;
@@ -159,7 +159,7 @@ async function admitCapture(root: string, bytes: number) {
 export function createCommandArtifactStore(
   environment: NodeJS.ProcessEnv = process.env,
 ): CommandArtifactStore | undefined {
-  const rootDir = (environment.CONCORD_ARTIFACT_DIR ?? "").trim();
+  const rootDir = (environment.WERKLI_ARTIFACT_DIR ?? "").trim();
   if (!rootDir) return undefined;
   const bucket = "local";
   return {

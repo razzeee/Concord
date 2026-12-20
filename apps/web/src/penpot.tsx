@@ -1,5 +1,5 @@
 import { formatExactTime } from "@/lib/time";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -8,12 +8,12 @@ import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   addPenpotSourceSchema,
   savePenpotConnectionSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type {
   PenpotConnection,
   PenpotSource,
   Workspace,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -72,14 +72,11 @@ function browserPenpotUrl(rawUrl: string): string {
 }
 
 export function PenpotSettingsCard({ workspace }: { workspace: Workspace }) {
-  const connection = concord.useGetApiWorkspacesWorkspaceIdPenpot(
-    workspace.id,
-    {
-      query: {
-        refetchInterval: 10_000,
-      },
+  const connection = werkli.useGetApiWorkspacesWorkspaceIdPenpot(workspace.id, {
+    query: {
+      refetchInterval: 10_000,
     },
-  );
+  });
   const conn = connection.data?.connection ?? null;
   const statusTone = !conn
     ? "border-border bg-muted/70 text-muted-foreground"
@@ -170,7 +167,12 @@ export function PenpotSettingsCard({ workspace }: { workspace: Workspace }) {
 export function PenpotArea({ workspace }: { workspace: Workspace }) {
   const client = useQueryClient();
   const [embedOpen, setEmbedOpen] = useState(true);
-  const connection = concord.useGetApiWorkspacesWorkspaceIdPenpot(
+  const connection = werkli.useGetApiWorkspacesWorkspaceIdPenpot(workspace.id, {
+    query: {
+      refetchInterval: 10_000,
+    },
+  });
+  const sources = werkli.useGetApiWorkspacesWorkspaceIdPenpotSources(
     workspace.id,
     {
       query: {
@@ -178,15 +180,7 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
       },
     },
   );
-  const sources = concord.useGetApiWorkspacesWorkspaceIdPenpotSources(
-    workspace.id,
-    {
-      query: {
-        refetchInterval: 10_000,
-      },
-    },
-  );
-  const connectBuiltIn = concord.usePostApiWorkspacesWorkspaceIdPenpotBuiltIn({
+  const connectBuiltIn = werkli.usePostApiWorkspacesWorkspaceIdPenpotBuiltIn({
     mutation: {
       onSuccess: async (res) => {
         if (res.connection)
@@ -195,12 +189,12 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
           });
         await Promise.all([
           client.invalidateQueries({
-            queryKey: concord.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(
+            queryKey: werkli.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(
               workspace.id,
             ),
           }),
           client.invalidateQueries({
-            queryKey: concord.getGetApiAccountPenpotQueryKey({
+            queryKey: werkli.getGetApiAccountPenpotQueryKey({
               workspaceId: workspace.id,
             }),
           }),
@@ -450,8 +444,8 @@ function UserPenpotCounterpartCard({
   workspacePenpotUrl: string | null;
 }) {
   const client = useQueryClient();
-  const queryKey = concord.getGetApiAccountPenpotQueryKey({ workspaceId });
-  const accountQuery = concord.useGetApiAccountPenpot({ workspaceId });
+  const queryKey = werkli.getGetApiAccountPenpotQueryKey({ workspaceId });
+  const accountQuery = werkli.useGetApiAccountPenpot({ workspaceId });
   const [showCredentials, setShowCredentials] = useState(false);
   const [credentials, setCredentials] = useState<{
     email: string;
@@ -467,7 +461,7 @@ function UserPenpotCounterpartCard({
     accountQuery.data?.defaultBaseUrl ??
     "";
 
-  const provision = concord.usePostApiAccountPenpotProvision({
+  const provision = werkli.usePostApiAccountPenpotProvision({
     mutation: {
       onSuccess: async (res) => {
         if (res.teamAccess) toast({ title: "Added to workspace Penpot team" });
@@ -480,7 +474,7 @@ function UserPenpotCounterpartCard({
     },
   });
 
-  const revealCredentials = concord.usePostApiAccountPenpotCredentials({
+  const revealCredentials = werkli.usePostApiAccountPenpotCredentials({
     mutation: {
       onSuccess: (res) => {
         setCredentials(res);
@@ -489,7 +483,7 @@ function UserPenpotCounterpartCard({
     },
   });
 
-  const connectToken = concord.usePutApiAccountPenpot({
+  const connectToken = werkli.usePutApiAccountPenpot({
     mutation: {
       onSuccess: async () => {
         setManualToken("");
@@ -499,7 +493,7 @@ function UserPenpotCounterpartCard({
     },
   });
 
-  const session = concord.useGetApiSession();
+  const session = werkli.useGetApiSession();
   const isImpersonating = Boolean(session.data?.impersonation);
   const impersonationDisabledTitle = isImpersonating
     ? "Disabled while impersonating another user"
@@ -730,13 +724,13 @@ function useRemovePenpotSource(
   },
 ) {
   const client = useQueryClient();
-  return concord.useDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId({
+  return werkli.useDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId({
     mutation: {
       onSuccess: async () => {
         callbacks?.onSuccess?.();
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
               workspaceId,
             ),
         });
@@ -765,7 +759,7 @@ function ConnectionControls({
   const [error, setError] = useState("");
   const [disconnectOpen, setDisconnectOpen] = useState(false);
 
-  const sources = concord.useGetApiWorkspacesWorkspaceIdPenpotSources(
+  const sources = werkli.useGetApiWorkspacesWorkspaceIdPenpotSources(
     workspaceId,
     {
       query: {
@@ -778,7 +772,7 @@ function ConnectionControls({
     onError: (err) =>
       setError(err.message || "Could not remove design file source."),
   });
-  const disconnectPenpot = concord.useDeleteApiWorkspacesWorkspaceIdPenpot({
+  const disconnectPenpot = werkli.useDeleteApiWorkspacesWorkspaceIdPenpot({
     mutation: {
       onSuccess: async () => {
         setDisconnectOpen(false);
@@ -790,11 +784,11 @@ function ConnectionControls({
         await Promise.all([
           client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId),
+              werkli.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId),
           }),
           client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
                 workspaceId,
               ),
           }),
@@ -836,7 +830,7 @@ function ConnectionControls({
     try {
       if (action === "built-in") {
         const result =
-          await concord.postApiWorkspacesWorkspaceIdPenpotBuiltIn(workspaceId);
+          await werkli.postApiWorkspacesWorkspaceIdPenpotBuiltIn(workspaceId);
         if (!result.connection)
           throw new Error("Penpot did not return a connection.");
         setBaseUrl(result.connection.baseUrl);
@@ -849,10 +843,10 @@ function ConnectionControls({
         });
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId),
         });
       } else if (action === "test") {
-        const result = await concord.postApiWorkspacesWorkspaceIdPenpotTest(
+        const result = await werkli.postApiWorkspacesWorkspaceIdPenpotTest(
           workspaceId,
           credentials.data!,
         );
@@ -860,7 +854,7 @@ function ConnectionControls({
           `Connected as ${result.account.name}. Credentials have not been saved.`,
         );
       } else if (action === "save") {
-        await concord.putApiWorkspacesWorkspaceIdPenpot(
+        await werkli.putApiWorkspacesWorkspaceIdPenpot(
           workspaceId,
           credentials.data!,
         );
@@ -870,22 +864,22 @@ function ConnectionControls({
         );
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId),
         });
       } else if (action === "add") {
-        await concord.postApiWorkspacesWorkspaceIdPenpotSources(workspaceId, {
+        await werkli.postApiWorkspacesWorkspaceIdPenpotSources(workspaceId, {
           fileId,
         });
         setFileId("");
         setMessage("File added. Synchronization requested.");
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
+            werkli.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
               workspaceId,
             ),
         });
       } else {
-        const result = await concord.postApiWorkspacesWorkspaceIdPenpotWebhook(
+        const result = await werkli.postApiWorkspacesWorkspaceIdPenpotWebhook(
           workspaceId,
           { cache: "no-store" },
         );
@@ -1224,12 +1218,12 @@ function Source({
   const client = useQueryClient();
   const [removeOpen, setRemoveOpen] = useState(false);
   const sync =
-    concord.usePostApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSynchronize({
+    werkli.usePostApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSynchronize({
       mutation: {
         onSuccess: () =>
           client.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
+              werkli.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
                 workspaceId,
               ),
           }),
@@ -1243,13 +1237,13 @@ function Source({
   });
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const snapshots =
-    concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
+    werkli.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
       workspaceId,
       source.id,
       {
         query: {
           queryKey: [
-            ...concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshotsQueryKey(
+            ...werkli.getGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshotsQueryKey(
               workspaceId,
               source.id,
             ),

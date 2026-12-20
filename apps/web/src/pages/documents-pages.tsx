@@ -1,5 +1,5 @@
 import { productSearch } from "@/story-order";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useAuthoringContext } from "@/authoring-context";
 import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
@@ -24,7 +24,7 @@ import {
   type ArtifactType,
   type Capability,
   type ContextDraft,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
@@ -191,7 +191,7 @@ export function DocumentsPage({
     canCreateDraft,
     canEditDrafts,
   } = useDocumentReadiness(workspaceId);
-  const session = concord.useGetApiSession();
+  const session = werkli.useGetApiSession();
   const pendingRecoveries = usePendingDraftRecoveries(
     workspaceId,
     session.data?.user.email,
@@ -201,7 +201,7 @@ export function DocumentsPage({
   );
   const [pendingAbandonDraft, setPendingAbandonDraft] =
     useState<ContextDraft | null>(null);
-  const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const artifacts = werkli.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     documentQuery(search),
     {
@@ -216,7 +216,7 @@ export function DocumentsPage({
   );
 
   const showSetupHint = canCreateDraft && !checking && !canStartDocument;
-  const drafts = concord.useGetApiWorkspacesWorkspaceIdDrafts(
+  const drafts = werkli.useGetApiWorkspacesWorkspaceIdDrafts(
     workspaceId,
     undefined,
     {
@@ -226,13 +226,13 @@ export function DocumentsPage({
     },
   );
   const abandonDraft =
-    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
+    werkli.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
       mutation: {
         onSuccess: async () => {
           toast({ title: "Draft abandoned" });
           await queryClient.invalidateQueries({
             queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+              werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
           });
         },
         onSettled: () => setAbandoningDraftId(null),
@@ -859,7 +859,7 @@ export function NewDocumentDraftPage({
   );
   const [storageId, setStorageId] = useState(recoveryId ?? initialRequestId);
   const repositories =
-    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
+    werkli.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const navigate = useNavigate();
   const navigation = useLocation({
     select: (location) => productNavigation(location.search),
@@ -1055,9 +1055,7 @@ export function NewDocumentDraftPage({
   const context = useAuthoringContext(workspaceId, docType, baseRevision);
   const [suggestion, setSuggestion] = useState<{
     result: Awaited<
-      ReturnType<
-        typeof concord.postApiWorkspacesWorkspaceIdChangesDraftDocument
-      >
+      ReturnType<typeof werkli.postApiWorkspacesWorkspaceIdChangesDraftDocument>
     >;
     title: string;
     editedMarkdown: string | undefined;
@@ -1099,7 +1097,7 @@ export function NewDocumentDraftPage({
     setNotice("");
     try {
       const result =
-        await concord.postApiWorkspacesWorkspaceIdChangesDraftDocument(
+        await werkli.postApiWorkspacesWorkspaceIdChangesDraftDocument(
           workspaceId,
           {
             requestId: saveRequestId,
@@ -1218,7 +1216,7 @@ export function NewDocumentDraftPage({
     customPath,
   ]);
 
-  const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+  const create = werkli.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       onMutate: recoveryExists,
       onError: (error, variables, hadRecovery) => {
@@ -1234,7 +1232,7 @@ export function NewDocumentDraftPage({
           forgetEdit(workspaceId, currentUserEmail, storageId, lastSnapshot);
         await queryClient.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+            werkli.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         await navigate({
           to: "/$workspaceSlug/drafts/$draftNumber",

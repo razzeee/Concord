@@ -8,12 +8,12 @@ import {
   interactiveThreads,
   workbenchForgeRequests as requests,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   forgeWriteRejected,
   gitHubAppReview,
   type GitForgeProvider,
-} from "@concord/git";
+} from "@werkli/git";
 import { eq } from "drizzle-orm";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -30,7 +30,7 @@ export async function selectedInstallation(
   forge: typeof gitForgeConnections.$inferSelect,
   repositoryId: number | null,
 ) {
-  const raw = process.env.CONCORD_GITHUB_APP;
+  const raw = process.env.WERKLI_GITHUB_APP;
   if (!raw || forge.provider !== "github") return;
   const config = pilot.parse(JSON.parse(raw));
   if (

@@ -1,5 +1,5 @@
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { idSchema } from "@concord/contracts";
+import { idSchema } from "@werkli/contracts";
 import { z } from "zod";
 
 const continuationSchema = z.object({
@@ -34,7 +34,7 @@ export function useAnalysisContinuations(
 ) {
   const client = useQueryClient();
   const queryKey = [
-    "concord.analysis-continuations",
+    "werkli.analysis-continuations",
     workspaceId,
     userId,
     storyId,

@@ -16,14 +16,14 @@ import {
   reserveSigningKey,
   workspaceIsPublic,
 } from "./federation.js";
-import { changeFederationSchema } from "@concord/contracts";
-import { federationHandles } from "@concord/database";
+import { changeFederationSchema } from "@werkli/contracts";
+import { federationHandles } from "@werkli/database";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
-import { generateModelText } from "@concord/agents/pi-durable";
+import { generateModelText } from "@werkli/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
-import { piDurableAdapterName } from "@concord/agents";
+import { piDurableAdapterName } from "@werkli/agents";
 import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
-import { reportException } from "@concord/reporting/node";
+import { reportException } from "@werkli/reporting/node";
 import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
 import { containsSecret, publicationPreview } from "./publication-preview.js";
@@ -47,7 +47,7 @@ import {
   suggestionPolicies,
   documentSuggestions as suggestions,
   publicStoryVisible,
-} from "@concord/database";
+} from "@werkli/database";
 import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
 import {
@@ -65,7 +65,7 @@ import {
   commandRequests,
   interactiveThreads,
   proposalReviewInputs,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   abortAndCloseInteractiveSession,
   getManagedWorkbenchThreadIds,
@@ -82,11 +82,11 @@ import {
   requestCommandDestinationSchema,
   requestCommandSecretSchema,
   requestPrivateValueSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   acceptedDesignLinks,
   reviewedDesignMappings,
-} from "@concord/penpot/design-context";
+} from "@werkli/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
@@ -96,7 +96,7 @@ import {
   draftStatusSchema,
   startImplementationPlanSchema,
   storyDraftCollectionSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import Fastify, {
   type FastifyReply,
   type FastifyRequest,
@@ -134,7 +134,7 @@ import {
   sharedDisplayNameSchema,
   requestRunnerWorktreeSchema,
   runnerPulseSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { isLastOrganizationOwner } from "./organization-owners.js";
 import { documentOwners, workspaceAccounts } from "./document-owners.js";
 import { revokeWorkspaceAccess } from "./revoke-workspace-access.js";
@@ -163,8 +163,8 @@ import {
   recordAudit,
   runWithAuditContext,
   setAuditImpersonatorId,
-} from "@concord/audit";
-import { githubSignInIdentities, oidcIdentities } from "@concord/database";
+} from "@werkli/audit";
+import { githubSignInIdentities, oidcIdentities } from "@werkli/database";
 import {
   cancelGithubSignIn,
   registerGithubSignIn,
@@ -187,7 +187,7 @@ import {
   revokeUserSessions,
   sessionCookieName,
   verifyPassword,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   accountIdentitiesResponseSchema,
   addWorkspaceMemberSchema,
@@ -283,7 +283,7 @@ import {
   type IndexedContextArtifact,
   type WorkspaceAction,
   type WorkspaceRole,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   mergeContextDraft,
   editableArtifactFields,
@@ -291,7 +291,7 @@ import {
   renderContextArtifact,
   storyCoverage,
   validateContextDraft,
-} from "@concord/context";
+} from "@werkli/context";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -345,7 +345,7 @@ import {
   workspaces,
   loadEnabledAgentProfiles,
   workspaceAvailable,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   createGitForgeProvider,
   decryptRepositoryCredential,
@@ -363,8 +363,8 @@ import {
   type RepositorySnapshotReader,
   type RepositoryBatchPublisher,
   type RepositoryResolver,
-} from "@concord/git";
-import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
+} from "@werkli/git";
+import { traverseContextNeighborhood, type ContextIndex } from "@werkli/index";
 import {
   decideAnalysisRead,
   decideSystemAction,
@@ -374,7 +374,7 @@ import {
   canDeleteWorkspace,
   canCreateWorkspaceOrOrganization,
   getWorkspaceActions,
-} from "@concord/policy";
+} from "@werkli/policy";
 import {
   connectBuiltInPenpotForWorkspace,
   ensureUserPenpotCounterpart,
@@ -405,8 +405,8 @@ import {
   cancelPendingCommands,
   CommandConflict,
   reviewCommand,
-} from "@concord/commands";
-import { commandReviewRequestSchema } from "@concord/contracts";
+} from "@werkli/commands";
+import { commandReviewRequestSchema } from "@werkli/contracts";
 import {
   breakdownPrompt,
   documentAuthoring,
@@ -415,9 +415,9 @@ import {
 } from "./document-authoring.js";
 import { relatedWork, unfinishedPassage } from "./related-work.js";
 import { registerCommandVerification } from "./command-verification.js";
-import { requestCommandCancellation } from "@concord/commands/execution";
-import { readCommandReceipts } from "@concord/commands/receipts";
-import type { CommandArtifactStore } from "@concord/commands/artifact-store";
+import { requestCommandCancellation } from "@werkli/commands/execution";
+import { readCommandReceipts } from "@werkli/commands/receipts";
+import type { CommandArtifactStore } from "@werkli/commands/artifact-store";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -12439,7 +12439,7 @@ export async function createApp(options: AppOptions) {
         }
         if (
           artifact.type === "story" &&
-          (request.headers["x-concord-story-autosave"] === "1" ||
+          (request.headers["x-werkli-story-autosave"] === "1" ||
             previous?.status === "abandoned" ||
             input.findingSelection) &&
           !input.reviewUpdate

@@ -1,4 +1,4 @@
-import type { JiraDeployment } from "@concord/contracts";
+import type { JiraDeployment } from "@werkli/contracts";
 import { createRateLimitedFetcher, DEFAULT_MAX_ISSUES } from "./http.js";
 import { convertAdfToMarkdown, convertJiraWikiToMarkdown } from "./markdown.js";
 import {

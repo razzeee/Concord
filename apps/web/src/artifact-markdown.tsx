@@ -1,7 +1,7 @@
 import remarkGfm from "remark-gfm";
 import { Streamdown, type Components } from "streamdown";
 import { Link } from "@tanstack/react-router";
-import type { IndexedContextArtifact } from "@concord/contracts";
+import type { IndexedContextArtifact } from "@werkli/contracts";
 import { Children, type ReactNode } from "react";
 import {
   artifactNavigationSearch,

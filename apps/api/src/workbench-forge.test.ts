@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createGitForgeOperations, gitForgeIssueUrl } from "@concord/git";
+import { createGitForgeOperations, gitForgeIssueUrl } from "@werkli/git";
 import {
   callForge as runForgeTool,
   forgeInput,
@@ -945,7 +945,7 @@ test("job output omits secrets and never follows a redirect with credentials", a
     )
     .mockResolvedValue(
       new Response(
-        'token=hidden\nAPI_KEY=hidden\n-----BEGIN RSA PRIVATE KEY-----\nhidden\n-----END RSA PRIVATE KEY-----\nconcord_pat_hidden concord_mcp_hidden\nsession=fixture\nfailed: private\n<add value="fixture"\n key="ClearTextPassword" />',
+        'token=hidden\nAPI_KEY=hidden\n-----BEGIN RSA PRIVATE KEY-----\nhidden\n-----END RSA PRIVATE KEY-----\nwerkli_pat_hidden werkli_mcp_hidden\nsession=fixture\nfailed: private\n<add value="fixture"\n key="ClearTextPassword" />',
       ),
     );
   vi.stubGlobal("fetch", fetch);

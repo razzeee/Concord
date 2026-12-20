@@ -1,4 +1,4 @@
-import { commitShaSchema } from "@concord/contracts";
+import { commitShaSchema } from "@werkli/contracts";
 import { z } from "zod";
 import { GitForgePreflightError, GitForgeRequestError } from "./forge.js";
 import {

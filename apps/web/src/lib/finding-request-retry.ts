@@ -1,4 +1,4 @@
-import { omitUndefined, postWorkbenchMessageSchema } from "@concord/contracts";
+import { omitUndefined, postWorkbenchMessageSchema } from "@werkli/contracts";
 import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody as MessageBody } from "@/api/generated/models";
 import { createUuid } from "@/lib/uuid";
 import { openDB } from "idb";
@@ -18,7 +18,7 @@ export function findingSendKey(
   userId: string,
   threadId: string,
 ) {
-  const tabKey = "concord.finding-request-tab";
+  const tabKey = "werkli.finding-request-tab";
   try {
     const tabId = sessionStorage.getItem(tabKey) ?? createUuid();
     sessionStorage.setItem(tabKey, tabId);
@@ -28,8 +28,11 @@ export function findingSendKey(
   }
 }
 
-function openDrafts() {
-  return openDB("concord.finding-requests", 1, {
+const store = "expiring-requests";
+const migrated = "migrated-concord";
+
+async function openDrafts() {
+  const db = await openDB("werkli.finding-requests", 1, {
     upgrade(db) {
       db.createObjectStore("expiring-requests").createIndex(
         "expiresAt",
@@ -37,6 +40,49 @@ function openDrafts() {
       );
     },
   });
+  try {
+    if (await db.get(store, migrated)) return db;
+    if (
+      indexedDB.databases &&
+      !(await indexedDB.databases()).some(
+        ({ name }) => name === "concord.finding-requests",
+      )
+    ) {
+      await db.put(store, true, migrated);
+      return db;
+    }
+    const legacy = await openDB("concord.finding-requests");
+    try {
+      if (legacy.objectStoreNames.contains(store)) {
+        const source = legacy.transaction(store);
+        const [keys, values] = await Promise.all([
+          source.store.getAllKeys(),
+          source.store.getAll(),
+        ]);
+        const tx = db.transaction(store, "readwrite");
+        if (!(await tx.store.get(migrated))) {
+          for (const [i, key] of keys.entries()) {
+            if (
+              values[i]?.expiresAt > Date.now() &&
+              !(await tx.store.count(key))
+            )
+              await tx.store.put(values[i], key);
+          }
+          await tx.store.put(true, migrated);
+        }
+        await tx.done;
+        await legacy.clear(store);
+      } else {
+        await db.put(store, true, migrated);
+      }
+    } finally {
+      legacy.close();
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 export async function readFindingSend(key: string) {

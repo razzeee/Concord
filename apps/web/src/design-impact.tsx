@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { PenpotSnapshotHistory } from "@concord/contracts";
+import type { PenpotSnapshotHistory } from "@werkli/contracts";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import {

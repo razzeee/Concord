@@ -8,7 +8,7 @@ import {
   workspaceMemberships,
   workspaceOwners,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import { verifyRepositoryAccess } from "./repository-access.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];

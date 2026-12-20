@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { createDatabase } from "@concord/database";
+import type { createDatabase } from "@werkli/database";
 import {
   applyScheduleRunOutcome,
   gitForgeConnections,
@@ -10,12 +10,12 @@ import {
   workspaceSchedules,
   workspaces,
   workspaceAvailable,
-} from "@concord/database";
-import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
+} from "@werkli/database";
+import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@werkli/contracts";
 import {
   computeNextRunTimes,
   evaluateDowntimeRecovery,
-} from "@concord/agents/schedule-timing";
+} from "@werkli/agents/schedule-timing";
 
 type Db = ReturnType<typeof createDatabase>["db"];
 

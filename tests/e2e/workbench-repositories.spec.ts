@@ -323,7 +323,7 @@ for (const start of [
           sessionStorage.removeItem("block-next-read");
           const getItem = Storage.prototype.getItem;
           Storage.prototype.getItem = function (key) {
-            if (key.includes("concord.analysis-continuations"))
+            if (key.includes("werkli.analysis-continuations"))
               throw new DOMException("Read denied", "SecurityError");
             return getItem.call(this, key);
           };

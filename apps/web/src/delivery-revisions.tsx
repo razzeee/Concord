@@ -1,4 +1,4 @@
-import type { CommitStatus, DeliveryPullRequests } from "@concord/contracts";
+import type { CommitStatus, DeliveryPullRequests } from "@werkli/contracts";
 import { Revision } from "@/components/revision";
 
 type Delivery = NonNullable<DeliveryPullRequests["delivery"]>;

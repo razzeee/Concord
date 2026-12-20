@@ -76,11 +76,11 @@ test("a model needs a built agent package before pairing", (t) => {
     new URL("../packages/contracts", import.meta.url),
     join(packages, "contracts"),
   );
-  options.env.CONCORD_RUNNER_MODEL = "fixture";
-  options.env.CONCORD_RUNNER_MODEL_URL = "http://127.0.0.1:8080/v1";
+  options.env.WERKLI_RUNNER_MODEL = "fixture";
+  options.env.WERKLI_RUNNER_MODEL_URL = "http://127.0.0.1:8080/v1";
   const result = run("pair", "http://127.0.0.1:1");
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /pnpm --filter @concord\/agents\.\.\. build/);
+  assert.match(result.stderr, /pnpm --filter @werkli\/agents\.\.\. build/);
 });
 
 test("after a failed and successful offline upgrade the original device can sign a reconnect", async (t) => {

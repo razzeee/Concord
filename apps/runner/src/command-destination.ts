@@ -4,7 +4,7 @@ import {
   digestCommandRequest,
   type CommandDestinationResponse,
   type CommandExecutionRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 // The workload has no IP interface. Its supervisor relays URLs, never socket
 // options, DNS settings, proxy headers or credentials, over the control link.

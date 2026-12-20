@@ -1,5 +1,5 @@
-import type { InteractiveMcpTool } from "@concord/agents/interactive";
-import { webSearchSettings, type createDatabase } from "@concord/database";
+import type { InteractiveMcpTool } from "@werkli/agents/interactive";
+import { webSearchSettings, type createDatabase } from "@werkli/database";
 import { eq } from "drizzle-orm";
 import {
   decryptRepositoryCredential,
@@ -7,7 +7,7 @@ import {
   ImportSecurityError,
   readBoundedText,
   validateExternalImportUrl,
-} from "@concord/git";
+} from "@werkli/git";
 import { z } from "zod";
 import { runWebRequest } from "./workbench-fetch.js";
 

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { editableSections } from "@concord/context/editable";
-import type { DraftArtifactInput, StoryAssistance } from "@concord/contracts";
-import { postApiWorkspacesWorkspaceIdChangesSuggest as suggest } from "@/api/generated/concord";
+import { editableSections } from "@werkli/context/editable";
+import type { DraftArtifactInput, StoryAssistance } from "@werkli/contracts";
+import { postApiWorkspacesWorkspaceIdChangesSuggest as suggest } from "@/api/generated/werkli";
 import { ConsultedSources } from "@/authoring-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

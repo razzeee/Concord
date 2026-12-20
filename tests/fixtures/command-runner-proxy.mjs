@@ -146,8 +146,8 @@ export function createRunnerTransport({ target, token }) {
             cancellations.push({
               operationId: cancel[1],
               signed:
-                typeof req.headers["x-concord-signature"] === "string" &&
-                typeof req.headers["x-concord-body-sha256"] === "string",
+                typeof req.headers["x-werkli-signature"] === "string" &&
+                typeof req.headers["x-werkli-body-sha256"] === "string",
               status: response.statusCode,
             });
           res.writeHead(response.statusCode, response.headers);

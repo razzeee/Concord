@@ -5,7 +5,7 @@ import {
   WORKBENCH_MAX_IMAGES_PER_MESSAGE,
   WORKBENCH_MAX_TOTAL_IMAGE_BYTES,
   type WorkbenchImageMimeType,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { createUuid } from "./uuid";
 
 export interface StagedWorkbenchImage {

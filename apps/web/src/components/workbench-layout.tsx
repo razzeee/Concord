@@ -8,7 +8,7 @@ import { Group, Panel, usePanelRef } from "react-resizable-panels";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { cn } from "@/lib/utils";
 
-const widthKey = "concord.diffSheetWidth";
+const widthKey = "werkli.diffSheetWidth";
 const minDiffWidth = 480;
 const splitScreen = window.matchMedia("(min-width: 80rem)");
 

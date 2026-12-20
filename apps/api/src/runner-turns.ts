@@ -4,11 +4,11 @@ import {
   type RunnerQuestion,
   sanitizeRunnerText,
   type runnerPulseSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   readWorkbenchCheckpoint,
   redactToolSecrets,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   aiUsageCalls as calls,
   type workspaceAgentProfiles,
@@ -17,10 +17,10 @@ import {
   personalRunners,
   interactiveThreads,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, desc, eq, exists, gt, isNull, lt } from "drizzle-orm";
-import { loadWorkspaceAccess } from "@concord/auth";
-import { decideWorkspaceAction } from "@concord/policy";
+import { loadWorkspaceAccess } from "@werkli/auth";
+import { decideWorkspaceAction } from "@werkli/policy";
 import { runnerConnection } from "./personal-runner-access.js";
 import {
   agentsViewArchiveRoot,

@@ -9,15 +9,15 @@ import {
   describe,
   vi,
 } from "vitest";
-import { bootstrapAdministrator } from "@concord/auth";
-import { createDatabase, migrateDatabase } from "@concord/database";
+import { bootstrapAdministrator } from "@werkli/auth";
+import { createDatabase, migrateDatabase } from "@werkli/database";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 describe.skipIf(!databaseUrl)("Registration and workspace invitations", () => {
   const database = createDatabase(databaseUrl ?? "postgres://localhost/unused");
-  const origin = "https://concord.example.org";
+  const origin = "https://werkli.example.org";
   const email = "guest@example.org";
   const password = "private-password";
   const admin = "admin@example.org";

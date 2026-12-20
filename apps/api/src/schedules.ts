@@ -12,7 +12,7 @@ import { hasWaitJournal, missingJournal } from "./workbench-followups.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { createDatabase, ToolAuthority } from "@concord/database";
+import type { createDatabase, ToolAuthority } from "@werkli/database";
 import {
   applyScheduleRunOutcome,
   applicationIndexRuns,
@@ -26,18 +26,18 @@ import {
   auditEvents,
   workspaces,
   workspaceAvailable,
-} from "@concord/database";
-import { loadWorkspaceAccess } from "@concord/auth";
+} from "@werkli/database";
+import { loadWorkspaceAccess } from "@werkli/auth";
 import {
   workbenchProfileRestriction,
   decideWorkspaceAction,
-} from "@concord/policy";
-import { recordAudit } from "@concord/audit";
+} from "@werkli/policy";
+import { recordAudit } from "@werkli/audit";
 import {
   decryptRepositoryCredential,
   gitHttpUsername,
   parseGitForgeType,
-} from "@concord/git";
+} from "@werkli/git";
 import {
   ACTIVE_SCHEDULE_RUN_STATUSES,
   createScheduleInputSchema,
@@ -51,22 +51,22 @@ import {
   type ScheduleRunSummary,
   type ScheduleStatus,
   type ScheduleSummary,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   computeNextRunTimes,
   formatCadenceSummary,
   validateScheduleTiming,
   type ScheduleTimingConfig,
-} from "@concord/agents/schedule-timing";
+} from "@werkli/agents/schedule-timing";
 import type {
   InteractiveSessionHandle,
   InteractiveThreadView,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import * as workbench from "./interactive-workbench.js";
 import { withThreadStorage } from "./thread-storage.js";
 import { isWorkbenchApplicationAvailable } from "./workbench-context.js";
 import { withThreadMutation } from "./workbench-thread-lock.js";
-import { scheduleDispatchToken } from "@concord/commands/protocol";
+import { scheduleDispatchToken } from "@werkli/commands/protocol";
 
 type Db = ReturnType<typeof createDatabase>["db"];
 const waitingForCommandApproval = "Waiting for command approval";

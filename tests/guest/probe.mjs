@@ -24,11 +24,11 @@ const kernel = `/boot/vmlinuz-${release()}`;
 const integrations = process.argv.includes("--integrations");
 if (
   process.argv.includes("--pinned") &&
-  (!process.env.CONCORD_WORKBENCH_GUEST_DIR ||
-    !process.env.CONCORD_WORKBENCH_GUEST_SHA256)
+  (!process.env.WERKLI_WORKBENCH_GUEST_DIR ||
+    !process.env.WERKLI_WORKBENCH_GUEST_SHA256)
 )
   throw Error(
-    "Set CONCORD_WORKBENCH_GUEST_DIR and CONCORD_WORKBENCH_GUEST_SHA256 to qualify a pinned image",
+    "Set WERKLI_WORKBENCH_GUEST_DIR and WERKLI_WORKBENCH_GUEST_SHA256 to qualify a pinned image",
   );
 if (integrations && !process.env.TEST_DATABASE_URL)
   throw Error("Set TEST_DATABASE_URL to a disposable PostgreSQL database");
@@ -127,8 +127,8 @@ process.on("SIGTERM", interrupt);
 const directory = mkdtempSync(join(homedir(), ".concord-guest-"));
 try {
   const configured =
-    process.env.CONCORD_WORKBENCH_GUEST_DIR ||
-    process.env.CONCORD_WORKBENCH_GUEST_SHA256;
+    process.env.WERKLI_WORKBENCH_GUEST_DIR ||
+    process.env.WERKLI_WORKBENCH_GUEST_SHA256;
   const build = [
     join(import.meta.dirname, "build.sh"),
     configured ? "--disks-only" : localDaemon(),
@@ -143,8 +143,8 @@ try {
   if (!configured) copyFileSync(kernel, join(directory, "kernel"));
   const image = configured
     ? {
-        directory: process.env.CONCORD_WORKBENCH_GUEST_DIR,
-        digest: process.env.CONCORD_WORKBENCH_GUEST_SHA256,
+        directory: process.env.WERKLI_WORKBENCH_GUEST_DIR,
+        digest: process.env.WERKLI_WORKBENCH_GUEST_SHA256,
       }
     : { directory, digest: await imageDigest(directory) };
   if (configured) await copyGuestImage(directory, image);
@@ -171,13 +171,13 @@ try {
       ...process.env,
       TMPDIR: process.env.TMPDIR || directory,
       TEST_WORKBENCH_GUEST: "1",
-      CONCORD_WORKBENCH_GUEST_DIR: image.directory,
-      CONCORD_WORKBENCH_GUEST_SHA256: image.digest,
+      WERKLI_WORKBENCH_GUEST_DIR: image.directory,
+      WERKLI_WORKBENCH_GUEST_SHA256: image.digest,
     };
     const test = (pkg, ...args) =>
       execFileSync(
         "pnpm",
-        ["--filter", `@concord/${pkg}`, "exec", "vitest", "run", ...args],
+        ["--filter", `@werkli/${pkg}`, "exec", "vitest", "run", ...args],
         { env, stdio: "inherit" },
       );
     test("agents", "src/workbench-guest.test.ts");

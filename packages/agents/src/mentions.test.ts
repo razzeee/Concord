@@ -149,7 +149,7 @@ describe("expandMentionedContext", () => {
 
       const env = new NodeExecutionEnv({ cwd: worktree });
       const prompt =
-        "@param @returns @deprecated @todo @override @concord/agents @concord/api @concord/web @vitejs/plugin Check @src/real.ts";
+        "@param @returns @deprecated @todo @override @werkli/agents @werkli/api @werkli/web @vitejs/plugin Check @src/real.ts";
       const result = await expandMentionedContext(
         prompt,
         env,

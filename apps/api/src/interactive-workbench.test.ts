@@ -31,7 +31,7 @@ test("a reset exports without a viewer only in the configured workspace", async 
   const root = await mkdtemp(join(tmpdir(), "concord-journal-observer-"));
   const workspaceId = crypto.randomUUID();
   vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", workspaceId);
-  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
   try {
     for (const id of [workspaceId, crypto.randomUUID()]) {
       const threadId = crypto.randomUUID();
@@ -82,7 +82,7 @@ test("a reset exports without a viewer only in the configured workspace", async 
 
 test("a failed authenticated worktree clone keeps its credential out of Git errors", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-clone-error-"));
-  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
   const token = crypto.randomUUID();
   try {
     const failure = await createSessionWorktree({
@@ -109,7 +109,7 @@ test("a failed authenticated worktree clone keeps its credential out of Git erro
 
 test("expiry preserves clean owned trees and edits hidden from git status", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-expiry-"));
-  vi.stubEnv("CONCORD_WORKTREE_ROOT", join(root, "workspaces"));
+  vi.stubEnv("WERKLI_WORKTREE_ROOT", join(root, "workspaces"));
   const workspaceId = crypto.randomUUID(),
     threadId = crypto.randomUUID();
   const repo = join(root, "upstream");
@@ -162,7 +162,7 @@ test("expiry preserves clean owned trees and edits hidden from git status", asyn
 
 test("fetches branch history when Git refuses an unadvertised pin without using the tip", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-pin-"));
-  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
   const repo = join(root, "upstream");
   const bare = join(root, "project", "bare.git");
   function git(cwd: string, ...args: string[]) {
@@ -207,7 +207,7 @@ test("fetches branch history when Git refuses an unadvertised pin without using 
 
 test("opens the pinned application commit, preserves existing threads and includes staged edits", async () => {
   const directory = await mkdtemp(join(tmpdir(), "concord-worktree-"));
-  vi.stubEnv("CONCORD_WORKTREE_ROOT", join(directory, "workspaces"));
+  vi.stubEnv("WERKLI_WORKTREE_ROOT", join(directory, "workspaces"));
   function git(cwd: string, ...args: string[]) {
     return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   }
@@ -436,7 +436,7 @@ exec git "$@"
 
 test("the session observer exports the latest journal revision and resumes across handles", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-agentsview-export-"));
-  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  vi.stubEnv("WERKLI_WORKTREE_ROOT", root);
   const workspaceId = crypto.randomUUID();
   vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", workspaceId);
   const threadId = crypto.randomUUID();

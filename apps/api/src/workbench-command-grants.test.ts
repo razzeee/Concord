@@ -18,23 +18,23 @@ import {
   bootstrapAdministrator,
   createSession,
   sessionCookieName,
-} from "@concord/auth";
-import { openInteractivePiSession } from "@concord/agents/interactive";
-import * as interactive from "@concord/agents/interactive";
-import * as provider from "@concord/agents/pi-durable";
+} from "@werkli/auth";
+import { openInteractivePiSession } from "@werkli/agents/interactive";
+import * as interactive from "@werkli/agents/interactive";
+import * as provider from "@werkli/agents/pi-durable";
 import {
   createGitForgeOperations,
   encryptRepositoryCredential,
   GitForgeRequestError,
-} from "@concord/git";
-import { recordCommandRequest } from "@concord/commands";
-import { createCommandArtifactStore } from "@concord/commands/artifact-store";
-import { prepareCommandExecution } from "@concord/commands/execution";
+} from "@werkli/git";
+import { recordCommandRequest } from "@werkli/commands";
+import { createCommandArtifactStore } from "@werkli/commands/artifact-store";
+import { prepareCommandExecution } from "@werkli/commands/execution";
 import {
   commandJobSchema,
   commandLimits,
   commandRequestSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   analysisSessionAttempts,
   analysisSessionSources,
@@ -61,7 +61,7 @@ import {
   workspaceAgentProfiles,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import { createApp } from "./app.js";
 import * as workbench from "./interactive-workbench.js";
 import {
@@ -75,7 +75,7 @@ import {
   executeForgeTool,
   submitForgeRequest,
 } from "./workbench-forge.js";
-import { workbenchWatches } from "@concord/database";
+import { workbenchWatches } from "@werkli/database";
 import { loadWorkbenchCommandResult } from "./platform-extensions.js";
 
 const execFileAsync = promisify(execFile);
@@ -273,7 +273,7 @@ describe.skipIf(!url)(
       viewerCookie = `${sessionCookieName}=${viewSession.token}`;
 
       commandArtifacts = createCommandArtifactStore({
-        CONCORD_ARTIFACT_DIR: join(tempRoot, "artifacts"),
+        WERKLI_ARTIFACT_DIR: join(tempRoot, "artifacts"),
       })!;
       app = await startApp();
     });
@@ -2540,7 +2540,7 @@ describe.skipIf(!url)(
             "--input-type=module",
             "-e",
             `
-          import {createDatabase} from "@concord/database";
+          import {createDatabase} from "@werkli/database";
           import {processGapScan} from "../worker/src/gap-scans.ts";
           const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
           await processGapScan(db,{scanId:process.argv[1]});
@@ -2710,7 +2710,7 @@ describe.skipIf(!url)(
             userId: engineerId,
             name: "Workbench",
             tokenHash: sha256(randomUUID()),
-            tokenPrefix: "concord_pat_",
+            tokenPrefix: "werkli_pat_",
             scopes: ["workbench:read"],
           })
           .returning();

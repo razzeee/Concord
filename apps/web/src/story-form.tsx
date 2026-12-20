@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { useAuthoringContext } from "@/authoring-context";
 import { RefineDraft } from "@/refine-draft";
 import { ProposedEdits } from "@/proposed-edits";
@@ -19,13 +19,13 @@ import type {
   ContextPublicationMode,
   DraftArtifactInput,
   StoryAssistance,
-} from "@concord/contracts";
-import { artifactStatusSchema } from "@concord/contracts";
+} from "@werkli/contracts";
+import { artifactStatusSchema } from "@werkli/contracts";
 import {
   createContextTargetResolver,
   projectStoryMarkdown,
   updateStoryMarkdown,
-} from "@concord/context/story";
+} from "@werkli/context/story";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -253,7 +253,7 @@ export function StoryForm({
 }) {
   const startingArtifact = initialArtifact ?? draft.artifact;
   const repositories =
-    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
+    werkli.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const applications = (repositories.data ?? []).filter(
     (repo) =>
       repo.kind !== "context" &&
@@ -297,7 +297,7 @@ export function StoryForm({
   const [notice, setNotice] = useState("");
   const [suggestion, setSuggestion] = useState<{
     result: Awaited<
-      ReturnType<typeof concord.postApiWorkspacesWorkspaceIdChangesDraftStory>
+      ReturnType<typeof werkli.postApiWorkspacesWorkspaceIdChangesDraftStory>
     >;
     before: DraftArtifactInput;
     previous: StoryAssistance | undefined;
@@ -316,7 +316,7 @@ export function StoryForm({
   const [localError, setLocalError] = useState<string>();
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
 
-  const aiReview = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
+  const aiReview = werkli.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
     workspaceId,
     draft.id ?? "",
     {
@@ -506,20 +506,19 @@ export function StoryForm({
     setDrafting(true);
     setNotice("");
     try {
-      const result =
-        await concord.postApiWorkspacesWorkspaceIdChangesDraftStory(
-          workspaceId,
-          {
-            requestId: authoring.requestId,
-            references: context.references,
-            baseRevision: draft.baseRevision,
-            title: artifact.title,
-            description: bodyFields.description,
-            acceptanceCriteria: bodyFields.acceptanceCriteria,
-            feature,
-          },
-          { signal: controller.signal },
-        );
+      const result = await werkli.postApiWorkspacesWorkspaceIdChangesDraftStory(
+        workspaceId,
+        {
+          requestId: authoring.requestId,
+          references: context.references,
+          baseRevision: draft.baseRevision,
+          title: artifact.title,
+          description: bodyFields.description,
+          acceptanceCriteria: bodyFields.acceptanceCriteria,
+          feature,
+        },
+        { signal: controller.signal },
+      );
       if (controller.signal.aborted) return;
       if (version !== editVersion.current) {
         setNotice("Your notes changed. Draft again to include your edits.");

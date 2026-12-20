@@ -2,13 +2,13 @@ import {
   readInteractiveJournalIdentity,
   readInteractiveSearchBatch,
   workbenchSearchEntry,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   idSchema,
   type Actor,
   type WorkbenchSearchPage,
   type WorkbenchSearchQuery,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   auditEvents,
   interactiveThreads,
@@ -17,8 +17,8 @@ import {
   workbenchSearchEntries,
   workbenchSearchState,
   workspaceAgentProfiles,
-} from "@concord/database";
-import { workbenchProfileRestriction } from "@concord/policy";
+} from "@werkli/database";
+import { workbenchProfileRestriction } from "@werkli/policy";
 import {
   and,
   asc,

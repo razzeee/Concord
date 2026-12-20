@@ -1,15 +1,15 @@
-import type { InteractiveSessionHandle } from "@concord/agents/interactive";
-import { recordAudit } from "@concord/audit";
+import type { InteractiveSessionHandle } from "@werkli/agents/interactive";
+import { recordAudit } from "@werkli/audit";
 import type {
   QuestionResponse,
   QuestionDelegation,
   WorkbenchCommandResult,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   auditEvents,
   type createDatabase,
   type interactiveThreads,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, sql } from "drizzle-orm";
 import { getOrOpenInteractiveSession } from "./interactive-workbench.js";
 import {

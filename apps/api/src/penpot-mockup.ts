@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { and, arrayContained, eq, or } from "drizzle-orm";
-import { generateModelText } from "@concord/agents/pi-durable";
-import { recordAudit } from "@concord/audit";
+import { generateModelText } from "@werkli/agents/pi-durable";
+import { recordAudit } from "@werkli/audit";
 import {
   contextIndexRuns,
   indexedContextArtifacts,
@@ -15,20 +15,20 @@ import {
   storyDesignLinks,
   type createDatabase,
   loadEnabledAgentProfiles,
-} from "@concord/database";
-import { decryptRepositoryCredential } from "@concord/git";
+} from "@werkli/database";
+import { decryptRepositoryCredential } from "@werkli/git";
 import {
   PenpotAuthoringError,
   preparePenpotBoardRpc,
   createPenpotProvider,
   sanitizeDesignBoard,
   type DesignBoard,
-} from "@concord/penpot";
+} from "@werkli/penpot";
 import {
   storyDesignLinkForArtifact,
   loadWorkspaceDesignContext,
-} from "@concord/penpot/design-context";
-import type { Capability, StoryMockupRequest } from "@concord/contracts";
+} from "@werkli/penpot/design-context";
+import type { Capability, StoryMockupRequest } from "@werkli/contracts";
 import { getWorkspacePrompt } from "./workspace-prompts.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -368,7 +368,7 @@ async function savePenpotDocumentLocally(
   document: string,
 ): Promise<void> {
   const rootDir = resolve(
-    (process.env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim(),
+    (process.env.WERKLI_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim(),
   );
   const targetPath = resolve(rootDir, key.replace(/^\/+/, ""));
   if (!targetPath.startsWith(`${rootDir}${sep}`))

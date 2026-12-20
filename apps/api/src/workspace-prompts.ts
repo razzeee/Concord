@@ -1,13 +1,13 @@
 import { and, eq } from "drizzle-orm";
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import {
   WORKSPACE_PROMPT_DEFAULTS,
   WORKSPACE_PROMPT_DEFINITIONS,
   workspacePromptSchema,
   type WorkspacePrompt,
   type WorkspacePromptKey,
-} from "@concord/contracts";
-import { workspacePrompts, type createDatabase } from "@concord/database";
+} from "@werkli/contracts";
+import { workspacePrompts, type createDatabase } from "@werkli/database";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 

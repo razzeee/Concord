@@ -14,17 +14,17 @@ fi
 file=$(mktemp .env.XXXXXXXX)
 trap 'rm -f "$file"' EXIT
 {
-  echo "CONCORD_IMAGE_TAG=$1"
+  echo "WERKLI_IMAGE_TAG=$1"
   printf 'REPOSITORY_ENCRYPTION_KEY='
   openssl rand -base64 32
-  for key in RUNNER_TOKEN CONCORD_DB_PASSWORD PENPOT_DB_PASSWORD PENPOT_SECRET_KEY; do
+  for key in RUNNER_TOKEN WERKLI_DB_PASSWORD PENPOT_DB_PASSWORD PENPOT_SECRET_KEY; do
     printf '%s=' "$key"
     openssl rand -hex 32
   done
   if [ "$#" = 2 ]; then
     echo "WEB_ORIGIN=https://$2"
     echo "COOKIE_SECURE=true"
-    echo "CONCORD_REGISTRATION_MODE=closed"
+    echo "WERKLI_REGISTRATION_MODE=closed"
   fi
 } > "$file"
 ln -T "$file" .env

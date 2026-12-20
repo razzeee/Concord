@@ -43,7 +43,7 @@ test("confirm a Linux CLI Runner and revoke its live connection", async ({
   await expect(page).toHaveURL(/\/-\/settings\/runners$/);
   await page.reload();
   const section = page.getByRole("region", { name: "Runners" });
-  const command = `pnpm --filter @concord/agents... build &&\nnode scripts/personal-runner.mjs pair '${baseURL}'`;
+  const command = `pnpm --filter @werkli/agents... build &&\nnode scripts/personal-runner.mjs pair '${baseURL}'`;
   await expect(section).toContainText(command);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await section.getByTitle("Copy command").click();

@@ -1,5 +1,5 @@
 import { Settings2Icon } from "lucide-react";
-import type { DiffPreferences } from "@concord/contracts";
+import type { DiffPreferences } from "@werkli/contracts";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,

@@ -21,7 +21,7 @@ import type {
   InteractiveActiveTool,
   InteractiveGenerationRetry,
   InteractiveNestedTool,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   formatNestedToolStatus,
   formatRetryCountdown,

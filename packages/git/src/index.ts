@@ -22,7 +22,7 @@ import {
   type RunnerInspectRefsResponse,
   type RunnerPublishBatchRequest,
   type RunnerPublishBatchResponse,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export function concordCommitAuthor(displayName: string) {
   return {

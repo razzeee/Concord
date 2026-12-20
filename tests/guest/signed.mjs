@@ -28,7 +28,7 @@ import { createCommandRunnerClient } from "../../apps/worker/dist/commands.js";
 
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const body = JSON.parse((await lines.next()).value);
-const root = process.env.CONCORD_ARTIFACT_DIR;
+const root = process.env.WERKLI_ARTIFACT_DIR;
 const checkoutRoot = join(root, "runner");
 const mode = process.argv[2];
 if (mode === "retry") await verifyRestoredJournal(checkoutRoot);
@@ -47,13 +47,13 @@ if (
   !body.secretGrant &&
   !body.destinationGrant
 ) {
-  process.env.CONCORD_ARTIFACT_DIR = join(root, "missing-artifacts");
+  process.env.WERKLI_ARTIFACT_DIR = join(root, "missing-artifacts");
   const unavailable = await createHostCommandRuntime({ root: checkoutRoot });
   try {
     assert.equal(await unavailable.available(), false);
   } finally {
     await unavailable.close();
-    process.env.CONCORD_ARTIFACT_DIR = root;
+    process.env.WERKLI_ARTIFACT_DIR = root;
   }
 }
 let claims = 0;

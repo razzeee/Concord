@@ -2,7 +2,7 @@ import {
   fileSearchResultSchema,
   idSchema,
   omitUndefined,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 export function positiveIntegerSearch(value: unknown) {
   const parsed =

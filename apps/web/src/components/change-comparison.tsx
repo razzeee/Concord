@@ -1,4 +1,4 @@
-import type { DraftArtifactInput } from "@concord/contracts";
+import type { DraftArtifactInput } from "@werkli/contracts";
 import { ChevronRightIcon } from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
 import remarkGfm from "remark-gfm";

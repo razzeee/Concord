@@ -5,7 +5,7 @@ import {
   type ThemeColors,
   type ThemeConfig,
   type ThemePreference,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   ALL_THEME_CSS_VARS,
   DEFAULT_THEME,
@@ -13,7 +13,7 @@ import {
   themeColorsToCssVars,
 } from "./theme/palettes";
 
-export const THEME_BOOT_STORAGE_KEY = "concord:theme-boot:v1";
+export const THEME_BOOT_STORAGE_KEY = "werkli:theme-boot:v1";
 
 export function resolvePreferenceAppearance(
   preference: ThemePreference,

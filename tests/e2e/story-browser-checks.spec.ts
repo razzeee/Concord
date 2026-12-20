@@ -7,7 +7,7 @@ import {
   previewScreenshotAction,
   previewScreenshotExpectation,
   type BrowserCheck,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 
 test("review one criterion before each attempt and keep the original evidence after archival", async ({
   page,

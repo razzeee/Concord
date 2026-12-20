@@ -6,21 +6,21 @@ Run `scripts/reference-recovery.sh` on Linux as the deployment owner, with the o
 
 Record the release commit, Compose project, image digests, profiles, and volume driver. Use the same image versions and architecture for the first restored boot, including the PostgreSQL major versions.
 
-| State                                                                                                                  | Owner                      | Restore verification                                                                                                                                  |
-| ---------------------------------------------------------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `postgres-data`: identities, encrypted credentials, drafts, mappings, audit, sessions, outbox, evidence references     | Werkli database operator   | Sign in; inspect a retained draft, mapping, session, audit event and pinned evidence.                                                                 |
-| `artifact-data`: Penpot snapshot documents, frozen command worktrees and retained outputs under `CONCORD_ARTIFACT_DIR` | Werkli deployment operator | Follow a pinned design mapping and a command request. Compare the snapshot and both capture archives with their recorded sizes and SHA-256 checksums. |
-| `forgejo-data`: Forgejo database, context and application repositories, reviews                                        | Forgejo administrator      | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs.                                                      |
-| `penpot-db` and `penpot-assets`: design data and corresponding files                                                   | Penpot administrator       | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled.                                                 |
-| `worktree-data`, `agentsview-data`: uncommitted work, conversations and views                                          | Workspace operator         | Reopen a retained thread and compare its edits and conversation.                                                                                      |
-| `runner-cache`: checkout, command sources, journals and receipts                                                       | Runner operator            | [Verify the restored command journals](runner-host.md#upgrade-or-restore) before allowing dispatch.                                                   |
-| Deployment environment: connector encryption key, signing keys, service configuration                                  | Installation administrator | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately.                      |
+| State                                                                                                                 | Owner                      | Restore verification                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `postgres-data`: identities, encrypted credentials, drafts, mappings, audit, sessions, outbox, evidence references    | Werkli database operator   | Sign in; inspect a retained draft, mapping, session, audit event and pinned evidence.                                                                 |
+| `artifact-data`: Penpot snapshot documents, frozen command worktrees and retained outputs under `WERKLI_ARTIFACT_DIR` | Werkli deployment operator | Follow a pinned design mapping and a command request. Compare the snapshot and both capture archives with their recorded sizes and SHA-256 checksums. |
+| `forgejo-data`: Forgejo database, context and application repositories, reviews                                       | Forgejo administrator      | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs.                                                      |
+| `penpot-db` and `penpot-assets`: design data and corresponding files                                                  | Penpot administrator       | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled.                                                 |
+| `worktree-data`, `agentsview-data`: uncommitted work, conversations and views                                         | Workspace operator         | Reopen a retained thread and compare its edits and conversation.                                                                                      |
+| `runner-cache`: checkout, command sources, journals and receipts                                                      | Runner operator            | [Verify the restored command journals](runner-host.md#upgrade-or-restore) before allowing dispatch.                                                   |
+| Deployment environment: connector encryption key, signing keys, service configuration                                 | Installation administrator | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately.                      |
 
 Keep two independent copies and offline recovery keys. A suggested retention period is seven daily and four weekly bundles, plus the last verified pre-upgrade bundle. Verify a replacement before expiring a whole bundle.
 
 ## Workspace discovery
 
-Leave `CONCORD_FEDERATION` unset during the hosted pilot. Fresh installations
+Leave `WERKLI_FEDERATION` unset during the hosted pilot. Fresh installations
 and upgrades default to off. Before enabling discovery on a self-hosted site:
 
 1. Set `WEB_ORIGIN` to the canonical HTTPS origin without a trailing slash.
@@ -28,7 +28,7 @@ and upgrades default to off. Before enabling discovery on a self-hosted site:
    the web port to your TLS proxy. Have it overwrite `Host` with the public
    host and `X-Forwarded-Proto` with `https`. Never accept these values from
    the client.
-2. Set `CONCORD_FEDERATION_PROXY` to the exact IP address of the last proxy
+2. Set `WERKLI_FEDERATION_PROXY` to the exact IP address of the last proxy
    that connects to the API. In the reference Compose deployment, read the
    address after `web` starts and repeat this step whenever Compose recreates
    `web`. Save the address in the deployment environment.
@@ -37,7 +37,7 @@ and upgrades default to off. Before enabling discovery on a self-hosted site:
    docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q web)"
    ```
 
-3. Keep `CONCORD_FEDERATION=off` and recreate the API to apply the origin and
+3. Keep `WERKLI_FEDERATION=off` and recreate the API to apply the origin and
    proxy settings. A restart keeps the old environment. Reload Nginx so it
    resolves the new API address.
 
@@ -49,7 +49,7 @@ and upgrades default to off. Before enabling discovery on a self-hosted site:
 4. Visit workspace settings through the public host as a Product workspace
    administrator. Check the HTTPS origin and trusted proxy under Fediverse
    discovery. A failed check blocks activation. Only after both checks pass,
-   set `CONCORD_FEDERATION=self-hosted` and repeat both commands in step 3
+   set `WERKLI_FEDERATION=self-hosted` and repeat both commands in step 3
    with discovery enabled.
 5. Have a maintainer choose a permanent handle in a Public workspace and
    enable discovery. From outside the proxy, request
@@ -165,6 +165,25 @@ image and digests with the deployment configuration. Run the
 [journal check](runner-host.md#upgrade-or-restore) before starting dispatch.
 Never initialize a fresh journal to replace missing replay records.
 
+## Concord cutover
+
+Run this once for the original Compose installation with PostgreSQL 19 and local socket trust. Keep the Compose project name, volume names, mount paths and public origin. A different project can start with empty volumes. Keep the old Compose files and `.env` offline with the old release.
+
+1. Follow [Upgrade and rollback](#upgrade-and-rollback) through the cold backup with the old files. Use `-U concord -d concord` for the pending request check. Pause webhook senders and personal runners. Ask users to save edits and reload each open tab after the upgrade. Browser drafts stay on the original origin.
+2. Verify the backup and the existing `postgres-data` volume. With traffic blocked, run `docker compose up -d --wait postgres` using the old configuration. If `CONCORD_DB_PASSWORD` is absent or uses the old default, run `docker compose exec postgres psql -U concord -d postgres`, then `\password concord`. Store a fresh `openssl rand -hex 32` value in the password manager for the next step. Use SCRAM authentication.
+3. Run the candidate's [rename script](../scripts/rename-concord.sql) with the old Compose files:
+
+   ```sh
+   docker compose exec -T postgres psql -X -U concord -d postgres < scripts/rename-concord.sql
+   docker compose stop postgres
+   ```
+
+   The script uses a temporary local superuser to rename the database and its owner together. Check for the final `DROP ROLE`. On any error, stop and restore the cold backup before retrying.
+
+4. In a private copy of `.env`, rename each `CONCORD_` setting to `WERKLI_`. Check for duplicate keys and update variable references in overrides and service environments. Preserve all secret values, including the repository encryption key. Set `WERKLI_DB_PASSWORD` to the current password and `WERKLI_IMAGE_TAG` to the candidate commit. Remove the old image prefix override or point it at the matching Werkli images. Install the candidate Compose files and the edited `.env` with mode 600.
+5. Pull the four application images. Start PostgreSQL and check `docker compose exec postgres psql -h 127.0.0.1 -W -U werkli -d werkli -c 'SELECT count(*) FROM workspaces'` against the previous workspace count. Resume the upgrade below at the stores and schema migration. Use the same backup for rollback.
+6. Before reopening traffic, update runners and rebuild and pin command guest images for `WERKLI_SECRET_FILE` and `WERKLI_DESTINATION_*`. Update external commands that read these variables. Replace the ACP executable and client settings with `werkli-acp` and `WERKLI_*`. Refresh MCP discovery for `werkli-mcp` and the `werkli` namespace. Change Schedule senders to `X-Werkli-Timestamp`, `X-Werkli-Delivery` and `X-Werkli-Signature`. Keep existing signing keys and valid access tokens. Users must sign in again because the session cookie changed.
+
 ## Upgrade and rollback
 
 Before upgrading, record each open Workbench thread ID, parked task ID,
@@ -178,7 +197,7 @@ project, environment and profiles as the running installation.
 
 ```sh
 docker compose stop worker
-docker compose exec -T postgres psql -U concord -d concord -c \
+docker compose exec -T postgres psql -U werkli -d werkli -c \
   'SELECT id, thread_id, actor_id, created_at FROM workbench_forge_requests WHERE receipt IS NULL'
 docker compose --profile penpot stop
 ```

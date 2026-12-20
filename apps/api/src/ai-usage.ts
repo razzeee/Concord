@@ -1,11 +1,11 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import type { AiUsageResponse } from "@concord/contracts";
+import type { AiUsageResponse } from "@werkli/contracts";
 import {
   aiUsageCalls as calls,
   analysisSessions,
   interactiveThreads,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 
 export async function readAiUsage(
   db: ReturnType<typeof createDatabase>["db"],

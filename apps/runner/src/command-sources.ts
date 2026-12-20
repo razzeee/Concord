@@ -26,7 +26,7 @@ import {
   type CommandSourceDescriptor,
   type CommandSourcePreparation,
   type CommandExecutionRequest,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 import {
   CommandSourceDeadline,

@@ -113,7 +113,7 @@ export class JsonRpcTransport {
     if (!this.stderr || this.stderr.writableEnded || this.stderr.destroyed) {
       return;
     }
-    this.stderr.write(`[concord-acp] ${message}\n`);
+    this.stderr.write(`[werkli-acp] ${message}\n`);
   }
 
   sendRaw(payload: Record<string, unknown>): void {
@@ -154,7 +154,7 @@ export class JsonRpcTransport {
     method: string,
     params?: unknown,
   ): { id: string; promise: Promise<unknown> } {
-    const id = `concord-req-${this.nextOutgoingId++}`;
+    const id = `werkli-req-${this.nextOutgoingId++}`;
     const promise = new Promise<unknown>((resolve, reject) => {
       this.pendingOutgoing.set(id, { resolve, reject });
     });

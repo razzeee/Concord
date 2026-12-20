@@ -8,9 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import { parsePatchFiles } from "@pierre/diffs";
-import { defaultDiffPreferences } from "@concord/contracts";
+import { defaultDiffPreferences } from "@werkli/contracts";
 import { useQueryClient } from "@tanstack/react-query";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { DiffSettingsMenu } from "@/components/diff-settings-menu";
 import { FindingEvidence } from "@/components/finding-evidence";
 import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
@@ -312,11 +312,11 @@ export default function UnifiedDiffViewer({
   const containerRef = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
   const client = useQueryClient();
-  const preferencesQuery = concord.useGetApiAccountDiffPreferences();
-  const savePreferences = concord.usePatchApiAccountDiffPreferences({
+  const preferencesQuery = werkli.useGetApiAccountDiffPreferences();
+  const savePreferences = werkli.usePatchApiAccountDiffPreferences({
     mutation: {
       onSuccess: async (preferences) => {
-        const queryKey = concord.getGetApiAccountDiffPreferencesQueryKey();
+        const queryKey = werkli.getGetApiAccountDiffPreferencesQueryKey();
         await client.cancelQueries({ queryKey });
         client.setQueryData(queryKey, preferences);
       },

@@ -1,9 +1,9 @@
-import type { Command, WorkbenchCapture } from "@concord/contracts";
+import type { Command, WorkbenchCapture } from "@werkli/contracts";
 import {
   commandRequests,
   workbenchCommandGrants,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { matchesRecordedRequest } from "./workbench-capture.js";
 

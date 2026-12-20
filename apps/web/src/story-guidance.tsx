@@ -1,4 +1,4 @@
-import type { ContextDraft } from "@concord/contracts";
+import type { ContextDraft } from "@werkli/contracts";
 import { gitForgeDisplayName } from "@/lib/git-forge";
 
 export function draftTypeLabel(draft: ContextDraft) {

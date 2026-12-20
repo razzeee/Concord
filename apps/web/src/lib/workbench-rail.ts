@@ -43,7 +43,7 @@ export function workbenchSeenStorageKey(
   userId: string,
   workspaceId: string,
 ): string {
-  return `concord.workbench.seen.v1:${userId}:${workspaceId}`;
+  return `werkli.workbench.seen.v1:${userId}:${workspaceId}`;
 }
 
 export function findLinkedStory(

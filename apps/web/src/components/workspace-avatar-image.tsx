@@ -1,4 +1,4 @@
-import { getGetApiWorkspacesWorkspaceIdAvatarsIdentityUrl } from "@/api/generated/concord";
+import { getGetApiWorkspacesWorkspaceIdAvatarsIdentityUrl } from "@/api/generated/werkli";
 import { AvatarImage } from "@/components/ui/avatar";
 
 export function WorkspaceAvatarImage({

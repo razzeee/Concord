@@ -3,7 +3,7 @@ import {
   WORKBENCH_MAX_IMAGE_BYTES,
   WORKBENCH_MAX_IMAGES_PER_MESSAGE,
   WORKBENCH_MAX_TOTAL_IMAGE_BYTES,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   mergeStagedWorkbenchImages,
   stageWorkbenchImageFiles,

@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
-import { recordAudit } from "@concord/audit";
-import { loadWorkspaceAccess } from "@concord/auth";
+import { recordAudit } from "@werkli/audit";
+import { loadWorkspaceAccess } from "@werkli/auth";
 import {
   personalRunners as runners,
   organizations,
@@ -14,7 +14,7 @@ import {
   personalRunnerPreferences as preferences,
   users,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   and,
   eq,
@@ -27,7 +27,7 @@ import {
   sql,
   inArray,
 } from "drizzle-orm";
-import { canManageOrganization, decideWorkspaceAction } from "@concord/policy";
+import { canManageOrganization, decideWorkspaceAction } from "@werkli/policy";
 import {
   type pairRunnerSchema,
   type RunnerSettings,
@@ -37,7 +37,7 @@ import {
   type organizationRunnerAccessSchema,
   runnerPulseSchema,
   type runnerLeaseSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type { FastifyInstance } from "fastify";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { z } from "zod";

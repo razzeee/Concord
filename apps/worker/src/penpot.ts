@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { and, asc, eq, gt, lte } from "drizzle-orm";
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import {
   idSchema,
   penpotSynchronizationJobSchema,
   type PenpotSynchronizationJob,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   createDatabase,
   jobOutbox,
@@ -15,10 +15,10 @@ import {
   penpotWebhookDeliveries,
   workspaces,
   workspaceAvailable,
-} from "@concord/database";
+} from "@werkli/database";
 import type { PgBoss } from "pg-boss";
-import { decryptRepositoryCredential } from "@concord/git";
-import type { PenpotProvider, PenpotSnapshot } from "@concord/penpot";
+import { decryptRepositoryCredential } from "@werkli/git";
+import type { PenpotProvider, PenpotSnapshot } from "@werkli/penpot";
 import { createPenpotQueues } from "./queue-bootstrap.js";
 import { work } from "./work.js";
 

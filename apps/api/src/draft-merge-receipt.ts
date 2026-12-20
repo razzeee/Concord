@@ -2,7 +2,7 @@ import {
   draftMergeReceiptSchema,
   followUpStoryPath,
   workbenchStorySelectionSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   auditEvents,
   contextIndexRuns,
@@ -11,7 +11,7 @@ import {
   repositoryConnections,
   repositoryRevisions,
   type createDatabase,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   and,
   desc,

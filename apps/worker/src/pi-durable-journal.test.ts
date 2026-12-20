@@ -7,11 +7,8 @@ import {
   migrateDatabase,
   users,
   workspaces,
-} from "@concord/database";
-import {
-  createModels,
-  createPiDurableDriver,
-} from "@concord/agents/pi-durable";
+} from "@werkli/database";
+import { createModels, createPiDurableDriver } from "@werkli/agents/pi-durable";
 import { createPiDurableJournal } from "./pi-durable-journal.js";
 
 const url = process.env.TEST_DATABASE_URL;

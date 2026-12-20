@@ -3,7 +3,7 @@ import {
   type BulkStoryEdit,
   type ContextArtifact,
   type DraftArtifactInput,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 export function editableSections(markdown: string) {

@@ -1,4 +1,4 @@
-import type { WorkbenchThreadSummary } from "@concord/contracts";
+import type { WorkbenchThreadSummary } from "@werkli/contracts";
 
 export function canReadTranscript(
   thread: Pick<

@@ -3,18 +3,18 @@ import {
   readInteractiveEntryContext,
   redactToolSecrets,
   type InteractiveThreadView,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   sanitizeRunnerText,
   type InteractiveTranscriptItem,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   runnerEvents,
   personalRunners,
   workbenchQuestionHistory as questions,
   type createDatabase,
   type interactiveThreads,
-} from "@concord/database";
+} from "@werkli/database";
 import { and, eq, gt, isNotNull, isNull, lt } from "drizzle-orm";
 import { getActiveWorkbenchProfileId } from "./interactive-workbench.js";
 import { hasPendingTurn, latestRunnerEvent } from "./runner-turns.js";

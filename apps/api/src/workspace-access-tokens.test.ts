@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import {
   auditEvents,
   createDatabase,
   interactiveThreads,
+  mcpTokens,
   migrateDatabase,
   users,
   workspaceAccessTokens,
@@ -16,12 +17,12 @@ import {
   workspaceSchedules,
   workspaceScheduleRuns,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   bootstrapAdministrator,
   createSession,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import { createApp } from "./app.js";
 import { authenticateWorkspaceAccessToken } from "./workspace-access-token-auth.js";
 
@@ -133,7 +134,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
     });
     expect(createRes.statusCode).toBe(201);
     const created = createRes.json();
-    expect(created.secret).toMatch(/^concord_pat_[0-9a-f]{48}$/);
+    expect(created.secret).toMatch(/^werkli_pat_[0-9a-f]{48}$/);
     expect(created.token).toMatchObject({
       workspaceId,
       userId: engineerId,
@@ -287,167 +288,191 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
     });
   });
 
-  test("workbench read endpoints and SSE stream accept workbench:read PATs, update lastUsedAt, and preserve MCP tokens", async () => {
-    const patRes = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/access-tokens`,
-      headers: { cookie: engineerCookie },
-      payload: {
-        name: "Read Only Bridge",
-        scopes: ["workbench:read"],
-      },
-    });
-    expect(patRes.statusCode).toBe(201);
-    const pat = patRes.json();
+  test.each(["concord", "werkli"])(
+    "workbench read endpoints and SSE stream accept %s PATs, update lastUsedAt, and preserve MCP tokens",
+    async (brand) => {
+      const patRes = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/access-tokens`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          name: "Read Only Bridge",
+          scopes: ["workbench:read"],
+        },
+      });
+      expect(patRes.statusCode).toBe(201);
+      const pat = patRes.json();
 
-    const mcpTokenRes = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp/tokens`,
-      headers: { cookie: engineerCookie },
-      payload: { name: "Existing MCP" },
-    });
-    expect(mcpTokenRes.statusCode).toBe(201);
-    const mcpSecret: string = mcpTokenRes.json().secret;
+      const mcpTokenRes = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp/tokens`,
+        headers: { cookie: engineerCookie },
+        payload: { name: "Existing MCP" },
+      });
+      expect(mcpTokenRes.statusCode).toBe(201);
+      const mcp = mcpTokenRes.json();
+      const mcpSecret: string = mcp.secret.replace(/^werkli_/, `${brand}_`);
+      if (brand === "concord") {
+        pat.secret = pat.secret.replace(/^werkli_/, "concord_");
+        await database.db
+          .update(workspaceAccessTokens)
+          .set({
+            tokenHash: createHash("sha256").update(pat.secret).digest("hex"),
+            tokenPrefix: pat.secret.slice(0, 18),
+          })
+          .where(eq(workspaceAccessTokens.id, pat.token.id));
+        await database.db
+          .update(mcpTokens)
+          .set({
+            tokenHash: createHash("sha256").update(mcpSecret).digest("hex"),
+          })
+          .where(eq(mcpTokens.id, mcp.token.id));
+      }
 
-    const mcpOk = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { authorization: `Bearer ${mcpSecret}` },
-      payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
-    });
-    expect(mcpOk.statusCode).toBe(200);
+      const mcpOk = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { authorization: `Bearer ${mcpSecret}` },
+        payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+      });
+      expect(mcpOk.statusCode).toBe(200);
 
-    const mcpOnWorkbench = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/workbench/threads`,
-      headers: { authorization: `Bearer ${mcpSecret}` },
-    });
-    expect(mcpOnWorkbench.statusCode).toBe(401);
-
-    const patOnMcp = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { authorization: `Bearer ${pat.secret}` },
-      payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
-    });
-    expect(patOnMcp.statusCode).toBe(401);
-
-    const patOnTokenMgmt = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/access-tokens`,
-      headers: { authorization: `Bearer ${pat.secret}` },
-    });
-    expect(patOnTokenMgmt.statusCode).toBe(401);
-
-    const tempDir = await mkdtemp(join(tmpdir(), "concord-pat-thread-"));
-    try {
-      const [profile] = await database.db
-        .insert(workspaceAgentProfiles)
-        .values({
-          workspaceId,
-          scope: "workspace_bot",
-          name: "PAT Test Bot",
-          provider: "openai",
-          model: "gpt-4o-mini",
-          enabled: true,
-          createdByUserId: ownerId,
-        })
-        .returning();
-
-      const [thread] = await database.db
-        .insert(interactiveThreads)
-        .values({
-          workspaceId,
-          createdByUserId: engineerId,
-          agentProfileId: profile!.id,
-          title: "PAT Readable Thread",
-          branch: "concord/pat-test",
-          baseBranch: "main",
-          baseRevision: "0".repeat(40),
-          worktreePath: tempDir,
-          storagePath: join(tempDir, "storage"),
-          status: "active",
-        })
-        .returning();
-
-      const listThreadsRes = await app.inject({
+      const mcpOnWorkbench = await app.inject({
         method: "GET",
         url: `/api/workspaces/${workspaceId}/workbench/threads`,
-        headers: { authorization: `Bearer ${pat.secret}` },
+        headers: { authorization: `Bearer ${mcpSecret}` },
       });
-      expect(listThreadsRes.statusCode).toBe(200);
-      expect(
-        listThreadsRes.json().some((t: { id: string }) => t.id === thread!.id),
-      ).toBe(true);
+      expect(mcpOnWorkbench.statusCode).toBe(401);
 
-      const skillsRes = await app.inject({
+      const patOnMcp = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { authorization: `Bearer ${pat.secret}` },
+        payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+      });
+      expect(patOnMcp.statusCode).toBe(401);
+
+      const patOnTokenMgmt = await app.inject({
         method: "GET",
-        url: `/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}/skills`,
+        url: `/api/workspaces/${workspaceId}/access-tokens`,
         headers: { authorization: `Bearer ${pat.secret}` },
       });
-      expect(skillsRes.statusCode).toBe(200);
-      expect(Array.isArray(skillsRes.json())).toBe(true);
+      expect(patOnTokenMgmt.statusCode).toBe(401);
 
-      const agentsRes = await app.inject({
-        method: "GET",
-        url: `/api/workspaces/${workspaceId}/agents`,
-        headers: { authorization: `Bearer ${pat.secret}` },
-      });
-      expect(agentsRes.statusCode).toBe(200);
+      const tempDir = await mkdtemp(join(tmpdir(), "concord-pat-thread-"));
+      try {
+        const [profile] = await database.db
+          .insert(workspaceAgentProfiles)
+          .values({
+            workspaceId,
+            scope: "workspace_bot",
+            name: "PAT Test Bot",
+            provider: "openai",
+            model: "gpt-4o-mini",
+            enabled: true,
+            createdByUserId: ownerId,
+          })
+          .returning();
 
-      const agentModelsRes = await app.inject({
-        method: "GET",
-        url: `/api/workspaces/${workspaceId}/agents/models`,
-        headers: { authorization: `Bearer ${pat.secret}` },
-      });
-      expect(agentModelsRes.statusCode).toBe(401);
+        const [thread] = await database.db
+          .insert(interactiveThreads)
+          .values({
+            workspaceId,
+            createdByUserId: engineerId,
+            agentProfileId: profile!.id,
+            title: "PAT Readable Thread",
+            branch: "concord/pat-test",
+            baseBranch: "main",
+            baseRevision: "0".repeat(40),
+            worktreePath: tempDir,
+            storagePath: join(tempDir, "storage"),
+            status: "active",
+          })
+          .returning();
 
-      const detailRes = await app.inject({
-        method: "GET",
-        url: `/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}`,
-        headers: { authorization: `Bearer ${pat.secret}` },
-      });
-      expect(detailRes.statusCode).toBe(200);
-      expect(detailRes.json().thread.id).toBe(thread!.id);
-      const milestones = await fetch(
-        `${address}/api/workspaces/${workspaceId}/workbench/milestones/thread/${thread!.id}`,
-        { headers: { authorization: `Bearer ${pat.secret}` } },
-      );
-      expect(milestones.status).toBe(403);
-
-      const imageRes = await app.inject({
-        method: "GET",
-        url: `/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}/entries/missing-entry/images/0`,
-        headers: { authorization: `Bearer ${pat.secret}` },
-      });
-      expect(imageRes.statusCode).toBe(404);
-
-      const abortController = new AbortController();
-      const sseRes = await fetch(
-        `${address}/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}/stream`,
-        {
+        const listThreadsRes = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads`,
           headers: { authorization: `Bearer ${pat.secret}` },
-          signal: abortController.signal,
-        },
-      );
-      expect(sseRes.status).toBe(200);
-      expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
-      const reader = sseRes.body!.getReader();
-      const firstChunk = await reader.read();
-      const text = new TextDecoder().decode(firstChunk.value);
-      expect(text).toContain("event: update");
-      abortController.abort();
+        });
+        expect(listThreadsRes.statusCode).toBe(200);
+        expect(
+          listThreadsRes
+            .json()
+            .some((t: { id: string }) => t.id === thread!.id),
+        ).toBe(true);
 
-      const [tokenRow] = await database.db
-        .select()
-        .from(workspaceAccessTokens)
-        .where(eq(workspaceAccessTokens.id, pat.token.id))
-        .limit(1);
-      expect(tokenRow?.lastUsedAt).not.toBeNull();
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  });
+        const skillsRes = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}/skills`,
+          headers: { authorization: `Bearer ${pat.secret}` },
+        });
+        expect(skillsRes.statusCode).toBe(200);
+        expect(Array.isArray(skillsRes.json())).toBe(true);
+
+        const agentsRes = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/agents`,
+          headers: { authorization: `Bearer ${pat.secret}` },
+        });
+        expect(agentsRes.statusCode).toBe(200);
+
+        const agentModelsRes = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/agents/models`,
+          headers: { authorization: `Bearer ${pat.secret}` },
+        });
+        expect(agentModelsRes.statusCode).toBe(401);
+
+        const detailRes = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}`,
+          headers: { authorization: `Bearer ${pat.secret}` },
+        });
+        expect(detailRes.statusCode).toBe(200);
+        expect(detailRes.json().thread.id).toBe(thread!.id);
+        const milestones = await fetch(
+          `${address}/api/workspaces/${workspaceId}/workbench/milestones/thread/${thread!.id}`,
+          { headers: { authorization: `Bearer ${pat.secret}` } },
+        );
+        expect(milestones.status).toBe(403);
+
+        const imageRes = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}/entries/missing-entry/images/0`,
+          headers: { authorization: `Bearer ${pat.secret}` },
+        });
+        expect(imageRes.statusCode).toBe(404);
+
+        const abortController = new AbortController();
+        const sseRes = await fetch(
+          `${address}/api/workspaces/${workspaceId}/workbench/threads/${thread!.id}/stream`,
+          {
+            headers: { authorization: `Bearer ${pat.secret}` },
+            signal: abortController.signal,
+          },
+        );
+        expect(sseRes.status).toBe(200);
+        expect(sseRes.headers.get("content-type")).toContain(
+          "text/event-stream",
+        );
+        const reader = sseRes.body!.getReader();
+        const firstChunk = await reader.read();
+        const text = new TextDecoder().decode(firstChunk.value);
+        expect(text).toContain("event: update");
+        abortController.abort();
+
+        const [tokenRow] = await database.db
+          .select()
+          .from(workspaceAccessTokens)
+          .where(eq(workspaceAccessTokens.id, pat.token.id))
+          .limit(1);
+        expect(tokenRow?.lastUsedAt).not.toBeNull();
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
 
   async function subscriber() {
     const response = await fetch(

@@ -4,7 +4,7 @@ To connect a workspace, follow [Penpot setup](integrations.md#penpot). To test a
 
 ## Run
 
-Install Docker with Compose, Bash, and tar. The script creates the account, design file, databases, and artifact volume. Each run deletes and recreates the reserved `concord-penpot-acceptance` project. Run one copy at a time.
+Install Docker with Compose, Bash, and tar. The script creates the account, design file, databases, and artifact volume. Each run deletes and recreates the reserved `werkli-penpot-acceptance` project. Run one copy at a time.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -23,7 +23,7 @@ The script removes its deployment on success or failure unless you ask to keep i
 PENPOT_ACCEPTANCE_KEEP=1 bash scripts/penpot-acceptance.sh
 
 # Inspect service status. Logs and database contents can contain test credentials.
-docker compose -p concord-penpot-acceptance -f compose.penpot-test.yaml ps
+docker compose -p werkli-penpot-acceptance -f compose.penpot-test.yaml ps
 
 # Remove only this reserved project and its volumes.
 bash scripts/penpot-acceptance.sh down
@@ -35,7 +35,7 @@ Retaining the deployment leaves Penpot, the databases, Redis, and an idle Node r
 
 - The stack publishes no host ports. Neither PostgreSQL service is reachable through port 55439.
 - `concord-penpot-test-db` belongs to the separate database integration suites. This runner never connects to, truncates, stops, or removes it.
-- All service, network and volume names belong to `concord-penpot-acceptance`. Cleanup does not use Docker prune or the normal `compose.yaml`; unrelated `backend-*` containers are untouched.
+- All service, network and volume names belong to `werkli-penpot-acceptance`. Cleanup does not use Docker prune or the normal `compose.yaml`; unrelated `backend-*` containers are untouched.
 - Penpot backend, frontend, and exporter use the same image tag. Backend and exporter share Redis; Penpot and Werkli have separate PostgreSQL 19 databases. Werkli applies the checked-in baseline.
 - Flags enable registration, password login, access tokens and webhooks. The optional Penpot admin console and telemetry are disabled. Email verification and secure cookies are disabled for this private HTTP deployment.
 - The public URI is `http://penpot-frontend:8080`. Native callbacks go to `http://receiver:3000` on the project network.
@@ -44,7 +44,7 @@ Retaining the deployment leaves Penpot, the databases, Redis, and an idle Node r
 
 ## Provisioning protocol
 
-The runner uses JSON RPC at `/api/main/methods/<method>`, with `Accept: application/json`, `Content-Type: application/json`, and `X-Client: concord`.
+The runner uses JSON RPC at `/api/main/methods/<method>`, with `Accept: application/json`, `Content-Type: application/json`, and `X-Client: werkli`.
 
 1. `prepare-register-profile`, `register-profile`, and `login-with-password` create a random test account and obtain its session cookie.
 2. `create-access-token` creates a real PAT. Subsequent calls authenticate with `Authorization: Token <PAT>`.

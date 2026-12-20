@@ -1,5 +1,5 @@
-import { withRepositoryVerification } from "@concord/auth";
-import { createDatabase, jobOutbox } from "@concord/database";
+import { withRepositoryVerification } from "@werkli/auth";
+import { createDatabase, jobOutbox } from "@werkli/database";
 import { eq } from "drizzle-orm";
 import { processGapScan } from "../../worker/src/gap-scans.ts";
 

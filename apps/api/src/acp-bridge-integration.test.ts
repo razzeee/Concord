@@ -29,22 +29,22 @@ import {
   consumeSseStream,
   createAcpBridge,
   type InteractiveThreadView,
-} from "@concord/acp-bridge";
+} from "@werkli/acp-bridge";
 import {
   bootstrapAdministrator,
   createSession,
   sessionCookieName,
-} from "@concord/auth";
-import { recordCommandRequest } from "@concord/commands";
-import { scheduleDispatchToken } from "@concord/commands/protocol";
-import { readInteractivePendingQuestions } from "@concord/agents/interactive";
+} from "@werkli/auth";
+import { recordCommandRequest } from "@werkli/commands";
+import { scheduleDispatchToken } from "@werkli/commands/protocol";
+import { readInteractivePendingQuestions } from "@werkli/agents/interactive";
 import {
   commandLimits,
   commandRequestSchema,
   defaultRunnerSettings,
   runnerTurnSchema,
   workbenchReportPageSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   analysisSessionAttempts,
   analysisSessions,
@@ -68,8 +68,8 @@ import {
   workspaceAgentProfiles,
   workspaceMemberships,
   workspaces,
-} from "@concord/database";
-import { encryptRepositoryCredential } from "@concord/git";
+} from "@werkli/database";
+import { encryptRepositoryCredential } from "@werkli/git";
 import { createApp } from "./app.js";
 import { completedApplicationIndex } from "./application-index.test-support.js";
 import { prepareWorkbenchFile } from "./workbench-files.js";
@@ -138,7 +138,7 @@ function createProtocolDriver(
   };
 }
 
-describe.skipIf(!url)("concord-acp live API integration", () => {
+describe.skipIf(!url)("werkli-acp live API integration", () => {
   const encryptionKey = Buffer.alloc(32, 9).toString("base64");
   const database = createDatabase(url ?? "postgres://unused@localhost/unused");
   let app: Awaited<ReturnType<typeof createApp>>;
@@ -191,9 +191,9 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
   beforeAll(async () => {
     await migrateDatabase(url!);
 
-    tempDir = await mkdtemp(join(tmpdir(), "concord-acp-e2e-"));
-    prevWorktreeRoot = process.env.CONCORD_WORKTREE_ROOT;
-    process.env.CONCORD_WORKTREE_ROOT = join(tempDir, "worktrees-root");
+    tempDir = await mkdtemp(join(tmpdir(), "werkli-acp-e2e-"));
+    prevWorktreeRoot = process.env.WERKLI_WORKTREE_ROOT;
+    process.env.WERKLI_WORKTREE_ROOT = join(tempDir, "worktrees-root");
 
     const forgeRoot = join(tempDir, "forge");
     const seedRepo = join(tempDir, "seed");
@@ -637,9 +637,9 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       );
     }
     if (prevWorktreeRoot === undefined) {
-      delete process.env.CONCORD_WORKTREE_ROOT;
+      delete process.env.WERKLI_WORKTREE_ROOT;
     } else {
-      process.env.CONCORD_WORKTREE_ROOT = prevWorktreeRoot;
+      process.env.WERKLI_WORKTREE_ROOT = prevWorktreeRoot;
     }
     await database.pool.end();
     if (tempDir) {
@@ -734,7 +734,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         title: "Teammate investigation",
         updatedAt: "2020-01-01T00:00:00.000Z",
         _meta: {
-          concord: {
+          werkli: {
             workspaceId,
             threadNumber: older.number,
             createdBy: { id: teammateUserId, name: "ACP Teammate" },
@@ -873,7 +873,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       driver.send({
         jsonrpc: "2.0",
         id: ++id,
-        method: "_concord/read_report",
+        method: "_werkli/read_report",
         params: { sessionId: threadId, attachmentId, textOffset },
       });
       return driver.waitForMessage((message) => message.id === id);
@@ -1121,9 +1121,9 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         const child = spawn(process.execPath, [cliPath], {
           env: {
             ...process.env,
-            CONCORD_URL: serverUrl,
-            CONCORD_WORKSPACE_ID: workspaceId,
-            CONCORD_TOKEN: writePatSecret,
+            WERKLI_URL: serverUrl,
+            WERKLI_WORKSPACE_ID: workspaceId,
+            WERKLI_TOKEN: writePatSecret,
           },
           stdio: ["pipe", "pipe", "inherit"],
         });
@@ -1264,7 +1264,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
             sessionId: threadId,
             update: {
               sessionUpdate: "user_message_chunk",
-              _meta: { concord: { author: { id: authorId } } },
+              _meta: { werkli: { author: { id: authorId } } },
             },
           });
         }
@@ -1534,7 +1534,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     }
   }, 15_000);
 
-  test("verifies end-to-end command approval (allow_always) and no-approve fallback through concord-acp against live Werkli API", async () => {
+  test("verifies end-to-end command approval (allow_always) and no-approve fallback through werkli-acp against live Werkli API", async () => {
     const sha256 = (value: string) =>
       createHash("sha256").update(value).digest("hex");
 
@@ -1754,7 +1754,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     }
   });
 
-  test("verifies end-to-end parked question resolution via elicitation/create through concord-acp against live Werkli API", async () => {
+  test("verifies end-to-end parked question resolution via elicitation/create through werkli-acp against live Werkli API", async () => {
     llmMode = "question";
     const driver = createBridgeDriver({
       url: serverUrl,
@@ -1913,8 +1913,8 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
             PATH: process.env.PATH,
             TMPDIR: tempDir,
             XDG_STATE_HOME: tempDir,
-            CONCORD_RUNNER_MODEL: "gpt-4o-mini",
-            CONCORD_RUNNER_MODEL_URL: `http://127.0.0.1:${address.port}/v1`,
+            WERKLI_RUNNER_MODEL: "gpt-4o-mini",
+            WERKLI_RUNNER_MODEL_URL: `http://127.0.0.1:${address.port}/v1`,
           },
         },
       );
@@ -3043,7 +3043,7 @@ StatementSync.prototype.run = function (...args) {
           sessionId: threadId,
           update: {
             content: { text },
-            _meta: { concord: { author: { id: teammateUserId } } },
+            _meta: { werkli: { author: { id: teammateUserId } } },
           },
         })),
       );
@@ -3054,14 +3054,14 @@ StatementSync.prototype.run = function (...args) {
   });
 
   test.skipIf(!existsSync(cliPath))(
-    "spawned concord-acp CLI binary connects over real OS stdio to live Werkli API",
+    "spawned werkli-acp CLI binary connects over real OS stdio to live Werkli API",
     async () => {
       const child = spawn(process.execPath, [cliPath], {
         env: {
           PATH: process.env.PATH,
-          CONCORD_URL: serverUrl,
-          CONCORD_WORKSPACE_ID: workspaceId,
-          CONCORD_TOKEN: patSecret,
+          WERKLI_URL: serverUrl,
+          WERKLI_WORKSPACE_ID: workspaceId,
+          WERKLI_TOKEN: patSecret,
         },
         stdio: ["pipe", "pipe", "pipe"],
       });

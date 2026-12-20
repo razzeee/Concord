@@ -1,14 +1,14 @@
 import { renderProjectPage } from "./public-pages.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { idSchema } from "@concord/contracts";
-import { contextVisibility } from "@concord/auth";
+import { idSchema } from "@werkli/contracts";
+import { contextVisibility } from "@werkli/auth";
 import {
   type createDatabase,
   publicProjectRevisions as projects,
   repositoryConnections as connections,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import { protect } from "./public-stories.js";
 
 type Project = typeof projects.$inferSelect;

@@ -1,4 +1,4 @@
-import { commitShaSchema, repositoryFullNameSchema } from "@concord/contracts";
+import { commitShaSchema, repositoryFullNameSchema } from "@werkli/contracts";
 import { z } from "zod";
 import {
   GitForgeRequestError,

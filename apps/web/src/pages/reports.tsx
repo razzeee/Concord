@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate } from "@tanstack/react-router";
-import type { AbuseReport } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import type { AbuseReport } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { AdminNav } from "@/components/admin-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,7 @@ export function ReportPage({
   revision: string;
   target: string;
 }) {
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const [reason, setReason] = useState("");
   const [status, setStatus] = useState("");
   const account = /^\d+$/.test(target);
@@ -38,7 +38,7 @@ export function ReportPage({
   async function send() {
     setStatus("Sending");
     try {
-      await concord.postApiReports({
+      await werkli.postApiReports({
         revision,
         reason: reason.trim(),
         ...(account
@@ -122,7 +122,7 @@ function Report({
     setPending(outcome);
     setFailed(false);
     try {
-      await concord.postApiAdminReportsReportIdDecision(report.id, {
+      await werkli.postApiAdminReportsReportIdDecision(report.id, {
         outcome,
         reason: reason.trim(),
       });
@@ -223,10 +223,10 @@ function Suspensions({ refresh }: { refresh: () => void }) {
   const [filter, setFilter] = useState("");
   const [editing, setEditing] = useState("");
   const [reason, setReason] = useState("");
-  const scopes = concord.useGetApiAdminSuspensions({
+  const scopes = werkli.useGetApiAdminSuspensions({
     query: { gcTime: 0, retry: false, refetchInterval: 10000 },
   });
-  const change = concord.usePostApiAdminSuspensions({
+  const change = werkli.usePostApiAdminSuspensions({
     mutation: {
       gcTime: 0,
       onSuccess: () => {
@@ -375,11 +375,11 @@ export function ReportsPage() {
   const [managing, setManaging] = useState(false);
   const [openOnly, setOpenOnly] = useState(false);
   useDocumentTitle("Reports");
-  const session = concord.useGetApiSession(sessionOptions);
+  const session = werkli.useGetApiSession(sessionOptions);
   const allowed = Boolean(
     session.data?.user.isAdministrator && !session.data.impersonation,
   );
-  const reports = concord.useGetApiAdminReports({
+  const reports = werkli.useGetApiAdminReports({
     query: {
       enabled: allowed,
       gcTime: 0,

@@ -448,7 +448,7 @@ describe("Penpot provider", () => {
           Authorization: "Token private-pat",
           Accept: "application/json",
           "Content-Type": "application/json",
-          "X-Client": "concord",
+          "X-Client": "werkli",
         },
         body: "{}",
       },

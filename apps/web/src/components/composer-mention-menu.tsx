@@ -1,7 +1,7 @@
-import { omitUndefined } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import { omitUndefined } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { CodeMentionItem } from "@concord/contracts";
+import type { CodeMentionItem } from "@werkli/contracts";
 import { Code2Icon, FileTextIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -45,7 +45,7 @@ export function useComposerMentions({
   const activeMention =
     rawMention && rawMention.start !== dismissedStart ? rawMention : null;
 
-  const query = concord.useGetApiWorkspacesWorkspaceIdCodeMentions(
+  const query = werkli.useGetApiWorkspacesWorkspaceIdCodeMentions(
     workspaceId,
     omitUndefined({
       q: activeMention?.query || undefined,

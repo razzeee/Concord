@@ -1,4 +1,4 @@
-import { workbenchClientTransport } from "@concord/contracts";
+import { workbenchClientTransport } from "@werkli/contracts";
 
 export interface BridgeConfig {
   url: string;
@@ -12,17 +12,17 @@ export type ParseConfigResult =
   | { kind: "version"; message: string }
   | { kind: "error"; message: string };
 
-export const BRIDGE_NAME = "concord-acp";
+export const BRIDGE_NAME = "werkli-acp";
 export const BRIDGE_VERSION = "0.0.0";
 
-const USAGE = `Usage: concord-acp [options]
+const USAGE = `Usage: werkli-acp [options]
 
 Connect an ACP v1 client to a Werkli workspace over stdio.
 
 Options:
-  --url <url>                Werkli base URL (or CONCORD_URL)
-  --workspace-id <id>        Werkli workspace ID (or CONCORD_WORKSPACE_ID)
-  --token <token>            Workspace Access Token (or CONCORD_TOKEN)
+  --url <url>                Werkli base URL (or WERKLI_URL)
+  --workspace-id <id>        Werkli workspace ID (or WERKLI_WORKSPACE_ID)
+  --token <token>            Workspace Access Token (or WERKLI_TOKEN)
   -h, --help                 Show this help message
   -v, --version              Show version
 `;
@@ -41,9 +41,9 @@ export function parseBridgeConfig(
   argv: readonly string[],
   env: Record<string, string | undefined>,
 ): ParseConfigResult {
-  let url = env.CONCORD_URL;
-  let workspaceId = env.CONCORD_WORKSPACE_ID;
-  let token = env.CONCORD_TOKEN;
+  let url = env.WERKLI_URL;
+  let workspaceId = env.WERKLI_WORKSPACE_ID;
+  let token = env.WERKLI_TOKEN;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
@@ -66,7 +66,7 @@ export function parseBridgeConfig(
       return next;
     };
 
-    if (flag === "--url" || flag === "--concord-url") {
+    if (flag === "--url" || flag === "--werkli-url") {
       const value = readValue();
       if (value === null) {
         return { kind: "error", message: `Missing value for ${flag}` };
@@ -78,7 +78,7 @@ export function parseBridgeConfig(
         return { kind: "error", message: `Missing value for ${flag}` };
       }
       workspaceId = value;
-    } else if (flag === "--token" || flag === "--concord-token") {
+    } else if (flag === "--token" || flag === "--werkli-token") {
       const value = readValue();
       if (value === null) {
         return { kind: "error", message: `Missing value for ${flag}` };
@@ -93,10 +93,10 @@ export function parseBridgeConfig(
   }
 
   const missing: string[] = [];
-  if (!url?.trim()) missing.push("CONCORD_URL (--url)");
+  if (!url?.trim()) missing.push("WERKLI_URL (--url)");
   if (!workspaceId?.trim())
-    missing.push("CONCORD_WORKSPACE_ID (--workspace-id)");
-  if (!token?.trim()) missing.push("CONCORD_TOKEN (--token)");
+    missing.push("WERKLI_WORKSPACE_ID (--workspace-id)");
+  if (!token?.trim()) missing.push("WERKLI_TOKEN (--token)");
 
   if (missing.length > 0) {
     return {
@@ -109,7 +109,7 @@ export function parseBridgeConfig(
   if (!normalizedUrl) {
     return {
       kind: "error",
-      message: "Invalid CONCORD_URL: use HTTPS, or HTTP on loopback.",
+      message: "Invalid WERKLI_URL: use HTTPS, or HTTP on loopback.",
     };
   }
 

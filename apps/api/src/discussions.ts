@@ -1,12 +1,12 @@
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { loadWorkspaceMembership } from "@concord/auth";
-import { decideWorkspaceAction } from "@concord/policy";
+import { loadWorkspaceMembership } from "@werkli/auth";
+import { decideWorkspaceAction } from "@werkli/policy";
 import {
   idSchema,
   moderateDiscussionSchema,
   postCommentSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   type createDatabase,
   publicStoryRevisions as revisions,
@@ -15,7 +15,7 @@ import {
   commentDecisions as decisions,
   users,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Reader = Pick<Database, "select">;

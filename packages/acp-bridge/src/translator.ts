@@ -154,7 +154,7 @@ export class SessionViewTranslator {
         };
         if (item.author) {
           update._meta = {
-            concord: {
+            werkli: {
               itemId: item.id,
               author: item.author,
             },
@@ -257,7 +257,7 @@ export class SessionViewTranslator {
             text,
           },
           _meta: {
-            concord: {
+            werkli: {
               itemId: item.id,
               system: true,
             },

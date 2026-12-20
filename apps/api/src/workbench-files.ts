@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { withThreadMutation } from "./workbench-thread-lock.js";
 import { workbenchTextPage } from "./workbench-text.js";
-import { idSchema, workbenchAttachmentIdSchema } from "@concord/contracts";
+import { idSchema, workbenchAttachmentIdSchema } from "@werkli/contracts";
 import { Readable } from "node:stream";
 import {
   claimPendingWorkbenchAttachments,

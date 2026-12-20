@@ -32,7 +32,7 @@ async function waitUntil(
 }
 
 test("request_command parks durably across close/reopen and resumes when signaled with command output", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-req-cmd-"));
   const config = { storageDir, model: "fixture", provider: "fixture" };
   const command = {
     executable: "git",
@@ -311,7 +311,7 @@ test.each([false, true])(
 );
 
 test("aborting a Workbench thread while request_command is parked invokes cancelCommand", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-abort-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-req-cmd-abort-"));
   const config = { storageDir, model: "fixture", provider: "fixture" };
   const command = {
     executable: "pnpm",
@@ -398,7 +398,7 @@ test("aborting a Workbench thread while request_command is parked invokes cancel
 
 test("concurrent reset or submit after abort(userB) does not wipe userB's cancelCommand attribution", async () => {
   const storageDir = await mkdtemp(
-    join(tmpdir(), "concord-req-cmd-abort-race-"),
+    join(tmpdir(), "werkli-req-cmd-abort-race-"),
   );
   const config = { storageDir, model: "fixture", provider: "fixture" };
   const command = {
@@ -478,7 +478,7 @@ test.each([false, true])(
   "reopening a parked request_command with openForAbort=%s",
   async (openForAbort) => {
     const storageDir = await mkdtemp(
-      join(tmpdir(), "concord-req-cmd-reconcile-"),
+      join(tmpdir(), "werkli-req-cmd-reconcile-"),
     );
     const config = { storageDir, model: "fixture", provider: "fixture" };
     const command = {
@@ -589,7 +589,7 @@ test.each([false, true])(
 );
 
 test("request_command returns immediately without parking when policy_denied", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-policy-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-req-cmd-policy-"));
   const config = { storageDir, model: "fixture", provider: "fixture" };
   const command = {
     executable: "rm",
@@ -657,7 +657,7 @@ test("request_command returns immediately without parking when policy_denied", a
 });
 
 test("request_command reuses memoized idempotencyKey when interrupted before parking", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-memo-"));
+  const storageDir = await mkdtemp(join(tmpdir(), "werkli-req-cmd-memo-"));
   const config = { storageDir, model: "fixture", provider: "fixture" };
   const command = {
     executable: "git",

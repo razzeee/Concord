@@ -1,24 +1,24 @@
-import { initReporting, flushReporting } from "@concord/reporting/node";
+import { initReporting, flushReporting } from "@werkli/reporting/node";
 import { createApp } from "./app.js";
 import { resolveWorktreeRoot } from "./interactive-workbench.js";
 import { startWorkbenchAttachmentSweeper } from "./workbench-attachments.js";
 import { prepareAgentsViewArchive } from "./agentsview-archive.js";
-import { idSchema } from "@concord/contracts";
+import { idSchema } from "@werkli/contracts";
 import {
   readRunnerCapabilities,
   workbenchNotificationToken,
-} from "@concord/commands/protocol";
+} from "@werkli/commands/protocol";
 import { readGithubSignIn } from "./github-sign-in.js";
 import { readOidcOptions, readOperatorLinks } from "./oidc.js";
-import { createCommandArtifactStore } from "@concord/commands/artifact-store";
-import { createPenpotProvider } from "@concord/penpot";
+import { createCommandArtifactStore } from "@werkli/commands/artifact-store";
+import { createPenpotProvider } from "@werkli/penpot";
 import {
   createGitForgeProvider,
   createRunnerRepositoryDraftPreviewer,
   createRunnerBatchPublisher,
   createRunnerRepositoryResolver,
   createRunnerRepositorySnapshotReader,
-} from "@concord/git";
+} from "@werkli/git";
 
 await initReporting("api");
 const databaseUrl = process.env.DATABASE_URL;
@@ -29,7 +29,7 @@ if (process.env.AGENTSVIEW_WORKSPACE_ID) {
   const workspaceId = idSchema.parse(process.env.AGENTSVIEW_WORKSPACE_ID);
   await prepareAgentsViewArchive(
     databaseUrl,
-    process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees",
+    process.env.WERKLI_WORKTREE_ROOT || "/var/lib/concord-worktrees",
     workspaceId,
   );
 }
@@ -52,16 +52,16 @@ const repositoryDraftPreviewer = createRunnerRepositoryDraftPreviewer(
 );
 const commandArtifacts = createCommandArtifactStore();
 const allowDeterministicFallback =
-  process.env.CONCORD_ALLOW_DETERMINISTIC_ADAPTER === "true";
+  process.env.WERKLI_ALLOW_DETERMINISTIC_ADAPTER === "true";
 const app = await createApp({
   databaseUrl,
   oidc: readOidcOptions(process.env),
   githubSignIn: readGithubSignIn(process.env),
   operatorLinks: readOperatorLinks(process.env),
-  registrationMode: process.env.CONCORD_REGISTRATION_MODE,
-  creationPolicy: process.env.CONCORD_CREATION_POLICY,
-  smtpUrl: process.env.CONCORD_SMTP_URL,
-  smtpFrom: process.env.CONCORD_SMTP_FROM,
+  registrationMode: process.env.WERKLI_REGISTRATION_MODE,
+  creationPolicy: process.env.WERKLI_CREATION_POLICY,
+  smtpUrl: process.env.WERKLI_SMTP_URL,
+  smtpFrom: process.env.WERKLI_SMTP_FROM,
   runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN,
   workbenchNotificationToken: workbenchNotificationToken(
     repositoryEncryptionKey,
@@ -77,8 +77,8 @@ const app = await createApp({
   },
   webOrigin,
   federation: {
-    enabled: process.env.CONCORD_FEDERATION === "self-hosted",
-    trustedProxy: process.env.CONCORD_FEDERATION_PROXY,
+    enabled: process.env.WERKLI_FEDERATION === "self-hosted",
+    trustedProxy: process.env.WERKLI_FEDERATION_PROXY,
   },
   publicApiUrl,
   provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL),

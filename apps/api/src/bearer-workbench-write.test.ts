@@ -25,28 +25,28 @@ import {
   createSession,
   revokeSession,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   createGitForgeProvider,
   encryptRepositoryCredential,
-} from "@concord/git";
-import * as piDurable from "@concord/agents/pi-durable";
-import { recordCommandRequest } from "@concord/commands";
-import { prepareCommandExecution } from "@concord/commands/execution";
-import { commandBodyDigest } from "@concord/commands/protocol";
+} from "@werkli/git";
+import * as piDurable from "@werkli/agents/pi-durable";
+import { recordCommandRequest } from "@werkli/commands";
+import { prepareCommandExecution } from "@werkli/commands/execution";
+import { commandBodyDigest } from "@werkli/commands/protocol";
 import {
   recordCommandSourceDelivery,
   finishCommandSourceDelivery,
   commandPreparationVerificationDigest,
-} from "@concord/commands/source-preparation";
-import { createCommandArtifactStore } from "@concord/commands/artifact-store";
+} from "@werkli/commands/source-preparation";
+import { createCommandArtifactStore } from "@werkli/commands/artifact-store";
 import {
   commandLimits,
   commandRequestSchema,
   commandJobSchema,
   previewFrames,
   workbenchPreviewSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   analysisContinuations,
   analysisSessionAttempts,
@@ -74,7 +74,7 @@ import {
   workspaceMemberships,
   workspaceScheduleRuns,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import { createApp } from "./app.js";
 import { workbenchActions } from "./workbench-actions.js";
 import * as workbench from "./interactive-workbench.js";
@@ -180,8 +180,8 @@ describe.skipIf(!url)(
       await migrateDatabase(url!);
 
       tempRoot = await mkdtemp(join(tmpdir(), "concord-wb-pat-"));
-      prevWorktreeRoot = process.env.CONCORD_WORKTREE_ROOT;
-      process.env.CONCORD_WORKTREE_ROOT = join(tempRoot, "worktrees-root");
+      prevWorktreeRoot = process.env.WERKLI_WORKTREE_ROOT;
+      process.env.WERKLI_WORKTREE_ROOT = join(tempRoot, "worktrees-root");
 
       const forgeRoot = join(tempRoot, "forge");
       const seedRepo = join(tempRoot, "seed");
@@ -486,7 +486,7 @@ describe.skipIf(!url)(
         process.env.TEST_GUEST_INTEGRATIONS === "1"
           ? {
               commandArtifacts: createCommandArtifactStore({
-                CONCORD_ARTIFACT_DIR: join(tempRoot, "artifacts"),
+                WERKLI_ARTIFACT_DIR: join(tempRoot, "artifacts"),
               }),
             }
           : {}),
@@ -563,9 +563,9 @@ describe.skipIf(!url)(
         );
       }
       if (prevWorktreeRoot === undefined) {
-        delete process.env.CONCORD_WORKTREE_ROOT;
+        delete process.env.WERKLI_WORKTREE_ROOT;
       } else {
-        process.env.CONCORD_WORKTREE_ROOT = prevWorktreeRoot;
+        process.env.WERKLI_WORKTREE_ROOT = prevWorktreeRoot;
       }
       if (tempRoot) {
         await rm(tempRoot, { recursive: true, force: true });
@@ -1322,8 +1322,8 @@ describe.skipIf(!url)(
       "publishes the shared guest edit after a collaborator reloads the thread",
       async () => {
         function disableGuestConfiguration() {
-          vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", undefined);
-          vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", undefined);
+          vi.stubEnv("WERKLI_WORKBENCH_GUEST_DIR", undefined);
+          vi.stubEnv("WERKLI_WORKBENCH_GUEST_SHA256", undefined);
         }
         const root = `/api/workspaces/${workspaceId}/workbench/threads`;
         const headers = { cookie: engineerCookie, origin: "http://web.test" };
@@ -1499,7 +1499,7 @@ describe.skipIf(!url)(
         }),
       );
       vi.stubEnv(
-        "CONCORD_GITHUB_APP",
+        "WERKLI_GITHUB_APP",
         JSON.stringify({
           workspaceId,
           repositoryId: 1,
@@ -2818,7 +2818,7 @@ describe.skipIf(!url)(
       const name = "workspace_overview";
       const inherited = {
         name,
-        source: "Concord",
+        source: "Werkli",
         reason: null,
         disabled: false,
       };

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { ScheduleWebhookChange } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import type { ScheduleWebhookChange } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -26,7 +26,7 @@ export function ScheduleWebhook(props: Props) {
 
 function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
   const { data, refetch, error } =
-    concord.useGetApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook(
+    werkli.useGetApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook(
       workspaceId,
       scheduleId,
       { query: { refetchInterval: 5000, gcTime: 0, retry: false } },
@@ -50,14 +50,14 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
   const text = draft?.text ?? fields.join(", ");
   const stale = !!draft && draft.version !== version;
   const endpoint = new URL(
-    concord.getPostApiWebhooksSchedulesWorkspaceIdScheduleIdPreviewUrl(
+    werkli.getPostApiWebhooksSchedulesWorkspaceIdScheduleIdPreviewUrl(
       workspaceId,
       scheduleId,
     ),
     window.location.origin,
   );
   const delivery = new URL(
-    concord.getPostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverUrl(
+    werkli.getPostApiWebhooksSchedulesWorkspaceIdScheduleIdDeliverUrl(
       workspaceId,
       scheduleId,
     ),
@@ -69,7 +69,7 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
     setFailed(false);
     try {
       const result =
-        await concord.postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook(
+        await werkli.postApiWorkspacesWorkspaceIdSchedulesScheduleIdWebhook(
           workspaceId,
           scheduleId,
           action === "select"
@@ -211,12 +211,12 @@ function WebhookSettings({ workspaceId, scheduleId, scheduleActive }: Props) {
               <p>POST a JSON object with up to 32 fields and 64 KiB.</p>
               {!active && <code className="select-all">{endpoint.href}</code>}
               <p>
-                Set X-Concord-Timestamp to Unix seconds within five minutes of
-                now. Set X-Concord-Delivery to a unique ID of up to 128 letters,
+                Set X-Werkli-Timestamp to Unix seconds within five minutes of
+                now. Set X-Werkli-Delivery to a unique ID of up to 128 letters,
                 digits, underscores or hyphens.
               </p>
               <p>
-                Set X-Concord-Signature to the lowercase hex HMAC-SHA256 of{" "}
+                Set X-Werkli-Signature to the lowercase hex HMAC-SHA256 of{" "}
                 <code>
                   {active ? "deliver" : "preview"}.timestamp.deliveryID.rawBody
                 </code>

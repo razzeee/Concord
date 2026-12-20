@@ -1,5 +1,5 @@
 import type { KeyObject } from "node:crypto";
-import { commitShaSchema, repositoryFullNameSchema } from "@concord/contracts";
+import { commitShaSchema, repositoryFullNameSchema } from "@werkli/contracts";
 import { CompactSign } from "jose";
 import { z } from "zod";
 import {

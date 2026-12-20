@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { createSession, sessionCookieName } from "@concord/auth";
-import { createCommandArtifactStore } from "@concord/commands/artifact-store";
+import { createSession, sessionCookieName } from "@werkli/auth";
+import { createCommandArtifactStore } from "@werkli/commands/artifact-store";
 import {
   expireQueuedBrowserChecks,
   prepareCommandExecution,
   finishCommandExecution,
-} from "@concord/commands/execution";
-import { commandBodyDigest } from "@concord/commands/protocol";
+} from "@werkli/commands/execution";
+import { commandBodyDigest } from "@werkli/commands/protocol";
 import {
   commandJobSchema,
   commandResultSchema,
@@ -20,7 +20,7 @@ import {
   draftPreviewExpectation,
   previewScreenshotAction,
   previewScreenshotExpectation,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   createDatabase,
   migrateDatabase,
@@ -36,7 +36,7 @@ import {
   users,
   workspaces,
   workspaceMemberships,
-} from "@concord/database";
+} from "@werkli/database";
 import { createApp } from "./app.js";
 
 const guests = process.env.TEST_GUEST_INTEGRATIONS;
@@ -55,7 +55,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
     await migrateDatabase(url);
     const { db, pool } = createDatabase(url);
     const dir = await mkdtemp(join(tmpdir(), "story-checks-"));
-    const store = createCommandArtifactStore({ CONCORD_ARTIFACT_DIR: dir })!;
+    const store = createCommandArtifactStore({ WERKLI_ARTIFACT_DIR: dir })!;
     const manifest = JSON.stringify({ fixture, requireScreenshot: true });
     let applicationRevision = "b".repeat(40);
     if (guests) {
@@ -545,7 +545,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
                 process.execPath,
                 [join(import.meta.dirname, "../../../tests/guest/signed.mjs")],
                 {
-                  env: { ...process.env, CONCORD_ARTIFACT_DIR: dir },
+                  env: { ...process.env, WERKLI_ARTIFACT_DIR: dir },
                   input: JSON.stringify(body),
                   encoding: "utf8",
                   timeout: 90000,

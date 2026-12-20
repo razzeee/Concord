@@ -18,10 +18,10 @@ import {
   capabilitySchema,
   idSchema,
   type Capability,
-} from "@concord/contracts";
-import type { WorkspaceContextLookup } from "@concord/agents/interactive";
-import { loadWorkspaceAccess } from "@concord/auth";
-import { decideWorkspaceAction } from "@concord/policy";
+} from "@werkli/contracts";
+import type { WorkspaceContextLookup } from "@werkli/agents/interactive";
+import { loadWorkspaceAccess } from "@werkli/auth";
+import { decideWorkspaceAction } from "@werkli/policy";
 import {
   createDatabase,
   applicationIndexRuns,
@@ -30,11 +30,11 @@ import {
   indexedContextArtifacts,
   indexedContextRelationships,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   loadWorkspaceDesignContext,
   type LoadedWorkspaceDesignContext,
-} from "@concord/penpot/design-context";
+} from "@werkli/penpot/design-context";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 

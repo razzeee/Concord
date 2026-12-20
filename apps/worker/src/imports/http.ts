@@ -1,5 +1,5 @@
 import { setTimeout as defaultSleep } from "node:timers/promises";
-import { omitUndefined } from "@concord/contracts";
+import { omitUndefined } from "@werkli/contracts";
 import {
   ExternalResponseTooLargeError,
   fetchPinnedExternalUrl,
@@ -7,7 +7,7 @@ import {
   ImportSecurityError,
   parseRetryAt,
   readBoundedText,
-} from "@concord/git";
+} from "@werkli/git";
 import {
   StoryImportProviderError,
   type ProviderFetchOptions,
@@ -167,4 +167,4 @@ export function createRateLimitedFetcher(
   return { fetchJson };
 }
 
-export { parseNextLink } from "@concord/git";
+export { parseNextLink } from "@werkli/git";

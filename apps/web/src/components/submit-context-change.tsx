@@ -1,13 +1,13 @@
 import { lazy, Suspense, useState, useRef, useEffect } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import {
   omitUndefined,
   contextChangeSchema,
   type ContextPublicationMode,
   type DraftArtifactInput,
-} from "@concord/contracts";
-import { projectStoryMarkdown } from "@concord/context/story";
+} from "@werkli/contracts";
+import { projectStoryMarkdown } from "@werkli/context/story";
 import { Button } from "@/components/ui/button";
 import { SparklesIcon } from "lucide-react";
 import {
@@ -67,7 +67,7 @@ function snapshotStory(input: string) {
 
 async function withSubmissionLock<T>(requestId: string, run: () => Promise<T>) {
   return navigator.locks
-    ? navigator.locks.request(`concord:submission:${requestId}`, run)
+    ? navigator.locks.request(`werkli:submission:${requestId}`, run)
     : run();
 }
 
@@ -78,14 +78,14 @@ export function useSubmissionStatus(
   beforeLookup?: () => void,
 ) {
   const [lookupId] = useState(createUuid);
-  return concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
+  return werkli.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
     workspaceId,
     requestId,
     {
       query: {
         enabled,
         queryKey: [
-          ...concord.getGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestIdQueryKey(
+          ...werkli.getGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestIdQueryKey(
             workspaceId,
             requestId,
           ),
@@ -97,7 +97,7 @@ export function useSubmissionStatus(
           beforeLookup?.();
           return withSubmissionLock(requestId, async () => {
             try {
-              return await concord.getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
+              return await werkli.getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
                 workspaceId,
                 requestId,
                 { signal },
@@ -169,7 +169,7 @@ export function SubmitContextChange({
       authoringOrigin(location.search, artifact.type === "story"),
   });
   const { data: workspace } = useWorkspace(workspaceId);
-  const session = concord.useGetApiSession();
+  const session = werkli.useGetApiSession();
   const user = session.data?.user.email;
   const [selectedInput, setSelectedInput] = useState<string>();
   const [uncertain, setUncertain] = useState(false);
@@ -177,8 +177,8 @@ export function SubmitContextChange({
     uncertain ||
     Boolean(user && submissionPending(workspaceId, user, requestId));
   const [statusMessage, setStatusMessage] = useState("");
-  const preview = concord.usePostApiWorkspacesWorkspaceIdChangesPreview();
-  const rebase = concord.usePostApiWorkspacesWorkspaceIdChangesRebase();
+  const preview = werkli.usePostApiWorkspacesWorkspaceIdChangesPreview();
+  const rebase = werkli.usePostApiWorkspacesWorkspaceIdChangesRebase();
   const [resolutions, setResolutions] = useState<
     Record<string, "current" | "draft">
   >({});
@@ -191,8 +191,8 @@ export function SubmitContextChange({
     existing: boolean;
     artifact: DraftArtifactInput;
   }>();
-  const submit = concord.usePostApiWorkspacesWorkspaceIdChangesSubmit();
-  const review = concord.usePostApiWorkspacesWorkspaceIdChangesAiReviewInput();
+  const submit = werkli.usePostApiWorkspacesWorkspaceIdChangesSubmit();
+  const review = werkli.usePostApiWorkspacesWorkspaceIdChangesAiReviewInput();
   const original = JSON.stringify([
     requestId,
     path,

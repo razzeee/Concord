@@ -6,11 +6,11 @@ import {
   WORKBENCH_MAX_FILES_PER_MESSAGE,
   workbenchUploadedAttachmentSchema,
   type WorkbenchUploadedAttachment,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   deleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentId,
   getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsUrl,
-} from "@/api/generated/concord";
+} from "@/api/generated/werkli";
 import { createUuid } from "./uuid";
 import { isSupportedWorkbenchImageType } from "./workbench-images";
 

@@ -1,13 +1,13 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { commentPolicySchema, type CommentDecision } from "@concord/contracts";
+import { commentPolicySchema, type CommentDecision } from "@werkli/contracts";
 import type { GetApiDiscussionsStoryId200 } from "@/api/generated/models";
 import { Dialog, FormDialogContent } from "@/components/ui/dialog";
 import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,8 +27,8 @@ const policies = {
 };
 
 export default function DiscussionPage({ storyId }: { storyId: string }) {
-  const session = concord.useGetApiSession(sessionOptions);
-  const query = concord.useGetApiDiscussionsStoryId(storyId, {
+  const session = werkli.useGetApiSession(sessionOptions);
+  const query = werkli.useGetApiDiscussionsStoryId(storyId, {
     query: {
       enabled: !!session.data?.user && !session.data.impersonation,
       retry: false,
@@ -36,7 +36,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
       gcTime: 0,
     },
   });
-  const post = concord.usePostApiDiscussionsStoryId();
+  const post = werkli.usePostApiDiscussionsStoryId();
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<string>();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -255,7 +255,7 @@ function Moderation({
   discussion: GetApiDiscussionsStoryId200;
   refresh: () => void;
 }) {
-  const moderate = concord.usePostApiDiscussionsStoryIdModeration();
+  const moderate = werkli.usePostApiDiscussionsStoryIdModeration();
   const [pending, setPending] = useState<{
     title: string;
     change: CommentDecision;

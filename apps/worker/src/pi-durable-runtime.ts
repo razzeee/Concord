@@ -1,21 +1,21 @@
 import { and, eq } from "drizzle-orm";
-import { loadWorkspaceAccess } from "@concord/auth";
-import type { AnalysisSessionJob } from "@concord/contracts";
+import { loadWorkspaceAccess } from "@werkli/auth";
+import type { AnalysisSessionJob } from "@werkli/contracts";
 import type { AnalysisSessionAdapter } from "./service.js";
 import { proposalReviewAdapter } from "./proposal-review.js";
 import {
   createConfiguredModels,
   createPiDurableDriver,
-} from "@concord/agents/pi-durable";
-import { createPiDurableAnalysisAdapter } from "@concord/agents/pi-durable-analysis";
+} from "@werkli/agents/pi-durable";
+import { createPiDurableAnalysisAdapter } from "@werkli/agents/pi-durable-analysis";
 import {
   analysisSessions,
   createDatabase,
   proposalReviewInputs,
   recordProfileUsage,
   workspaceAgentProfiles,
-} from "@concord/database";
-import { decryptRepositoryCredential } from "@concord/git";
+} from "@werkli/database";
+import { decryptRepositoryCredential } from "@werkli/git";
 import { createPiDurableJournal } from "./pi-durable-journal.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];

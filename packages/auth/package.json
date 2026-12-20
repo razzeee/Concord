@@ -1,5 +1,5 @@
 {
-  "name": "@concord/auth",
+  "name": "@werkli/auth",
   "version": "0.0.0",
   "type": "module",
   "exports": {
@@ -19,9 +19,9 @@
     "bootstrap": "tsx src/bootstrap.ts"
   },
   "dependencies": {
-    "@concord/contracts": "workspace:*",
-    "@concord/database": "workspace:*",
-    "@concord/git": "workspace:*",
+    "@werkli/contracts": "workspace:*",
+    "@werkli/database": "workspace:*",
+    "@werkli/git": "workspace:*",
     "argon2": "^0.44.0",
     "drizzle-orm": "^0.44.5"
   },

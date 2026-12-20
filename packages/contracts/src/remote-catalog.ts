@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const credential = z
   .string()
-  .regex(/^(?!concord_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$/)
+  .regex(/^(?!(?:werkli|concord)_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$/)
   .max(4096);
 export const webSearchSettingsSchema = z.object({
   version: z.int().nonnegative(),

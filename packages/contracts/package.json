@@ -1,5 +1,5 @@
 {
-  "name": "@concord/contracts",
+  "name": "@werkli/contracts",
   "version": "0.0.0",
   "type": "module",
   "exports": {

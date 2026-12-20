@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type z } from "zod";
-import type { findingRequestSchema } from "@concord/contracts";
-import * as concord from "@/api/generated/concord";
+import type { findingRequestSchema } from "@werkli/contracts";
+import * as werkli from "@/api/generated/werkli";
 import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -38,7 +38,7 @@ export function FindingWorkbench({
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const query =
-    concord.useGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
+    werkli.useGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
       workspaceId,
       finding.id,
       head ? { head } : undefined,
@@ -69,7 +69,7 @@ export function FindingWorkbench({
       search: { findingDraft: formatFindingFixPrompt(finding), findingRequest },
     });
   }
-  const start = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
+  const start = werkli.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
     mutation: {
       onSuccess: (thread, { data }) => {
         if (data.finding) compose(thread.number, data.finding);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ProviderUsageReport } from "@concord/contracts";
+import type { ProviderUsageReport } from "@werkli/contracts";
 import type { ProviderStreams, StreamOptions } from "@earendil-works/pi-ai";
 
 type UsageSink = (report: ProviderUsageReport) => Promise<void>;

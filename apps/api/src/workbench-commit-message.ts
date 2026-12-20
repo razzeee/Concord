@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { readInteractiveModelContext } from "@concord/agents/interactive";
+import type { readInteractiveModelContext } from "@werkli/agents/interactive";
 import type { previewWorkbenchCommit } from "./interactive-workbench.js";
 import { redactWorkbenchCredentials } from "./workbench-text.js";
 

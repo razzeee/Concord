@@ -1,4 +1,4 @@
-const RETURN_TO_KEY = "concord:impersonation-return-to";
+const RETURN_TO_KEY = "werkli:impersonation-return-to";
 const DEFAULT_RETURN_PATH = "/admin/users";
 
 function isSafeInternalPath(path: string | null): path is string {

@@ -1,4 +1,4 @@
-import type { ThemeAppearance, ThemeColors } from "@concord/contracts";
+import type { ThemeAppearance, ThemeColors } from "@werkli/contracts";
 import {
   blend,
   clampRgb,

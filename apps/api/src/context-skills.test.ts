@@ -3,9 +3,9 @@ import { expect, test } from "vitest";
 import {
   formatRunGuidance,
   repositoryGuidance,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import { ContextSkills } from "./context-skills.js";
-import { skillAdoptionsPath } from "@concord/contracts";
+import { skillAdoptionsPath } from "@werkli/contracts";
 
 test("guidance limits count the resulting paths after writes and removals", () => {
   const files = Array.from({ length: 499 }, (_, index) => ({

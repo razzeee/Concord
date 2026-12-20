@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { MAX_THEME_NAME_LENGTH, type CustomTheme } from "@concord/contracts";
+import { MAX_THEME_NAME_LENGTH, type CustomTheme } from "@werkli/contracts";
 import { UploadIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";

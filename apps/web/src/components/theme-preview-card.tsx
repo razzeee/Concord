@@ -1,4 +1,4 @@
-import type { ThemeAppearance, ThemeColors } from "@concord/contracts";
+import type { ThemeAppearance, ThemeColors } from "@werkli/contracts";
 import { CheckIcon, MoonIcon, SunIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 

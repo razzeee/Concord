@@ -23,7 +23,7 @@ import {
   editSuggestionSchema,
   publicStoryQuerySchema,
   submitReportSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   type createDatabase,
   abuseReports,
@@ -36,7 +36,7 @@ import {
   publicStoryVisible,
   publicStoryFollows as follows,
   publicStoryNotifications as notifications,
-} from "@concord/database";
+} from "@werkli/database";
 
 type Revision = typeof revisions.$inferSelect;
 type Database = ReturnType<typeof createDatabase>["db"];

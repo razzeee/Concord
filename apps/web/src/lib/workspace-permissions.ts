@@ -1,4 +1,4 @@
-import type { Workspace } from "@concord/contracts";
+import type { Workspace } from "@werkli/contracts";
 
 export function canImportWorkspaceCode(
   workspace: Workspace | undefined,

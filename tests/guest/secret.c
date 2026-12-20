@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
     int fd = memfd_create("concord", MFD_ALLOW_SEALING);
     if (fd < 0 || write(fd, bytes, size) != (ssize_t)size ||
         fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL | F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK) ||
-        dup2(fd, 3) < 0 || setenv("CONCORD_SECRET_FILE", "/proc/self/fd/3", 1))
+        dup2(fd, 3) < 0 || setenv("WERKLI_SECRET_FILE", "/proc/self/fd/3", 1))
         return 125;
     if (fd != 3) close(fd);
     int sink = open("/dev/null", O_RDWR);

@@ -1,6 +1,6 @@
 import { hash } from "argon2";
 import { sql } from "drizzle-orm";
-import { users, type createDatabase } from "@concord/database";
+import { users, type createDatabase } from "@werkli/database";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 

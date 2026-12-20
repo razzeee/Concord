@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DraftArtifactInput } from "@concord/contracts";
+import type { DraftArtifactInput } from "@werkli/contracts";
 import {
   applyConflictChoice,
   computeLineDiff,

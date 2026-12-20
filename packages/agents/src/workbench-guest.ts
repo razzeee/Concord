@@ -264,7 +264,7 @@ export async function withWorkbenchFiles<T>(
   tree: string,
   work: () => Promise<T>,
 ): Promise<T> {
-  if (process.env.CONCORD_WORKBENCH_GUEST_DIR === undefined) return work();
+  if (process.env.WERKLI_WORKBENCH_GUEST_DIR === undefined) return work();
   const lock = await acquireLock(tree, 60);
   try {
     return await work();
@@ -549,8 +549,8 @@ const guests = new Map<
 >();
 
 export async function openEditingGuest(thread: Thread) {
-  const image = process.env.CONCORD_WORKBENCH_GUEST_DIR;
-  const digest = process.env.CONCORD_WORKBENCH_GUEST_SHA256;
+  const image = process.env.WERKLI_WORKBENCH_GUEST_DIR;
+  const digest = process.env.WERKLI_WORKBENCH_GUEST_SHA256;
   const marker = join(thread.storagePath, "editing-guest");
   if (
     image === undefined &&

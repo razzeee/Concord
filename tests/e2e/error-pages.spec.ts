@@ -6,7 +6,7 @@ test("the cached theme applies before the account theme arrives", async ({
   await page.emulateMedia({ colorScheme: "light" });
   await page.addInitScript(() => {
     localStorage.setItem(
-      "concord:theme-boot:v1",
+      "werkli:theme-boot:v1",
       JSON.stringify({
         themePreference: "dark",
         darkId: "custom",

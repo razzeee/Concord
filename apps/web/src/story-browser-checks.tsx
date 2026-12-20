@@ -19,8 +19,8 @@ import {
   type BrowserCheckProposal,
   type BrowserCheckConfirmation,
   type WorkbenchThreadSummary,
-} from "@concord/contracts";
-import * as api from "@/api/generated/concord";
+} from "@werkli/contracts";
+import * as api from "@/api/generated/werkli";
 import { ApiError } from "@/lib/api-client";
 import { createUuid } from "@/lib/uuid";
 import { Button } from "@/components/ui/button";
@@ -98,7 +98,7 @@ export function StoryBrowserChecks({
   const [fixPrompt, setFixPrompt] = useState("");
   const queryClient = useQueryClient();
   const pendingKey = JSON.stringify([
-    "concord.browser-check",
+    "werkli.browser-check",
     userId,
     workspaceId,
     storyId,

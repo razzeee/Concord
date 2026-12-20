@@ -1,10 +1,10 @@
-import { omitUndefined } from "@concord/contracts";
+import { omitUndefined } from "@werkli/contracts";
 import { useQueries } from "@tanstack/react-query";
-import { getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions } from "@/api/generated/concord";
+import { getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions } from "@/api/generated/werkli";
 import type {
   DeliveryPullRequests,
   WorkbenchThreadSummary,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem } from "@/api/generated/models";
 
 export function batchStoryPaths(stories: readonly { path: string }[]) {

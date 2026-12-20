@@ -1,13 +1,13 @@
-import { reportException } from "@concord/reporting/node";
+import { reportException } from "@werkli/reporting/node";
 import {
   scheduleDispatchToken,
   workbenchNotificationToken,
-} from "@concord/commands/protocol";
+} from "@werkli/commands/protocol";
 import { cleanupQueues, work, workWithMetadata } from "./work.js";
 import { deliverStoryNotification } from "./story-notifications.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
-import { expireCommandReview, recordCommandRequest } from "@concord/commands";
+import { expireCommandReview, recordCommandRequest } from "@werkli/commands";
 import {
   omitUndefined,
   commandJobSchema,
@@ -19,8 +19,8 @@ import {
   runnerResolveResponseSchema,
   idSchema,
   type CommandJob,
-} from "@concord/contracts";
-import { commandExecutions, commandSourceTargets } from "@concord/database";
+} from "@werkli/contracts";
+import { commandExecutions, commandSourceTargets } from "@werkli/database";
 import {
   createHttpWorkbenchCommandNotifier,
   notifyWorkbenchCommandBestEffort,
@@ -34,21 +34,21 @@ import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
 import {
   loadWorkspaceDesignContext,
   reviewedDesignMappings,
-} from "@concord/penpot/design-context";
-import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
-import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
+} from "@werkli/penpot/design-context";
+import { sweepCommandSourceReconciliation } from "@werkli/commands/source-preparation";
+import { createDeterministicCommandAnalysisAdapter } from "@werkli/agents";
 import { processGapScan } from "./gap-scans.js";
 import {
   repositoryGuidance,
   formatRunGuidance,
   type WorktreeSkillContext,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   expireQueuedBrowserChecks,
   reconcileStaleCommands,
-} from "@concord/commands/execution";
-import { commandReviewExpiryJobSchema } from "@concord/contracts";
-import { commandRequests } from "@concord/database";
+} from "@werkli/commands/execution";
+import { commandReviewExpiryJobSchema } from "@werkli/contracts";
+import { commandRequests } from "@werkli/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
 import {
   failExhaustedWorkspaceImport,
@@ -84,8 +84,8 @@ import {
   sql,
 } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import * as databaseSchema from "@concord/database/schema";
-import { recordAudit } from "@concord/audit";
+import * as databaseSchema from "@werkli/database/schema";
+import { recordAudit } from "@werkli/audit";
 import {
   createDeterministicFakeAnalysisAdapter,
   type AgentAnalysisAdapter,
@@ -93,13 +93,13 @@ import {
   type AgentSessionInput,
   type PinnedSourceSnapshot,
   type SnapshotEvidence,
-} from "@concord/agents";
+} from "@werkli/agents";
 import {
   loadWorkspaceAccess,
   loadWorkspaceMembership,
   repositoryWriteAccess,
   verifyRepositoryAccess,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   analysisExecutionProvenanceSchema,
   analysisSessionFindingSchema,
@@ -127,8 +127,8 @@ import {
   type GitForgeWebhookJob,
   type RepositorySynchronizationJob,
   type WorkspaceJob,
-} from "@concord/contracts";
-import { parseContextSnapshot, validateContextDraft } from "@concord/context";
+} from "@werkli/contracts";
+import { parseContextSnapshot, validateContextDraft } from "@werkli/context";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -162,7 +162,7 @@ import {
   workspaceImports,
   workspaces,
   workspaceAvailable,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   decryptRepositoryCredential,
   readOutgoingContextGuidance,
@@ -189,13 +189,13 @@ import {
   type RepositoryRefsInspector,
   type RepositoryResolver,
   type RepositorySnapshotReader,
-} from "@concord/git";
-import { deriveApplicationIndex, deriveContextIndex } from "@concord/index";
+} from "@werkli/git";
+import { deriveApplicationIndex, deriveContextIndex } from "@werkli/index";
 import {
   decideContextPublication,
   decideSystemAction,
   decideWorkspaceAction,
-} from "@concord/policy";
+} from "@werkli/policy";
 
 import { recordPublishedContextDraft } from "./context-publication.js";
 
@@ -6914,7 +6914,7 @@ export async function startWorker(
   },
 ) {
   const boss = new PgBoss(databaseUrl);
-  const fairDispatch = process.env.CONCORD_FAIR_DISPATCH === "true";
+  const fairDispatch = process.env.WERKLI_FAIR_DISPATCH === "true";
   const { db, pool } = createDatabase(databaseUrl);
   let healthServer: Awaited<ReturnType<typeof createHealthServer>> | undefined;
   let outboxInterval: ReturnType<typeof setInterval> | undefined;

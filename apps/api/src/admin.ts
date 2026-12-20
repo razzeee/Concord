@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createTransport } from "nodemailer";
-import { recordAudit } from "@concord/audit";
+import { recordAudit } from "@werkli/audit";
 import { readPolicy, requireSignup } from "./registration.js";
 import { renderSignupEmail } from "./signup-email.js";
 import { isLastOrganizationOwner } from "./organization-owners.js";
@@ -12,7 +12,7 @@ import {
   hashPassword,
   revokeUserSessions,
   sessionCookieName,
-} from "@concord/auth";
+} from "@werkli/auth";
 import {
   adminOidcProviderSchema,
   adminUserOidcIdentitySchema,
@@ -34,7 +34,7 @@ import {
   startImpersonationSchema,
   unlinkOidcIdentitySchema,
   updateAdminUserSchema,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import {
   abuseReports,
   organizations,
@@ -50,9 +50,9 @@ import {
   signupVerifications,
   users,
   type createDatabase,
-} from "@concord/database";
-import { encryptRepositoryCredential } from "@concord/git";
-import { decideSystemAction } from "@concord/policy";
+} from "@werkli/database";
+import { encryptRepositoryCredential } from "@werkli/git";
+import { decideSystemAction } from "@werkli/policy";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isOidcHttpsReady, oidcCallbackUrl, type OidcOptions } from "./oidc.js";

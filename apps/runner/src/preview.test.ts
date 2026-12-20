@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { previewFrames, runnerPreviewSchema } from "@concord/contracts";
+import { previewFrames, runnerPreviewSchema } from "@werkli/contracts";
 import { expect, test, vi } from "vitest";
 import { createRunnerApp } from "./app.js";
 
@@ -50,7 +50,7 @@ test.skipIf(process.env.TEST_GUEST_INTEGRATIONS !== "1")(
           .update("(no diff)")
           .digest("hex"),
       };
-      vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", "0".repeat(128));
+      vi.stubEnv("WERKLI_WORKBENCH_GUEST_SHA256", "0".repeat(128));
       expect((await post("/preview", capture)).status).toBe(503);
       vi.unstubAllEnvs();
       for (const reason of ["disconnect", "expiry", "limit"]) {

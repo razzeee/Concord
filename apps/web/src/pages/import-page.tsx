@@ -1,4 +1,4 @@
-import * as concord from "@/api/generated/concord";
+import * as werkli from "@/api/generated/werkli";
 import type { PostApiWorkspacesWorkspaceIdImportsStoriesBody } from "@/api/generated/models";
 import { browserForgeUrl } from "@/lib/git-forge";
 import {
@@ -26,7 +26,7 @@ import type {
   Workspace,
   WorkspaceImportRun,
   WorkspaceImportStage,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -140,12 +140,12 @@ export function ImportPageView({
 
   const refreshImports = () =>
     queryClient.invalidateQueries({
-      queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
+      queryKey: werkli.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
         workspace.id,
       ),
     });
   const cancelImport =
-    concord.usePostApiWorkspacesWorkspaceIdImportsImportIdCancel({
+    werkli.usePostApiWorkspacesWorkspaceIdImportsImportIdCancel({
       mutation: {
         onSuccess: async (run) => {
           toast({
@@ -169,7 +169,7 @@ export function ImportPageView({
     });
 
   const recoverReview =
-    concord.usePostApiWorkspacesWorkspaceIdImportsImportIdRecoverReview({
+    werkli.usePostApiWorkspacesWorkspaceIdImportsImportIdRecoverReview({
       mutation: {
         onSettled: refreshImports,
         onError: (error) =>
@@ -182,7 +182,7 @@ export function ImportPageView({
       },
     });
 
-  const importsQuery = concord.useGetApiWorkspacesWorkspaceIdImports(
+  const importsQuery = werkli.useGetApiWorkspacesWorkspaceIdImports(
     workspace.id,
     {
       query: {
@@ -204,7 +204,7 @@ export function ImportPageView({
   );
 
   const preflightQuery =
-    concord.useGetApiWorkspacesWorkspaceIdImportsCodePreflight(workspace.id, {
+    werkli.useGetApiWorkspacesWorkspaceIdImportsCodePreflight(workspace.id, {
       query: {
         enabled: canCode,
       },
@@ -250,7 +250,7 @@ export function ImportPageView({
     setCodeToken("");
     setCodeSubmitting(true);
     try {
-      await concord.postApiWorkspacesWorkspaceIdImportsCode(
+      await werkli.postApiWorkspacesWorkspaceIdImportsCode(
         workspace.id,
         {
           sourceUrl: sourceUrl.trim(),
@@ -263,13 +263,13 @@ export function ImportPageView({
       toast({ title: "Code import queued" });
       setConfirmReplace(false);
       await queryClient.invalidateQueries({
-        queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
+        queryKey: werkli.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
           workspace.id,
         ),
       });
       await queryClient.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdImportsCodePreflightQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdImportsCodePreflightQueryKey(
             workspace.id,
           ),
       });
@@ -332,7 +332,7 @@ export function ImportPageView({
                 project: storyProjectKey.trim(),
                 token: tokenToSend,
               };
-      const run = await concord.postApiWorkspacesWorkspaceIdImportsStories(
+      const run = await werkli.postApiWorkspacesWorkspaceIdImportsStories(
         workspace.id,
         input,
         { cache: "no-store" },
@@ -380,7 +380,7 @@ export function ImportPageView({
       setCodeError(null);
       void queryClient.invalidateQueries({
         queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdImportsCodePreflightQueryKey(
+          werkli.getGetApiWorkspacesWorkspaceIdImportsCodePreflightQueryKey(
             workspace.id,
           ),
       });

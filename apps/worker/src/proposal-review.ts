@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
-import { recordAudit } from "@concord/audit";
-import type { PiDurableDriver } from "@concord/agents/pi-durable";
+import { recordAudit } from "@werkli/audit";
+import type { PiDurableDriver } from "@werkli/agents/pi-durable";
 import {
   draftAiReviewFindingsSchema,
   draftAiReviewResponseSchema,
   type AnalysisExecutionProvenance,
   type AnalysisSessionJob,
   type DraftAiReviewResponse,
-} from "@concord/contracts";
-import { draftAiReviews, type proposalReviewInputs } from "@concord/database";
+} from "@werkli/contracts";
+import { draftAiReviews, type proposalReviewInputs } from "@werkli/database";
 import type { AnalysisSessionAdapter } from "./service.js";
 
 function supportedAssessment(

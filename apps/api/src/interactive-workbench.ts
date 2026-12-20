@@ -35,9 +35,9 @@ import {
   commandLimits,
   idSchema,
   type WorkbenchThreadViewer,
-} from "@concord/contracts";
+} from "@werkli/contracts";
 import { promisify } from "node:util";
-import { stageWorkbenchDiff } from "@concord/agents/command-guest";
+import { stageWorkbenchDiff } from "@werkli/agents/command-guest";
 import {
   openInteractivePiSession,
   withWorkbenchFiles,
@@ -45,7 +45,7 @@ import {
   type InteractiveSessionHandle,
   type InteractiveSessionReport,
   type InteractiveThreadView,
-} from "@concord/agents/interactive";
+} from "@werkli/agents/interactive";
 import {
   publishWorkbenchCommit,
   type TemporaryWorkbenchIndex,
@@ -56,7 +56,7 @@ const execFileAsync = promisify(execFile);
 
 export function resolveWorktreeRoot(): string {
   const configured =
-    process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees";
+    process.env.WERKLI_WORKTREE_ROOT || "/var/lib/concord-worktrees";
   try {
     mkdirSync(configured, { recursive: true });
     accessSync(configured, constants.W_OK);
@@ -86,7 +86,7 @@ async function runGit(
   } = {},
 ): Promise<string> {
   const fullArgs = opts.auth
-    ? ["--config-env=http.extraheader=CONCORD_GIT_AUTH_HEADER", ...args]
+    ? ["--config-env=http.extraheader=WERKLI_GIT_AUTH_HEADER", ...args]
     : args;
   const { stdout } = await execFileAsync("git", fullArgs, {
     cwd: opts.cwd,
@@ -106,7 +106,7 @@ async function runGit(
         : {}),
       ...(opts.auth
         ? {
-            CONCORD_GIT_AUTH_HEADER: authHeader(
+            WERKLI_GIT_AUTH_HEADER: authHeader(
               opts.auth.username,
               opts.auth.token,
             ),

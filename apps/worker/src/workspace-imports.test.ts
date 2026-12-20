@@ -8,7 +8,7 @@ import {
   vi,
 } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { hashPassword } from "@concord/auth";
+import { hashPassword } from "@werkli/auth";
 import {
   auditEvents,
   createDatabase,
@@ -22,13 +22,13 @@ import {
   workspaceMemberships,
   workspaceProvisioning,
   workspaces,
-} from "@concord/database";
+} from "@werkli/database";
 import {
   encryptRepositoryCredential,
   RepositoryImportError,
   RepositoryPublicationError,
   type GitForgePullRequestInput,
-} from "@concord/git";
+} from "@werkli/git";
 import {
   processWorkspaceImport,
   failExhaustedWorkspaceImport,
