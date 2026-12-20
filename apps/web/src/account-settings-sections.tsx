@@ -313,7 +313,7 @@ export function AccountRunnersSection() {
             Run this on your Linux device
           </h3>
           <p className="text-sm text-muted-foreground">
-            Open the Concord source directory with dependencies installed. Run
+            Open the Werkli source directory with dependencies installed. Run
             this command and leave the terminal open.
           </p>
           {window.location.protocol === "https:" ||
@@ -324,7 +324,7 @@ export function AccountRunnersSection() {
           ) : (
             <Alert>
               <AlertDescription>
-                Open Concord over HTTPS to pair a runner.
+                Open Werkli over HTTPS to pair a runner.
               </AlertDescription>
             </Alert>
           )}
@@ -333,7 +333,7 @@ export function AccountRunnersSection() {
               First time using the CLI?
             </summary>
             <p className="mt-2 leading-6 text-muted-foreground">
-              Get the Concord source for your installation from your
+              Get the Werkli source for your installation from your
               administrator. Install Node.js 26 and pnpm 10, then run{" "}
               <code>pnpm install</code> in the project directory before running
               the command above.
@@ -542,7 +542,7 @@ export function AccountRunnersSection() {
                     Reconnect this runner
                   </summary>
                   <p className="my-2 text-muted-foreground">
-                    Run this from the Concord directory on the original device,
+                    Run this from the Werkli directory on the original device,
                     using the same Linux account.
                   </p>
                   <RunnerCommand id={id} />
@@ -915,7 +915,7 @@ export function AccountGithubSection({
         <p className="text-sm">
           {github.subject
             ? "After you unlink GitHub, you must sign in another way."
-            : "Choose your own GitHub account. Anyone who can sign in to that account can access your Concord account."}
+            : "Choose your own GitHub account. Anyone who can sign in to that account can access your Werkli account."}
         </p>
       )}
       {error && (
@@ -1013,7 +1013,7 @@ export function AccountPasswordSection({
           </p>
         ) : error ? null : hasLocalPassword ? (
           <p className="text-xs text-muted-foreground">
-            Update your local Concord password. Other active sessions will be
+            Update your local Werkli password. Other active sessions will be
             signed out.
           </p>
         ) : (

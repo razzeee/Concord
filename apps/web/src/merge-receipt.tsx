@@ -24,12 +24,12 @@ const openCurrentStory = "Open current story";
 function storyOutcomeDescription(result: MergeReceipt) {
   return {
     requires_review:
-      "Concord did not update the story. This workspace requires context review.",
+      "Werkli did not update the story. This workspace requires context review.",
     story_changed:
-      "The story changed after implementation started. Concord left it unchanged.",
-    write_failed: "Concord could not confirm the story update.",
-    unchanged: "Concord did not update the linked story.",
-    updated: `Concord recorded the merge in ${result.linkedStoryPath}.`,
+      "The story changed after implementation started. Werkli left it unchanged.",
+    write_failed: "Werkli could not confirm the story update.",
+    unchanged: "Werkli did not update the linked story.",
+    updated: `Werkli recorded the merge in ${result.linkedStoryPath}.`,
     already_recorded: "The story already records this merge.",
     not_linked: "No story is linked to this pull request.",
   }[result.storyOutcome];

@@ -34,6 +34,31 @@ test("the cached theme applies before the account theme arrives", async ({
   await expect(page.locator("html")).not.toHaveAttribute("style", /#123456/);
 });
 
+for (const [path, status] of [
+  ["/missing/unknown/page", 404],
+  ["/failed", 500],
+] as const) {
+  test(`${status} switches to the still illustration for reduced motion`, async ({
+    page,
+  }) => {
+    await page.route("/api/**", (route) =>
+      route.fulfill({ status: 500, json: {} }),
+    );
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(path);
+    const image = page.getByRole("img", { name: /sparrow/i });
+    const loadedSource = () =>
+      image.evaluate((img: HTMLImageElement) =>
+        img.complete && img.naturalWidth
+          ? new URL(img.currentSrc).pathname
+          : "",
+      );
+    await expect.poll(loadedSource).toBe(`/brand/werkli-${status}.webp`);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(loadedSource).toBe(`/brand/werkli-${status}.svg`);
+  });
+}
+
 test("an unknown path needs no session to show 404 or reach home", async ({
   page,
 }) => {
@@ -42,7 +67,9 @@ test("an unknown path needs no session to show 404 or reach home", async ({
   await expect(
     page.getByRole("heading", { name: "404 Page not found" }),
   ).toBeVisible();
-  await expect(page.getByRole("img", { name: /goose.*zero/i })).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: /sparrow.*runaway page/i }),
+  ).toBeVisible();
   await page.keyboard.press("Tab");
   const home = page.getByRole("link", { name: "Go to workspaces" });
   await expect(home).toBeFocused();
@@ -78,11 +105,11 @@ test("a stalled workspace list times out once and can be retried", async ({
   await expect(
     page.getByRole("heading", { name: "500 Server error" }),
   ).toBeVisible({ timeout: 15000 });
-  await expect(page).toHaveTitle("500 Server error · Concord");
+  await expect(page).toHaveTitle("500 Server error · Werkli");
   stalled = false;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("heading", { name: "Workspaces" })).toBeVisible();
-  await expect(page).toHaveTitle("Workspaces · Concord");
+  await expect(page).toHaveTitle("Workspaces · Werkli");
   await expect(page.getByRole("button", { name: "New workspace" })).toHaveCount(
     0,
   );
@@ -119,7 +146,7 @@ for (const signedIn of [false, true]) {
         page.getByRole("heading", { name: "500 Server error" }),
       ).toBeVisible();
       await expect(
-        page.getByRole("img", { name: /goose.*cables/i }),
+        page.getByRole("img", { name: /sparrow.*server/i }),
       ).toBeVisible();
       await expect(page.locator("body")).not.toContainText("private details");
       await expect(

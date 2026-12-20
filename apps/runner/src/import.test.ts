@@ -17,10 +17,10 @@ async function createSeedBareRepo(branch = "main") {
   const bare = join(dir, "target.git");
   await exec("git", ["init", "--bare", `--initial-branch=${branch}`, bare]);
   await exec("git", ["init", `--initial-branch=${branch}`, work]);
-  await exec("git", ["config", "user.email", "seed@concord.invalid"], {
+  await exec("git", ["config", "user.email", "seed@werkli.invalid"], {
     cwd: work,
   });
-  await exec("git", ["config", "user.name", "Concord Seed"], { cwd: work });
+  await exec("git", ["config", "user.name", "Werkli Seed"], { cwd: work });
   await writeFile(join(work, "README.md"), "# Seed\n");
   await exec("git", ["add", "."], { cwd: work });
   await exec("git", ["commit", "-m", "Initial commit"], { cwd: work });
@@ -390,8 +390,8 @@ describe("runner workspace import endpoints", () => {
         branch: `concord/imports/${operationId}`,
         advanceSource: false,
         message: "Import stories from GitHub",
-        authorName: "Concord Bot",
-        authorEmail: "bot@concord.invalid",
+        authorName: "Werkli Bot",
+        authorEmail: "bot@werkli.invalid",
         files: [
           {
             path: "context/product/features/gh-1-auth.md",
@@ -453,8 +453,8 @@ describe("runner workspace import endpoints", () => {
         branch: `concord/imports/${directOp}`,
         advanceSource: true,
         message: "Direct import",
-        authorName: "Concord Bot",
-        authorEmail: "bot@concord.invalid",
+        authorName: "Werkli Bot",
+        authorEmail: "bot@werkli.invalid",
         files: [
           {
             path: "context/product/stories/gh-3-logout.md",
@@ -536,8 +536,8 @@ describe("runner workspace import endpoints", () => {
           branch: `concord/imports/${crypto.randomUUID()}`,
           advanceSource: true,
           message: "Stale direct import",
-          authorName: "Concord Bot",
-          authorEmail: "bot@concord.invalid",
+          authorName: "Werkli Bot",
+          authorEmail: "bot@werkli.invalid",
           files: [
             {
               path: "context/product/stories/gh-4-stale.md",

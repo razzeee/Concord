@@ -2141,7 +2141,7 @@ export function InteractiveWorkbenchPanel({
     if (composerFinding && loadedRecoveryScope !== recoveryScope) {
       toast({
         title:
-          "Concord is checking for an interrupted finding request. Try again.",
+          "Werkli is checking for an interrupted finding request. Try again.",
       });
       return;
     }
@@ -3570,7 +3570,7 @@ export function InteractiveWorkbenchPanel({
                           ) : wait.deliveryStatus === "delivering" ? (
                             "is being delivered."
                           ) : wait.deliveryStatus === "missing_journal" ? (
-                            "needs the missing thread journal. Restore it before the deadline. Concord retries automatically until then."
+                            "needs the missing thread journal. Restore it before the deadline. Werkli retries automatically until then."
                           ) : wait.deliveryStatus === "failed" ? (
                             "failed. Start a new wait."
                           ) : (
@@ -4573,7 +4573,7 @@ export function InteractiveWorkbenchPanel({
                                 toast({
                                   type: "error",
                                   title:
-                                    "Concord could not copy the request text.",
+                                    "Werkli could not copy the request text.",
                                 });
                               }
                             }}
@@ -4723,7 +4723,7 @@ export function InteractiveWorkbenchPanel({
                     title={
                       sourceAvailable
                         ? undefined
-                        : "Concord could not verify this pull request in the thread's repository."
+                        : "Werkli could not verify this pull request in the thread's repository."
                     }
                     onClick={submitReviewPr}
                   >

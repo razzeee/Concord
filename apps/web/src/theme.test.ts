@@ -86,7 +86,7 @@ describe("account theme controller", () => {
     harness.changeSystem(false);
     expect(harness.isDark()).toBe(true);
     expect(harness.root.style.colorScheme).toBe("dark");
-    expect(harness.themeColor.content).toBe("#141415");
+    expect(harness.themeColor.content).toBe("#0b1917");
   });
 
   test("applies paired light/dark presets, clears inline vars on default, and writes boot cache", () => {
@@ -136,7 +136,7 @@ describe("account theme controller", () => {
     });
     expect(harness.root.dataset.themeId).toBe("default");
     expect(harness.props.size).toBe(0);
-    expect(harness.themeColor.content).toBe("#141415");
+    expect(harness.themeColor.content).toBe("#0b1917");
   });
 
   test("applies and reverts ephemeral live preview override without overwriting boot cache", () => {

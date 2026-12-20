@@ -31,13 +31,13 @@ export function draftGuidance(draft: ContextDraft, provider?: string | null) {
       case "stale":
         return "The review source changed. Start a new draft from the latest version.";
       case "unavailable":
-        return "Review status is unavailable. Concord is checking again.";
+        return "Review status is unavailable. Werkli is checking again.";
       case "approved":
         return host
           ? `Approved. A reviewer with merge permission must merge the pull request in ${host}.`
           : "Approved. A reviewer with merge permission must merge the pull request.";
       case "merged":
-        return "Review merged. Concord is confirming publication.";
+        return "Review merged. Werkli is confirming publication.";
       default:
         return host
           ? `Waiting for review. Open the pull request in ${host} to review and merge it.`

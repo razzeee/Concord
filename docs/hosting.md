@@ -1,4 +1,4 @@
-# Host Concord with HTTPS
+# Host Werkli with HTTPS
 
 Allow about 15 minutes once you have a server, DNS access and a published build. DNS changes and image downloads can take longer. This setup runs one invite-only site on a dedicated Ubuntu 24.04 host. Caddy handles HTTPS. Only Caddy and SSH accept traffic from the internet.
 
@@ -6,7 +6,7 @@ Allow about 15 minutes once you have a server, DNS access and a published build.
 
 1. Choose a [Hetzner Cloud CX33](https://www.hetzner.com/cloud/cost-optimized/) if available, or another Intel or AMD x86-64 plan with at least 4 vCPUs, 8 GB RAM and 40 GB SSD. Select a public IPv4 address and upload your SSH public key. Leave optional profiles off. [Hetzner Cloud lacks nested virtualization](https://docs.hetzner.com/cloud/servers/faq/). Git checkouts work, but sandboxed commands and editing guests require a [KVM host](runner-host.md).
 2. Attach a [Hetzner Firewall](https://docs.hetzner.com/cloud/firewalls/overview/) at creation. Allow inbound TCP 22 only from your admin IP and TCP 80 and 443 from the internet. Leave all other inbound traffic blocked on both IP families. Leave outbound traffic unrestricted. Verify key login in a second session before disabling SSH password login.
-3. In [Porkbun DNS](https://kb.porkbun.com/article/231-how-to-add-dns-records-on-porkbun), open **DNS** under your domain. Add an `A` record with Host `concord` and Answer set to the server IPv4 address. Remove conflicting records for that host, including stale `AAAA` records. Check `getent ahostsv4 concord.example.org` against the server address.
+3. In [Porkbun DNS](https://kb.porkbun.com/article/231-how-to-add-dns-records-on-porkbun), open **DNS** under your domain. Add an `A` record with Host `werkli` and Answer set to the server IPv4 address. Remove conflicting records for that host, including stale `AAAA` records. Check `getent ahostsv4 werkli.example.org` against the server address.
 4. Connect over SSH. As root, apply Ubuntu security updates and install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/ubuntu/) and [Caddy 2](https://caddyserver.com/docs/install#debian-ubuntu-raspbian). Use Docker Engine 28 or later for [loopback port isolation](https://docs.docker.com/engine/network/port-publishing/). Keep Docker access restricted to trusted administrators.
 
 ## Install a published build
@@ -16,7 +16,7 @@ In Bash, replace the hostname, email and full 40-character commit SHA from a suc
 ```bash
 mkdir -m 700 /opt/concord
 cd /opt/concord
-site=concord.example.org
+site=werkli.example.org
 rev=FULL_COMMIT_SHA
 base=https://raw.githubusercontent.com/razzeee/Concord/$rev
 curl -fsSLO "$base/compose.yaml"
@@ -45,7 +45,7 @@ unset BOOTSTRAP_PASSWORD
 The [Caddyfile](../Caddyfile) replaces the stock configuration on a fresh host. It proxies the web service only. Leave access logging off and keep the HTTP log exclusion. Proxy errors can contain Penpot bearer URLs and sign-in codes.
 
 ```bash
-sed "s/concord.example.org/$site/" Caddyfile > /etc/caddy/Caddyfile
+sed "s/werkli.example.org/$site/" Caddyfile > /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile
 systemctl reload caddy
 curl -I "http://$site/"

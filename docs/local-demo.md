@@ -16,7 +16,7 @@ Passwords are the `DEMO_ADMIN_PASSWORD`, `DEMO_PO_PASSWORD`, and
 `DEMO_REVIEWER_PASSWORD` values in the gitignored, mode-600 `.env.local`.
 Read credentials privately from `.env.local`. Keep them out of logs and browser commands.
 
-The **Concord demo** workspace has private Forgejo repositories
+The **Werkli demo** workspace has private Forgejo repositories
 `demo-provider/demo-context` and `demo-provider/demo-application`. Both are
 synchronized and indexed. The context fixture includes a checkout requirement,
 a payments feature with unresolved links, and an intentionally malformed design
@@ -61,7 +61,7 @@ All published ports bind to loopback:
 Use the [product owner guide](product-owner-guide.md) for creating, resuming,
 finding, revising, and publishing stories.
 
-- Open **Stories** in the Concord demo workspace for direct publication.
+- Open **Stories** in the Werkli demo workspace for direct publication.
   `po@demo.local` is the product owner.
 - The demo retained revision receipts for a standalone story and a story linked to
   **Retained receipts**, plus the incomplete **Continue defining receipt recovery** draft.

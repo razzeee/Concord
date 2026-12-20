@@ -1227,7 +1227,7 @@ test("replays an interrupted MCP send with the original actor and request ID", a
   }
 });
 
-test("exposes Concord MCP tools to interactive sessions with submitting actor attribution", async () => {
+test("exposes Werkli MCP tools to interactive sessions with submitting actor attribution", async () => {
   const storageDir = await mkdtemp(join(tmpdir(), "concord-mcp-bridge-"));
   const config = {
     storageDir,
@@ -2200,6 +2200,10 @@ test("defers concord-mcp tools behind tool_search while keeping core and workben
         callTool,
       },
     });
+    expect(session.tools).toContainEqual({
+      name: "start_workbench_thread",
+      source: "Concord",
+    });
     await session.submit("Spawn a workbench thread");
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
 
@@ -2769,7 +2773,7 @@ test("guard blocks write/edit to protected worktree paths and symlink escapes wh
       expect(results[i]).toEqual(
         expect.objectContaining({
           isError: true,
-          text: expect.stringContaining("Blocked by Concord safety policy:"),
+          text: expect.stringContaining("Blocked by Werkli safety policy:"),
         }),
       );
     }

@@ -1,6 +1,6 @@
-# Concord
+# Werkli
 
-Concord is a self-hosted workspace platform for canonical context product specs, Penpot designs, application code, and AI agent runs.
+Werkli is a self-hosted workspace platform for canonical context product specs, Penpot designs, application code, and AI agent runs.
 
 ## Core principles
 
@@ -25,7 +25,7 @@ Build the smallest model that handles the stated constraint instead of preservin
 
 ### 4. Multiplayer by default
 
-Multiple users work in the same Concord workspace at the same time, especially in Workbench chat threads. Shared views update when other users act. Concurrent edits detect conflicts instead of overwriting earlier changes. Every message and action records which user made it.
+Multiple users work in the same Werkli workspace at the same time, especially in Workbench chat threads. Shared views update when other users act. Concurrent edits detect conflicts instead of overwriting earlier changes. Every message and action records which user made it.
 
 ## UI motion
 
@@ -64,7 +64,7 @@ See [README.md](README.md) for local setup, ports, and Compose profiles.
 
 ## Navigation
 
-- In these documents, "you" is the agent reading this file. "We" and "maintainers" are the people building Concord. "User" is a person using Concord. "Agent" is an AI agent running inside Concord.
+- In these documents, "you" is the agent reading this file. "We" and "maintainers" are the people building Werkli. "User" is a person using Werkli. "Agent" is an AI agent running inside Werkli.
 - Read [CODING_STANDARDS.md](CODING_STANDARDS.md) when reviewing a diff with `/code-review`, finishing a feature change, or editing documentation.
 
 ### Documentation by area
@@ -88,7 +88,7 @@ Before handoff, run [no-comments](.agents/skills/no-comments/SKILL.md) on the so
 
 Issues are local Markdown files under `.scratch/<feature>/`. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
 
-For Concord's product intent, read [Concord-context](https://github.com/razzeee/Concord-context) at the revision pinned by the task or the workspace's authoritative revision. Cite the commit SHA. Run `pnpm context:check <repository>` to validate a local context checkout, including uncommitted changes.
+For Werkli's product intent, read [Concord-context](https://github.com/razzeee/Concord-context) at the revision pinned by the task or the workspace's authoritative revision. Cite the commit SHA. Run `pnpm context:check <repository>` to validate a local context checkout, including uncommitted changes.
 
 ### Triage labels
 

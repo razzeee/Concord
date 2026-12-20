@@ -217,12 +217,12 @@ export function WorkspaceAccessTokensSection({
   const acpSnippet = JSON.stringify(
     {
       acpAgents: {
-        concord: {
+        werkli: {
           command: "concord-acp",
           env: {
             ...providerEnvironment,
             CONCORD_URL:
-              providerEnvironment.CONCORD_URL || "https://<your-concord-host>",
+              providerEnvironment.CONCORD_URL || "https://<your-werkli-host>",
             CONCORD_TOKEN: newTokenSecret ?? "<YOUR_WORKSPACE_ACCESS_TOKEN>",
           },
         },
@@ -290,7 +290,7 @@ export function WorkspaceAccessTokensSection({
                   </>
                 ) : (
                   <p>
-                    Download unavailable. Ask your Concord administrator for
+                    Download unavailable. Ask your Werkli administrator for
                     concord-acp.
                   </p>
                 )}
@@ -314,7 +314,7 @@ export function WorkspaceAccessTokensSection({
                       <div className="min-w-0">
                         <p className="font-mono font-medium">{name}</p>
                         <p className="break-all text-muted-foreground">
-                          {value || "Enter your Concord HTTPS address."}
+                          {value || "Enter your Werkli HTTPS address."}
                         </p>
                       </div>
                       {value ? <CopyButton value={value} label={name} /> : null}

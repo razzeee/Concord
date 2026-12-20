@@ -376,8 +376,8 @@ export function forgeWriteRejected(error: unknown) {
 export function pullRequestAttribution(requester?: string) {
   const name = requester?.replace(/[\s`]+/g, " ").trim();
   return name
-    ? `Created by Concord on behalf of \`${name}\`.`
-    : "Created by Concord.";
+    ? `Created by Werkli on behalf of \`${name}\`.`
+    : "Created by Werkli.";
 }
 
 export function pullRequestBody(

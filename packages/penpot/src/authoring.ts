@@ -87,7 +87,7 @@ function validate(target: DesignTarget, board: DesignBoard) {
     throw new PenpotAuthoringError("penpot_invalid_design");
 }
 
-/** Self-contained code executed in the official plugin, not on the Concord host.
+/** Self-contained code executed in the official plugin, not on the Werkli host.
  * The page marker is a reconciliation aid; server persistence must be verified
  * separately through the read connector before an iteration can be kept.
  */

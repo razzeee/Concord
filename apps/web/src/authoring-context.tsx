@@ -226,7 +226,7 @@ export function useAuthoringContext(
           <div className="max-h-56 overflow-y-auto rounded-md border p-3 wrap-anywhere">
             <p className="text-xs text-muted-foreground">
               {choices.length
-                ? "Add up to eight documents to the sources Concord finds."
+                ? "Add up to eight documents to the sources Werkli finds."
                 : "No published sources available."}
             </p>
             {choices.map(({ path, title }) => {

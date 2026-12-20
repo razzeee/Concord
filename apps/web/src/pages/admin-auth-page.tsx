@@ -155,7 +155,7 @@ function RegistrationSettings() {
       {mode === "public" ? <SignupSettings /> : null}
       <WorkspaceInvitationSettings />
       {source === "unavailable" ? (
-        <ErrorAlert message="Concord could not read the registration setting. Registration is closed." />
+        <ErrorAlert message="Werkli could not read the registration setting. Registration is closed." />
       ) : null}
       {save.error ? <ErrorAlert message={save.error.message} /> : null}
     </section>
@@ -281,7 +281,7 @@ function OidcConfigForm({
             id="oidc-provider-client-id"
             value={clientId}
             onChange={(event) => setClientId(event.target.value)}
-            placeholder="concord"
+            placeholder="werkli"
             required
           />
         </Field>
@@ -319,7 +319,7 @@ function OidcConfigForm({
               Auto-create new users on first sign-in (JIT provisioning)
             </div>
             <p className="text-xs text-muted-foreground">
-              Automatically creates a new non-admin Concord account (with zero
+              Automatically creates a new non-admin Werkli account (with zero
               workspace access) when a user signs in with a verified email not
               already used by a local account. Existing local accounts must
               still be linked explicitly in Admin → Users; email matches never
@@ -468,7 +468,7 @@ export function AdminAuthPage() {
                   </h2>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Register Concord as a confidential client using Authorization
+                  Register Werkli as a confidential client using Authorization
                   Code flow, S256 PKCE, and RS256 ID tokens.
                 </p>
               </div>

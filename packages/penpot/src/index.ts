@@ -661,7 +661,7 @@ export async function provisionPenpotUser(input: {
   }
 
   const pat = await rpc("create-access-token", {
-    name: input.tokenName ?? "Concord user counterpart",
+    name: input.tokenName ?? "Werkli user counterpart",
   });
   const token = typeof pat.token === "string" ? pat.token : "";
   if (!token) throw new PenpotError("penpot_invalid_response");
@@ -791,7 +791,7 @@ export async function inviteUserToPenpotTeam(
   const profile = record(await member("get-profile", {}));
   if (text(profile.email).toLowerCase() !== input.email.toLowerCase()) {
     throw new Error(
-      "Link a Penpot account with your Concord email before joining this team.",
+      "Link a Penpot account with your Werkli email before joining this team.",
     );
   }
   const teamIds = new Set<string>();
@@ -868,7 +868,7 @@ export async function provisionWorkspacePenpotProject(
     }
   }
   if (!teamId) invalid();
-  const projectName = input.workspaceName.trim() || "Concord workspace";
+  const projectName = input.workspaceName.trim() || "Werkli workspace";
   const project = record(
     await rpc("create-project", { teamId, name: projectName }),
   );

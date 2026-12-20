@@ -17,8 +17,33 @@ import {
   vi,
 } from "vitest";
 import { createApp } from "./app.js";
+import { discoverCatalog } from "./remote-catalog.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
+
+test("catalog discovery keeps the MCP client identifier separate from its title", async () => {
+  const send = vi.fn(async () => ({ tools: [] }));
+  await discoverCatalog(
+    {
+      id: randomUUID(),
+      endpoint: "https://example.test/mcp",
+      operations: [],
+      status: "disabled",
+      checkedAt: null,
+    },
+    undefined,
+    new Set(),
+    async () => {},
+    send,
+  );
+  expect(send).toHaveBeenCalledWith(
+    "initialize",
+    1,
+    expect.objectContaining({
+      clientInfo: { name: "Concord", title: "Werkli", version: "1" },
+    }),
+  );
+});
 
 describe.skipIf(!databaseUrl)("Remote MCP catalog", () => {
   const database = createDatabase(
@@ -205,7 +230,7 @@ describe.skipIf(!databaseUrl)("Remote MCP catalog", () => {
       (await app.inject({ url, headers: { cookie: engineer } })).statusCode,
     ).toBe(403);
   });
-  test("Concord access tokens cannot be used as remote credentials", async () => {
+  test("Werkli access tokens cannot be used as remote credentials", async () => {
     for (const prefix of ["concord_pat_", "concord_mcp_"]) {
       const credential = `${prefix}${"a".repeat(48)}`;
       const result = await app.inject({

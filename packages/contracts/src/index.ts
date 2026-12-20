@@ -3329,6 +3329,21 @@ export type DecideCodeReviewFinding = z.infer<
 export type SessionAnalytics = z.infer<typeof sessionAnalyticsSchema>;
 
 // Workspace-scoped MCP Personal Access Tokens (Issue 26)
+export const mcpInitializeResponseSchema = z.object({
+  jsonrpc: z.literal("2.0"),
+  id: z.union([z.string(), z.number(), z.null()]),
+  error: z.never().optional(),
+  result: z.object({
+    protocolVersion: z.string().trim().min(1),
+    capabilities: z.looseObject({}),
+    serverInfo: z.object({
+      name: z.string().trim().min(1),
+      title: z.string().trim().min(1).optional(),
+      version: z.string().trim().min(1),
+    }),
+  }),
+});
+
 export const mcpTokenSchema = z
   .object({
     id: idSchema,

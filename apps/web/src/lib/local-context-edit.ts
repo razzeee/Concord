@@ -468,7 +468,7 @@ function snapshotChanged(current: string | null, expected: string | undefined) {
     title:
       current === null
         ? "Another tab removed the local copy. Your edits are still open here."
-        : "Another tab changed these edits. Concord kept the newer copy.",
+        : "Another tab changed these edits. Werkli kept the newer copy.",
   });
   return true;
 }
@@ -555,7 +555,7 @@ export function rememberEdit(
         } catch {
           toast({
             title:
-              "Your edits are on this device, but Concord could not clear the old submission status.",
+              "Your edits are on this device, but Werkli could not clear the old submission status.",
           });
         }
       }
@@ -667,7 +667,7 @@ export function forgetEdit(
     return true;
   } catch {
     toast({
-      title: "Concord could not remove the local copy of your edits.",
+      title: "Werkli could not remove the local copy of your edits.",
       ...(retry && { action: { label: "Retry", onAction: retry } }),
     });
     return false;
@@ -719,7 +719,7 @@ export function forgetRevertedEdit(
           );
         }
       } catch {
-        toast({ title: "Concord could not read the pending submission." });
+        toast({ title: "Werkli could not read the pending submission." });
       }
       return;
     }
@@ -775,7 +775,7 @@ export function beginPublication(id: string) {
     try {
       if (localStorage.getItem(key) === token) localStorage.removeItem(key);
     } catch {
-      toast({ title: "Concord could not clear the local submission marker." });
+      toast({ title: "Werkli could not clear the local submission marker." });
     }
   };
 }
@@ -787,7 +787,7 @@ export function clearSubmission(workspaceId: string, user: string, id: string) {
     return true;
   } catch {
     toast({
-      title: "Concord could not clear the submission status. Check again.",
+      title: "Werkli could not clear the submission status. Check again.",
     });
     return false;
   }
@@ -832,7 +832,7 @@ export function retainMissingSubmission(
     window.dispatchEvent(new Event("context-receipt-changed"));
   } catch {
     toast({
-      title: "Concord could not update the submission status. Check again.",
+      title: "Werkli could not update the submission status. Check again.",
     });
   }
 }
@@ -872,7 +872,7 @@ export function trackSubmission(
       localStorage.removeItem(key);
       window.dispatchEvent(new Event("context-edits-changed"));
     } catch {
-      toast({ title: "Concord could not remove the earlier local copy." });
+      toast({ title: "Werkli could not remove the earlier local copy." });
       return;
     }
   }
@@ -902,7 +902,7 @@ export function keepEditsAfterSubmission(
   try {
     pending = marker && submissionSnapshot(submittedEdit(marker));
   } catch {
-    toast({ title: "Concord could not read the pending submission." });
+    toast({ title: "Werkli could not read the pending submission." });
     return false;
   }
   const active = submissionRecord(workspaceId, user, requestId);
@@ -1027,7 +1027,7 @@ export function discardEdit(
           return false;
       } catch {
         toast({
-          title: "Concord could not remove the local copy of your edits.",
+          title: "Werkli could not remove the local copy of your edits.",
         });
         return false;
       }
@@ -1051,7 +1051,7 @@ export function discardEdit(
         ) {
           toast({
             title:
-              "Another tab changed these edits. Concord kept the newer copy.",
+              "Another tab changed these edits. Werkli kept the newer copy.",
           });
           return false;
         }
@@ -1059,7 +1059,7 @@ export function discardEdit(
         window.dispatchEvent(new Event("context-receipt-changed"));
       } catch {
         toast({
-          title: "Concord could not remove the local copy of your edits.",
+          title: "Werkli could not remove the local copy of your edits.",
         });
         return false;
       }
@@ -1086,7 +1086,7 @@ export function discardEdit(
               return;
             } catch {}
             toast({
-              title: "Concord could not restore the local copy.",
+              title: "Werkli could not restore the local copy.",
               action: { label: "Retry", onAction: restore },
             });
           },
@@ -1132,7 +1132,7 @@ export function discardEdit(
   }
   if (!entry) {
     if (!expected) return true;
-    toast({ title: "Concord could not remove the local copy of your edits." });
+    toast({ title: "Werkli could not remove the local copy of your edits." });
     return false;
   }
   if (snapshotChanged(entry.snapshot, expected)) return false;
@@ -1165,7 +1165,7 @@ function offerUndo(
 ) {
   function retry() {
     toast({
-      title: "Concord could not restore your edits on this device.",
+      title: "Werkli could not restore your edits on this device.",
       action: { label: "Retry", onAction: restore },
     });
   }

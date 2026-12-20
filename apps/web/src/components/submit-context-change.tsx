@@ -259,14 +259,14 @@ export function SubmitContextChange({
         label: "Update review",
         pending: "Updating review…",
         description:
-          "Concord publishes your changes when a maintainer merges the pull request.",
+          "Werkli publishes your changes when a maintainer merges the pull request.",
       }
     : mode === "forge_review"
       ? {
           label: "Request review",
           pending: "Requesting review…",
           description:
-            "This opens a review. Concord publishes your changes when a maintainer merges the pull request.",
+            "This opens a review. Werkli publishes your changes when a maintainer merges the pull request.",
         }
       : {
           label: isStory ? "Publish story" : "Publish document",
@@ -744,7 +744,7 @@ export function SubmitContextChange({
             {resumeFailed && (
               <>
                 <p role="alert" className="basis-full">
-                  Concord could not keep the resolution. Retry or return to your
+                  Werkli could not keep the resolution. Retry or return to your
                   original edits.
                 </p>
                 <Button

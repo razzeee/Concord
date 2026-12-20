@@ -459,7 +459,7 @@ export function CommandReceiptCard({
               preparation.reconciliation === "pending" ? (
                 <p>
                   {receipt.execution?.state === "running"
-                    ? "No new runs can start while Concord confirms what already ran."
+                    ? "No new runs can start while Werkli confirms what already ran."
                     : "The run finished. Source cleanup is still pending."}
                 </p>
               ) : null}

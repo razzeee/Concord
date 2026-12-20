@@ -405,7 +405,8 @@ import {
   studioContainer,
   traceabilityRow,
   useDocumentTitle,
-  Wordmark,
+  BrandArtwork,
+  HorizontalLogo,
   useWorkspace,
   WorkspaceShell,
   WorkspaceTabContext,
@@ -1540,7 +1541,7 @@ function AppLayout() {
             to="/"
             className="flex shrink-0 items-center rounded-sm no-underline"
           >
-            <Wordmark />
+            <HorizontalLogo />
           </Link>
           {!narrow && (
             <div className="flex min-w-0 border-s border-sidebar-border ps-3 empty:hidden">
@@ -1845,6 +1846,7 @@ function WorkspaceList({
         {firstUse && (
           <Empty variant="outline">
             <EmptyHeader>
+              <BrandArtwork variant="mascot" className="size-20" />
               <EmptyTitle>
                 {canCreate
                   ? "Create your first workspace"
@@ -1975,7 +1977,7 @@ function WorkspaceList({
               <CardHeader>
                 <CardTitle>{item.name}</CardTitle>
                 <CardDescription>
-                  Concord will permanently delete /{item.slug} on{" "}
+                  Werkli will permanently delete /{item.slug} on{" "}
                   {new Date(item.expiresAt!).toLocaleString()}.
                 </CardDescription>
               </CardHeader>
@@ -8052,7 +8054,7 @@ function LocalChangeEditor({
                 role="status"
                 className="mb-4 border-s-2 border-warning ps-3 text-sm"
               >
-                Concord restored your edits from this device.
+                Werkli restored your edits from this device.
               </p>
             )}
             <fieldset
@@ -8254,8 +8256,8 @@ function LocalDocumentForm({
           : dirty
             ? restored && artifact === change.artifact
               ? pendingSubmission
-                ? "Concord restored your submission. Check its status before publishing again."
-                : "Concord restored your unsaved edits from this device."
+                ? "Werkli restored your submission. Check its status before publishing again."
+                : "Werkli restored your unsaved edits from this device."
               : "Unsaved edits"
             : separateRetry
               ? "Make an edit to save a separate draft."
@@ -9185,7 +9187,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
               {competingBody && mergedBody === undefined
                 ? "Your Markdown will replace the entire saved story body, including the description and acceptance criteria."
                 : "Keep your version of fields you edited and take the other saved changes."}{" "}
-              Concord saves the result automatically.
+              Werkli saves the result automatically.
             </p>
             <Button
               className="mb-2 me-2"
@@ -9276,7 +9278,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
         {current.publicationError === "branch_unavailable" ? (
           <>
             <p>
-              Concord could not verify the context branch. Your draft is saved.
+              Werkli could not verify the context branch. Your draft is saved.
             </p>
             <Button
               size="sm"
@@ -9519,7 +9521,7 @@ function DraftPage({ draftNumber }: { draftNumber: string }) {
                   <p>
                     Your saved content is preserved.{" "}
                     {current.status === "publishing"
-                      ? "Concord is processing your request. This page updates automatically."
+                      ? "Werkli is processing your request. This page updates automatically."
                       : "Update your draft to compare your work with the latest source. If changes overlap, you will choose what to keep."}
                   </p>
                   {current.status === "stale" ? (
@@ -9997,8 +9999,8 @@ function PublicationIntent({
           ? "Wait for workspace settings before publishing."
           : mode === "forge_review"
             ? providerName
-              ? `After checking your changes, request a review. Concord opens a pull request in ${providerName}. A reviewer with merge permission must merge it before your ${noun} is published.`
-              : `After checking your changes, request a review. Concord opens a pull request on your git host. A reviewer with merge permission must merge it before your ${noun} is published.`
+              ? `After checking your changes, request a review. Werkli opens a pull request in ${providerName}. A reviewer with merge permission must merge it before your ${noun} is published.`
+              : `After checking your changes, request a review. Werkli opens a pull request on your git host. A reviewer with merge permission must merge it before your ${noun} is published.`
             : `Check your changes and confirm to publish the ${noun} to your team's repository.`}
       </AlertDescription>
     </Alert>
@@ -10125,13 +10127,13 @@ function getReviewStateCopy(provider?: string | null) {
     },
     stale: {
       title: "Review stale",
-      action: "The branch changed outside Concord. Start a new draft.",
+      action: "The branch changed outside Werkli. Start a new draft.",
     },
     unavailable: {
       title: "Review temporarily unavailable",
       action: host
-        ? `Concord will keep checking. Restore ${host} access if this state persists.`
-        : "Concord will keep checking. Restore git host access if this state persists.",
+        ? `Werkli will keep checking. Restore ${host} access if this state persists.`
+        : "Werkli will keep checking. Restore git host access if this state persists.",
     },
   } as const;
 }
@@ -10180,7 +10182,7 @@ function ReviewDraft({
         </a>
       ) : (
         <p role="status" className="text-sm">
-          Concord is opening the pull request. This page updates automatically.
+          Werkli is opening the pull request. This page updates automatically.
         </p>
       )}
       <details>
@@ -10775,8 +10777,8 @@ function PublishedDraft({
         <AlertTitle>Changes published</AlertTitle>
         <AlertDescription>
           {reviewed
-            ? "The pull request was merged and Concord confirmed the published version."
-            : "Concord saved your changes to the repository and confirmed the published version."}{" "}
+            ? "The pull request was merged and Werkli confirmed the published version."
+            : "Werkli saved your changes to the repository and confirmed the published version."}{" "}
           The {noun} list may take a moment to refresh.
         </AlertDescription>
       </Alert>

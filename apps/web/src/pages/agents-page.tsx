@@ -1,4 +1,5 @@
 import {
+  mcpInitializeResponseSchema,
   omitUndefined,
   WORKSPACE_PROMPT_DEFINITIONS,
 } from "@concord/contracts";
@@ -512,6 +513,10 @@ function useProviderConnectionState(initial: {
   };
 }
 
+function agentNamePlaceholder(scope: AgentProfile["scope"]) {
+  return scope === "workspace_bot" ? "Werkli Workspace Bot" : "My Coding Agent";
+}
+
 function ProvidersTab({
   workspace,
   workspaceId,
@@ -616,7 +621,7 @@ function ProvidersTab({
             AI model providers
           </h2>
           <p className="text-xs text-muted-foreground">
-            Choose a provider and model for your agents. Concord encrypts saved
+            Choose a provider and model for your agents. Werkli encrypts saved
             API keys.
           </p>
         </div>
@@ -733,11 +738,7 @@ function ProvidersTab({
                   <Input
                     id="agent-name"
                     name="name"
-                    placeholder={
-                      effectiveScope === "workspace_bot"
-                        ? "Concord Workspace Bot"
-                        : "My Coding Agent"
-                    }
+                    placeholder={agentNamePlaceholder(effectiveScope)}
                     required
                   />
                 </Field>
@@ -1222,11 +1223,7 @@ function EditAgentForm({
               name="name"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
-              placeholder={
-                agent.scope === "workspace_bot"
-                  ? "Concord Workspace Bot"
-                  : "My Coding Agent"
-              }
+              placeholder={agentNamePlaceholder(agent.scope)}
               required
             />
           </Field>
@@ -3018,7 +3015,7 @@ function McpServerSection({
   const session = concord.useGetApiSession();
   const isImpersonating = Boolean(session.data?.impersonation);
   const agentInstructions = [
-    `Add a remote Model Context Protocol server named "concord" to this client. Use this endpoint: ${mcpUrl}`,
+    `Add a remote Model Context Protocol server named "werkli" to this client. Use this endpoint: ${mcpUrl}`,
     "Send my personal Bearer token in the Authorization header as Bearer <token>. Read the token from the client's secret store or the CONCORD_MCP_TOKEN environment variable.",
     isArchived || isImpersonating
       ? "Token creation is unavailable in this session. If I have no token, pause setup."
@@ -3065,11 +3062,14 @@ function McpServerSection({
         method: "initialize",
         params: {},
       });
-      const result = res?.result as
-        { serverInfo?: { name?: string; version?: string } } | undefined;
+      const handshake = mcpInitializeResponseSchema.safeParse(res);
+      if (!handshake.success || handshake.data.id !== 1) {
+        throw new Error("Invalid MCP handshake response.");
+      }
+      const { name, title, version } = handshake.data.result.serverInfo;
       setMcpStatus({
         state: "ok",
-        message: `Connected: ${result?.serverInfo?.name ?? "concord-mcp"} v${result?.serverInfo?.version ?? "0.1.0"}`,
+        message: `Connected: ${title ?? name} v${version}`,
       });
     } catch (err) {
       setMcpStatus({
@@ -3082,7 +3082,7 @@ function McpServerSection({
   const clientSnippet = JSON.stringify(
     {
       mcpServers: {
-        concord: {
+        werkli: {
           url: mcpUrl,
           headers: {
             Authorization: `Bearer ${newTokenSecret ?? "<YOUR_MCP_TOKEN>"}`,
@@ -3108,7 +3108,7 @@ function McpServerSection({
           <p className="mt-0.5 text-xs text-muted-foreground">
             Expose this workspace&apos;s documents, code index, sessions,
             reviews, and Workbench threads to external coding agents and
-            Concord&apos;s own Workbench.
+            Werkli&apos;s own Workbench.
           </p>
         </div>
 

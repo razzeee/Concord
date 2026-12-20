@@ -6,7 +6,7 @@ Use this guide once, before the runner has any command history. For an existing 
 
 ## Configure the runner
 
-Check that `/dev/kvm` exists and prepare a [trusted guest image](runner-host.md#storage-and-deployment). If your runner image lacks QEMU, [upgrade Concord](runner-host.md#upgrade-an-older-compose-installation) first.
+Check that `/dev/kvm` exists and prepare a [trusted guest image](runner-host.md#storage-and-deployment). If your runner image lacks QEMU, [upgrade Werkli](runner-host.md#upgrade-an-older-compose-installation) first.
 
 Download [compose.runner-kvm.yaml](../compose.runner-kvm.yaml) from the same commit as `compose.yaml`. Set these values in `.env`:
 

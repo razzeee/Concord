@@ -9,7 +9,7 @@ A larger product capability that can contain multiple stories.
 _Avoid_: Story as a synonym for feature
 
 **Story**:
-A deliverable user outcome tracked in Concord, optionally associated with a feature. An unlinked story is still a story. A linked [Forge issue](../../docs/delivery/GLOSSARY.md) tracks external collaboration.
+A deliverable user outcome tracked in Werkli, optionally associated with a feature. An unlinked story is still a story. A linked [Forge issue](../../docs/delivery/GLOSSARY.md) tracks external collaboration.
 _Avoid_: Feature, requirement, sprint task
 
 **Requirement**:
@@ -36,7 +36,7 @@ The declared standing of product knowledge, such as proposed or approved. It is 
 _Avoid_: Draft status, sprint status
 
 **Context draft**:
-A proposed artifact change saved against a recorded context revision. Concord saves story edits automatically so other workspace editors can resume them. Saving leaves the **authoritative revision** unchanged.
+A proposed artifact change saved against a recorded context revision. Werkli saves story edits automatically so other workspace editors can resume them. Saving leaves the **authoritative revision** unchanged.
 _Avoid_: Unsaved edits, submitted review, published artifact
 
 **Authoritative revision**:

@@ -42,7 +42,9 @@ for (const tab of ["Stories", "Documents"]) {
       );
     const base = `/api/workspaces/${workspaceId}`;
     const responses: Record<string, unknown> = {
-      "/api/session": { user: { name: "Author", email } },
+      "/api/session": {
+        user: { id: crypto.randomUUID(), name: "Author", email },
+      },
       "/api/workspaces": [
         {
           id: workspaceId,
@@ -243,6 +245,10 @@ test("password sign-in returns to the requested workspace and document filters",
 }) => {
   const reader = await readerWorkspaces(page, false);
   await page.goto("/billing/artifacts?q=refund");
+  await expect(page).toHaveTitle("Sign in · Werkli");
+  await page
+    .getByRole("img", { name: "Werkli" })
+    .evaluate((image: HTMLImageElement) => image.decode());
   await page.getByLabel("Email").fill(reader.email);
   await page.getByLabel("Password").fill("reader-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -254,7 +260,7 @@ test("password sign-in returns to the requested workspace and document filters",
   await expect(
     page.getByRole("searchbox", { name: "Search documents" }),
   ).toHaveValue("refund");
-  await page.getByRole("link", { name: "Concord", exact: true }).click();
+  await page.getByRole("link", { name: "Werkli", exact: true }).click();
   await expect(page).toHaveURL("/");
 });
 

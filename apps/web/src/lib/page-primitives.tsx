@@ -117,28 +117,35 @@ export function RequestErrorAlert({
   );
 }
 
-export function Wordmark({ large = false }: { large?: boolean }) {
+export function BrandArtwork({
+  variant,
+  className = "",
+}: {
+  variant: "horizontal-logo" | "mascot";
+  className?: string;
+}) {
+  const asset = variant === "mascot" ? "werkli-mascot" : "werkli";
+  const alt = variant === "mascot" ? "" : "Werkli";
   return (
-    <span
-      className={`inline-flex items-center font-heading leading-none font-semibold tracking-[-.02em] text-foreground ${large ? "gap-3 text-3xl" : "gap-2.5 text-2xl"}`}
-    >
-      <svg
-        aria-hidden
-        viewBox="0 0 24 24"
-        className={`shrink-0 text-primary ${large ? "size-8" : "size-6"}`}
-      >
-        <path d="M1 12h22" stroke="currentColor" strokeWidth="2" />
-        <circle
-          cx="12"
-          cy="12"
-          r="7"
-          fill="var(--background)"
-          stroke="currentColor"
-          strokeWidth="2.25"
-        />
-        <circle cx="12" cy="12" r="3" fill="var(--pin)" />
-      </svg>
-      Concord
+    <>
+      <img
+        className={`${className} dark:hidden`}
+        src={`/brand/${asset}-on-light.svg`}
+        alt={alt}
+      />
+      <img
+        className={`${className} hidden dark:block`}
+        src={`/brand/${asset}-on-dark.svg`}
+        alt={alt}
+      />
+    </>
+  );
+}
+
+export function HorizontalLogo({ large = false }: { large?: boolean }) {
+  return (
+    <span className={large ? "w-48" : "w-28"}>
+      <BrandArtwork variant="horizontal-logo" />
     </span>
   );
 }
@@ -181,7 +188,7 @@ export function useDocumentTitle(
   workspaceName?: string,
 ) {
   useEffect(() => {
-    const parts = [page, workspaceName, "Concord"].filter(Boolean);
+    const parts = [page, workspaceName, "Werkli"].filter(Boolean);
     document.title = parts.join(" · ");
   }, [page, workspaceName]);
 }

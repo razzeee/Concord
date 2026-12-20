@@ -386,7 +386,7 @@ exec git "$@"
       `${author.name} <${author.email}>\n${author.name} <${author.email}>`,
     );
     expect(git(thread.barePath, "config", "user.email")).toBe(
-      "agent@concord.local",
+      "agent@werkli.invalid",
     );
     expect(git(replacement, "branch", "--list", input.branch)).toBe("");
 

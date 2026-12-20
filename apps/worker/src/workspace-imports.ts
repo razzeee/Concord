@@ -916,7 +916,7 @@ async function runStoryImport(
   );
 
   let importingUser = "concord-importer";
-  let authorName = "Concord Importer";
+  let authorName = "Werkli Importer";
   if (row.createdByUserId) {
     const [u] = await db
       .select({ name: users.name })
@@ -1151,7 +1151,7 @@ async function runStoryImport(
       advanceSource: isDirect,
       message: title,
       authorName,
-      authorEmail: "importer@concord.invalid",
+      authorEmail: "importer@werkli.invalid",
       files: batch.files.map((f) => ({ path: f.path, content: f.content })),
       credential: contextCred,
     });

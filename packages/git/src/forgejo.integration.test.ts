@@ -183,7 +183,7 @@ integration("Forgejo provider integration", () => {
     const input = {
       fullName,
       title: `Ticket 08 integration ${operationId}`,
-      body: "Created by the Concord Forgejo integration test.",
+      body: "Created by the Werkli Forgejo integration test.",
       head,
       base,
       operationId,

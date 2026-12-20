@@ -108,7 +108,7 @@ const descriptions = {
   list_workbench_watches:
     "List this thread's recent background watches, deadlines and outcomes.",
   link_forge_issue:
-    "Link an existing external forge issue to this thread and its Story, if present. Keep requirements and acceptance criteria in Concord.",
+    "Link an existing external forge issue to this thread and its Story, if present. Keep requirements and acceptance criteria in Werkli.",
   unlink_forge_issue:
     "Remove this thread's link without closing the external forge issue.",
   list_thread_forge_issues:

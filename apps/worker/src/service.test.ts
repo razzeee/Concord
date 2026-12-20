@@ -10000,7 +10000,7 @@ integration("workspace worker durability", () => {
       );
       expect(
         git("--git-dir", remote, "show", "-s", "--format=%ae", nextHead),
-      ).toBe("concord@concord.invalid");
+      ).toBe("werkli@werkli.invalid");
       expect(
         git("--git-dir", remote, "show", `${nextHead}:${fixture.path}`),
       ).toBe(candidate!.renderedMarkdown.trimEnd());
@@ -10229,8 +10229,8 @@ integration("workspace worker durability", () => {
     expect(ensurePullRequest).toHaveBeenLastCalledWith({
       beforeCreate: expect.any(Function),
       fullName: "worker/context",
-      title: "Concord context review: Reviewed payments",
-      body: `Review the Concord context draft at \`${fixture.path}\`.\n\nCreated by Concord on behalf of \`Worker\`.`,
+      title: "Werkli context review: Reviewed payments",
+      body: `Review the Werkli context draft at \`${fixture.path}\`.\n\nCreated by Werkli on behalf of \`Worker\`.`,
       head: review!.headBranch,
       base: "main",
       operationId: fixture.operationId,

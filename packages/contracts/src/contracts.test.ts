@@ -1,6 +1,8 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   addWorkspaceMemberSchema,
+  mcpInitializeResponseSchema,
+  threadToolsSchema,
   adminUserSchema,
   applicationFileDetailSchema,
   applicationIndexCoverageSchema,
@@ -50,6 +52,33 @@ import {
   workspaceJobSchema,
   workspaceSchema,
 } from "./index.js";
+
+it("keeps the original Workbench MCP source on the wire", () => {
+  const source = threadToolsSchema.shape.tools.element.shape.source;
+  expect(source.parse("Concord")).toBe("Concord");
+  expect(source.safeParse("Werkli").success).toBe(false);
+});
+
+it("requires a successful MCP initialization with server metadata", () => {
+  const result = {
+    protocolVersion: "2025-03-26",
+    capabilities: { tools: {} },
+    serverInfo: { name: "concord-mcp", version: "1" },
+  };
+  const response = { jsonrpc: "2.0", id: 1, result };
+  expect(mcpInitializeResponseSchema.parse(response)).toEqual(response);
+  for (const invalid of [
+    { ...response, error: { code: -32600, message: "Invalid request" } },
+    { ...response, result: undefined },
+    { ...response, result: { ...result, serverInfo: {} } },
+    {
+      ...response,
+      result: { ...result, serverInfo: { name: "server", version: " " } },
+    },
+  ]) {
+    expect(mcpInitializeResponseSchema.safeParse(invalid).success).toBe(false);
+  }
+});
 
 describe("workspace contract", () => {
   it("omits undefined request fields but keeps null and falsy values", () => {
@@ -133,7 +162,7 @@ describe("workspace contract", () => {
 
   it("reports both missing core and repeated capabilities", () => {
     const result = createWorkspaceSchema.safeParse({
-      name: "Concord",
+      name: "Werkli",
       slug: "concord",
       capabilities: ["product", "product"],
     });
@@ -241,7 +270,7 @@ describe("workspace contract", () => {
 
     const workspace = {
       id: crypto.randomUUID(),
-      name: "Concord",
+      name: "Werkli",
       slug: "concord",
       capabilities: ["core"],
       roles: ["admin"],

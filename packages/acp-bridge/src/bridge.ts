@@ -139,7 +139,7 @@ export function buildModelConfigOptions(
     {
       id: MODEL_CONFIG_OPTION_ID,
       name: "Model",
-      description: "Authorized Concord agent profile and model",
+      description: "Authorized Werkli agent profile and model",
       category: "model",
       type: "select",
       currentValue: resolvedCurrent,
@@ -613,7 +613,7 @@ export class AcpBridge {
       },
       agentInfo: {
         name: BRIDGE_NAME,
-        title: "Concord Workbench",
+        title: "Werkli Workbench",
         version: BRIDGE_VERSION,
       },
       authMethods: [],
@@ -756,7 +756,7 @@ export class AcpBridge {
           session.notifiedQuestionTaskIds.add(taskId);
           this.emitNotice(
             session.threadId,
-            `Unable to submit question response (${error.message}). Answer in Concord: ${session.webUrl}`,
+            `Unable to submit question response (${error.message}). Answer in Werkli: ${session.webUrl}`,
           );
           return;
         }

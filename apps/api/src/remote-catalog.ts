@@ -148,7 +148,7 @@ export async function discoverCatalog(
     await send("initialize", 1, {
       protocolVersion: "2025-11-25",
       capabilities: {},
-      clientInfo: { name: "Concord", version: "1" },
+      clientInfo: { name: "Concord", title: "Werkli", version: "1" },
     });
     await send("notifications/initialized");
     const operations: CatalogOperation[] = [];

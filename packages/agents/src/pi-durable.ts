@@ -554,7 +554,7 @@ export interface PiDurableDriver {
 }
 
 /** Runs durable turns through @earendil-works/pi-durable while synchronizing
- * scoped checkpoints with Concord's optimistic-locking journal. */
+ * scoped checkpoints with Werkli's optimistic-locking journal. */
 export function createPiDurableDriver<
   Tool extends ToolRegistration = ToolRegistration,
 >(options: {
@@ -758,7 +758,6 @@ export function createPiDurableDriver<
   };
 }
 
-/** Runs a single-turn text completion through a configured Concord agent profile. */
 export async function generateModelText(
   input: ConfiguredModel & {
     prompt: string;

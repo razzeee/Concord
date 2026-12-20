@@ -73,9 +73,9 @@ test.skipIf(!process.env.TEST_DATABASE_URL).each(
       git("add", ".");
       git(
         "-c",
-        "user.name=Concord",
+        "user.name=Werkli",
         "-c",
-        "user.email=guest@concord.invalid",
+        "user.email=guest@werkli.invalid",
         "commit",
         "-qm",
         "Preview",

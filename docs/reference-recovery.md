@@ -6,15 +6,15 @@ Run `scripts/reference-recovery.sh` on Linux as the deployment owner, with the o
 
 Record the release commit, Compose project, image digests, profiles, and volume driver. Use the same image versions and architecture for the first restored boot, including the PostgreSQL major versions.
 
-| State                                                                                                                  | Owner                       | Restore verification                                                                                                                                  |
-| ---------------------------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `postgres-data`: identities, encrypted credentials, drafts, mappings, audit, sessions, outbox, evidence references     | Concord database operator   | Sign in; inspect a retained draft, mapping, session, audit event and pinned evidence.                                                                 |
-| `artifact-data`: Penpot snapshot documents, frozen command worktrees and retained outputs under `CONCORD_ARTIFACT_DIR` | Concord deployment operator | Follow a pinned design mapping and a command request. Compare the snapshot and both capture archives with their recorded sizes and SHA-256 checksums. |
-| `forgejo-data`: Forgejo database, context and application repositories, reviews                                        | Forgejo administrator       | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs.                                                      |
-| `penpot-db` and `penpot-assets`: design data and corresponding files                                                   | Penpot administrator        | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled.                                                 |
-| `worktree-data`, `agentsview-data`: uncommitted work, conversations and views                                          | Workspace operator          | Reopen a retained thread and compare its edits and conversation.                                                                                      |
-| `runner-cache`: checkout, command sources, journals and receipts                                                       | Runner operator             | [Verify the restored command journals](runner-host.md#upgrade-or-restore) before allowing dispatch.                                                   |
-| Deployment environment: connector encryption key, signing keys, service configuration                                  | Installation administrator  | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately.                      |
+| State                                                                                                                  | Owner                      | Restore verification                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `postgres-data`: identities, encrypted credentials, drafts, mappings, audit, sessions, outbox, evidence references     | Werkli database operator   | Sign in; inspect a retained draft, mapping, session, audit event and pinned evidence.                                                                 |
+| `artifact-data`: Penpot snapshot documents, frozen command worktrees and retained outputs under `CONCORD_ARTIFACT_DIR` | Werkli deployment operator | Follow a pinned design mapping and a command request. Compare the snapshot and both capture archives with their recorded sizes and SHA-256 checksums. |
+| `forgejo-data`: Forgejo database, context and application repositories, reviews                                        | Forgejo administrator      | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs.                                                      |
+| `penpot-db` and `penpot-assets`: design data and corresponding files                                                   | Penpot administrator       | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled.                                                 |
+| `worktree-data`, `agentsview-data`: uncommitted work, conversations and views                                          | Workspace operator         | Reopen a retained thread and compare its edits and conversation.                                                                                      |
+| `runner-cache`: checkout, command sources, journals and receipts                                                       | Runner operator            | [Verify the restored command journals](runner-host.md#upgrade-or-restore) before allowing dispatch.                                                   |
+| Deployment environment: connector encryption key, signing keys, service configuration                                  | Installation administrator | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately.                      |
 
 Keep two independent copies and offline recovery keys. A suggested retention period is seven daily and four weekly bundles, plus the last verified pre-upgrade bundle. Verify a replacement before expiring a whole bundle.
 
@@ -24,7 +24,7 @@ Leave `CONCORD_FEDERATION` unset during the hosted pilot. Fresh installations
 and upgrades default to off. Before enabling discovery on a self-hosted site:
 
 1. Set `WEB_ORIGIN` to the canonical HTTPS origin without a trailing slash.
-   Route `/.well-known/webfinger` and `/api/` to Concord. Restrict access to
+   Route `/.well-known/webfinger` and `/api/` to Werkli. Restrict access to
    the web port to your TLS proxy. Have it overwrite `Host` with the public
    host and `X-Forwarded-Proto` with `https`. Never accept these values from
    the client.
@@ -145,7 +145,7 @@ paths still resolve. Older bundles containing `minio-data` restore that volume
 for use with their original release; restoring does not convert it to local
 artifact storage. For the current release, start PostgreSQL and Forgejo
 with the recovered volumes. Start Penpot if it was enabled. Mount `artifact-data`
-at the configured artifact directory before starting Concord. New backups preserve
+at the configured artifact directory before starting Werkli. New backups preserve
 access and default ACLs. For older archives made without ACL support, reapply
 the [artifact directory permissions](runner-host.md#command-service-configuration)
 to restored directories and files before enabling a distinct runner UID.
@@ -258,7 +258,7 @@ CONTAINER_ENGINE=podman RECOVERY_IMAGE=docker.io/library/postgres:17 \
 
 The script uses disposable PostgreSQL 17 and 15, Forgejo 11 and Penpot 2.19.5.
 It stops the previous release's worker, discards a successful Forgejo response
-before Concord saves the receipt and queues a `schedule-sweep` job for a due
+before Werkli saves the receipt and queues a `schedule-sweep` job for a due
 one-off Schedule. The drill must resume within the 15-minute grace period.
 It checks that the same job remains unclaimed with zero Runs before Forgejo
 reconciliation on the upgraded project and on the restored previous release.

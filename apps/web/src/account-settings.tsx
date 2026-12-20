@@ -111,7 +111,7 @@ function downloadThemeJson(theme: CustomTheme) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${theme.id}.concord-theme.json`;
+  link.download = `${theme.id}.werkli-theme.json`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -565,7 +565,7 @@ export function AccountSettingsPage({
                       Appearance
                     </h2>
                     <p className="text-xs text-muted-foreground">
-                      Choose how Concord looks on this account. Syncs across
+                      Choose how Werkli looks on this account. Syncs across
                       devices.
                     </p>
                   </div>

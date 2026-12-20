@@ -647,7 +647,7 @@ describe("createForgejoProvider", () => {
     const existing = pullRequestPayload({
       id: 72,
       number: 19,
-      body: "Published by Concord\n\n<!-- concord-operation:operation-42 -->",
+      body: "Published by Werkli\n\n<!-- concord-operation:operation-42 -->",
       state: "closed",
     });
     const request = vi

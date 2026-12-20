@@ -219,7 +219,7 @@ export function formatQuestionFallbackNotice(
   const summary = pending.questions
     .map((q) => (q.header ? `${q.header}: ${q.question}` : q.question))
     .join(" | ");
-  return `Action required. The agent is waiting on a question that requires the Concord web UI (${summary}). Respond here: ${threadUrl}`;
+  return `Action required. The agent is waiting on a question that requires the Werkli web UI (${summary}). Respond here: ${threadUrl}`;
 }
 
 export function formatCommandLine(
@@ -296,5 +296,5 @@ export function formatCommandFallbackNotice(
 ): string {
   const commandLine = formatCommandLine(command, pathContext);
   const detail = reason ? ` (${reason})` : "";
-  return `Action required. Command "${commandLine}" is waiting for approval in Concord${detail}. Review and approve in the Workbench: ${threadUrl}`;
+  return `Action required. Command "${commandLine}" is waiting for approval in Werkli${detail}. Review and approve in the Workbench: ${threadUrl}`;
 }

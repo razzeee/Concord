@@ -78,7 +78,7 @@ export async function fetchGitHubIssues(
     Authorization: `Bearer ${input.token}`,
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "Concord-Importer/1.0",
+    "User-Agent": "Werkli-Importer/1.0",
   };
 
   let nextUrl: string | null =

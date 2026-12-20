@@ -7,7 +7,7 @@ if [[ $# -gt 2 || ! ${1:-} =~ ^([0-9a-f]{40}|latest)$ || ( $# = 2 && $1 = latest
   exit 1
 fi
 if [[ $# = 2 && ! $2 =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; then
-  echo "Supply a hostname such as concord.example.org" >&2
+  echo "Supply a hostname such as werkli.example.org" >&2
   exit 1
 fi
 

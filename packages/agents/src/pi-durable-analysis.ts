@@ -28,7 +28,6 @@ const retryableDriverCodes = new Set([
   "pi_durable_transport_unavailable",
 ]);
 
-/** Adapts a qualified pi-durable runtime binding to Concord's analysis event stream. */
 export function createPiDurableAnalysisAdapter(options: {
   providerID: string;
   modelID: string;
