@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type {
   Capability,
+  OrganizationRole,
   WorkspaceAction,
   WorkspaceRole,
 } from "@concord/contracts";
 import {
+  canChangeOrganizationRole,
   decideAnalysisRead,
   decideContextPublication,
   decideSystemAction,
@@ -51,6 +53,24 @@ const requiredCapabilities: Partial<Record<WorkspaceAction, Capability>> = {
   "design.use": "design",
   "delivery.use": "delivery",
 };
+
+describe("organization role changes", () => {
+  const assignable = ["admin", "member", null] as const;
+
+  test.each([
+    ["owner", []],
+    ["admin", assignable],
+    ["member", assignable],
+    [null, assignable],
+  ] as const)("checks who can change the role %s", (current, adminTargets) => {
+    const roles = ["owner", ...assignable] as const;
+    const allowed = (actor: OrganizationRole) =>
+      roles.filter((next) => canChangeOrganizationRole(actor, current, next));
+    expect(allowed("admin")).toEqual(adminTargets);
+    expect(allowed("owner")).toEqual(roles);
+    expect(allowed("member")).toEqual([]);
+  });
+});
 
 describe("workspace policy", () => {
   test("combines role grants without duplicating actions or enabling disabled capabilities", () => {
