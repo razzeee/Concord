@@ -6,14 +6,14 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] Use the interactive session interface with a local SQLite journal, a simulated provider, two participants and two successive Structured questions. Compare snapshots and response outcomes with an independent record of pending and closed questions.
 - [x] Keep a fixed history where Alice answers Blue, the second question opens, the thread reopens and Bob submits Red for the first task ID. Alice's answer appears once with her authorship. The second question retains its task ID and stays open.
 - [x] Generate sequential histories that vary answer order, repeated responses, unknown IDs, dismissal, abort and reopening. A known closed task returns `closed`. An unknown ID returns `not_found`. Neither changes the pending question.
 - [x] Verify that dismissal closes a question without recording an answer. Abort clears pending questions without erasing earlier accepted answers. Reopen after each outcome to verify it persists.
 - [x] Retain the HTTP test for simultaneous authenticated answers. Either participant can win. Check that both see the same winner. Add a controlled overlap test for any uncovered race.
-- [ ] Follow the spec's evidence requirements. Temporarily weaken a relevant guard, replay the shortest failure, restore the guard and report the seed, transitions and before-and-after suite timings. Verify the workspace test job runs the oracle. Report real bugs separately.
+- [x] Follow the spec's evidence requirements. Temporarily weaken a relevant guard, replay the shortest failure, restore the guard and report the seed, transitions and before-and-after suite timings. Verify the workspace test job runs the oracle. Report real bugs separately.
 
 ## Evidence
 
@@ -29,4 +29,6 @@ ORACLE_SEED=47 ORACLE_PATH=1:0:0:0:1:0 ORACLE_PROPERTY=workbench-journal-recover
 
 The existing HTTP race in `bearer-workbench-write.test.ts` checks one 200, one 409 and the winning author for both readers. Inspection found no missing overlap case. The database test was outside this local run. No product bug surfaced.
 
-The local CI commands passed: `pnpm test:runner-host` ran 11 tests and `pnpm test:workspace --project '!@concord/api' --project '!@concord/worker'` passed 695 tests with 43 skips. The workspace log includes both recovery campaigns. Remote CI confirmation remains pending on the unpublished branch.
+The local CI commands passed: `pnpm test:runner-host` ran 11 tests and `pnpm test:workspace --project '!@concord/api' --project '!@concord/worker'` passed 695 tests with 43 skips. The workspace log includes both recovery campaigns.
+
+On 2026-12-20, the [tests job](https://github.com/razzeee/Concord/actions/runs/50571960339/job/156045741510) ran `workbench-journal-recovery` at `8203b634` with seeds `42` and `1337894745`. All 11 recovery tests passed. Across the job, 695 tests passed and 43 skipped.
