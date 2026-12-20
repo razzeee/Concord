@@ -1,6 +1,6 @@
 # Which federation choices must the pilot preserve?
 
-Reserve identities, stable public links and a record of what Concord published. Defer network traffic and the choice of library. The [public workspace decision](https://github.com/razzeee/Concord-context/blob/9ae5f395f6cf5255a3541157802fbf290ab76251/context/product/decisions/public-workspaces.md) requires direct ActivityPub between installations. Existing installations stay disconnected. Both the operator and the workspace maintainer must opt in. Public visibility and directory listing are independent of federation.
+Reserve identities, stable public links and a record of what Concord published. The pilot defers network traffic. Concord has since [selected Fedify for Story conversations](../adr/0004-use-fedify-for-story-conversations.md). The [public workspace decision](https://github.com/razzeee/Concord-context/blob/9ae5f395f6cf5255a3541157802fbf290ab76251/context/product/decisions/public-workspaces.md) requires direct ActivityPub between installations. Existing installations stay disconnected. Both the operator and the workspace maintainer must opt in. Public visibility and directory listing are independent of federation.
 
 ## Decisions for the pilot
 
