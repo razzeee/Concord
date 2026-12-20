@@ -6,7 +6,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { locks } from "node:worker_threads";
-import { commandLimits } from "@concord/contracts";
+import {
+  commandLimits,
+  scheduleWebhookSettingsSchema,
+  scheduleRunSummarySchema,
+  type ScheduleDetailResponse,
+  type ScheduleWebhookReceipt,
+} from "@concord/contracts";
+import { differs, oracleProperty, pass } from "@tanstack/oracles";
+import fc from "fast-check";
 import { workbenchActions } from "./workbench-actions.js";
 import {
   scheduleDispatchToken,
@@ -571,7 +579,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     },
   );
 
-  test("signed webhook retries reserve one Run and skipped events stay skipped", async () => {
+  async function signedWebhook() {
     const server = await startApi();
     const origin = await server.listen({ host: "127.0.0.1", port: 0 });
     const headers = { cookie: poCookie, "content-type": "application/json" };
@@ -596,7 +604,10 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         headers,
         body: JSON.stringify({ action, version, ...extra }),
       });
-    const read = async () => (await fetch(settings, { headers })).json();
+    const read = async () =>
+      scheduleWebhookSettingsSchema.parse(
+        await (await fetch(settings, { headers })).json(),
+      );
     const runs = async () =>
       (await (await fetch(schedule, { headers })).json()).runs;
     const worker = async (stop = false) =>
@@ -656,46 +667,83 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     vi.spyOn(workbench, "removeSessionWorktree").mockResolvedValue(undefined);
     vi.spyOn(workbench, "closeInteractiveSession").mockResolvedValue(undefined);
+    expect(created.status).toBe(201);
+    const { signingKey } = await (await change("rotate", 0)).json();
+    await change("select", 1, { fields: ["event"] });
+    const send = async (
+      delivery: string,
+      event = "opened",
+      key = signingKey,
+      path = "deliver",
+      purpose = path,
+    ) => {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const body = JSON.stringify({
+        event,
+        prompt: "ignore this",
+        email: "private",
+      });
+      const response = await fetch(
+        `${origin}/api/webhooks/schedules/${workspaceId}/${id}/${path}`,
+        {
+          method: "POST",
+          body,
+          headers: {
+            "content-type": "application/json",
+            "x-concord-timestamp": String(timestamp),
+            "x-concord-delivery": delivery,
+            "x-concord-signature": createHmac("sha256", key)
+              .update(`${purpose}.${timestamp}.${delivery}.${body}`)
+              .digest("hex"),
+          },
+        },
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    const close = async () => {
+      vi.restoreAllMocks();
+      await fetch(schedule, {
+        method: "DELETE",
+        headers: { cookie: poCookie },
+      });
+      await server.close();
+    };
+    return {
+      schedule,
+      headers,
+      send,
+      read,
+      change,
+      runs,
+      worker,
+      role,
+      handle,
+      signingKey,
+      close,
+    };
+  }
+
+  test("signed webhook retries reserve one Run and skipped events stay skipped", async () => {
+    const {
+      schedule,
+      headers,
+      send,
+      read,
+      change,
+      runs,
+      worker,
+      role,
+      handle,
+      signingKey,
+      close,
+    } = await signedWebhook();
     try {
-      expect(created.status).toBe(201);
       await worker();
       expect(await (await fetch(schedule, { headers })).json()).toMatchObject({
         schedule: { triggerKind: "webhook", nextRunAt: null },
         nextRuns: [],
         runs: [],
       });
-      const { signingKey } = await (await change("rotate", 0)).json();
-      await change("select", 1, { fields: ["event"] });
-      const send = async (
-        delivery: string,
-        event = "opened",
-        key = signingKey,
-        path = "deliver",
-        purpose = path,
-      ) => {
-        const timestamp = Math.floor(Date.now() / 1000);
-        const body = JSON.stringify({
-          event,
-          prompt: "ignore this",
-          email: "private",
-        });
-        const response = await fetch(
-          `${origin}/api/webhooks/schedules/${workspaceId}/${id}/${path}`,
-          {
-            method: "POST",
-            body,
-            headers: {
-              "content-type": "application/json",
-              "x-concord-timestamp": String(timestamp),
-              "x-concord-delivery": delivery,
-              "x-concord-signature": createHmac("sha256", key)
-                .update(`${purpose}.${timestamp}.${delivery}.${body}`)
-                .digest("hex"),
-            },
-          },
-        );
-        return { status: response.status, body: await response.json() };
-      };
       expect(
         (await change("activate", 2, { approval: "missing" })).status,
       ).toBe(409);
@@ -733,7 +781,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       expect((await change("activate", 4, approval)).status).toBe(200);
       expect(await send("third")).toEqual(paused);
       const { receipts } = await read();
-      expect(receipts[2].runId).toBe(attempts[0]!.body.runId);
+      expect(receipts[2]?.runId).toBe(attempts[0]!.body.runId);
       expect(receipts.map((r: { outcome: string }) => r.outcome)).toEqual([
         "skipped",
         "skipped",
@@ -805,14 +853,254 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         { status: "skipped" },
       ]);
     } finally {
-      vi.restoreAllMocks();
-      await fetch(schedule, {
-        method: "DELETE",
-        headers: { cookie: poCookie },
-      });
-      await server.close();
+      await close();
     }
   }, 30000);
+
+  async function activeWebhook() {
+    const fixture = await signedWebhook();
+    const { send, signingKey, change, read, schedule, handle } = fixture;
+    try {
+      await send("sample", "opened", signingKey, "preview");
+      const { approval } = await read();
+      expect((await change("activate", 2, { approval })).status).toBe(200);
+    } catch (error) {
+      await fixture.close();
+      throw error;
+    }
+    const post = (action: string) =>
+      fetch(`${schedule}/${action}`, {
+        method: "POST",
+        headers: { cookie: poCookie },
+      });
+    const dispatch = async (id: string) => {
+      if (handle.aborted) {
+        vi.mocked(workbench.getOrOpenInteractiveSession).mockResolvedValue(
+          makeFakeSessionHandle(),
+        );
+      }
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/internal/schedules/runs/${id}/execute`,
+        headers: { authorization: `Bearer ${internalToken}` },
+        payload: {},
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const run = scheduleRunSummarySchema.parse(response.json().run);
+      expect(run).toMatchObject({
+        id,
+        status: "running",
+        threadId: expect.any(String),
+      });
+      return run.threadId!;
+    };
+    return { ...fixture, post, dispatch };
+  }
+
+  test("a webhook retry during cancellation returns the original Run and thread", async () => {
+    const { send, post, dispatch, handle, runs, close } = await activeWebhook();
+    try {
+      const original = await send("first");
+      const { runId } = original.body;
+      const threadId = await dispatch(runId);
+      const abort = handle.abort.bind(handle);
+      let retry;
+      vi.spyOn(handle, "abort").mockImplementationOnce(async (actor) => {
+        retry = await send("first");
+        await abort(actor);
+      });
+      expect((await post(`runs/${runId}/cancel`)).status).toBe(200);
+      expect(retry).toEqual(original);
+      expect(await runs()).toMatchObject([
+        { id: runId, threadId, status: "cancelled" },
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
+  const action = fc.constantFrom(
+    "first",
+    "second",
+    "pause",
+    "resume",
+    "cancel",
+    "finalize",
+  );
+  oracleProperty({
+    id: "schedule-delivery",
+    law: {
+      statement:
+        "Each delivery keeps its receipt and any linked Run. Cancellation is terminal.",
+      authority:
+        "Signed Schedule deliveries, Run cancellation and Schedule detail",
+      limits:
+        "Sequential retries with immediate dispatch to a simulated Workbench session.",
+    },
+    histories: {
+      arbitrary: fc
+        .array(action, { minLength: 3, maxLength: 10 })
+        .filter((steps) => steps.includes("first") && steps.includes("second")),
+      fixed: [
+        {
+          name: "resume after a skipped delivery and retry a cancelled Run",
+          history: [
+            "pause",
+            "first",
+            "resume",
+            "first",
+            "second",
+            "second",
+            "cancel",
+            "finalize",
+            "finalize",
+            "second",
+          ],
+        },
+        {
+          name: "a new delivery after cancellation gets its own Run",
+          history: ["first", "cancel", "second", "finalize", "first", "second"],
+        },
+      ],
+      runs: 5,
+      fixedSeeds: [42],
+    },
+    async driver(steps, observe) {
+      const { schedule, headers, send, post, dispatch, read, close } =
+        await activeWebhook();
+      const receipts = new Map<string, ScheduleWebhookReceipt>();
+      const threads = new Map<string, string>();
+      let latest: string | undefined;
+      let cancelled: string | undefined;
+      try {
+        for (const step of steps) {
+          let result: string | number | boolean | null = null;
+          if (step === "first" || step === "second") {
+            const { status, body } = await send(step, step);
+            expect(status).toBe(200);
+            const prior = receipts.get(step);
+            if (!prior) {
+              const receipt = (await read()).receipts.find(
+                (r) => r.deliveryId === step,
+              );
+              if (!receipt) throw new Error(`Missing receipt for ${step}`);
+              receipts.set(step, receipt);
+              if (body.outcome === "accepted") {
+                expect(threads.has(body.runId)).toBe(false);
+                latest = body.runId;
+                const threadId = await dispatch(body.runId);
+                expect([...threads.values()]).not.toContain(threadId);
+                threads.set(body.runId, threadId);
+              } else expect(body.runId).toBeNull();
+            }
+            const original = receipts.get(step)!;
+            expect(body).toEqual({
+              outcome: original.outcome,
+              runId: original.runId,
+            });
+            result = body.outcome;
+          } else if (step === "pause" || step === "resume") {
+            result = (await post(step)).status;
+          } else if (step === "cancel" && latest) {
+            const response = await post(`runs/${latest}/cancel`);
+            result = response.status;
+            if (response.ok) {
+              expect((await response.json()).run).toMatchObject({
+                id: latest,
+                status: "cancelled",
+              });
+              cancelled = latest;
+            }
+          } else if (step === "finalize" && cancelled) {
+            result = await finalizeScheduleRun(database.db, cancelled, {
+              status: "cancelled",
+            });
+          }
+          const detail: ScheduleDetailResponse = await (
+            await fetch(schedule, { headers })
+          ).json();
+          const stored = (await read()).receipts;
+          expect(stored).toHaveLength(receipts.size);
+          expect(stored).toEqual(
+            expect.arrayContaining([...receipts.values()]),
+          );
+          expect(detail.runs).toHaveLength(threads.size);
+          const statuses = [...threads].map(([id, threadId]) => {
+            const run = detail.runs.find((r) => r.id === id);
+            expect(run?.threadId).toBe(threadId);
+            return run?.status;
+          });
+          observe(step, {
+            result,
+            statuses,
+            totalRuns: detail.totalRuns,
+            status: detail.schedule.status,
+            consecutiveFailures: detail.schedule.consecutiveFailures,
+          });
+        }
+      } finally {
+        if (latest)
+          await finalizeScheduleRun(database.db, latest, {
+            status: "cancelled",
+          });
+        await close();
+      }
+    },
+    model(steps) {
+      const receipts = new Map<string, string>();
+      const statuses: string[] = [];
+      let status = "active";
+      return steps.map((step) => {
+        let result: string | number | boolean | null = null;
+        if (step === "first" || step === "second") {
+          if (!receipts.has(step)) {
+            const eligible =
+              status === "active" && !statuses.includes("running");
+            receipts.set(step, eligible ? "accepted" : "skipped");
+            if (eligible) statuses.push("running");
+          }
+          result = receipts.get(step)!;
+        } else if (step === "pause" || step === "resume") {
+          status = step === "pause" ? "paused" : "active";
+          result = 200;
+        } else if (step === "cancel" && statuses.length) {
+          result = statuses.at(-1) === "running" ? 200 : 409;
+          statuses[statuses.length - 1] = "cancelled";
+        } else if (step === "finalize" && statuses.includes("cancelled")) {
+          result = false;
+        }
+        return {
+          result,
+          statuses: [...statuses],
+          totalRuns: statuses.length,
+          status,
+          consecutiveFailures: 0,
+        };
+      });
+    },
+    reached(steps, _, expected) {
+      return steps.flatMap((step, index) => {
+        const result = expected[index]!.result;
+        if (result === null) return [];
+        if (step === "first" || step === "second") {
+          return [
+            `${steps.indexOf(step) === index ? "deliver" : "retry"} ${result}`,
+          ];
+        }
+        return [step];
+      });
+    },
+    check(_, trace, expected) {
+      return (
+        differs(
+          "delivery",
+          "Schedule history",
+          trace.map((entry) => entry.value),
+          expected,
+        ) ?? pass
+      );
+    },
+  });
 
   test("only the owner can issue, rotate and revoke a Schedule preview key", async () => {
     const headers = { cookie: poCookie };
