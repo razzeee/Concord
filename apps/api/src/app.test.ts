@@ -7081,7 +7081,7 @@ integration("walking-skeleton API", () => {
     const proxy = { host: domain, "x-forwarded-proto": "https" };
     const change = (cookie = headers.cookie, data: object = payload) =>
       server.inject({
-        url,
+        url: url.replace(workspaceId, workspaceId.toUpperCase()),
         method: "PUT",
         headers: { cookie, origin: webOrigin, ...proxy },
         payload: data,
@@ -7169,6 +7169,9 @@ integration("walking-skeleton API", () => {
     );
     const path = new URL(actor).pathname;
     const profile = (await peer(path)).json();
+    expect(path).toBe(`/api/federation/actors/${workspaceId}`);
+    const uppercase = path.replace(workspaceId, workspaceId.toUpperCase());
+    expect((await peer(uppercase)).json()).toEqual(profile);
     expect(profile).toMatchObject({
       id: actor,
       preferredUsername: "roads",
@@ -7261,6 +7264,69 @@ integration("walking-skeleton API", () => {
     });
     expect(conflict.json().error.code).toBe("reserved_handle");
     expect(outbound).not.toHaveBeenCalled();
+  });
+
+  test("federation hides a project during a forge outage and withdraws it on a confirmed visibility change", async () => {
+    const { preview, base, headers, workspaceId } = await publicationFixture();
+    const project = { delivery: "Delivered" };
+    const selection: string[] = [];
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    const published = await app.inject({
+      method: "POST",
+      url: `${base}/public-project`,
+      headers,
+      payload: { project, selection, approval, confirm: true },
+    });
+    expect(published.statusCode, published.body).toBe(200);
+    const host = "social.example.test";
+    const webOrigin = `https://${host}`;
+    const server = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin,
+      cookieSecure: true,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      federation: { enabled: true, trustedProxy: "127.0.0.1" },
+      gitForgeProviderFactory: () => ({
+        testConnection: async () => forgejoAccount,
+        listRepositories: async () => {
+          if (forgejoFailure) throw forgejoFailure;
+          return forgejoRepositories;
+        },
+        ensureWorkspaceRepository: vi.fn(),
+        ensureRepositoryWebhook: vi.fn(),
+        ensurePullRequest: vi.fn(),
+      }),
+      logger: false,
+    });
+    onTestFinished(async () => server.close());
+    const proxy = { host, "x-forwarded-proto": "https" };
+    const settings = {
+      url: `${base}/federation`,
+      headers: { ...proxy, cookie: headers.cookie, origin: webOrigin },
+    };
+    const enabled = await server.inject({
+      ...settings,
+      method: "PUT",
+      payload: { handle: "roads", enabled: true, previous: null },
+    });
+    expect(enabled.statusCode, enabled.body).toBe(200);
+    const actor = () =>
+      server.inject({
+        url: `/api/federation/actors/${workspaceId}`,
+        headers: proxy,
+      });
+    expect((await actor()).statusCode).toBe(200);
+    forgejoFailure = new Error("Forge unavailable");
+    expect((await server.inject(settings)).json().publicWorkspace).toBe(false);
+    expect((await actor()).statusCode).toBe(404);
+    forgejoFailure = undefined;
+    expect((await server.inject(settings)).json().publicWorkspace).toBe(true);
+    expect((await actor()).statusCode).toBe(200);
+    expect((await app.inject(published.json().url)).statusCode).toBe(200);
+    forgejoRepositories[0]!.public = true;
+    expect((await actor()).statusCode).toBe(404);
+    forgejoRepositories[0]!.public = false;
+    expect((await app.inject(published.json().url)).statusCode).toBe(404);
   });
 
   test("public project progress requires explicit private selection and publishes only reviewed product activity", async () => {

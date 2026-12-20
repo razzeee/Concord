@@ -27,13 +27,31 @@ and upgrades default to off. Before enabling discovery on a self-hosted site:
    Route `/.well-known/webfinger` and `/api/` to Concord. Restrict access to
    the web port to your TLS proxy. Have it overwrite `Host` with the public
    host and `X-Forwarded-Proto` with `https`. Never accept these values from
-   the client. Set `CONCORD_FEDERATION_PROXY` to the exact IP address of the
-   last proxy that connects to the API. In Compose this is the web container.
-2. Visit workspace settings through the public host as a Product workspace
+   the client.
+2. Set `CONCORD_FEDERATION_PROXY` to the exact IP address of the last proxy
+   that connects to the API. In the reference Compose deployment, read the
+   address after `web` starts and repeat this step whenever Compose recreates
+   `web`. Save the address in the deployment environment.
+
+   ```sh
+   docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q web)"
+   ```
+
+3. Keep `CONCORD_FEDERATION=off` and recreate the API to apply the origin and
+   proxy settings. A restart keeps the old environment. Reload Nginx so it
+   resolves the new API address.
+
+   ```sh
+   docker compose up -d --wait --no-deps --force-recreate api
+   docker compose exec -T web nginx -s reload
+   ```
+
+4. Visit workspace settings through the public host as a Product workspace
    administrator. Check the HTTPS origin and trusted proxy under Fediverse
    discovery. A failed check blocks activation. Only after both checks pass,
-   set `CONCORD_FEDERATION=self-hosted` and restart the API.
-3. Have a maintainer choose a permanent handle in a Public workspace and
+   set `CONCORD_FEDERATION=self-hosted` and repeat both commands in step 3
+   with discovery enabled.
+5. Have a maintainer choose a permanent handle in a Public workspace and
    enable discovery. From outside the proxy, request
    `/.well-known/webfinger?resource=acct:roads@example.org` with the actual
    handle and domain. Fetch the self link with `Accept: application/activity+json`.
@@ -191,6 +209,14 @@ so also check the web page and API readiness through Nginx.
 
 ```sh
 docker compose up -d --wait runner api web
+```
+
+If the site uses discovery, keep ingress blocked and repeat steps 2 through 4
+of [Workspace discovery](#workspace-discovery) after `web` starts. An upgrade
+or rollback can change its IP address. Verify an existing handle as in step 5
+through the isolated proxy.
+
+```sh
 curl -fsS "http://127.0.0.1:${WEB_PORT:-4180}/" -o /dev/null
 curl -fsS "http://127.0.0.1:${WEB_PORT:-4180}/health/ready"
 ```

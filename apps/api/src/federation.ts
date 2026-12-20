@@ -35,7 +35,11 @@ export async function workspaceIsPublic(
     .limit(1);
   return (
     !!story ||
-    !!(await visibleProject(db, eq(projects.workspaceId, workspaceId)))
+    !!(await visibleProject(
+      db,
+      eq(projects.workspaceId, workspaceId),
+      "discovery",
+    ))
   );
 }
 
@@ -98,8 +102,10 @@ export function registerDiscovery(
   });
   const actorPath = "/api/federation/actors/{identifier}";
   federation
-    .setActorDispatcher(actorPath, async (ctx, identifier) => {
-      if (!idSchema.safeParse(identifier).success) return null;
+    .setActorDispatcher(actorPath, async (ctx, rawIdentifier) => {
+      const parsed = idSchema.safeParse(rawIdentifier);
+      if (!parsed.success) return null;
+      const identifier = parsed.data.toLowerCase();
       const [row] = await db
         .select({
           name: workspaces.name,

@@ -7420,7 +7420,9 @@ export async function createApp(options: AppOptions) {
       reply.header("Cache-Control", "private, no-store");
       const user = await requireUser(request, reply);
       if (!user) return;
-      const { workspaceId } = request.params as { workspaceId: string };
+      const workspaceId = idSchema
+        .parse((request.params as { workspaceId: string }).workspaceId)
+        .toLowerCase();
       const change =
         request.method === "PUT"
           ? changeFederationSchema.parse(request.body)
@@ -7430,7 +7432,7 @@ export async function createApp(options: AppOptions) {
           await tx
             .select({ id: workspaces.id })
             .from(workspaces)
-            .where(eq(workspaces.id, idSchema.parse(workspaceId)))
+            .where(eq(workspaces.id, workspaceId))
             .for("update");
         const access = await authorizeWorkspace(
           tx,
