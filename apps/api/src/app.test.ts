@@ -20,7 +20,7 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import {
   activateRepositoryAccess,
   bootstrapAdministrator,
@@ -31,6 +31,7 @@ import {
   commandLimits,
   commandRequestSchema,
   type ContextDraft,
+  type ContextDraftPreview,
   type DraftArtifactInput,
 } from "@concord/contracts";
 import { recordCommandRequest } from "@concord/commands";
@@ -2956,6 +2957,327 @@ integration("walking-skeleton API", () => {
       });
     });
 
+    async function sharedDraft(
+      markdown = storyBody(0),
+      owners = ["po@example.com"],
+    ) {
+      const base = `/api/workspaces/${workspaceId}/drafts`;
+      const id = `story-${crypto.randomUUID()}`;
+      const created = await app.inject({
+        method: "POST",
+        url: base,
+        headers: { origin, cookie: editors[0] },
+        payload: {
+          path: `context/product/stories/${id}.md`,
+          baseRevision: pinnedRevision,
+          artifact: {
+            id,
+            type: "story",
+            title: "Checkout",
+            status: "proposed",
+            owners,
+            capabilities: ["product"],
+            relationships: [],
+            markdown,
+          },
+        },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const draft = created.json<ContextDraft>();
+      const url = `${base}/${draft.id}`;
+      const headers = (editor: number) => ({ origin, cookie: editors[editor] });
+      return {
+        draft,
+        read: async (editor: number) => {
+          const response = await app.inject({ url, headers: headers(editor) });
+          expect(response.statusCode, response.body).toBe(200);
+          return response.json<ContextDraft>();
+        },
+        edit: (editor: number, expectedUpdatedAt: string, markdown: string) =>
+          app.inject({
+            method: "PATCH",
+            url,
+            headers: headers(editor),
+            payload: {
+              ...draft.artifact,
+              expectedUpdatedAt,
+              markdown,
+            },
+          }),
+        preview: async (editor: number) => {
+          const response = await app.inject({
+            method: "POST",
+            url: `${url}/preview`,
+            headers: headers(editor),
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          const preview = response.json<ContextDraftPreview>();
+          expect(preview.errors).toEqual([]);
+          return preview;
+        },
+        submit: (editor: number, contentHash: string) =>
+          app.inject({
+            method: "POST",
+            url: `${url}/publish`,
+            headers: headers(editor),
+            payload: { contentHash },
+          }),
+        jobs: () =>
+          database.db
+            .select()
+            .from(jobOutbox)
+            .where(
+              and(
+                eq(jobOutbox.queue, "context-draft-publish"),
+                sql`${jobOutbox.payload} ->> 'draftId' = ${draft.id}`,
+              ),
+            ),
+      };
+    }
+
+    function storyBody(version: number) {
+      return `## Description\nCheckout version ${version}\n\n## Acceptance criteria\n- Payment succeeds\n`;
+    }
+
+    async function authoritativeRevision() {
+      const [source] = await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.workspaceId, workspaceId));
+      return source?.currentRevision;
+    }
+
+    function blockedBy(pid: number) {
+      return vi.waitFor(
+        async () => {
+          const result = await database.db.execute<{ pid: number }>(sql`
+          select pid from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`);
+          expect(result.rows).toHaveLength(1);
+          return result.rows[0]!.pid;
+        },
+        { timeout: 5000 },
+      );
+    }
+
+    async function overlapRequests<T>(
+      lockQuery: SQL,
+      startFirst: () => Promise<T>,
+      startSecond: () => Promise<T>,
+    ) {
+      const pending = await database.db.transaction(async (tx) => {
+        const lock = await tx.execute<{ pid: number }>(lockQuery);
+        const first = startFirst();
+        const firstBackendPid = await blockedBy(lock.rows[0]!.pid);
+        const second = startSecond();
+        await blockedBy(firstBackendPid);
+        return [first, second] as const;
+      });
+      return Promise.all(pending);
+    }
+
+    test("overlapping submissions of the same preview queue one publication", async () => {
+      const { draft, preview, submit, jobs, read } = await sharedDraft();
+      const { contentHash } = await preview(0);
+      const responses = await overlapRequests(
+        sql`select pg_backend_pid() as pid, pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`,
+        () => submit(0, contentHash),
+        () => submit(0, contentHash),
+      );
+      const operationId = (await read(1)).publicationOperationId;
+      expect(operationId).toEqual(expect.any(String));
+      for (const response of responses) {
+        expect(response.statusCode, response.body).toBe(202);
+        expect(response.json()).toMatchObject({
+          id: draft.id,
+          status: "publishing",
+          publicationOperationId: operationId,
+        });
+      }
+      expect(await jobs()).toMatchObject([
+        { id: operationId, payload: { operationId } },
+      ]);
+      expect(await authoritativeRevision()).toBe(pinnedRevision);
+    });
+
+    test("publication rejects a preview invalidated by an in-flight save", async () => {
+      const { draft, edit, preview, submit, jobs } = await sharedDraft();
+      const { contentHash } = await preview(0);
+      const [save, publication] = await overlapRequests(
+        sql`select pg_backend_pid() as pid from ${contextDrafts} where id = ${draft.id} for update`,
+        () => edit(1, draft.updatedAt, storyBody(1)),
+        () => submit(0, contentHash),
+      );
+      expect(save.statusCode).toBe(200);
+      expect(publication.statusCode).toBe(409);
+      expect(publication.json().error.code).toBe("draft_changed");
+      expect(await jobs()).toEqual([]);
+    });
+
+    const editorIndex = fc.integer({ min: 0, max: 1 });
+    const publicationHistory = fc.array(
+      fc.record({
+        editor: editorIndex,
+        changes: fc.array(
+          fc.record({
+            editor: editorIndex,
+            action: fc.constantFrom("edit", "preview", "reload"),
+          }),
+          { maxLength: 5 },
+        ),
+        lose: fc.boolean(),
+        retries: fc.integer({ min: 0, max: 2 }),
+      }),
+      { minLength: 1, maxLength: 2 },
+    );
+    type PublicationHistory =
+      typeof publicationHistory extends fc.Arbitrary<infer T> ? T : never;
+    function publicationSteps(rounds: PublicationHistory) {
+      return rounds.flatMap(({ editor, changes, lose, retries }, i) => [
+        ...(i ? [{ editor, action: "reload" as const }] : []),
+        { editor, action: "preview" as const },
+        ...changes,
+        { editor, action: lose ? ("lose" as const) : ("submit" as const) },
+        ...Array.from({ length: retries }, () => ({
+          editor,
+          action: "retry" as const,
+        })),
+      ]);
+    }
+
+    oracleProperty({
+      id: "shared-draft-publication",
+      law: {
+        statement:
+          "Only the latest preview can queue a publication. Retrying recovers one operation without advancing the authoritative revision.",
+        authority:
+          "Draft preview expiry and direct publication receipts in app.test.ts",
+        limits:
+          "Two editors and one saved story through queueing, before worker execution.",
+      },
+      histories: {
+        arbitrary: publicationHistory,
+        fixed: [
+          {
+            name: "Alice reviews Bob's edit and recovers a lost response",
+            history: [
+              {
+                editor: 0,
+                changes: [{ editor: 1, action: "edit" }],
+                lose: false,
+                retries: 0,
+              },
+              { editor: 0, changes: [], lose: true, retries: 1 },
+            ],
+          },
+        ],
+        fixedSeeds: [42],
+        runs: 5,
+      },
+      async driver(rounds, observe) {
+        const steps = publicationSteps(rounds);
+        const { draft, read, edit, preview, submit, jobs } =
+          await sharedDraft();
+        const versions = editors.map(() => draft.updatedAt);
+        const hashes = new Map<number, string>();
+        let operation: string | null = null;
+        for (const [i, { editor, action }] of steps.entries()) {
+          if (operation && action !== "retry") break;
+          let result: string = action;
+          let reviewed: ContextDraftPreview | undefined;
+          if (action === "preview") {
+            reviewed = await preview(editor);
+            hashes.set(editor, reviewed.contentHash);
+          } else if (action === "edit") {
+            const response = await edit(
+              editor,
+              versions[editor]!,
+              storyBody(i + 1),
+            );
+            if (response.statusCode === 200) {
+              versions[editor] = response.json<ContextDraft>().updatedAt;
+            } else {
+              expect(response.statusCode).toBe(409);
+              result = response.json().error.code;
+            }
+          } else if (action !== "reload") {
+            const response = await submit(editor, hashes.get(editor)!);
+            if (response.statusCode === 202) {
+              const accepted = response.json<ContextDraft>();
+              operation ??= accepted.publicationOperationId;
+              expect(operation).toEqual(expect.any(String));
+              expect(accepted).toMatchObject({
+                id: draft.id,
+                status: "publishing",
+                publicationOperationId: operation,
+              });
+              result = action === "lose" ? "lost" : "accepted";
+            } else {
+              expect(response.statusCode).toBe(409);
+              result = response.json().error.code;
+            }
+          }
+          const queued = await jobs();
+          if (operation)
+            expect(queued).toMatchObject([
+              { id: operation, payload: { operationId: operation } },
+            ]);
+          const current = await read(editor);
+          if (action === "reload") versions[editor] = current.updatedAt;
+          if (reviewed) expect(reviewed.markdown).toBe(current.markdown);
+          expect(current.publicationOperationId).toBe(operation);
+          observe(`${action}:${result}`, {
+            result,
+            markdown: current.artifact.markdown,
+            queued: queued.length,
+            published: current.publishedRevision,
+            revision: await authoritativeRevision(),
+          });
+        }
+      },
+      model(rounds) {
+        const steps = publicationSteps(rounds);
+        let latest = 0;
+        const loaded = [0, 0];
+        const previews = new Map<number, number>();
+        let queued = 0;
+        const expected = [];
+        for (const [i, { editor, action }] of steps.entries()) {
+          if (queued && action !== "retry") break;
+          let result: string = action;
+          if (action === "preview") previews.set(editor, latest);
+          else if (action === "reload") loaded[editor] = latest;
+          else if (action === "edit") {
+            if (loaded[editor] === latest) {
+              latest = i + 1;
+              loaded[editor] = latest;
+            } else result = "draft_changed";
+          } else if (previews.get(editor) === latest) {
+            queued = 1;
+            result = action === "lose" ? "lost" : "accepted";
+          } else result = "draft_changed";
+          expected.push({
+            result,
+            markdown: storyBody(latest),
+            queued,
+            published: null,
+            revision: pinnedRevision,
+          });
+        }
+        return expected;
+      },
+      reached: (_, trace) => trace.map((entry) => entry.checkpoint),
+      check(_, trace, expected) {
+        return (
+          differs(
+            "submission",
+            "preview freshness and retry",
+            trace.map((entry) => entry.value),
+            expected,
+          ) ?? pass
+        );
+      },
+    });
+
     oracleProperty({
       id: "shared-draft-edits",
       law: {
@@ -2987,50 +3309,14 @@ integration("walking-skeleton API", () => {
         fixedSeeds: [42],
       },
       async driver(steps, observe) {
-        const base = `/api/workspaces/${workspaceId}`;
-        const id = `story-${crypto.randomUUID()}`;
-        const artifact = {
-          id,
-          type: "story",
-          title: "Checkout",
-          status: "proposed",
-          owners: [],
-          capabilities: ["product"],
-          relationships: [],
-          markdown: "Initial",
-        };
-        const created = await app.inject({
-          method: "POST",
-          url: `${base}/drafts`,
-          headers: { origin, cookie: editors[0] },
-          payload: {
-            path: `context/product/stories/${id}.md`,
-            baseRevision: pinnedRevision,
-            artifact,
-          },
-        });
-        expect(created.statusCode, created.body).toBe(201);
-        const initial = created.json<ContextDraft>();
-        const url = `${base}/drafts/${initial.id}`;
+        const { draft: initial, read, edit } = await sharedDraft("Initial", []);
         const versions = editors.map(() => initial.updatedAt);
         for (const [i, { editor, reload }] of steps.entries()) {
-          const headers = { origin, cookie: editors[editor] };
-          const read = async () =>
-            (await app.inject({ url, headers })).json<ContextDraft>();
-          if (reload) versions[editor] = (await read()).updatedAt;
-          const saved = await app.inject({
-            method: "PATCH",
-            url,
-            headers,
-            payload: {
-              ...artifact,
-              markdown: `Edit ${i}`,
-              expectedUpdatedAt: versions[editor],
-            },
-          });
+          if (reload) versions[editor] = (await read(editor)).updatedAt;
+          const saved = await edit(editor, versions[editor]!, `Edit ${i}`);
           if (saved.statusCode === 200)
             versions[editor] = saved.json<ContextDraft>().updatedAt;
-          const draft = await read();
+          const draft = await read(editor);
           observe("save", {
             status: saved.statusCode,
             error: saved.json().error?.code,
@@ -3038,11 +3324,7 @@ integration("walking-skeleton API", () => {
             published: draft.publishedRevision,
           });
         }
-        const [repository] = await database.db
-          .select()
-          .from(repositoryConnections)
-          .where(eq(repositoryConnections.workspaceId, workspaceId));
-        observe("revision", repository?.currentRevision);
+        observe("revision", await authoritativeRevision());
       },
       model(steps) {
         let lastEditor: number | undefined;
@@ -6872,7 +7154,7 @@ integration("walking-skeleton API", () => {
     expect((await read(cookie)).statusCode).toBe(404);
   });
 
-  async function publicationFixture() {
+  async function publicationFixture(slug = "checkout") {
     const cookie = await signIn();
     const headers = { origin, cookie };
     const workspaceId = (
@@ -6882,7 +7164,7 @@ integration("walking-skeleton API", () => {
         headers,
         payload: {
           name: "Checkout",
-          slug: "checkout",
+          slug,
           capabilities: ["core", "product"],
         },
       })
@@ -7041,6 +7323,293 @@ integration("walking-skeleton API", () => {
       workspaceId,
     };
   }
+
+  test("federation requires both approvals and a public revision behind the trusted proxy", async () => {
+    const { preview, publish, story, headers, base, workspaceId } =
+      await publicationFixture();
+    const url = `${base}/federation`;
+    const payload = { handle: "roads", enabled: true, previous: null };
+    const finger =
+      "/.well-known/webfinger?resource=acct:roads@social.example.test";
+    const outbound = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected outbound request"));
+    onTestFinished(() => {
+      outbound.mockRestore();
+    });
+    expect((await app.inject(finger)).statusCode).toBe(404);
+    expect((await app.inject({ url, headers })).json()).toMatchObject({
+      enabled: false,
+      operatorEnabled: false,
+      originReady: false,
+      proxyReady: false,
+    });
+    expect(
+      (await app.inject({ method: "PUT", url, headers, payload })).statusCode,
+    ).toBe(403);
+    const domain = "social.example.test";
+    const webOrigin = `https://${domain}`;
+    const start = (key = 7) =>
+      createApp({
+        databaseUrl: databaseUrl!,
+        webOrigin,
+        cookieSecure: true,
+        repositoryEncryptionKey: Buffer.alloc(32, key).toString("base64"),
+        federation: { enabled: true, trustedProxy: "127.0.0.1" },
+        logger: false,
+      });
+    const server = await start();
+    onTestFinished(async () => server.close());
+    const proxy = { host: domain, "x-forwarded-proto": "https" };
+    const change = (cookie = headers.cookie, data: object = payload) =>
+      server.inject({
+        url: url.replace(workspaceId, workspaceId.toUpperCase()),
+        method: "PUT",
+        headers: { cookie, origin: webOrigin, ...proxy },
+        payload: data,
+      });
+    expect((await change()).statusCode).toBe(409);
+    const core = await app.inject({
+      url: "/api/workspaces",
+      method: "POST",
+      headers,
+      payload: { name: "Core", slug: "core", capabilities: ["core"] },
+    });
+    expect(
+      (
+        await server.inject({
+          url: `/api/workspaces/${core.json().id}/federation`,
+          method: "PUT",
+          headers: { ...proxy, cookie: headers.cookie, origin: webOrigin },
+          payload,
+        })
+      ).statusCode,
+    ).toBe(403);
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    expect(
+      (await publish({ selection, approval, confirm: true })).statusCode,
+    ).toBe(200);
+    expect((await app.inject(finger)).statusCode).toBe(404);
+    const visitor = await signIn("visitor@example.com");
+    expect((await change(visitor)).statusCode).toBe(404);
+    const added = await app.inject({
+      url: `${base}/members`,
+      method: "POST",
+      headers,
+      payload: { email: "visitor@example.com", roles: ["viewer"] },
+    });
+    expect(added.statusCode).toBe(201);
+    expect((await change(visitor)).statusCode).toBe(403);
+    expect(
+      (await server.inject({ url: finger, headers: proxy })).statusCode,
+    ).toBe(404);
+    const results = await Promise.all([change(), change()]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const status = results.find((r) => r.statusCode === 200)!.json();
+    expect(status).toMatchObject({
+      enabled: true,
+      handle: "roads",
+      domain,
+      proxyReady: true,
+    });
+    expect((await server.inject(finger)).statusCode).toBe(404);
+    expect(
+      (
+        await server.inject({
+          url: finger,
+          headers: proxy,
+          remoteAddress: "192.0.2.1",
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await server.inject({
+          url: finger,
+          headers: { ...proxy, host: "other.example.test" },
+        })
+      ).statusCode,
+    ).toBe(404);
+    const peer = (path: string, instance = server) =>
+      instance.inject({
+        url: path,
+        headers: {
+          ...proxy,
+          accept: path.startsWith("/.")
+            ? "application/jrd+json"
+            : "application/activity+json",
+        },
+      });
+    const discovery = await peer(finger);
+    expect(discovery.statusCode, discovery.body).toBe(200);
+    const actor = discovery
+      .json()
+      .links.find((link: { rel: string }) => link.rel === "self").href;
+    expect(actor).toMatch(
+      /^https:\/\/social\.example\.test\/api\/federation\/actors\//,
+    );
+    const path = new URL(actor).pathname;
+    const profile = (await peer(path)).json();
+    expect(path).toBe(`/api/federation/actors/${workspaceId}`);
+    const uppercase = path.replace(workspaceId, workspaceId.toUpperCase());
+    expect((await peer(uppercase)).json()).toEqual(profile);
+    expect(profile).toMatchObject({
+      id: actor,
+      preferredUsername: "roads",
+      name: "Checkout",
+      publicKey: { owner: actor },
+    });
+    expect(profile.publicKey.publicKeyPem).toContain("BEGIN PUBLIC KEY");
+    expect(JSON.stringify([profile, status, discovery.json()])).not.toContain(
+      "PRIVATE KEY",
+    );
+    const wrongKey = await start(9);
+    onTestFinished(async () => wrongKey.close());
+    expect((await peer(path, wrongKey)).statusCode).toBe(404);
+    const reverse = await peer(
+      `/.well-known/webfinger?resource=${encodeURIComponent(actor)}`,
+    );
+    expect(reverse.json().aliases).toContain("acct:roads@social.example.test");
+    const restarted = await start();
+    onTestFinished(async () => restarted.close());
+    expect((await peer(path, restarted)).json()).toEqual(profile);
+    expect(
+      (
+        await app.inject({
+          url: base,
+          method: "PATCH",
+          headers,
+          payload: { name: "Roads" },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const nextOwner = added.json().id;
+    await database.db.transaction(async (tx) => {
+      await tx
+        .update(workspaceOwners)
+        .set({ userId: nextOwner })
+        .where(eq(workspaceOwners.workspaceId, workspaceId));
+      await tx
+        .delete(workspaceMemberships)
+        .where(eq(workspaceMemberships.workspaceId, workspaceId));
+      await tx
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: nextOwner, roles: ["admin"] });
+    });
+    expect((await peer(path)).json()).toEqual({ ...profile, name: "Roads" });
+    const disable = { ...payload, enabled: false, previous: status.version };
+    expect((await change(headers.cookie, disable)).statusCode).toBe(404);
+    const disabled = await change(visitor, disable);
+    expect(disabled.statusCode).toBe(200);
+    expect((await peer(path)).statusCode).toBe(404);
+    expect((await peer(finger)).statusCode).toBe(404);
+    expect(
+      (await change(visitor, { ...payload, previous: disabled.json().version }))
+        .statusCode,
+    ).toBe(200);
+    expect((await peer(path)).json()).toEqual({ ...profile, name: "Roads" });
+    const [published] = (
+      await app.inject({
+        url: `${base}/public-stories`,
+        headers: { cookie: visitor },
+      })
+    ).json();
+    expect(
+      (
+        await app.inject({
+          url: `${base}/public-stories/${published.id}/${published.revision}`,
+          method: "DELETE",
+          headers: { origin, cookie: visitor },
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await peer(finger)).statusCode).toBe(404);
+    const other = await publicationFixture("other");
+    const selection2 = [other.story.id];
+    const fingerprint = (await other.preview({ selection: selection2 })).json()
+      .fingerprint;
+    expect(
+      (
+        await other.publish({
+          selection: selection2,
+          approval: fingerprint,
+          confirm: true,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const conflict = await server.inject({
+      method: "PUT",
+      url: `${other.base}/federation`,
+      headers: { cookie: other.headers.cookie, ...proxy, origin: webOrigin },
+      payload,
+    });
+    expect(conflict.json().error.code).toBe("reserved_handle");
+    expect(outbound).not.toHaveBeenCalled();
+  });
+
+  test("federation hides a project during a forge outage and withdraws it on a confirmed visibility change", async () => {
+    const { preview, base, headers, workspaceId } = await publicationFixture();
+    const project = { delivery: "Delivered" };
+    const selection: string[] = [];
+    const approval = (await preview({ project, selection })).json().fingerprint;
+    const published = await app.inject({
+      method: "POST",
+      url: `${base}/public-project`,
+      headers,
+      payload: { project, selection, approval, confirm: true },
+    });
+    expect(published.statusCode, published.body).toBe(200);
+    const host = "social.example.test";
+    const webOrigin = `https://${host}`;
+    const server = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin,
+      cookieSecure: true,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      federation: { enabled: true, trustedProxy: "127.0.0.1" },
+      gitForgeProviderFactory: () => ({
+        testConnection: async () => forgejoAccount,
+        listRepositories: async () => {
+          if (forgejoFailure) throw forgejoFailure;
+          return forgejoRepositories;
+        },
+        ensureWorkspaceRepository: vi.fn(),
+        ensureRepositoryWebhook: vi.fn(),
+        ensurePullRequest: vi.fn(),
+      }),
+      logger: false,
+    });
+    onTestFinished(async () => server.close());
+    const proxy = { host, "x-forwarded-proto": "https" };
+    const settings = {
+      url: `${base}/federation`,
+      headers: { ...proxy, cookie: headers.cookie, origin: webOrigin },
+    };
+    const enabled = await server.inject({
+      ...settings,
+      method: "PUT",
+      payload: { handle: "roads", enabled: true, previous: null },
+    });
+    expect(enabled.statusCode, enabled.body).toBe(200);
+    const actor = () =>
+      server.inject({
+        url: `/api/federation/actors/${workspaceId}`,
+        headers: proxy,
+      });
+    expect((await actor()).statusCode).toBe(200);
+    forgejoFailure = new Error("Forge unavailable");
+    expect((await server.inject(settings)).json().publicWorkspace).toBe(false);
+    expect((await actor()).statusCode).toBe(404);
+    forgejoFailure = undefined;
+    expect((await server.inject(settings)).json().publicWorkspace).toBe(true);
+    expect((await actor()).statusCode).toBe(200);
+    expect((await app.inject(published.json().url)).statusCode).toBe(200);
+    forgejoRepositories[0]!.public = true;
+    expect((await actor()).statusCode).toBe(404);
+    forgejoRepositories[0]!.public = false;
+    expect((await app.inject(published.json().url)).statusCode).toBe(404);
+  });
 
   test("public project progress requires explicit private selection and publishes only reviewed product activity", async () => {
     const { preview, feature, base, headers, workspaceId } =

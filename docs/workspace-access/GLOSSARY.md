@@ -41,3 +41,21 @@ The end of public access to previously visible content in Werkli. It does not er
 
 **Remote participant**:
 A person who interacts with a **Public workspace** through an account on another instance.
+
+**Workspace identity**:
+The public identity people follow across instances to receive Stories that a workspace shares. It stays with the workspace through a **Workspace transfer**.
+
+**Personal identity**:
+The single optional public identity a person can use across instances from a given Werkli installation. The person chooses which workspaces to use it in.
+
+**Handle**:
+The public address of a **Workspace identity** or **Personal identity**, such as `@roads@example.org`. A retired handle stays reserved for its original identity.
+
+**Federated Story**:
+A **Story** a maintainer has chosen to share with other instances under the **Workspace identity**. Its post contains the approved title, summary and link to the approved **Public revision**.
+
+**Federated reply**:
+A reply its author chooses to send to other instances under their **Personal identity**. A comment can appear on the public Story page without being a federated reply.
+
+**Federation pause**:
+A halt to new posts and interactions across instances. Existing posts remain public unless withdrawn.

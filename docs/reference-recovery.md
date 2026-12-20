@@ -18,6 +18,56 @@ Record the release commit, Compose project, image digests, profiles, and volume 
 
 Keep two independent copies and offline recovery keys. A suggested retention period is seven daily and four weekly bundles, plus the last verified pre-upgrade bundle. Verify a replacement before expiring a whole bundle.
 
+## Workspace discovery
+
+Leave `CONCORD_FEDERATION` unset during the hosted pilot. Fresh installations
+and upgrades default to off. Before enabling discovery on a self-hosted site:
+
+1. Set `WEB_ORIGIN` to the canonical HTTPS origin without a trailing slash.
+   Route `/.well-known/webfinger` and `/api/` to Werkli. Restrict access to
+   the web port to your TLS proxy. Have it overwrite `Host` with the public
+   host and `X-Forwarded-Proto` with `https`. Never accept these values from
+   the client.
+2. Set `CONCORD_FEDERATION_PROXY` to the exact IP address of the last proxy
+   that connects to the API. In the reference Compose deployment, read the
+   address after `web` starts and repeat this step whenever Compose recreates
+   `web`. Save the address in the deployment environment.
+
+   ```sh
+   docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q web)"
+   ```
+
+3. Keep `CONCORD_FEDERATION=off` and recreate the API to apply the origin and
+   proxy settings. A restart keeps the old environment. Reload Nginx so it
+   resolves the new API address.
+
+   ```sh
+   docker compose up -d --wait --no-deps --force-recreate api
+   docker compose exec -T web nginx -s reload
+   ```
+
+4. Visit workspace settings through the public host as a Product workspace
+   administrator. Check the HTTPS origin and trusted proxy under Fediverse
+   discovery. A failed check blocks activation. Only after both checks pass,
+   set `CONCORD_FEDERATION=self-hosted` and repeat both commands in step 3
+   with discovery enabled.
+5. Have a maintainer choose a permanent handle in a Public workspace and
+   enable discovery. From outside the proxy, request
+   `/.well-known/webfinger?resource=acct:roads@example.org` with the actual
+   handle and domain. Fetch the self link with `Accept: application/activity+json`.
+   Check its ID and public key. Repeat WebFinger with the actor URL as the
+   resource and check the account alias.
+
+The database stores encrypted signing keys and reserved handles, including
+retired handles. Protect the backup and escrow `REPOSITORY_ENCRYPTION_KEY`
+separately. Never print decrypted keys. Keep an independent record of handle
+reservations, actor URLs and public key fingerprints. Before restoring traffic,
+reconcile that record with the restored database, including reservations
+made after the backup. Keep discovery off if any reservation is missing.
+Restore the same origin and encryption key. Repeat the checks above behind
+an isolated proxy and compare the IDs and public key fingerprints. Stop
+on any mismatch and recover the original records and key before reopening.
+
 ## Workspace deletion records
 
 Keep a current, independently protected copy of the deletion records outside the
@@ -159,6 +209,14 @@ so also check the web page and API readiness through Nginx.
 
 ```sh
 docker compose up -d --wait runner api web
+```
+
+If the site uses discovery, keep ingress blocked and repeat steps 2 through 4
+of [Workspace discovery](#workspace-discovery) after `web` starts. An upgrade
+or rollback can change its IP address. Verify an existing handle as in step 5
+through the isolated proxy.
+
+```sh
 curl -fsS "http://127.0.0.1:${WEB_PORT:-4180}/" -o /dev/null
 curl -fsS "http://127.0.0.1:${WEB_PORT:-4180}/health/ready"
 ```

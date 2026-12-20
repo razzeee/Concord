@@ -13,6 +13,11 @@ test("an admin previews, publishes and withdraws a Story", async ({
     url: "/api/public/stories/checkout",
   };
   let published = false;
+  let identity: {
+    enabled: boolean;
+    handle: string | null;
+    version: string | null;
+  } = { enabled: false, handle: null, version: null };
   let mode = "disabled";
   let decision = "submitted";
   let version = 1;
@@ -53,6 +58,28 @@ test("an admin previews, publishes and withdraws a Story", async ({
     if (!path.startsWith("/api/")) return route.continue();
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (path === `${base}/federation`) {
+      if (request.method() === "PUT") {
+        const change = request.postDataJSON();
+        expect(change.previous).toBe(identity.version);
+        expect(change.handle).toBe("billing");
+        identity = {
+          enabled: change.enabled,
+          handle: change.handle,
+          version: crypto.randomUUID(),
+        };
+      }
+      return route.fulfill({
+        json: {
+          ...identity,
+          publicWorkspace: published || projectPublished,
+          domain: "social.example.test",
+          operatorEnabled: true,
+          proxyReady: true,
+          originReady: true,
+        },
+      });
+    }
     if (path === `${base}/suggestion-policy`) {
       if (request.method() === "PUT") {
         expect(request.postDataJSON().previous).toBe(mode);
@@ -347,6 +374,19 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(link).toHaveAttribute("href", publication.url);
   await page.reload();
   await expect(link).toBeVisible();
+  const handle = page.getByLabel("Workspace handle");
+  await handle.fill("billing");
+  await handle.press("Enter");
+  await expect(
+    page.getByText("@billing@social.example.test", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Disable discovery" }).click();
+  await expect(
+    page.getByRole("button", { name: "Enable discovery" }),
+  ).toBeEnabled();
+  await expect(
+    page.getByText("@billing@social.example.test", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Withdraw story" }).click();
   await expect(link).not.toBeVisible();
   await expect(page.getByText("Private", { exact: true })).toBeVisible();
