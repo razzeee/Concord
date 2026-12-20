@@ -16,6 +16,13 @@ If a rule here conflicts with the task in front of you, state the conflict clear
 - Use React effects only to synchronize with external systems. Derive state in render and act in event handlers.
 - Use finite or transition-based animations instead of continuous repaint loops that spike GPU usage on high-refresh displays.
 
+## Testing
+
+- Use Vitest tables for small sets of decisions. Prefer TanStack Oracles when the order of actions can change the outcome. Compare observations after each action with an independent rule.
+- Test transaction guarantees against disposable PostgreSQL. If a guarantee depends on a race that existing tests miss, add a test that pauses one operation while another reaches the competing step. Keep generated histories sequential for reliable replay.
+- For each new oracle, temporarily introduce a relevant fault during development. Record the replay seed and shortest failing sequence, restore the original behavior, and verify the test passes. Report suite timings before and after adding the oracle.
+- If an oracle finds a product bug, keep the shortest reproduction locally and report it separately. Agree on the expected behavior before changing production code.
+
 ## Check every area
 
 Before calling a feature change done, verify every area that applies:
