@@ -2818,7 +2818,7 @@ describe.skipIf(!url)(
       const name = "workspace_overview";
       const inherited = {
         name,
-        source: "Werkli",
+        source: "Concord",
         reason: null,
         disabled: false,
       };
