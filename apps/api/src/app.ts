@@ -10,6 +10,14 @@ import {
   workbenchRequestThread,
 } from "./workbench-actions.js";
 import { selectedInstallation } from "./workbench-pull-request.js";
+import {
+  federationSettings,
+  registerDiscovery,
+  reserveSigningKey,
+  workspaceIsPublic,
+} from "./federation.js";
+import { changeFederationSchema } from "@concord/contracts";
+import { federationHandles } from "@concord/database";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { generateModelText } from "@concord/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
@@ -432,6 +440,7 @@ export type AppOptions = {
   commandArtifacts?: CommandArtifactStore | undefined;
   browserRunnerReady?: () => Promise<boolean>;
   webOrigin: string;
+  federation?: { enabled: boolean; trustedProxy: string | undefined };
   publicApiUrl?: string;
   provisioningEnabled?: boolean;
   allowDeterministicFallback?: boolean;
@@ -783,6 +792,7 @@ export async function createApp(options: AppOptions) {
         routeUrl.startsWith("/api/discussions/") ||
         (!isRead && routeUrl.startsWith("/api/account/")) ||
         routeUrl.endsWith("/git-forge/personal") ||
+        (!isRead && routeUrl.endsWith("/federation")) ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
         (!isRead &&
           /^\/api\/workspaces\/[^/]+\/(?:mcp\/tokens|access-tokens|personal-runners)(?:\/|$)/.test(
@@ -835,6 +845,10 @@ export async function createApp(options: AppOptions) {
 
     app.setErrorHandler((error, request, reply) => {
       const privateParticipation =
+        request.routeOptions.url ===
+          "/api/workspaces/:workspaceId/federation" ||
+        request.routeOptions.url === "/api/federation/actors/:identifier" ||
+        request.routeOptions.url === "/.well-known/webfinger" ||
         request.routeOptions.url === "/api/reports" ||
         request.routeOptions.url?.startsWith("/api/discussions/") ||
         request.routeOptions.url?.startsWith("/api/account/suggestions/") ||
@@ -7393,6 +7407,139 @@ export async function createApp(options: AppOptions) {
     );
 
     registerPublicStories(app, db, requireUser);
+    const federationPath = "/api/workspaces/:workspaceId/federation";
+    const settings = federationSettings(options.webOrigin, options.federation);
+    if (settings.operatorEnabled && settings.originReady)
+      registerDiscovery(app, db, settings, options.repositoryEncryptionKey);
+    app.get(federationPath, federationStatus);
+    app.put(federationPath, federationStatus);
+    async function federationStatus(
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const change =
+        request.method === "PUT"
+          ? changeFederationSchema.parse(request.body)
+          : null;
+      return db.transaction(async (tx) => {
+        if (change)
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, idSchema.parse(workspaceId)))
+            .for("update");
+        const access = await authorizeWorkspace(
+          tx,
+          user.id,
+          workspaceId,
+          "workspace.setup",
+          { indexedRead: true, forShare: !!change },
+        );
+        if (!access.capabilities.includes("product"))
+          throw new HttpError(
+            403,
+            "federation_disabled",
+            "Federation is unavailable.",
+          );
+        const fields = {
+          handle: federationHandles.handle,
+          enabled: federationHandles.enabled,
+          version: federationHandles.version,
+          origin: federationHandles.origin,
+        };
+        const workspace = eq(federationHandles.workspaceId, workspaceId);
+        let [identity] = await tx
+          .select(fields)
+          .from(federationHandles)
+          .where(workspace);
+        const originReady =
+          settings.originReady &&
+          (!identity || identity.origin === settings.origin);
+        const proxyReady = settings.trusted(request);
+        const publicWorkspace =
+          settings.operatorEnabled &&
+          (await workspaceIsPublic(tx, workspaceId));
+        if (change) {
+          if (
+            change.enabled &&
+            (!settings.operatorEnabled || !originReady || !proxyReady)
+          )
+            throw new HttpError(
+              403,
+              "federation_disabled",
+              "Check the operator and proxy settings.",
+            );
+          if (change.enabled && !publicWorkspace)
+            throw new HttpError(
+              409,
+              "private_workspace",
+              "Publish a Story or project first.",
+            );
+          if (
+            change.previous !== (identity?.version ?? null) ||
+            (identity && identity.handle !== change.handle) ||
+            change.enabled === (identity?.enabled ?? false)
+          )
+            throw new HttpError(
+              409,
+              "identity_changed",
+              "Check the current workspace identity.",
+            );
+          [identity] = identity
+            ? await tx
+                .update(federationHandles)
+                .set({ enabled: change.enabled, version: randomUUID() })
+                .where(workspace)
+                .returning(fields)
+            : await tx
+                .insert(federationHandles)
+                .values({
+                  workspaceId,
+                  handle: change.handle,
+                  origin: settings.origin,
+                  enabled: true,
+                  signingKeyEncrypted: await reserveSigningKey(
+                    options.repositoryEncryptionKey,
+                    workspaceId,
+                  ),
+                })
+                .onConflictDoNothing()
+                .returning(fields);
+          if (!identity)
+            throw new HttpError(
+              409,
+              "reserved_handle",
+              "That handle is reserved.",
+            );
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: change.enabled
+              ? "federation.enabled"
+              : "federation.disabled",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { handle: identity.handle },
+          });
+        }
+        return {
+          enabled: identity?.enabled ?? false,
+          handle: identity?.handle ?? null,
+          version: identity?.version ?? null,
+          operatorEnabled: settings.operatorEnabled,
+          originReady,
+          proxyReady,
+          domain: identity ? new URL(identity.origin).host : settings.domain,
+          publicWorkspace,
+        };
+      });
+    }
     const reviewSource = (
       connection: Pick<
         typeof repositoryConnections.$inferSelect,

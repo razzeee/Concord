@@ -687,10 +687,13 @@ export function WorkspaceSettingsPage({
         {canSetup &&
         !isArchived &&
         workspace?.capabilities.includes("product") ? (
-          <PublicationPreviewSection
-            key={`preview-${workspaceId}`}
-            workspaceId={workspaceId}
-          />
+          <>
+            <PublicationPreviewSection
+              key={`preview-${workspaceId}`}
+              workspaceId={workspaceId}
+            />
+            <FederationSection key={workspaceId} workspaceId={workspaceId} />
+          </>
         ) : null}
 
         {!isArchived && workspace?.actions.includes("product.use") ? (
@@ -924,6 +927,123 @@ function SuggestionPolicyField({ workspaceId }: { workspaceId: string }) {
       </p>
       {error ? <RequestErrorAlert error={error} /> : null}
     </Field>
+  );
+}
+
+function FederationSection({ workspaceId }: { workspaceId: string }) {
+  const identity = concord.useGetApiWorkspacesWorkspaceIdFederation(
+    workspaceId,
+    {
+      query: { gcTime: 0, refetchInterval: 10000 },
+    },
+  );
+  const change = concord.usePutApiWorkspacesWorkspaceIdFederation({
+    mutation: { onSettled: () => identity.refetch() },
+  });
+  const status = identity.data;
+  const ready =
+    status?.operatorEnabled &&
+    status.originReady &&
+    status.proxyReady &&
+    status.publicWorkspace;
+  return (
+    <SettingsSection
+      title="Fediverse discovery"
+      description="Let people on other servers find this workspace by its name and handle. The handle stays reserved even if you disable discovery."
+      badge={
+        <span role="status">
+          <Badge variant={ready && status.enabled ? "default" : "secondary"}>
+            {!status
+              ? "Checking"
+              : status.enabled
+                ? ready
+                  ? "Discoverable"
+                  : "Unavailable"
+                : "Off"}
+          </Badge>
+        </span>
+      }
+    >
+      {identity.isError ? (
+        <RequestErrorAlert error={identity.error} />
+      ) : status ? (
+        <form
+          className="flex min-w-0 flex-col items-start gap-3 text-sm wrap-anywhere"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (change.isPending) return;
+            const handle =
+              status.handle ??
+              String(new FormData(event.currentTarget).get("handle"));
+            change.mutate({
+              workspaceId,
+              data: {
+                handle,
+                enabled: !status.enabled,
+                previous: status.version,
+              },
+            });
+          }}
+        >
+          <div className="text-xs leading-5 text-muted-foreground">
+            <p>
+              HTTPS origin:{" "}
+              {status.originReady ? status.domain : "Check the public origin"}
+            </p>
+            <p>
+              Trusted proxy:{" "}
+              {status.proxyReady
+                ? "Verified"
+                : "Check the proxy address and HTTPS headers"}
+            </p>
+          </div>
+          {!status.operatorEnabled ? (
+            <p>The operator has disabled federation.</p>
+          ) : !status.publicWorkspace ? (
+            <p>Publish a story or project progress to enable discovery.</p>
+          ) : null}
+          {status.handle ? (
+            <strong>
+              @{status.handle}@{status.domain}
+            </strong>
+          ) : ready ? (
+            <Field>
+              <FieldLabel htmlFor="workspace-handle">
+                Workspace handle
+              </FieldLabel>
+              <Input
+                id="workspace-handle"
+                name="handle"
+                required
+                pattern="[a-z0-9_]{1,30}"
+                maxLength={30}
+                autoCapitalize="none"
+                autoComplete="off"
+                aria-describedby="handle-help"
+              />
+              <p id="handle-help" className="text-xs text-muted-foreground">
+                Use lowercase letters, digits or underscores. You cannot change
+                this handle.
+              </p>
+            </Field>
+          ) : null}
+          {change.isError ? <RequestErrorAlert error={change.error} /> : null}
+          {ready || status.enabled ? (
+            <Button
+              type="submit"
+              disabled={change.isPending}
+              variant={status.enabled ? "outline" : "default"}
+            >
+              {change.isPending
+                ? "Saving…"
+                : status.enabled
+                  ? "Disable discovery"
+                  : "Enable discovery"}
+            </Button>
+          ) : null}
+        </form>
+      ) : null}
+    </SettingsSection>
   );
 }
 

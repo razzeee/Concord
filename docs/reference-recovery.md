@@ -18,6 +18,38 @@ Record the release commit, Compose project, image digests, profiles, and volume 
 
 Keep two independent copies and offline recovery keys. A suggested retention period is seven daily and four weekly bundles, plus the last verified pre-upgrade bundle. Verify a replacement before expiring a whole bundle.
 
+## Workspace discovery
+
+Leave `CONCORD_FEDERATION` unset during the hosted pilot. Fresh installations
+and upgrades default to off. Before enabling discovery on a self-hosted site:
+
+1. Set `WEB_ORIGIN` to the canonical HTTPS origin without a trailing slash.
+   Route `/.well-known/webfinger` and `/api/` to Concord. Restrict access to
+   the web port to your TLS proxy. Have it overwrite `Host` with the public
+   host and `X-Forwarded-Proto` with `https`. Never accept these values from
+   the client. Set `CONCORD_FEDERATION_PROXY` to the exact IP address of the
+   last proxy that connects to the API. In Compose this is the web container.
+2. Visit workspace settings through the public host as a Product workspace
+   administrator. Check the HTTPS origin and trusted proxy under Fediverse
+   discovery. A failed check blocks activation. Only after both checks pass,
+   set `CONCORD_FEDERATION=self-hosted` and restart the API.
+3. Have a maintainer choose a permanent handle in a Public workspace and
+   enable discovery. From outside the proxy, request
+   `/.well-known/webfinger?resource=acct:roads@example.org` with the actual
+   handle and domain. Fetch the self link with `Accept: application/activity+json`.
+   Check its ID and public key. Repeat WebFinger with the actor URL as the
+   resource and check the account alias.
+
+The database stores encrypted signing keys and reserved handles, including
+retired handles. Protect the backup and escrow `REPOSITORY_ENCRYPTION_KEY`
+separately. Never print decrypted keys. Keep an independent record of handle
+reservations, actor URLs and public key fingerprints. Before restoring traffic,
+reconcile that record with the restored database, including reservations
+made after the backup. Keep discovery off if any reservation is missing.
+Restore the same origin and encryption key. Repeat the checks above behind
+an isolated proxy and compare the IDs and public key fingerprints. Stop
+on any mismatch and recover the original records and key before reopening.
+
 ## Workspace deletion records
 
 Keep a current, independently protected copy of the deletion records outside the

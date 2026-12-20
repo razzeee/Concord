@@ -1530,6 +1530,22 @@ export const publicProjectSchema = z.object({
   revision: idSchema,
   url: z.string(),
 });
+export const federationStatusSchema = z.object({
+  operatorEnabled: z.boolean(),
+  originReady: z.boolean(),
+  proxyReady: z.boolean(),
+  publicWorkspace: z.boolean(),
+  domain: z.string().nullable(),
+  handle: z.string().nullable(),
+  enabled: z.boolean(),
+  version: idSchema.nullable(),
+});
+export const changeFederationSchema = z.strictObject({
+  handle: z.string().regex(/^[a-z0-9_]{1,30}$/),
+  enabled: z.boolean(),
+  previous: idSchema.nullable(),
+});
+
 export const suggestionPolicySchema = z.object({
   mode: z.enum(["disabled", "first-post", "review-all", "immediate"]),
 });

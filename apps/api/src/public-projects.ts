@@ -19,7 +19,7 @@ export function projectSummary(row: Project) {
 }
 
 export async function visibleProject(
-  db: Database,
+  db: Pick<Database, "select" | "update" | "execute">,
   filter: ReturnType<typeof eq>,
 ) {
   const active = and(filter, isNull(projects.withdrawnAt));
