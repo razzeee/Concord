@@ -160,6 +160,9 @@ export function renderStoryPage(
               </>
             )}
             <p>{c.text}</p>
+            {c.remoteRevision && (
+              <a href={`/report/${c.remoteRevision}/${c.id}`}>Report reply</a>
+            )}
           </article>
         ))}
         <a href={`/discussion/${row.storyId}`}>Join discussion</a>

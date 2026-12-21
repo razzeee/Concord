@@ -107,7 +107,8 @@ export async function deliverRemoteFollow(
         ),
       );
     if (!identity?.person) return false;
-    const identifier = `person-${identity.person}`;
+    const personId = identity.person;
+    const identifier = `person-${personId}`;
     const person = `${origin}/api/federation/actors/${identifier}`;
     const follow = {
       "@context": "https://www.w3.org/ns/activitystreams",
@@ -185,78 +186,100 @@ export async function deliverRemoteFollow(
       signer,
       new URL(`${person}#main-key`),
     );
-    const [blocked] = await db
-      .select({ id: blocks.id })
-      .from(blocks)
-      .where(
-        and(
-          isNull(blocks.workspaceId),
-          or(
-            and(
-              eq(blocks.kind, "actor"),
-              or(
-                eq(blocks.target, actor),
-                eq(blocks.target, inbox),
-                eq(blocks.target, recipient),
+    return db.transaction(async (tx) => {
+      if (reply) {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
+        );
+        await tx.execute(
+          sql`select pg_advisory_xact_lock_shared(hashtext('federation_pauses'))`,
+        );
+      }
+      const [blocked] = await tx
+        .select({ id: blocks.id })
+        .from(blocks)
+        .where(
+          and(
+            isNull(blocks.workspaceId),
+            or(
+              and(
+                eq(blocks.kind, "actor"),
+                or(
+                  eq(blocks.target, actor),
+                  eq(blocks.target, inbox),
+                  eq(blocks.target, recipient),
+                ),
+              ),
+              and(
+                eq(blocks.kind, "domain"),
+                eq(blocks.target, new URL(actor).hostname),
               ),
             ),
-            and(
-              eq(blocks.kind, "domain"),
-              eq(blocks.target, new URL(actor).hostname),
-            ),
           ),
-        ),
-      )
-      .limit(1);
-    if (blocked) return false;
-    const [active] = reply
-      ? await db
-          .select({ id: replies.id })
-          .from(replies)
-          .innerJoin(follows, eq(follows.id, replies.followId))
-          .innerJoin(
-            stories,
-            and(
-              eq(stories.followId, follows.id),
-              eq(stories.objectUri, replies.storyUri),
-            ),
-          )
-          .innerJoin(handles, eq(handles.userId, follows.userId))
-          .where(
-            and(
-              owned,
-              eq(handles.enabled, true),
-              eq(handles.personalActorId, identity.person),
-              eq(follows.current, true),
-              eq(follows.status, "accepted"),
-              isNotNull(stories.story),
-            ),
-          )
-      : await db.select({ id: follows.id }).from(follows).where(owned);
-    if (!active) return false;
-    const response = await fetchPinnedExternalUrl(
-      inbox,
-      {
-        method: "POST",
-        headers: signed.headers,
-        body,
-        signal: AbortSignal.timeout(5000),
-      },
-      lookup ? { lookup } : {},
-    );
-    await response.body?.cancel();
-    return response.ok && !response.redirected;
+        )
+        .limit(1);
+      if (blocked) return false;
+      const [active] = reply
+        ? await tx
+            .select({ id: replies.id })
+            .from(replies)
+            .innerJoin(follows, eq(follows.id, replies.followId))
+            .innerJoin(
+              stories,
+              and(
+                eq(stories.followId, follows.id),
+                eq(stories.objectUri, replies.storyUri),
+              ),
+            )
+            .innerJoin(handles, eq(handles.userId, follows.userId))
+            .where(
+              and(
+                owned,
+                eq(handles.enabled, true),
+                eq(handles.personalActorId, personId),
+                sql`not exists (select from federation_pauses where workspace_id is null and paused)`,
+                eq(follows.current, true),
+                eq(follows.status, "accepted"),
+                isNotNull(stories.story),
+              ),
+            )
+            .for("share")
+        : await tx
+            .select({ id: follows.id })
+            .from(follows)
+            .where(owned)
+            .for("update");
+      if (!active) return false;
+      const response = await fetchPinnedExternalUrl(
+        inbox,
+        {
+          method: "POST",
+          headers: signed.headers,
+          body,
+          signal: AbortSignal.timeout(5000),
+        },
+        lookup ? { lookup } : {},
+      );
+      await response.body?.cancel();
+      if (!response.ok || response.redirected) return false;
+      if (reply)
+        await tx.update(replies).set({ delivery: "sent" }).where(owned);
+      else
+        await tx
+          .update(follows)
+          .set({ delivery: "sent", changedAt: new Date() })
+          .where(owned);
+      return true;
+    });
   }
   const sent = await send().catch(() => false);
+  if (sent) return;
   if (reply) {
-    await db
-      .update(replies)
-      .set({ delivery: sent ? "sent" : "failed" })
-      .where(owned);
+    await db.update(replies).set({ delivery: "failed" }).where(owned);
     return;
   }
   await db
     .update(follows)
-    .set({ delivery: sent ? "sent" : "failed", changedAt: new Date() })
+    .set({ delivery: "failed", changedAt: new Date() })
     .where(owned);
 }

@@ -35,7 +35,7 @@ export async function approveStoryPost(
       })
       .where(eq(federatedStories.id, id));
     await tx.execute(sql`
-      update story_deliveries set is_update = is_update or status <> 'pending',
+      update story_deliveries set is_update = is_update or story_deliveries.attempts > 0,
         status='pending', attempts=0, next_attempt=now()
       from workspace_follows
       where post_id=${id} and follow_id=workspace_follows.id

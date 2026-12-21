@@ -9,6 +9,7 @@ import { and, eq, isNotNull, lt } from "drizzle-orm";
 import { type DefaultTreeAdapterMap, parseFragment } from "parse5";
 import { z } from "zod";
 import { publicStoryRevisionPath } from "./public-pages.js";
+import { pauseStatus } from "./federation-pause.js";
 
 const uri = z.string().max(2048).url();
 const publicAddress = z.literal("https://www.w3.org/ns/activitystreams#Public");
@@ -113,6 +114,7 @@ export async function receiveStory(
     return 400;
   const story = type === "Delete" ? null : representation(actor, object);
   if (type !== "Delete" && !story) return 400;
+  const paused = type !== "Delete" && (await pauseStatus(tx, null)).paused;
   const [follow] = await tx
     .select()
     .from(follows)
@@ -140,6 +142,7 @@ export async function receiveStory(
     })
     .onConflictDoNothing()
     .returning();
+  if (paused) return 403;
   if (!receipt) return 202;
   const target = [remoteStories.userId, remoteStories.objectUri];
   if (type === "Delete") {

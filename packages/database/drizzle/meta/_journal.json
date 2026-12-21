@@ -643,7 +643,28 @@
       "idx": 91,
       "version": "7",
       "when": 1797349333244,
-      "tag": "0091_remote_story_replies",
+      "tag": "0091_federation_pauses",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1797349333245,
+      "tag": "0092_story_removals",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797349333246,
+      "tag": "0093_remote_replies",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797349333247,
+      "tag": "0094_remote_story_replies",
       "breakpoints": true
     }
   ]

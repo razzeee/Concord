@@ -7,9 +7,11 @@
 import type { GetApiDiscussionsStoryId200ModerationBlockedAuthorsItem } from './getApiDiscussionsStoryId200ModerationBlockedAuthorsItem';
 import type { GetApiDiscussionsStoryId200ModerationHistoryItem } from './getApiDiscussionsStoryId200ModerationHistoryItem';
 import type { GetApiDiscussionsStoryId200ModerationQueueItem } from './getApiDiscussionsStoryId200ModerationQueueItem';
+import type { GetApiDiscussionsStoryId200ModerationRemotePolicy } from './getApiDiscussionsStoryId200ModerationRemotePolicy';
 
 export type GetApiDiscussionsStoryId200Moderation = {
   version: string | null;
+  remotePolicy?: GetApiDiscussionsStoryId200ModerationRemotePolicy;
   blockedAuthors: GetApiDiscussionsStoryId200ModerationBlockedAuthorsItem[];
   queue: GetApiDiscussionsStoryId200ModerationQueueItem[];
   history: GetApiDiscussionsStoryId200ModerationHistoryItem[];

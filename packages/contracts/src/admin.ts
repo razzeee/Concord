@@ -15,11 +15,12 @@ export const changeSuspensionSchema = moderationScopeSchema
   .strict();
 
 const reportReason = z.string().trim().min(1).max(2000);
-const target = z.enum(["account", "workspace", "contribution"]);
+const target = z.enum(["account", "workspace", "contribution", "reply"]);
 export const submitReportSchema = z.strictObject({
   target,
   revision: uuidSchema,
   contributor: z.int().nonnegative().optional(),
+  commentId: uuidSchema.optional(),
   reason: reportReason,
 });
 export const reportDecisionSchema = z.strictObject({

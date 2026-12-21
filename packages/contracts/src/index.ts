@@ -1592,6 +1592,17 @@ const federationBlock = z.object({
   kind: z.enum(["actor", "domain"]),
   target: z.string().trim().min(1).max(2048),
 });
+export const federationPauseSchema = z.object({
+  paused: z.boolean(),
+  installationPaused: z.boolean(),
+  version: z.string(),
+  changedBy: z.string().nullable(),
+});
+export const changeFederationPauseSchema = z.strictObject({
+  paused: z.boolean(),
+  previous: z.string().max(73),
+});
+
 export const changeFederationBlockSchema = z.strictObject({
   ...federationBlock.shape,
   blocked: z.boolean(),
@@ -1620,6 +1631,7 @@ export const approveStoryShareSchema = z.strictObject({
   approval: z.string().length(64),
 });
 export const storyShareSchema = z.object({
+  postId: idSchema.nullable(),
   actor: z.string(),
   handle: z.string(),
   title: z.string(),
@@ -1643,11 +1655,33 @@ export const storyShareSchema = z.object({
     })
     .nullable(),
 });
+export const changeStoryRemovalSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("remove"), postId: idSchema }),
+  z.strictObject({
+    action: z.literal("retry"),
+    postId: idSchema,
+    followId: idSchema,
+  }),
+]);
+export const storyRemovalsSchema = z.array(
+  z.object({
+    postId: idSchema,
+    title: z.string(),
+    retiredAt: z.string(),
+    recipients: z.array(
+      z.object({
+        followId: idSchema,
+        actor: z.string(),
+        status: z.enum(["pending", "failed", "accepted"]),
+      }),
+    ),
+  }),
+);
 export const federationStatusSchema = z.object({
   followers: z.array(
     z.object({
       actor: z.string(),
-      acceptance: z.enum(["pending", "sent", "retrying"]),
+      acceptance: z.enum(["pending", "sent", "retrying", "cancelled"]),
     }),
   ),
   operatorEnabled: z.boolean(),
@@ -1758,7 +1792,7 @@ export const postCommentSchema = z.strictObject({
 });
 export const commentDecisionSchema = z.union([
   z.strictObject({
-    action: z.literal("policy"),
+    action: z.enum(["policy", "remote-policy"]),
     policy: commentPolicySchema,
   }),
   z.strictObject({ action: z.enum(["approve", "hide"]), commentId: idSchema }),
@@ -1773,6 +1807,7 @@ export const moderateDiscussionSchema = z.strictObject({
 export type CommentDecision = z.infer<typeof commentDecisionSchema>;
 export const storyCommentSchema = z.object({
   id: idSchema,
+  remoteRevision: idSchema.optional(),
   replyTo: idSchema.optional(),
   author: sharedDisplayNameSchema,
   text: z.string(),
@@ -1789,10 +1824,11 @@ export const discussionSchema = z.object({
   moderation: z
     .object({
       version: idSchema.nullable(),
+      remotePolicy: commentPolicySchema.optional(),
       blockedAuthors: z.array(z.object({ id: idSchema, name: z.string() })),
       queue: z.array(
         storyCommentSchema.extend({
-          authorId: idSchema,
+          authorId: idSchema.nullable(),
           status: commentStatusSchema,
         }),
       ),

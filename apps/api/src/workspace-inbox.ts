@@ -11,8 +11,10 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { blockTarget, peerBlocked } from "./federation-blocks.js";
 import { verifyPeer } from "./federation-peer.js";
+import { pauseStatus } from "./federation-pause.js";
 import type { federationSettings } from "./federation.js";
 import { workspaceIsPublic } from "@werkli/auth/federation";
+import { receiveReply, replyActivity } from "./remote-replies.js";
 
 const uri = z
   .string()
@@ -34,6 +36,7 @@ const follow = z.object({
   object: uri,
 });
 const incoming = z.discriminatedUnion("type", [
+  replyActivity(uri),
   follow,
   follow.extend({
     type: z.literal("Undo"),
@@ -83,21 +86,14 @@ export async function registerWorkspaceInbox(
         const parsed = incoming.safeParse(raw);
         if (!parsed.success) return reply.code(400).send();
         const { actor, id, object, type } = parsed.data;
-        const active = type === "Follow";
-        const activity = active
-          ? id
-          : typeof object === "string"
-            ? object
-            : object.id;
         const origin = new URL(actor).origin;
         if (
-          (active && object !== settings.origin + path) ||
-          new URL(id).origin !== origin ||
-          new URL(activity).origin !== origin ||
-          activity.length + actor.length > 2500
+          (type === "Follow" && object !== settings.origin + path) ||
+          new URL(id).origin !== origin
         )
           return reply.code(400).send();
         if (
+          type === "Undo" &&
           typeof object !== "string" &&
           (object.actor !== actor || object.object !== settings.origin + path)
         )
@@ -133,6 +129,23 @@ export async function registerWorkspaceInbox(
         )
           return reply.code(403).send();
         const destination = peer.inbox;
+        if (parsed.data.type === "Create")
+          return reply
+            .code(
+              await receiveReply(db, workspaceId, settings.origin, parsed.data),
+            )
+            .send();
+        const active = parsed.data.type === "Follow";
+        const activity = active
+          ? id
+          : typeof parsed.data.object === "string"
+            ? parsed.data.object
+            : parsed.data.object.id;
+        if (
+          new URL(activity).origin !== origin ||
+          activity.length + actor.length > 2500
+        )
+          return reply.code(400).send();
         const result = await db.transaction(async (tx) => {
           const [identity] = await tx
             .select({ id: handles.workspaceId })
@@ -154,6 +167,7 @@ export async function registerWorkspaceInbox(
           await tx.execute(
             sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
           );
+          if (active && (await pauseStatus(tx, workspaceId)).paused) return 403;
           if (await peerBlocked(tx, workspaceId, actor)) return 403;
           const owner = and(
             eq(follows.workspaceId, workspaceId),

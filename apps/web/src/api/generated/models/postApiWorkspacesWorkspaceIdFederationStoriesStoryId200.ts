@@ -9,6 +9,7 @@ import type { PostApiWorkspacesWorkspaceIdFederationStoriesStoryId200Delivery } 
 import type { PostApiWorkspacesWorkspaceIdFederationStoriesStoryId200Update } from './postApiWorkspacesWorkspaceIdFederationStoriesStoryId200Update';
 
 export type PostApiWorkspacesWorkspaceIdFederationStoriesStoryId200 = {
+  postId: string | null;
   actor: string;
   handle: string;
   title: string;

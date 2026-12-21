@@ -2,6 +2,8 @@ import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { loadWorkspaceMembership } from "@werkli/auth";
 import { decideWorkspaceAction } from "@werkli/policy";
+import { availableComment } from "./remote-replies.js";
+import type { federationSettings } from "./federation.js";
 import {
   idSchema,
   moderateDiscussionSchema,
@@ -13,6 +15,7 @@ import {
   publicStoryVisible,
   storyComments as comments,
   commentDecisions as decisions,
+  federationHandles as handles,
   users,
   workspaces,
 } from "@werkli/database";
@@ -25,17 +28,21 @@ export async function visibleComments(db: Reader, storyId: string) {
     .select({
       id: comments.id,
       replyTo: comments.replyTo,
-      author: users.name,
+      author: sql<string>`coalesce(${comments.remoteActor},${users.name})`,
+      remoteRevision: sql<
+        string | null
+      >`case when ${comments.remoteActor} is not null then ${comments.revision} end`,
       text: comments.text,
       createdAt: comments.createdAt,
     })
     .from(comments)
-    .innerJoin(users, eq(users.id, comments.authorId))
+    .leftJoin(users, eq(users.id, comments.authorId))
     .innerJoin(revisions, eq(revisions.id, comments.revision))
     .where(
       and(
         eq(comments.storyId, storyId),
         eq(comments.status, "approved"),
+        availableComment(),
         publicStoryVisible(),
       ),
     )
@@ -44,7 +51,11 @@ export async function visibleComments(db: Reader, storyId: string) {
   return rows.map((row) => ({
     ...row,
     replyTo: row.replyTo && visible.has(row.replyTo) ? row.replyTo : undefined,
-    author: row.author.includes("@") ? "Participant" : row.author,
+    remoteRevision: row.remoteRevision ?? undefined,
+    author:
+      !row.remoteRevision && row.author.includes("@")
+        ? "Participant"
+        : row.author,
     createdAt: row.createdAt.toISOString(),
   }));
 }
@@ -56,6 +67,7 @@ export function registerDiscussions(
     request: FastifyRequest,
     reply: FastifyReply,
   ) => Promise<{ id: string } | null>,
+  settings: ReturnType<typeof federationSettings>,
 ) {
   const path = "/api/discussions/:storyId";
   function handle(operation: "read" | "post" | "moderate") {
@@ -142,6 +154,30 @@ export function registerDiscussions(
           (row) => row.change.action === "policy",
         )?.change;
         const policy = rule?.action === "policy" ? rule.policy : "disabled";
+        const [identity] =
+          moderator &&
+          operation !== "post" &&
+          settings.operatorEnabled &&
+          settings.originReady
+            ? await tx
+                .select({ id: handles.workspaceId })
+                .from(handles)
+                .where(
+                  and(
+                    eq(handles.workspaceId, workspaceId),
+                    eq(handles.origin, settings.origin),
+                    eq(handles.enabled, true),
+                  ),
+                )
+                .for("share")
+            : [];
+        const remoteRule = history.find(
+          (row) => row.change.action === "remote-policy",
+        )?.change;
+        const remotePolicy =
+          remoteRule?.action === "remote-policy"
+            ? remoteRule.policy
+            : "disabled";
         const locked =
           history.find(
             (row) =>
@@ -156,6 +192,7 @@ export function registerDiscussions(
         const blocked = blocks.get(user.id) ?? false;
         const thread = and(
           eq(comments.storyId, storyId),
+          availableComment(),
           inArray(
             comments.revision,
             tx
@@ -168,6 +205,12 @@ export function registerDiscussions(
           const input = moderateDiscussionSchema.parse(request.body);
           if (input.version !== version) return { status: 409 };
           const change = input.change;
+          if (
+            change.action === "remote-policy" &&
+            !identity &&
+            change.policy !== "disabled"
+          )
+            return { status: 403 };
           if ("commentId" in change) {
             const status = change.action === "approve" ? "approved" : "hidden";
             const [updated] = await tx
@@ -193,9 +236,11 @@ export function registerDiscussions(
                 return { status: 409 };
             } else if (!blocks.get(change.authorId)) return { status: 409 };
           } else if (
-            change.action === "policy"
-              ? change.policy === policy
-              : (change.action === "lock") === locked
+            change.action === "remote-policy"
+              ? change.policy === remotePolicy
+              : change.action === "policy"
+                ? change.policy === policy
+                : (change.action === "lock") === locked
           ) {
             return { status: 409 };
           }
@@ -258,14 +303,14 @@ export function registerDiscussions(
           ? await tx
               .select({
                 id: comments.id,
-                author: users.name,
+                author: sql<string>`coalesce(${comments.remoteActor},${users.name})`,
                 authorId: comments.authorId,
                 text: comments.text,
                 status: comments.status,
                 createdAt: comments.createdAt,
               })
               .from(comments)
-              .innerJoin(users, eq(users.id, comments.authorId))
+              .leftJoin(users, eq(users.id, comments.authorId))
               .where(thread)
               .orderBy(comments.createdAt, comments.id)
           : [];
@@ -291,6 +336,8 @@ export function registerDiscussions(
             moderation: moderator
               ? {
                   version,
+                  remotePolicy:
+                    identity || remoteRule ? remotePolicy : undefined,
                   blockedAuthors,
                   queue: queue.map((row) => ({
                     ...row,

@@ -5,12 +5,14 @@ import {
   remoteWorkspaceFollows as follows,
   remoteStories as stories,
   remoteReplies as replies,
+  remoteStoryActivities as receipts,
 } from "@werkli/database";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { parseFragment } from "parse5";
 import { plainText } from "./remote-stories.js";
 import { peerBlocked } from "./federation-blocks.js";
+import { pauseStatus } from "./federation-pause.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -63,6 +65,7 @@ export async function receiveAnswer(
   const mentioned =
     object.tag?.some((tag) => tag.type === "Mention" && tag.href === person) ??
     false;
+  const { paused } = await pauseStatus(tx, null);
   const [row] = await tx
     .select({ parent: replies, workspace: follows.actor })
     .from(replies)
@@ -97,6 +100,33 @@ export async function receiveAnswer(
     (!mentioned || (await peerBlocked(tx, null, parent.author)))
   )
     return 403;
+  if (paused) {
+    await tx
+      .insert(receipts)
+      .values({
+        followId: parent.followId,
+        activity: activity.id,
+        objectUri: object.id,
+        kind: "SkippedReply",
+      })
+      .onConflictDoNothing();
+    return 403;
+  }
+  const [skipped] = await tx
+    .select({ id: receipts.activity })
+    .from(receipts)
+    .where(
+      and(
+        eq(receipts.followId, parent.followId),
+        eq(receipts.kind, "SkippedReply"),
+        or(
+          eq(receipts.activity, activity.id),
+          eq(receipts.objectUri, object.id),
+        ),
+      ),
+    )
+    .limit(1);
+  if (skipped) return 202;
   await tx
     .insert(replies)
     .values({
