@@ -93,6 +93,7 @@ services:
   runner:
     environment:
       GIT_SSL_CAINFO: /cert.pem
+      RUNNER_REPOSITORY_CA_FILE: /cert.pem
     volumes: *trust
 YAML
 

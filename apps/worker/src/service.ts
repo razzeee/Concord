@@ -3252,6 +3252,7 @@ async function authorizeReviewWebhook(
   repository: typeof repositoryConnections.$inferSelect,
   review: typeof contextReviews.$inferSelect,
   encryptionKey: string,
+  reopening = false,
 ) {
   const { workspaceId, url } = repository;
   if (
@@ -3283,7 +3284,9 @@ async function authorizeReviewWebhook(
         eq(contextReviews.connectionId, repository.id),
         eq(contextReviews.targetRevision, review.targetRevision),
         sql`${contextReviews.headRevision} is not distinct from ${review.headRevision}`,
-        sql`${contextReviews.state} not in ('closed', 'merged')`,
+        reopening
+          ? sql`${contextReviews.state} <> 'merged'`
+          : sql`${contextReviews.state} not in ('closed', 'merged')`,
       ),
     )
     .limit(1);
@@ -3440,6 +3443,7 @@ async function processForgejoReviewWebhookDelivery(
       repository,
       review,
       encryptionKey,
+      event.action === "reopened",
     );
     const reviewedHeadMatches =
       event.pullRequest.head.ref === review.headBranch &&

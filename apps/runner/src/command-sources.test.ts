@@ -563,10 +563,10 @@ test("HTTP preparation scopes credentials, rejects redirects and unapproved plai
     },
   );
   await new Promise<void>((resolve) => tls.listen(0, "127.0.0.1", resolve));
+  vi.stubEnv("RUNNER_REPOSITORY_CA_FILE", join(root, "tls-cert.pem"));
   const encrypted = await createCommandSources(join(root, "encrypted"), {
-    certificateAuthorityFile: join(root, "tls-cert.pem"),
     limits,
-  });
+  }).finally(() => vi.unstubAllEnvs());
   try {
     await expect(denied.prepare(await makeRequest())).rejects.toMatchObject({
       reason: "source_unsafe",

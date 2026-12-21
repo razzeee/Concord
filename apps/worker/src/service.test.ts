@@ -10552,6 +10552,20 @@ integration("workspace worker durability", () => {
           }),
           expected: "closed",
         },
+        {
+          deliveryId: "reopened",
+          event: "pull_request",
+          rawBody: pullRequestPayload({
+            action: "reopened",
+            id: 91,
+            number: 12,
+            headBranch: review!.headBranch,
+            headRevision: fixture.headRevision,
+            baseRevision: fixture.baseRevision,
+            sourceTimestamp: "2026-09-03T11:04:00.000Z",
+          }),
+          expected: "open",
+        },
       ] as const;
 
       for (const event of events) {

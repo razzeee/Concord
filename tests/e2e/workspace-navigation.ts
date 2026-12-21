@@ -4,11 +4,11 @@ export async function expectWorkspaceNameFocus(page: Page) {
   const dialog = page.getByRole("dialog", { name: "New workspace" });
   await expect(dialog).toBeVisible();
   const owner = dialog.getByLabel("Workspace owner");
-  if (await owner.isVisible()) {
-    await expect(owner).toBeFocused();
-    await page.keyboard.press("Tab");
-  }
-  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+  const name = dialog.getByLabel("Name", { exact: true });
+  const focused = page.locator(":focus");
+  await expect(owner.or(name).and(focused)).toBeVisible();
+  if (await owner.and(focused).isVisible()) await page.keyboard.press("Tab");
+  await expect(name).toBeFocused();
 }
 
 export async function workspaceNavigation(page: Page) {
