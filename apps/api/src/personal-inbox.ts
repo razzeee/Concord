@@ -9,6 +9,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { peerBlocked } from "./federation-blocks.js";
+import { pauseStatus } from "./federation-pause.js";
 import { verifyPeer } from "./federation-peer.js";
 import type { federationSettings } from "./federation.js";
 
@@ -102,6 +103,8 @@ export async function registerPersonalInbox(
             )
             .for("share");
           if (!owner) return 404;
+          if (type === "Accept" && (await pauseStatus(tx, null)).paused)
+            return 403;
           await tx.execute(
             sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
           );

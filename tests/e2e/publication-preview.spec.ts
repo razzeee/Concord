@@ -24,6 +24,8 @@ test("an admin previews, publishes and withdraws a Story", async ({
     cancelled: number;
   } | null = null;
   let blocked = false;
+  let paused = false;
+  let installationPaused = false;
   let blockVersion = 0;
   let identity: {
     enabled: boolean;
@@ -70,6 +72,23 @@ test("an admin previews, publishes and withdraws a Story", async ({
     if (!path.startsWith("/api/")) return route.continue();
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (path === `${base}/federation/pause`) {
+      if (route.request().method() === "PUT") {
+        expect(route.request().postDataJSON()).toEqual({
+          paused: !paused,
+          previous: String(paused),
+        });
+        paused = !paused;
+      }
+      return route.fulfill({
+        json: {
+          paused: paused || installationPaused,
+          installationPaused,
+          version: String(paused),
+          changedBy: "Ada",
+        },
+      });
+    }
     if (path === `${base}/federation/blocks`) {
       const target = "https://peer.example/users/ada";
       if (request.method() === "PUT") {
@@ -483,6 +502,17 @@ test("an admin previews, publishes and withdraws a Story", async ({
     "href",
     permalink,
   );
+  const pauseButton = page.getByRole("button", { name: "Pause federation" });
+  await pauseButton.click();
+  const resumeButton = page.getByRole("button", { name: "Resume federation" });
+  await expect(resumeButton).toBeEnabled();
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toBeDisabled();
+  await resumeButton.press("Enter");
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toBeEnabled();
   await post.getByRole("button", { name: "Cancel" }).click();
   await expect(post).toHaveCount(0);
   await share.click();
@@ -499,6 +529,15 @@ test("an admin previews, publishes and withdraws a Story", async ({
   delivery = { pending: 0, retrying: 0, sent: 1, cancelled: 0 };
   await page.clock.fastForward(11000);
   await expect(post.getByText("Sent: 1")).toBeVisible();
+  installationPaused = true;
+  await page.clock.fastForward(11000);
+  await expect(
+    page.getByText("Federation is paused across this installation."),
+  ).toBeVisible();
+  await expect(resumeButton).toBeDisabled();
+  installationPaused = false;
+  await page.clock.fastForward(11000);
+  await expect(pauseButton).toBeEnabled();
   await expect(
     post.getByRole("button", { name: "Share publicly" }),
   ).toHaveCount(0);

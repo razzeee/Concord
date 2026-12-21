@@ -9,6 +9,7 @@ import {
 import * as werkli from "@/api/generated/werkli";
 import { SuggestionReviews } from "./suggestion-reviews";
 import { FederationBlocks } from "./federation-blocks";
+import { FederationPause, useFederationPause } from "./federation-pause";
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -693,7 +694,11 @@ export function WorkspaceSettingsPage({
               key={`preview-${workspaceId}`}
               workspaceId={workspaceId}
             />
-            <FederationSection key={workspaceId} workspaceId={workspaceId} />
+            <FederationSection
+              key={workspaceId}
+              workspaceId={workspaceId}
+              canPause={!!session.data && !session.data.impersonation}
+            />
             {session.data && !session.data.impersonation && (
               <SettingsSection
                 title="Fediverse blocks"
@@ -939,7 +944,14 @@ function SuggestionPolicyField({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-function FederationSection({ workspaceId }: { workspaceId: string }) {
+function FederationSection({
+  workspaceId,
+  canPause,
+}: {
+  workspaceId: string;
+  canPause: boolean;
+}) {
+  const pause = useFederationPause(workspaceId, canPause);
   const identity = werkli.useGetApiWorkspacesWorkspaceIdFederation(
     workspaceId,
     {
@@ -1041,9 +1053,11 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
                         <span className="text-muted-foreground">
                           {acceptance === "sent"
                             ? "Acceptance sent"
-                            : acceptance === "retrying"
-                              ? "Retrying acceptance"
-                              : "Acceptance pending"}
+                            : acceptance === "cancelled"
+                              ? "Acceptance cancelled"
+                              : acceptance === "retrying"
+                                ? "Retrying acceptance"
+                                : "Acceptance pending"}
                         </span>
                       </li>
                     ))}
@@ -1088,6 +1102,9 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
           ) : null}
         </form>
       ) : null}
+      {canPause && status?.handle && (
+        <FederationPause workspaceId={workspaceId} query={pause} />
+      )}
       {ready &&
       status.enabled &&
       !identity.isError &&
@@ -1101,6 +1118,7 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
                 key={`${story.revision}-${status.version}`}
                 workspaceId={workspaceId}
                 storyId={story.id}
+                paused={pause.isError || pause.data?.paused !== false}
                 title={story.title}
               />
             ))
@@ -1113,10 +1131,12 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
 
 function StoryPost({
   workspaceId,
+  paused,
   storyId,
   title,
 }: {
   workspaceId: string;
+  paused: boolean;
   storyId: string;
   title: string;
 }) {
@@ -1180,7 +1200,7 @@ function StoryPost({
       <div className="flex flex-wrap gap-2">
         {post?.approval && !preview.isError ? (
           <Button
-            disabled={share.isPending || preview.isFetching}
+            disabled={paused || share.isPending || preview.isFetching}
             onClick={() => {
               if (post.approval)
                 share.mutate({

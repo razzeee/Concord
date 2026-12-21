@@ -7771,6 +7771,173 @@ integration("walking-skeleton API", () => {
     };
   }
 
+  test("an installation pause overrides workspace decisions across restart", async () => {
+    const fixture = await followedWorkspace();
+    const { admin, url, send, follow, share, approve } = fixture;
+    let server = fixture.server;
+    const local = `${url}/pause`;
+    const global = "/api/admin/federation/pause";
+    const set = (path: string, paused: boolean, previous: string) =>
+      server.inject({
+        method: "PUT",
+        url: path,
+        headers: admin,
+        payload: { paused, previous },
+      });
+    const status = async (path: string) =>
+      (await server.inject({ url: path, headers: admin })).json();
+    const initial = await status(local);
+    expect(initial).toMatchObject({ paused: false, installationPaused: false });
+    const email = "maintainer@example.com";
+    const maintainer = { ...admin, cookie: await signIn(email) };
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, email));
+    expect(
+      (await server.inject({ url: local, headers: maintainer })).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          url: `${fixture.base}/members`,
+          method: "POST",
+          headers: fixture.headers,
+          payload: { email, roles: ["admin"] },
+        })
+      ).statusCode,
+    ).toBe(201);
+    expect(
+      (
+        await server.inject({
+          url: global,
+          method: "PUT",
+          headers: maintainer,
+          payload: { paused: true, previous: initial.version },
+        })
+      ).statusCode,
+    ).toBe(403);
+    const { approval } = await share();
+    expect((await set(local, true, initial.version)).statusCode).toBe(200);
+    expect(
+      (await server.inject({ url: local, headers: maintainer })).json(),
+    ).toMatchObject({ paused: true, changedBy: "Ada" });
+    expect((await set(local, false, initial.version)).statusCode).toBe(409);
+    expect(
+      (await set(global, true, (await status(global)).version)).statusCode,
+    ).toBe(200);
+    server = await fixture.restart();
+    const paused = await status(local);
+    expect(paused).toMatchObject({ paused: true, installationPaused: true });
+    expect((await set(local, false, paused.version)).statusCode).toBe(409);
+    expect((await send(follow)).statusCode).toBe(403);
+    expect((await approve(approval)).statusCode).toBe(403);
+    expect(
+      (await set(global, false, (await status(global)).version)).statusCode,
+    ).toBe(200);
+    expect((await send(follow)).statusCode).toBe(403);
+    expect(
+      (
+        await server.inject({
+          url: local,
+          method: "PUT",
+          headers: maintainer,
+          payload: { paused: false, previous: (await status(local)).version },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await send(follow)).statusCode).toBe(202);
+    expect((await approve((await share()).approval)).statusCode).toBe(200);
+    await fixture.deliverPost();
+    expect((await fixture.deliveries[0]!.json()).type).toBe("Create");
+  });
+
+  test("a workspace pause cancels ordinary retries but preserves reads and Undo", async () => {
+    const {
+      server,
+      url,
+      admin,
+      share,
+      approve,
+      send,
+      read,
+      follow,
+      deliverPost,
+      deliveries,
+      webOrigin,
+      secret,
+      lookup,
+      restart,
+      status,
+    } = await followedWorkspace();
+    expect((await send(follow)).statusCode).toBe(202);
+    expect((await approve((await share()).approval)).statusCode).toBe(200);
+    await deliverPost();
+    expect((await share()).delivery.retrying).toBe(1);
+    const path = new URL((await deliveries[0]!.json()).object.id).pathname;
+    const pause = `${url}/pause`;
+    const previous = (
+      await server.inject({ url: pause, headers: admin })
+    ).json().version;
+    const result = await server.inject({
+      url: pause,
+      method: "PUT",
+      headers: admin,
+      payload: { paused: true, previous },
+    });
+    expect(result.statusCode).toBe(200);
+    expect((await share()).delivery.cancelled).toBe(1);
+    expect((await status()).followers).toMatchObject([
+      { acceptance: "cancelled" },
+    ]);
+    expect((await read(path)).statusCode).toBe(200);
+    expect(
+      (await send({ ...follow, id: `${follow.actor}/later` })).statusCode,
+    ).toBe(403);
+    const next = await restart();
+    const deliver = () =>
+      deliverWorkspaceAcceptance(database.db, webOrigin, secret, lookup);
+    await deliver();
+    expect(deliveries).toHaveLength(1);
+    expect(
+      (
+        await next.inject({
+          url: pause,
+          method: "PUT",
+          headers: admin,
+          payload: { paused: false, previous: result.json().version },
+        })
+      ).statusCode,
+    ).toBe(200);
+    await deliver();
+    await deliverPost();
+    expect(deliveries).toHaveLength(1);
+    expect((await read(path)).statusCode).toBe(200);
+    const version = (await next.inject({ url: pause, headers: admin })).json()
+      .version;
+    expect(
+      (
+        await next.inject({
+          url: pause,
+          method: "PUT",
+          headers: admin,
+          payload: { paused: true, previous: version },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await send({
+          type: "Undo",
+          id: `${follow.actor}/undo`,
+          actor: follow.actor,
+          object: follow,
+        })
+      ).statusCode,
+    ).toBe(202);
+    expect((await status()).followers).toEqual([]);
+  });
+
   test("a maintainer previews only the public Story excerpt and revision before sharing", async () => {
     const { server, url, admin, object, publication, webOrigin, deliveries } =
       await followedWorkspace();
@@ -8001,7 +8168,7 @@ integration("walking-skeleton API", () => {
     expect(deliveries).toHaveLength(1);
   });
 
-  test.each(["block", "withdraw", "disable", "refollow"])(
+  test.each(["block", "withdraw", "disable", "refollow", "installation pause"])(
     "a queued Story stops before delivery on %s",
     async (loss) => {
       const {
@@ -8021,7 +8188,24 @@ integration("walking-skeleton API", () => {
       } = await followedWorkspace();
       expect((await send(follow)).statusCode).toBe(202);
       expect((await approve((await share()).approval)).statusCode).toBe(200);
-      if (loss === "block") {
+      if (loss === "installation pause") {
+        const path = "/api/admin/federation/pause";
+        for (const paused of [true, false]) {
+          const previous = (
+            await server.inject({ url: path, headers: admin })
+          ).json().version;
+          expect(
+            (
+              await server.inject({
+                url: path,
+                headers: admin,
+                method: "PUT",
+                payload: { paused, previous },
+              })
+            ).statusCode,
+          ).toBe(200);
+        }
+      } else if (loss === "block") {
         const blocks = `${url}/blocks`;
         const previous = (
           await server.inject({ url: blocks, headers: admin })
@@ -8421,6 +8605,25 @@ integration("walking-skeleton API", () => {
     expect(pending).toMatchObject({ workspace, status: "pending" });
     expect(await list(await signIn())).toEqual([pending]);
     expect(await list(await signIn("unrelated@example.com"))).toEqual([]);
+    const pauseUrl = "/api/admin/federation/pause";
+    const setPause = async (paused: boolean) => {
+      const previous = (await server.inject({ url: pauseUrl, headers })).json()
+        .version;
+      const response = await server.inject({
+        url: pauseUrl,
+        headers,
+        method: "PUT",
+        payload: { paused, previous },
+      });
+      expect(response.statusCode).toBe(200);
+    };
+    await setPause(true);
+    expect((await list(cookie))[0].delivery).toBe("failed");
+    expect((await change("retry", pending.id)).statusCode).toBe(403);
+    expect((await change("follow", null)).statusCode).toBe(403);
+    expect(deliver()).toEqual([]);
+    await setPause(false);
+    expect(deliver()).toEqual([]);
     expect((await change("follow", null)).statusCode).toBe(409);
     expect((await change("unfollow", pending.id)).json()[0].status).toBe(
       "unfollowed",
@@ -8491,6 +8694,9 @@ integration("walking-skeleton API", () => {
       });
     };
     expect((await acknowledge(again.id, "Accept", true)).statusCode).toBe(403);
+    await setPause(true);
+    expect((await acknowledge(again.id, "Accept")).statusCode).toBe(403);
+    await setPause(false);
     expect((await acknowledge(pending.id, "Accept")).statusCode).toBe(202);
     expect(await list(cookie)).toEqual([again]);
     expect((await acknowledge(again.id, "Reject")).statusCode).toBe(202);

@@ -1559,6 +1559,17 @@ const federationBlock = z.object({
   kind: z.enum(["actor", "domain"]),
   target: z.string().trim().min(1).max(2048),
 });
+export const federationPauseSchema = z.object({
+  paused: z.boolean(),
+  installationPaused: z.boolean(),
+  version: z.string(),
+  changedBy: z.string().nullable(),
+});
+export const changeFederationPauseSchema = z.strictObject({
+  paused: z.boolean(),
+  previous: z.string().max(73),
+});
+
 export const changeFederationBlockSchema = z.strictObject({
   ...federationBlock.shape,
   blocked: z.boolean(),
@@ -1607,7 +1618,7 @@ export const federationStatusSchema = z.object({
   followers: z.array(
     z.object({
       actor: z.string(),
-      acceptance: z.enum(["pending", "sent", "retrying"]),
+      acceptance: z.enum(["pending", "sent", "retrying", "cancelled"]),
     }),
   ),
   operatorEnabled: z.boolean(),

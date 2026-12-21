@@ -134,6 +134,7 @@ export async function deliverWorkspaceAcceptance(
         and(
           eq(follows.active, true),
           eq(follows.accepted, false),
+          eq(follows.acceptanceCancelled, false),
           lte(follows.nextAttempt, sql`now()`),
           eq(handles.enabled, true),
           eq(handles.origin, origin),
