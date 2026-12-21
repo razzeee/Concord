@@ -3678,28 +3678,31 @@ describe.skipIf(!url)(
       return lookup;
     }
 
+    const searchBaseUrl = "https://searxng.example.test";
+    const searchEndpoint = `${searchBaseUrl}/search`;
+
     async function searchSettings() {
       const url = `/api/workspaces/${workspaceId}/web-search`;
       const headers = { cookie: _ownerCookie, origin: "http://web.test" };
       const { version } = (await app.inject({ url, headers })).json();
       return {
         version,
-        settings: (offset: number, credential?: string) =>
+        settings: (offset: number, enabled = false) =>
           app.inject({
             method: "PUT",
             url,
             headers,
-            payload: credential
-              ? { version: version + offset, provider: "tavily", credential }
-              : { version: version + offset, provider: null },
+            payload: {
+              version: version + offset,
+              provider: enabled ? "searxng" : null,
+            },
           }),
       };
     }
 
     async function verifyCitedAnswer(id: string, remoteTime: string) {
       const { settings } = await searchSettings();
-      expect((await settings(0, "citation-key")).statusCode).toBe(200);
-      const provider = "https://api.tavily.com";
+      vi.stubEnv("WERKLI_SEARXNG_URL", searchBaseUrl);
       const missing = "https://docs.example.org/preview";
       const notes = "https://docs.example.org/releases";
       const query = "Version 5 changes";
@@ -3709,7 +3712,7 @@ describe.skipIf(!url)(
       const peer: typeof fetch = async (target, init) => {
         if (!String(target).startsWith("https:")) return prior(target, init);
         requests.push(new Request(target, init));
-        if (String(target) === `${provider}/search`)
+        if (String(target) === searchEndpoint)
           return Response.json({
             results: [
               { title: "Preview", url: missing, content: "Beta planned" },
@@ -3720,6 +3723,7 @@ describe.skipIf(!url)(
       };
       globalThis.fetch = peer;
       try {
+        expect((await settings(0, true)).statusCode).toBe(200);
         citeSources = true;
         const read = (
           name: string,
@@ -3738,7 +3742,7 @@ describe.skipIf(!url)(
           await read(
             "web_search",
             { query, domain: "docs.example.org" },
-            provider,
+            searchEndpoint,
           ),
         );
         expect(await read("web_fetch", { url: missing }, missing)).toContain(
@@ -3746,17 +3750,16 @@ describe.skipIf(!url)(
         );
         const page = JSON.parse(await read("web_fetch", { url: notes }, notes));
         expect(requests.map((r) => [r.method, r.url])).toEqual([
-          ["POST", `${provider}/search`],
+          ["POST", searchEndpoint],
           ["GET", missing],
           ["GET", notes],
         ]);
-        expect(await requests[0]!.json()).toEqual({
-          query,
-          include_domains: ["docs.example.org"],
+        expect(Object.fromEntries(await requests[0]!.formData())).toEqual({
+          q: `site:docs.example.org ${query}`,
+          format: "json",
+          categories: "general",
         });
-        expect(requests[0]!.headers.get("authorization")).toBe(
-          "Bearer citation-key",
-        );
+        expect(requests[0]!.headers.get("authorization")).toBeNull();
         for (const request of requests.slice(1)) {
           expect([...request.headers]).toEqual([]);
           expect(request.body).toBeNull();
@@ -3771,16 +3774,15 @@ describe.skipIf(!url)(
         expect(detail.json().view.items.at(-1).text).toBe(
           [
             `Catalog: Remote release (https://1.1.1.1, ${remoteTime})`,
-            `Unverified snippet: Beta planned (${missing}, ${provider}, ${search.retrievedAt})`,
+            `Unverified snippet: Beta planned (${missing}, ${searchEndpoint}, ${search.retrievedAt})`,
             "Source unavailable.",
             `Fetched: Version 5 shipped. (${notes}, ${page.retrievedAt})`,
           ].join("\n"),
         );
-        expect(detail.body).not.toMatch(
-          /dedicated-reader|citation-key|private-docs/,
-        );
+        expect(detail.body).not.toMatch(/dedicated-reader|private-docs/);
       } finally {
         citeSources = false;
+        vi.unstubAllEnvs();
         globalThis.fetch = prior;
         lookup.mockRestore();
         syncBuiltinESMExports();
@@ -4211,6 +4213,7 @@ describe.skipIf(!url)(
       requestCount: () => number,
       cookie = engineerCookie,
       extraFields = {},
+      beforeAnswer?: () => void,
     ) {
       const root = `/api/workspaces/${workspaceId}/workbench/threads`;
       const headers = { cookie, origin: "http://web.test" };
@@ -4279,6 +4282,7 @@ describe.skipIf(!url)(
           ),
         ).toBe("invalid");
         expect(requestCount()).toBe(count);
+        beforeAnswer?.();
         const answer = await app.inject({
           method: "POST",
           url: `${root}/${id}/questions/${pending.taskId}/respond`,
@@ -4398,11 +4402,14 @@ describe.skipIf(!url)(
         const spy = vi
           .spyOn(globalThis, "fetch")
           .mockImplementation(async (target, init) => {
-            if (String(target) === "https://api.tavily.com/search") {
+            if (
+              String(target) === searchEndpoint ||
+              String(target) === "https://other.example.test/search"
+            ) {
               searches.push(new Request(target, init));
               if (searches.length === 2)
                 return new Response(null, { status: 503 });
-              if (searches.length === 3) await settings(1, "new-search-key");
+              if (searches.length === 3) await settings(1, true);
               return Response.json({
                 results: [
                   {
@@ -4425,23 +4432,28 @@ describe.skipIf(!url)(
           decision: "allow" | "deny",
           composed = false,
           name = "web_fetch",
+          beforeAnswer?: () => void,
         ) {
           return disclosureRequest(
             id,
             name,
             name === "web_fetch" ? { url } : search,
-            name === "web_fetch" ? url : "https://api.tavily.com",
+            name === "web_fetch" ? url : searchEndpoint,
             () => requests.length + searches.length,
+            engineerCookie,
+            {},
+            beforeAnswer,
           )(decision, composed);
         }
         try {
+          vi.stubEnv("WERKLI_SEARXNG_URL", searchBaseUrl);
           expect(await tools()).toContainEqual(
             expect.objectContaining({
               name: "web_search",
               reason: expect.any(String),
             }),
           );
-          expect((await settings(0, "search-key")).statusCode).toBe(200);
+          expect((await settings(0, true)).statusCode).toBe(200);
           expect(await tools()).toContainEqual(
             expect.objectContaining({ name: "web_search", reason: null }),
           );
@@ -4452,9 +4464,7 @@ describe.skipIf(!url)(
           expect(await request("allow", false, "web_search")).toContain(
             "untrusted_search_snippet",
           );
-          expect(searches[0]?.headers.get("authorization")).toBe(
-            "Bearer search-key",
-          );
+          expect(searches[0]?.headers.get("authorization")).toBeNull();
           expect(await request("allow", true, "web_search")).toContain(
             "unavailable",
           );
@@ -4462,14 +4472,15 @@ describe.skipIf(!url)(
             "Unverified snippet",
           );
           expect(searches).toHaveLength(3);
-          await scheduledRead("web_search", search, "https://api.tavily.com");
+          await scheduledRead("web_search", search, searchEndpoint);
           expect(searches).toHaveLength(4);
-          lookup.mockImplementationOnce(async () => {
-            await settings(2);
-            return [{ address: "93.184.216.34", family: 4 }];
-          });
-          await request("allow", false, "web_search");
+          expect(
+            await request("allow", false, "web_search", () => {
+              vi.stubEnv("WERKLI_SEARXNG_URL", "https://other.example.test");
+            }),
+          ).toContain("blocked");
           expect(searches).toHaveLength(4);
+          expect((await settings(2)).statusCode).toBe(200);
           expect(await tools()).toContainEqual(
             expect.objectContaining({
               name: "web_search",
@@ -4516,7 +4527,7 @@ describe.skipIf(!url)(
           );
           expect(JSON.stringify(audits)).not.toContain(url);
           expect(JSON.stringify(audits)).not.toContain(search.query);
-          expect(JSON.stringify(audits)).not.toContain("search-key");
+          expect(JSON.stringify(audits)).not.toContain(searchEndpoint);
           expect(JSON.stringify(audits)).not.toContain("Unverified snippet");
           expect(audits).toContainEqual(
             expect.objectContaining({
@@ -4530,6 +4541,7 @@ describe.skipIf(!url)(
           );
           expect(JSON.stringify(audits)).not.toContain("Version 5");
         } finally {
+          vi.unstubAllEnvs();
           lookup.mockRestore();
           syncBuiltinESMExports();
           spy.mockRestore();

@@ -104,6 +104,7 @@ import Fastify, {
 } from "fastify";
 import { apiLogger } from "./logging.js";
 import { workspaceStorage } from "./workspace-storage.js";
+import { searxngEndpoint } from "./workbench-web-search.js";
 import { streamWorkspaceEvents } from "./workspace-events.js";
 import {
   cancelOidcLogin,
@@ -4828,9 +4829,8 @@ export async function createApp(options: AppOptions) {
     function searchView(row?: typeof webSearchSettings.$inferSelect) {
       return {
         version: row?.version ?? 0,
-        provider: row?.provider ?? null,
-        credentialRef: row?.credentialRef ?? null,
-        rotatedAt: row?.rotatedAt?.toISOString() ?? null,
+        provider: row?.provider === "searxng" ? ("searxng" as const) : null,
+        endpoint: searxngEndpoint(),
       };
     }
 
@@ -4878,10 +4878,15 @@ export async function createApp(options: AppOptions) {
         const input = changeWebSearchSchema.parse(request.body);
         return db.transaction(async (tx) => {
           await catalogAdmin(tx, user.id, workspaceId);
+          if (input.provider && !searxngEndpoint())
+            throw new HttpError(
+              503,
+              "search_unavailable",
+              "The installation has not configured a SearXNG endpoint.",
+            );
           const changes = {
             version: input.version + 1,
             provider: input.provider,
-            ...catalogSecret(input.provider ? input.credential : undefined),
           };
           const [row] =
             input.version === 0

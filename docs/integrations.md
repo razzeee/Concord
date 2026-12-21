@@ -77,6 +77,17 @@ Set `AGENTSVIEW_WORKSPACE_ID` to the workspace UUID and `AGENTSVIEW_AUTH_TOKEN` 
 
 In the API environment, set `WERKLI_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS` to a comma-separated list such as `llm.internal,192.168.1.15`. Compose reads this setting from `.env`. Discovery also permits loopback endpoints and `host.docker.internal`. On Linux Docker Engine, configure a host gateway mapping for the API container if you use that hostname.
 
+## Workbench web search
+
+Workbench can search the web through your SearXNG instance without an API key. SearXNG forwards queries to the search engines you configure.
+
+1. Add `json` to `search.formats` in SearXNG's `settings.yml` and restart SearXNG.
+2. Set `WERKLI_SEARXNG_URL` to the base URL the Werkli API can reach. For example, use `http://searxng:8080` if both services share a network. Omit `/search`.
+3. Restart the API. If you set the URL in the Compose `.env` file, run `docker compose up -d api`.
+4. In **Workspace settings > Web search**, check the endpoint and choose **Enable search**.
+
+The upgrade disables web search and deletes stored Tavily keys and scheduled search approvals. After you enable search, approve each affected Schedule's queries again.
+
 ## Workbench public fetch
 
 A participant can approve a single public HTTPS URL or a batch of up to three exact URLs. Each URL counts toward the fetch rate limit. To limit destinations, set `WERKLI_WEB_FETCH_ALLOWED_ORIGINS` in the API environment or Compose `.env` to a comma-separated list of exact origins, such as `https://docs.example.org,https://news.example.org:8443`. Leave off paths and trailing slashes. A redirect to another origin requires approval for its exact URL. Private addresses remain blocked.
