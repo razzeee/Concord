@@ -23,6 +23,7 @@ import {
 import { decideWorkspaceAction } from "@werkli/policy";
 import type { SafeExternalUrlOptions } from "@werkli/git";
 import { verifyPeer } from "./federation-peer.js";
+import { registerPersonalInbox } from "./personal-inbox.js";
 import { peerBlocked } from "./federation-blocks.js";
 import { registerWorkspaceInbox } from "./workspace-inbox.js";
 
@@ -204,6 +205,7 @@ export async function registerDiscovery(
       .type(response.headers.get("content-type")!)
       .send(await response.text());
   }
+  await registerPersonalInbox(app, db, settings);
   app.get("/.well-known/webfinger", { schema: { hide: true } }, discover);
   await registerWorkspaceInbox(app, db, settings);
   app.get<{ Params: { workspaceId: string; postId: string } }>(

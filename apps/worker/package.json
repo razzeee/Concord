@@ -11,6 +11,7 @@
     "test": "vitest run --exclude 'dist/**' --no-file-parallelism"
   },
   "dependencies": {
+    "@fedify/fedify": "^2.4.7",
     "@werkli/penpot": "workspace:*",
     "@werkli/agents": "workspace:*",
     "@werkli/audit": "workspace:*",

@@ -5,6 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { RemoteWorkspaces } from "./remote-workspaces";
 
 export function PersonalIdentity({ userId }: { userId: string }) {
   const [draft, setDraft] = useState("");
@@ -158,6 +159,13 @@ export function PersonalIdentity({ userId }: { userId: string }) {
           <p role="alert" className="text-destructive">
             {change.error.message}
           </p>
+        )}
+        {ready && status.enabled && (
+          <RemoteWorkspaces
+            key={userId}
+            userId={userId}
+            handle={`@${handle}@${status.domain}`}
+          />
         )}
       </section>
     </>

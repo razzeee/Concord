@@ -339,6 +339,17 @@ export const publicContracts: Record<string, HttpContract> = {
   "POST /api/session/impersonation/stop": response(200, c.sessionSchema),
   "GET /api/account/theme": read(c.accountThemeSchema),
   "GET /api/account/federation": read(c.personalIdentitySchema),
+  "POST /api/account/federation/following": response(
+    200,
+    c.remoteWorkspaceSchema,
+    c.workspaceLookupSchema,
+  ),
+  "GET /api/account/federation/following": read(c.followingSchema),
+  "PUT /api/account/federation/following": response(
+    200,
+    c.followingSchema,
+    c.changeFollowingSchema,
+  ),
   "PUT /api/account/federation": response(
     200,
     c.personalIdentitySchema,

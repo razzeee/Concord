@@ -1,0 +1,142 @@
+import { idSchema } from "@werkli/contracts";
+import {
+  type createDatabase,
+  remoteWorkspaceFollows as follows,
+  federationHandles as handles,
+  users,
+} from "@werkli/database";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { peerBlocked } from "./federation-blocks.js";
+import { verifyPeer } from "./federation-peer.js";
+import type { federationSettings } from "./federation.js";
+
+const uri = z.string().max(2048).url();
+const acknowledgement = z.object({
+  id: uri,
+  type: z.enum(["Accept", "Reject"]),
+  actor: uri,
+  object: z.union([
+    uri,
+    z.object({ type: z.literal("Follow"), id: uri, actor: uri, object: uri }),
+  ]),
+});
+
+export async function registerPersonalInbox(
+  app: FastifyInstance,
+  db: ReturnType<typeof createDatabase>["db"],
+  settings: ReturnType<typeof federationSettings>,
+) {
+  await app.register(async (inbox) => {
+    inbox.addContentTypeParser(
+      ["application/activity+json", "application/ld+json"],
+      { parseAs: "buffer" },
+      (request, body, done) => {
+        request.rawBody = Buffer.from(body);
+        done(null, body);
+      },
+    );
+    inbox.post<{ Params: { person: string } }>(
+      "/api/federation/actors/person-:person/inbox",
+      {
+        schema: { hide: true },
+        bodyLimit: 64 * 1024,
+        config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+      },
+      async (request, reply) => {
+        reply.header("Cache-Control", "no-store");
+        const { person } = request.params;
+        const path = `/api/federation/actors/person-${person}`;
+        if (
+          !settings.trusted(request) ||
+          !idSchema.safeParse(person).success ||
+          request.url !== `${path}/inbox`
+        )
+          return reply.code(404).send();
+        const body = request.rawBody;
+        if (!body) return reply.code(400).send();
+        let raw: unknown;
+        try {
+          raw = JSON.parse(body.toString("utf8"));
+        } catch {
+          return reply.code(400).send();
+        }
+        const parsed = acknowledgement.safeParse(raw);
+        if (!parsed.success) return reply.code(400).send();
+        const { actor, id, type, object } = parsed.data;
+        const local = settings.origin + path;
+        const follow = typeof object === "string" ? object : object.id;
+        const prefix = `${local}/follows/`;
+        const cycle = idSchema.safeParse(follow.slice(prefix.length));
+        if (
+          !follow.startsWith(prefix) ||
+          !cycle.success ||
+          id.length + actor.length > 2500 ||
+          new URL(id).origin !== new URL(actor).origin ||
+          (typeof object !== "string" &&
+            (object.actor !== local || object.object !== actor))
+        )
+          return reply.code(400).send();
+        const peer = await verifyPeer(
+          settings.origin,
+          request.url,
+          request.headers,
+          settings.lookup,
+          (owner) => peerBlocked(db, null, owner),
+          body,
+        );
+        if (peer?.owner !== actor) return reply.code(403).send();
+        const code = await db.transaction(async (tx) => {
+          const [owner] = await tx
+            .select({ id: users.id })
+            .from(handles)
+            .innerJoin(users, eq(users.id, handles.userId))
+            .where(
+              and(
+                eq(handles.personalActorId, person),
+                eq(handles.origin, settings.origin),
+                eq(handles.enabled, true),
+                isNull(users.deactivatedAt),
+              ),
+            )
+            .for("share");
+          if (!owner) return 404;
+          await tx.execute(
+            sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
+          );
+          if (await peerBlocked(tx, null, actor)) return 403;
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${actor}),hashtext(${id}))`,
+          );
+          const [duplicate] = await tx
+            .select({ id: follows.id })
+            .from(follows)
+            .where(
+              and(eq(follows.actor, actor), eq(follows.acknowledgement, id)),
+            );
+          if (!duplicate)
+            await tx
+              .update(follows)
+              .set({
+                acknowledgement: id,
+                status: type === "Accept" ? "accepted" : "rejected",
+                delivery: "sent",
+                changedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(follows.userId, owner.id),
+                  eq(follows.actor, actor),
+                  eq(follows.id, cycle.data),
+                  eq(follows.current, true),
+                  eq(follows.status, "pending"),
+                ),
+              );
+          return 202;
+        });
+        return reply.code(code).send();
+      },
+    );
+  });
+}

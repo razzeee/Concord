@@ -1,5 +1,9 @@
 import { reportException } from "@werkli/reporting/node";
 import {
+  deliverRemoteFollow,
+  type FollowDeliveryOptions,
+} from "./remote-workspace-follows.js";
+import {
   scheduleDispatchToken,
   workbenchNotificationToken,
 } from "@werkli/commands/protocol";
@@ -6898,6 +6902,7 @@ export async function startWorker(
   port: number,
   repositoryOptions?: {
     resolver: RepositoryResolver;
+    federationLookup?: FollowDeliveryOptions["lookup"];
     snapshotReader?: RepositorySnapshotReader;
     applicationSnapshotReader?: ApplicationRepositorySnapshotReader;
     draftPublisher?: RepositoryDraftPublisher;
@@ -7490,7 +7495,24 @@ export async function startWorker(
       await db.select({ id: jobOutbox.id }).from(jobOutbox).limit(1);
     });
     let dispatching: Promise<void> | undefined;
+    let remoteFollowDelivery: Promise<void> | undefined;
     outboxInterval = setInterval(() => {
+      if (repositoryOptions?.federationOrigin && !remoteFollowDelivery) {
+        remoteFollowDelivery = deliverRemoteFollow(
+          db,
+          repositoryOptions.encryptionKey,
+          {
+            origin: repositoryOptions.federationOrigin,
+            lookup: repositoryOptions.federationLookup,
+          },
+        )
+          .catch(() =>
+            reportException(new Error("Remote follow dispatch failed")),
+          )
+          .finally(() => {
+            remoteFollowDelivery = undefined;
+          });
+      }
       if (dispatching) return;
       dispatching = (async () => {
         if (Date.now() >= nextSourceSweep) {
@@ -7550,6 +7572,7 @@ export async function startWorker(
       clearInterval(outboxInterval);
       await delivering;
       await dispatching;
+      await remoteFollowDelivery;
       await healthServer?.close();
       await boss.stop({ graceful: true });
       await pool.end();
