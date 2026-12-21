@@ -1,5 +1,126 @@
 import { expect, test } from "@playwright/test";
 
+test("review remote replies separately and report a published reply privately", async ({
+  page,
+  context,
+}, info) => {
+  const id = "20000000-0000-4000-8000-000000000001";
+  const revision = "20000000-0000-4000-8000-000000000002";
+  const comment = {
+    id: "20000000-0000-4000-8000-000000000003",
+    author: "https://peer.example/users/ada",
+    createdAt: "2026-12-14T12:00:00Z",
+    text: "Can I use a gift card?",
+    remoteRevision: revision,
+  };
+  const moderation = {
+    version: null,
+    remotePolicy: "disabled",
+    blockedAuthors: [],
+    history: [],
+    queue: [] as object[],
+  };
+  const discussion = {
+    title: "Checkout",
+    locked: false,
+    blocked: false,
+    policy: "disabled",
+    comments: [] as object[],
+  };
+  const reader = await context.newPage();
+  for (const tab of [reader, page]) {
+    await tab.emulateMedia({
+      colorScheme: info.project.name === "narrow" ? "dark" : "light",
+      reducedMotion: "reduce",
+    });
+    await tab.route("**/api/**", (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/session")
+        return route.fulfill({
+          json: {
+            user: {
+              id,
+              name: tab === page ? "Jo" : "Sam",
+              email: "member@example.test",
+              isAdministrator: false,
+              themePreference: "system",
+            },
+            impersonation: null,
+          },
+        });
+      if (path === `/api/discussions/${id}`)
+        return route.fulfill({
+          json: { ...discussion, moderation: tab === page ? moderation : null },
+        });
+      if (path === `/api/discussions/${id}/moderation`) {
+        const { change, reason } = request.postDataJSON();
+        expect(reason).toBe("Community rules");
+        if (change.action === "remote-policy")
+          moderation.remotePolicy = change.policy;
+        else {
+          expect(change.commentId).toBe(comment.id);
+          const approved = change.action === "approve";
+          discussion.comments = approved ? [comment] : [];
+          moderation.queue = [
+            {
+              ...comment,
+              authorId: null,
+              status: approved ? "approved" : "hidden",
+            },
+          ];
+        }
+        return route.fulfill({ status: 204 });
+      }
+      if (path === "/api/reports") {
+        expect(request.postDataJSON()).toEqual({
+          target: "reply",
+          commentId: comment.id,
+          revision,
+          reason: "Private concern",
+        });
+        return route.fulfill({ status: 204 });
+      }
+      return route.fulfill({ json: [] });
+    });
+    await tab.goto(`/discussion/${id}`);
+  }
+  const confirm = async () => {
+    await page.getByLabel("Reason").fill("Community rules");
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await expect(page.getByRole("heading", { name: "Moderation" })).toBeVisible();
+  const policy = page.getByLabel("Workspace remote replies");
+  const enable = page.getByRole("button", { name: "Enable remote replies" });
+  await enable.focus();
+  await enable.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("first post");
+  await confirm();
+  await expect(policy).toHaveValue("first-post");
+  moderation.queue = [{ ...comment, authorId: null, status: "pending" }];
+  await expect(page.getByText("Awaiting review")).toBeVisible();
+  await expect(reader.getByText(comment.text)).toHaveCount(0);
+  await page.getByRole("button", { name: "Approve" }).click();
+  await confirm();
+  await expect(reader.getByText(comment.text)).toBeVisible();
+  await reader.getByRole("link", { name: "Report reply" }).click();
+  await reader.getByRole("textbox").fill("Private concern");
+  await reader.getByRole("button", { name: "Send report" }).click();
+  await expect(reader.getByText("Report sent")).toBeVisible();
+  await reader.goto(`/discussion/${id}`);
+  await expect(reader.getByText(comment.author)).toBeVisible();
+  await page.getByRole("button", { name: "Hide" }).click();
+  await confirm();
+  await expect(reader.getByText(comment.text)).toHaveCount(0);
+  await page.getByRole("button", { name: "Restore" }).click();
+  await confirm();
+  await expect(reader.getByText(comment.text)).toBeVisible();
+  await policy.selectOption("disabled");
+  await confirm();
+  await expect(enable).toBeVisible();
+});
+
 test("reply to a public comment or cancel without losing the draft", async ({
   page,
 }, info) => {

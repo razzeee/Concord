@@ -8594,7 +8594,7 @@ export async function createApp(options: AppOptions) {
         });
       },
     );
-    registerDiscussions(app, db, requireUser);
+    registerDiscussions(app, db, requireUser, settings);
     registerPublicProjects(app, db);
     const activeProject = (workspaceId: string) =>
       and(eq(projects.workspaceId, workspaceId), isNull(projects.withdrawnAt));

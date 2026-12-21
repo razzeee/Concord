@@ -1718,7 +1718,7 @@ export const postCommentSchema = z.strictObject({
 });
 export const commentDecisionSchema = z.union([
   z.strictObject({
-    action: z.literal("policy"),
+    action: z.enum(["policy", "remote-policy"]),
     policy: commentPolicySchema,
   }),
   z.strictObject({ action: z.enum(["approve", "hide"]), commentId: idSchema }),
@@ -1733,6 +1733,7 @@ export const moderateDiscussionSchema = z.strictObject({
 export type CommentDecision = z.infer<typeof commentDecisionSchema>;
 export const storyCommentSchema = z.object({
   id: idSchema,
+  remoteRevision: idSchema.optional(),
   replyTo: idSchema.optional(),
   author: sharedDisplayNameSchema,
   text: z.string(),
@@ -1749,10 +1750,11 @@ export const discussionSchema = z.object({
   moderation: z
     .object({
       version: idSchema.nullable(),
+      remotePolicy: commentPolicySchema.optional(),
       blockedAuthors: z.array(z.object({ id: idSchema, name: z.string() })),
       queue: z.array(
         storyCommentSchema.extend({
-          authorId: idSchema,
+          authorId: idSchema.nullable(),
           status: commentStatusSchema,
         }),
       ),

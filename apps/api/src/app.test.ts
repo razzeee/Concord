@@ -7605,7 +7605,7 @@ integration("walking-skeleton API", () => {
     expect((await read(personalPath)).statusCode).toBe(200);
   });
 
-  async function followedWorkspace() {
+  async function followedWorkspace(slug = "roads") {
     const webOrigin = "https://social.example.test";
     const proxy = { host: "social.example.test", "x-forwarded-proto": "https" };
     const actor = "https://peer.example/users/ada";
@@ -7660,7 +7660,7 @@ integration("walking-skeleton API", () => {
     let server = await start();
     onTestFinished(async () => server.close());
     const { preview, publish, story, headers, base, workspaceId } =
-      await publicationFixture("roads");
+      await publicationFixture(slug);
     const selection = [story.id];
     const approval = (await preview({ selection })).json().fingerprint;
     const publication = await publish({ selection, approval, confirm: true });
@@ -7673,7 +7673,7 @@ integration("walking-skeleton API", () => {
           method: "PUT",
           url,
           headers: admin,
-          payload: { handle: "roads", enabled: true, previous: null },
+          payload: { handle: slug, enabled: true, previous: null },
         })
       ).statusCode,
     ).toBe(200);
@@ -7682,7 +7682,7 @@ integration("walking-skeleton API", () => {
     const path = `/api/federation/actors/${workspaceId}`;
     const object = webOrigin + path;
     const follow = { id: `${actor}/follows/1`, type: "Follow", actor, object };
-    function send(activity: object, signed = activity) {
+    function send(activity: object, signed = activity, signer = actor) {
       const date = new Date().toUTCString();
       const digest = `SHA-256=${createHash("sha256").update(JSON.stringify(signed)).digest("base64")}`;
       const message = `(request-target): post ${path}/inbox\nhost: ${proxy.host}\ndate: ${date}\ndigest: ${digest}`;
@@ -7699,7 +7699,7 @@ integration("walking-skeleton API", () => {
           date,
           digest,
           "content-type": "application/activity+json",
-          signature: `keyId="${key.id}",algorithm="rsa-sha256",headers="(request-target) host date digest",signature="${signature}"`,
+          signature: `keyId="${signer}#main-key",algorithm="rsa-sha256",headers="(request-target) host date digest",signature="${signature}"`,
         },
         payload: JSON.stringify(activity),
       });
@@ -7763,6 +7763,9 @@ integration("walking-skeleton API", () => {
       key,
       deliveries,
       publication: publication.json(),
+      preview,
+      publish,
+      story,
       restart: async () => {
         await server.close();
         server = await start();
@@ -7834,6 +7837,344 @@ integration("walking-skeleton API", () => {
       delivery: { pending: 1, retrying: 0, sent: 0, cancelled: 0 },
     });
     expect(deliveries).toEqual([]);
+  });
+
+  test("signed public replies enter a separate workspace review queue", async () => {
+    const {
+      server,
+      admin,
+      proxy,
+      webOrigin,
+      publication,
+      send,
+      actor,
+      follow,
+      share,
+      approve,
+      deliverPost,
+      deliveries,
+      base,
+      preview,
+      publish,
+      story,
+    } = await followedWorkspace();
+    expect((await send(follow)).statusCode).toBe(202);
+    expect((await approve((await share()).approval)).statusCode).toBe(200);
+    await deliverPost();
+    const parent = (await deliveries[0]!.json()).object.id;
+    const url = `/api/discussions/${publication.id}`;
+    const read = async (headers = admin) =>
+      (await server.inject({ url, headers })).json();
+    const decide = async (change: object, version: string | null) =>
+      (
+        await server.inject({
+          method: "POST",
+          url: `${url}/moderation`,
+          headers: admin,
+          payload: { version, change, reason: "Community rules" },
+        })
+      ).statusCode;
+    const to = ["https://www.w3.org/ns/activitystreams#Public"];
+    const create = (id: string, inReplyTo = parent) => ({
+      type: "Create",
+      actor,
+      id: `${actor}/activities/${id}`,
+      to,
+      object: {
+        type: "Note",
+        id: `${actor}/notes/${id}`,
+        attributedTo: actor,
+        inReplyTo,
+        to,
+        content: `<p>Remote ${id}</p>`,
+      },
+    });
+    expect((await read()).moderation.remotePolicy).toBe("disabled");
+    await send(create("closed"));
+    expect(
+      await decide({ action: "remote-policy", policy: "first-post" }, null),
+    ).toBe(204);
+    const first = create("one");
+    expect((await send(first)).statusCode).toBe(202);
+    await send(first);
+    const { moderation, comments } = await read();
+    expect(comments).toEqual([]);
+    expect(moderation.queue).toEqual([
+      expect.objectContaining({
+        author: actor,
+        text: "Remote one",
+        status: "pending",
+      }),
+    ]);
+    const commentId = moderation.queue[0].id;
+    expect(
+      await decide({ action: "approve", commentId }, moderation.version),
+    ).toBe(204);
+    expect(
+      await decide({ action: "hide", commentId }, moderation.version),
+    ).toBe(409);
+    expect((await send(create("two", first.object.id))).statusCode).toBe(202);
+    expect((await read()).comments).toMatchObject([
+      { author: actor, text: "Remote one" },
+      { replyTo: commentId, text: "Remote two" },
+    ]);
+    const visitor = { ...admin, cookie: await signIn("visitor@example.com") };
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "visitor@example.com"));
+    expect(
+      (
+        await server.inject({
+          method: "POST",
+          url: `${url}/moderation`,
+          headers: visitor,
+          payload: {
+            version: null,
+            change: { action: "lock" },
+            reason: "Denied",
+          },
+        })
+      ).statusCode,
+    ).toBe(403);
+    const page = async () =>
+      (
+        await server.inject({
+          url: `${publication.url}?revision=${publication.revision}`,
+          headers: proxy,
+        })
+      ).body;
+    expect(await page()).toContain(`href="#comment-${commentId}"`);
+    expect(await page()).toContain(
+      `/report/${publication.revision}/${commentId}`,
+    );
+    const report = async () =>
+      server.inject({
+        method: "POST",
+        url: "/api/reports",
+        headers: visitor,
+        payload: {
+          target: "reply",
+          revision: publication.revision,
+          commentId,
+          reason: "Private concern",
+        },
+      });
+    expect((await report()).statusCode).toBe(204);
+    expect(
+      (
+        await server.inject({ url: "/api/admin/reports", headers: admin })
+      ).json(),
+    ).toMatchObject([
+      { target: "reply", targetId: commentId, reason: "Private concern" },
+    ]);
+    expect((await read(visitor)).moderation).toBeNull();
+    expect(await page()).not.toContain("Private concern");
+    const moderate = async (change: object) =>
+      expect(await decide(change, (await read()).moderation.version)).toBe(204);
+    await moderate({ action: "hide", commentId });
+    expect((await report()).statusCode).toBe(404);
+    expect(await page()).not.toContain("Remote one");
+    expect((await read(visitor)).comments).toEqual([
+      expect.objectContaining({ text: "Remote two" }),
+    ]);
+    expect((await read(visitor)).comments[0]).not.toHaveProperty("replyTo");
+    await send(create("hidden", first.object.id));
+    await send(create("three"));
+    expect(
+      (await read()).moderation.queue.map((c: { status: string }) => c.status),
+    ).toEqual(["hidden", "approved", "pending"]);
+    await moderate({ action: "approve", commentId });
+    await moderate({ action: "remote-policy", policy: "review-all" });
+    await send(create("four"));
+    expect((await read()).moderation.queue.at(-1).status).toBe("pending");
+    await moderate({ action: "remote-policy", policy: "immediate" });
+    await moderate({ action: "lock" });
+    await send(create("locked"));
+    await moderate({ action: "unlock" });
+    const restricted = create("private");
+    for (const audience of [[actor], [`${actor}/followers`], []]) {
+      await send({
+        ...restricted,
+        to: audience,
+        cc: to,
+        object: { ...restricted.object, to: audience, cc: to },
+      });
+    }
+    await send({
+      ...restricted,
+      object: { ...restricted.object, to: [actor] },
+    });
+    await send({ ...restricted, to: [actor] });
+    expect(
+      (
+        await send({
+          ...restricted,
+          object: { ...restricted.object, attributedTo: `${actor}/other` },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect((await send(restricted, first)).statusCode).toBe(403);
+    await send(create("unrelated", `${parent}?query=1`));
+    await send({ ...first, id: `${actor}/new` });
+    await send({ ...create("replay"), id: first.id });
+    await send(create("five"));
+    expect((await read()).moderation.queue).toHaveLength(5);
+    expect((await read(visitor)).comments.at(-1).text).toBe("Remote five");
+    for (const [kind, target, endpoint] of [
+      ["actor", actor, `${base}/federation/blocks`],
+      ["domain", "peer.example", "/api/admin/federation/blocks"],
+    ] as const) {
+      for (const blocked of [true, false]) {
+        const { version: previous } = (
+          await server.inject({ url: endpoint, headers: admin })
+        ).json();
+        const result = await server.inject({
+          method: "PUT",
+          url: endpoint,
+          headers: admin,
+          payload: { previous, kind, target, blocked, reason: "Spam" },
+        });
+        expect(result.statusCode).toBe(200);
+        expect((await page()).includes("Remote five")).toBe(!blocked);
+        expect((await read(visitor)).comments).toHaveLength(blocked ? 0 : 3);
+        if (blocked)
+          expect((await send(create("blocked"))).statusCode).toBe(403);
+      }
+    }
+    await moderate({ action: "remote-policy", policy: "disabled" });
+    await send(create("disabled"));
+    expect((await read()).moderation.queue).toHaveLength(5);
+    expect((await read()).moderation.history[0]).toMatchObject({
+      reason: "Community rules",
+      change: { action: "remote-policy", policy: "disabled" },
+    });
+    await moderate({ action: "policy", policy: "immediate" });
+    expect(
+      (
+        await server.inject({
+          method: "POST",
+          url,
+          headers: visitor,
+          payload: { text: "Local only" },
+        })
+      ).statusCode,
+    ).toBe(201);
+    const local = (await read()).comments.at(-1);
+    await moderate({ action: "remote-policy", policy: "immediate" });
+    await send(
+      create("local", `${webOrigin}${publication.url}#comment-${local.id}`),
+    );
+    expect((await read()).moderation.queue).toHaveLength(6);
+    await database.db
+      .update(indexedContextArtifacts)
+      .set({ markdown: "Pay later." })
+      .where(eq(indexedContextArtifacts.id, story.id));
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    const next = (await publish({ selection, approval, confirm: true })).json();
+    expect(next.id).toBe(publication.id);
+    expect(next.revision).not.toBe(publication.revision);
+    for (const revision of [next.revision, publication.revision]) {
+      const html = (
+        await server.inject({
+          url: `${publication.url}?revision=${revision}`,
+          headers: proxy,
+        })
+      ).body;
+      expect(html).toContain("Remote two");
+      expect(html).toContain(`href="#comment-${commentId}"`);
+    }
+  });
+
+  test("signed public replies need separate approval in each workspace", async () => {
+    for (const slug of ["roads", "trails"]) {
+      const {
+        server,
+        admin,
+        publication,
+        send,
+        actor,
+        follow,
+        share,
+        approve,
+        deliverPost,
+        deliveries,
+        peer,
+        key,
+      } = await followedWorkspace(slug);
+      expect(
+        (await send({ ...follow, id: `${actor}/follow/${slug}` })).statusCode,
+      ).toBe(202);
+      expect((await approve((await share()).approval)).statusCode).toBe(200);
+      await deliverPost();
+      const inReplyTo = (await deliveries.at(-1)!.json()).object.id;
+      const url = `/api/discussions/${publication.id}`;
+      const read = async () =>
+        (await server.inject({ url, headers: admin })).json();
+      const decide = async (change: object) =>
+        expect(
+          (
+            await server.inject({
+              method: "POST",
+              url: `${url}/moderation`,
+              headers: admin,
+              payload: {
+                version: (await read()).moderation.version,
+                change,
+                reason: "Community rules",
+              },
+            })
+          ).statusCode,
+        ).toBe(204);
+      await decide({ action: "remote-policy", policy: "first-post" });
+      const to = "https://www.w3.org/ns/activitystreams#Public";
+      const activity = {
+        type: "Create",
+        id: `${actor}/create/${slug}`,
+        actor,
+        to,
+        object: {
+          type: "Note",
+          id: `${actor}/note/${slug}`,
+          inReplyTo,
+          to,
+          attributedTo: actor,
+          content: "Is there a map?",
+        },
+      };
+      expect((await send(activity)).statusCode).toBe(202);
+      const { moderation, comments } = await read();
+      expect(comments).toEqual([]);
+      expect(moderation.queue[0].status).toBe("pending");
+      await decide({ action: "approve", commentId: moderation.queue[0].id });
+      expect((await read()).comments).toHaveLength(1);
+      const other = "https://peer.example/users/jo";
+      peer.mockResolvedValueOnce(
+        Response.json({
+          id: other,
+          inbox: `${other}/inbox`,
+          type: "Person",
+          publicKey: { ...key, id: `${other}#main-key`, owner: other },
+        }),
+      );
+      const second = {
+        ...activity,
+        id: `${other}/create/${slug}`,
+        actor: other,
+        object: {
+          ...activity.object,
+          id: `${other}/note/${slug}`,
+          attributedTo: other,
+        },
+      };
+      expect((await send(second, second, other)).statusCode).toBe(202);
+      expect((await read()).moderation.queue.at(-1)).toMatchObject({
+        author: other,
+        status: "pending",
+      });
+      peer.mockRestore();
+    }
   });
 
   test("a signed Story Create survives lost acknowledgement and restart until unfollow", async () => {

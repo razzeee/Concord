@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FederationBlocks } from "./federation-blocks";
 import { Link, Navigate } from "@tanstack/react-router";
-import type { AbuseReport } from "@werkli/contracts";
+import { idSchema, type AbuseReport } from "@werkli/contracts";
 import * as werkli from "@/api/generated/werkli";
 import { AdminNav } from "@/components/admin-nav";
 import { Badge } from "@/components/ui/badge";
@@ -28,13 +28,16 @@ export function ReportPage({
   const [reason, setReason] = useState("");
   const [status, setStatus] = useState("");
   const account = /^\d+$/.test(target);
-  const title = account
-    ? "Report account"
-    : target === "workspace"
-      ? "Report workspace"
-      : "Report Story revision";
+  const reply = idSchema.safeParse(target).success;
+  const title = reply
+    ? "Report reply"
+    : account
+      ? "Report account"
+      : target === "workspace"
+        ? "Report workspace"
+        : "Report Story revision";
   useDocumentTitle(title);
-  if (!account && target !== "workspace" && target !== "contribution")
+  if (!reply && !account && target !== "workspace" && target !== "contribution")
     return <Navigate to="/" replace />;
   async function send() {
     setStatus("Sending");
@@ -42,9 +45,13 @@ export function ReportPage({
       await werkli.postApiReports({
         revision,
         reason: reason.trim(),
-        ...(account
-          ? { target: "account", contributor: Number(target) }
-          : { target: target === "workspace" ? "workspace" : "contribution" }),
+        ...(reply
+          ? { target: "reply", commentId: target }
+          : account
+            ? { target: "account", contributor: Number(target) }
+            : {
+                target: target === "workspace" ? "workspace" : "contribution",
+              }),
       });
       setReason("");
       setStatus("Report sent");

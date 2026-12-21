@@ -96,6 +96,7 @@ export * from './getApiDiscussionsStoryId200ModerationHistoryItem';
 export * from './getApiDiscussionsStoryId200ModerationHistoryItemChange';
 export * from './getApiDiscussionsStoryId200ModerationQueueItem';
 export * from './getApiDiscussionsStoryId200ModerationQueueItemStatus';
+export * from './getApiDiscussionsStoryId200ModerationRemotePolicy';
 export * from './getApiDiscussionsStoryId200Policy';
 export * from './getApiOrganizations200';
 export * from './getApiOrganizations200OrganizationsItem';

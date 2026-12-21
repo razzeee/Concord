@@ -765,9 +765,13 @@ export const storyComments = pgTable(
     revision: uuid("revision")
       .notNull()
       .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
-    authorId: uuid("author_id")
-      .notNull()
-      .references(() => users.id),
+    authorId: uuid("author_id").references(() => users.id),
+    remoteActor: text("remote_actor"),
+    objectUri: text("object_uri").unique(),
+    activityUri: text("activity_uri").unique(),
+    postId: uuid("post_id").references(() => federatedStories.id, {
+      onDelete: "cascade",
+    }),
     text: text("text").notNull(),
     status: text("status").$type<CommentStatus>().notNull(),
     reviewed: boolean("reviewed").notNull().default(false),

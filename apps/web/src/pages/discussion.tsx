@@ -61,6 +61,14 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
         >
           Public link
         </a>
+        {comment.remoteRevision && (
+          <a
+            className="text-sm underline"
+            href={`/report/${comment.remoteRevision}/${id}`}
+          >
+            Report reply
+          </a>
+        )}
         {comment.replyTo && (
           <a className="text-sm underline" href={`#comment-${comment.replyTo}`}>
             In reply to
@@ -264,7 +272,7 @@ function Moderation({
   const [reason, setReason] = useState("");
   const { moderation, locked, policy } = discussion;
   if (!moderation) return null;
-  const { version, blockedAuthors, queue, history } = moderation;
+  const { version, blockedAuthors, queue, history, remotePolicy } = moderation;
   function decide(title: string, change: CommentDecision) {
     moderate.reset();
     setReason("");
@@ -295,6 +303,44 @@ function Moderation({
             ))}
           </NativeSelect>
         </Field>
+        {remotePolicy === "disabled" ? (
+          <Button
+            variant="outline"
+            onClick={() =>
+              decide(
+                "Enable remote replies and review each author's first post?",
+                { action: "remote-policy", policy: "first-post" },
+              )
+            }
+          >
+            Enable remote replies
+          </Button>
+        ) : (
+          remotePolicy && (
+            <Field className="w-auto">
+              <FieldLabel htmlFor="remote-policy">
+                Workspace remote replies
+              </FieldLabel>
+              <NativeSelect
+                id="remote-policy"
+                value={remotePolicy}
+                onChange={(event) => {
+                  const next = commentPolicySchema.parse(event.target.value);
+                  decide(`Change remote replies to "${policyLabels[next]}"?`, {
+                    action: "remote-policy",
+                    policy: next,
+                  });
+                }}
+              >
+                {commentPolicySchema.options.map((value) => (
+                  <NativeSelectOption key={value} value={value}>
+                    {policyLabels[value]}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </Field>
+          )
+        )}
         <Button
           variant="outline"
           onClick={() =>
@@ -304,6 +350,13 @@ function Moderation({
           {lock}
         </Button>
       </div>
+      {remotePolicy && (
+        <p className="text-sm text-muted-foreground">
+          {(remotePolicy === "disabled" || remotePolicy === "first-post") &&
+            "First-post review lets remote authors post immediately while a reply you approved stays public in this workspace. "}
+          Hiding a reply here cannot remove copies on other servers.
+        </p>
+      )}
       {blockedAuthors.map((author) => (
         <Button
           className="self-start"
@@ -319,7 +372,7 @@ function Moderation({
           Unblock {author.name}
         </Button>
       ))}
-      {queue.map((comment) => (
+      {queue.map(({ authorId, ...comment }) => (
         <article
           className="flex flex-col gap-2 border-t pt-4"
           key={comment.id}
@@ -371,22 +424,21 @@ function Moderation({
                 Hide
               </Button>
             )}
-            {!blockedAuthors.some(
-              (person) => person.id === comment.authorId,
-            ) && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  decide(
-                    `Block comments by ${comment.author} in this workspace?`,
-                    { action: "block", authorId: comment.authorId },
-                  )
-                }
-              >
-                Block participant
-              </Button>
-            )}
+            {authorId &&
+              !blockedAuthors.some((person) => person.id === authorId) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    decide(
+                      `Block comments by ${comment.author} in this workspace?`,
+                      { action: "block", authorId },
+                    )
+                  }
+                >
+                  Block participant
+                </Button>
+              )}
           </div>
         </article>
       ))}
@@ -402,9 +454,11 @@ function Moderation({
                 <strong>{actor}</strong> ·{" "}
                 {new Date(createdAt).toLocaleString()}
                 <p>
-                  {change.action === "policy"
-                    ? policyLabels[change.policy]
-                    : `${change.action}: ${"commentId" in change ? change.commentId : "authorId" in change ? change.authorId : target}`}
+                  {change.action === "remote-policy"
+                    ? `Remote replies: ${policyLabels[change.policy]}`
+                    : change.action === "policy"
+                      ? policyLabels[change.policy]
+                      : `${change.action}: ${"commentId" in change ? change.commentId : "authorId" in change ? change.authorId : target}`}
                 </p>
                 <p className="whitespace-pre-wrap">{reason}</p>
                 <p className="text-muted-foreground">Moderator ID: {actorId}</p>

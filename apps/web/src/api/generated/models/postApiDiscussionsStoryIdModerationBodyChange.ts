@@ -6,7 +6,7 @@
  */
 
 export type PostApiDiscussionsStoryIdModerationBodyChange = {
-  action: 'policy';
+  action: 'policy' | 'remote-policy';
   policy: 'disabled' | 'first-post' | 'review-all' | 'immediate';
 } | {
   action: 'approve' | 'hide';

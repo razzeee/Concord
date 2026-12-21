@@ -687,7 +687,7 @@ export function registerAdminRoutes(
       ...report,
       createdAt: report.createdAt.toISOString(),
       publicUrl: storyId
-        ? `/api/public/stories/${storyId}?revision=${report.revision}`
+        ? `/api/public/stories/${storyId}?revision=${report.revision}${report.target === "reply" ? `#comment-${report.targetId}` : ""}`
         : null,
     }));
   });

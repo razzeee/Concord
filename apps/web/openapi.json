@@ -52998,7 +52998,8 @@
                         "enum": [
                           "account",
                           "workspace",
-                          "contribution"
+                          "contribution",
+                          "reply"
                         ]
                       },
                       "targetId": {
@@ -62386,7 +62387,8 @@
                     "enum": [
                       "account",
                       "workspace",
-                      "contribution"
+                      "contribution",
+                      "reply"
                     ]
                   },
                   "revision": {
@@ -62398,6 +62400,11 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "commentId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "reason": {
                     "type": "string",
@@ -66668,6 +66675,11 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
+                          "remoteRevision": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
                           "replyTo": {
                             "type": "string",
                             "format": "uuid",
@@ -66709,6 +66721,15 @@
                                 }
                               ]
                             },
+                            "remotePolicy": {
+                              "type": "string",
+                              "enum": [
+                                "disabled",
+                                "first-post",
+                                "review-all",
+                                "immediate"
+                              ]
+                            },
                             "blockedAuthors": {
                               "type": "array",
                               "items": {
@@ -66740,6 +66761,11 @@
                                     "format": "uuid",
                                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                                   },
+                                  "remoteRevision": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
                                   "replyTo": {
                                     "type": "string",
                                     "format": "uuid",
@@ -66755,9 +66781,16 @@
                                     "type": "string"
                                   },
                                   "authorId": {
-                                    "type": "string",
-                                    "format": "uuid",
-                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
                                   },
                                   "status": {
                                     "type": "string",
@@ -66811,7 +66844,8 @@
                                           "action": {
                                             "type": "string",
                                             "enum": [
-                                              "policy"
+                                              "policy",
+                                              "remote-policy"
                                             ]
                                           },
                                           "policy": {
@@ -67173,7 +67207,8 @@
                           "action": {
                             "type": "string",
                             "enum": [
-                              "policy"
+                              "policy",
+                              "remote-policy"
                             ]
                           },
                           "policy": {
