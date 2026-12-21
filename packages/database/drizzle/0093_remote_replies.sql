@@ -12,3 +12,11 @@ ALTER TABLE story_comments
 ALTER TABLE abuse_reports
   DROP CONSTRAINT abuse_reports_target_check,
   ADD CONSTRAINT abuse_reports_target_check CHECK (target IN ('account', 'workspace', 'contribution', 'reply'));
+--> statement-breakpoint
+CREATE TABLE skipped_story_replies (
+  workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  activity_uri text NOT NULL,
+  object_uri text NOT NULL,
+  PRIMARY KEY (workspace_id, activity_uri),
+  UNIQUE (workspace_id, object_uri)
+);

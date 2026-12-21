@@ -629,7 +629,35 @@
       "idx": 89,
       "version": "7",
       "when": 1797349333242,
-      "tag": "0089_remote_replies",
+      "tag": "0089_remote_stories",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1797349333243,
+      "tag": "0090_story_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797349333244,
+      "tag": "0091_federation_pauses",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1797349333245,
+      "tag": "0092_story_removals",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797349333246,
+      "tag": "0093_remote_replies",
       "breakpoints": true
     }
   ]

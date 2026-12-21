@@ -6,8 +6,10 @@
  */
 import type { GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200Audience } from './getApiWorkspacesWorkspaceIdFederationStoriesStoryId200Audience';
 import type { GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200Delivery } from './getApiWorkspacesWorkspaceIdFederationStoriesStoryId200Delivery';
+import type { GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200Update } from './getApiWorkspacesWorkspaceIdFederationStoriesStoryId200Update';
 
 export type GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200 = {
+  postId: string | null;
   actor: string;
   handle: string;
   title: string;
@@ -16,5 +18,6 @@ export type GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200 = {
   audience: GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200Audience;
   /** @nullable */
   approval: string | null;
+  update?: GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200Update;
   delivery: GetApiWorkspacesWorkspaceIdFederationStoriesStoryId200Delivery;
 };

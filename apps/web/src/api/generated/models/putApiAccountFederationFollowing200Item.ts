@@ -6,12 +6,14 @@
  */
 import type { PutApiAccountFederationFollowing200ItemDelivery } from './putApiAccountFederationFollowing200ItemDelivery';
 import type { PutApiAccountFederationFollowing200ItemStatus } from './putApiAccountFederationFollowing200ItemStatus';
+import type { PutApiAccountFederationFollowing200ItemStoriesItem } from './putApiAccountFederationFollowing200ItemStoriesItem';
 import type { PutApiAccountFederationFollowing200ItemWorkspace } from './putApiAccountFederationFollowing200ItemWorkspace';
 
 export type PutApiAccountFederationFollowing200Item = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   workspace: PutApiAccountFederationFollowing200ItemWorkspace;
+  stories: PutApiAccountFederationFollowing200ItemStoriesItem[];
   status: PutApiAccountFederationFollowing200ItemStatus;
   delivery: PutApiAccountFederationFollowing200ItemDelivery;
 };

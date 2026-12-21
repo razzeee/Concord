@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { loadWorkspaceMembership } from "@werkli/auth";
 import { decideWorkspaceAction } from "@werkli/policy";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { parseFragment } from "parse5";
 import {
   type createDatabase,
   storyComments as comments,
+  skippedStoryReplies as skipped,
   commentDecisions as decisions,
   federatedStories as posts,
   federationHandles as handles,
@@ -15,6 +17,7 @@ import {
   users,
 } from "@werkli/database";
 import { peerBlocked } from "./federation-blocks.js";
+import { pauseStatus } from "./federation-pause.js";
 
 const audience = z.union([z.string(), z.array(z.string())]);
 const isPublic = (to: z.infer<typeof audience>) =>
@@ -65,10 +68,17 @@ export async function receiveReply(
   )
     return 403;
   if (!isPublic(activity.to) || !isPublic(note.to)) return 202;
-  const text = note.content
-    .replace(/<[^<>]*>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const nodes = parseFragment(note.content).childNodes.reverse();
+  const parts: string[] = [];
+  while (nodes.length) {
+    const node = nodes.pop()!;
+    if ("value" in node) parts.push(node.value);
+    if (!("tagName" in node)) continue;
+    if (node.tagName === "p" || node.tagName === "br") parts.push("\n");
+    if (["p", "span", "a", "strong", "em", "i", "b"].includes(node.tagName))
+      nodes.push(...node.childNodes.reverse());
+  }
+  const text = parts.join("").trim();
   if (!text || text.length > 4000 || text.includes("\0")) return 400;
   return db.transaction(async (tx) => {
     const [workspace] = await tx
@@ -124,6 +134,31 @@ export async function receiveReply(
       )
       .for("share");
     if (!post) return 202;
+    if ((await pauseStatus(tx, workspaceId)).paused) {
+      await tx
+        .insert(skipped)
+        .values({
+          workspaceId,
+          activityUri: activity.id,
+          objectUri: note.id,
+        })
+        .onConflictDoNothing();
+      return 403;
+    }
+    const [replay] = await tx
+      .select({ id: skipped.activityUri })
+      .from(skipped)
+      .where(
+        and(
+          eq(skipped.workspaceId, workspaceId),
+          or(
+            eq(skipped.activityUri, activity.id),
+            eq(skipped.objectUri, note.id),
+          ),
+        ),
+      )
+      .limit(1);
+    if (replay) return 202;
     const access = await loadWorkspaceMembership(
       tx,
       post.approvedBy,

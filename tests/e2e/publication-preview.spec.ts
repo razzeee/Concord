@@ -17,6 +17,14 @@ test("an admin previews, publishes and withdraws a Story", async ({
   const loadPost = Promise.withResolvers<void>();
   const sendPost = Promise.withResolvers<void>();
   let stalePost = true;
+  const replacement = {
+    title: "Installments",
+    summary: "Pay later.",
+    permalink: `https://social.example.test${publication.url}?revision=two`,
+  };
+  const sendUpdate = Promise.withResolvers<void>();
+  let updateAvailable = false;
+  let updated = false;
   let delivery: {
     pending: number;
     retrying: number;
@@ -24,6 +32,8 @@ test("an admin previews, publishes and withdraws a Story", async ({
     cancelled: number;
   } | null = null;
   let blocked = false;
+  let paused = false;
+  let installationPaused = false;
   let blockVersion = 0;
   let identity: {
     enabled: boolean;
@@ -64,12 +74,30 @@ test("an admin previews, publishes and withdraws a Story", async ({
     [`${base}/workbench/threads`]: [],
     [`${base}/git-forge`]: null,
   };
+  let removal: "pending" | "failed" | "accepted" | null = null;
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (!path.startsWith("/api/")) return route.continue();
     if (path === `${base}/events`)
       return route.fulfill({ contentType: "text/event-stream", body: "" });
+    if (path === `${base}/federation/pause`) {
+      if (route.request().method() === "PUT") {
+        expect(route.request().postDataJSON()).toEqual({
+          paused: !paused,
+          previous: String(paused),
+        });
+        paused = !paused;
+      }
+      return route.fulfill({
+        json: {
+          paused: paused || installationPaused,
+          installationPaused,
+          version: String(paused),
+          changedBy: "Ada",
+        },
+      });
+    }
     if (path === `${base}/federation/blocks`) {
       const target = "https://peer.example/users/ada";
       if (request.method() === "PUT") {
@@ -94,10 +122,54 @@ test("an admin previews, publishes and withdraws a Story", async ({
         },
       });
     }
+    if (path === `${base}/federation/stories/posts/removals`) {
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual(
+          removal
+            ? { action: "retry", postId: "first", followId: "reader" }
+            : { action: "remove", postId: "first" },
+        );
+        delivery = null;
+        removal = "pending";
+      }
+      return route.fulfill({
+        json: removal
+          ? [
+              {
+                postId: "first",
+                title: replacement.title,
+                retiredAt: "2026-10-12T10:00:00Z",
+                recipients: [
+                  {
+                    actor: "https://reader.example/users/ada",
+                    followId: "reader",
+                    status: removal,
+                  },
+                ],
+              },
+            ]
+          : [],
+      });
+    }
     if (path === `${base}/federation/stories/checkout`) {
       await loadPost.promise;
-      if (request.method() === "POST") {
-        expect(request.postDataJSON()).toEqual({ approval: "reviewed" });
+      if (request.method() === "POST" && updateAvailable) {
+        expect(request.postDataJSON()).toEqual({ approval: "replacement" });
+        await sendUpdate.promise;
+        if (stalePost)
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: { message: "Check the latest story and sharing status." },
+            },
+          });
+        updated = true;
+        updateAvailable = false;
+        delivery = { pending: 1, retrying: 0, sent: 0, cancelled: 0 };
+      } else if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual({
+          approval: removal ? "resumed" : "reviewed",
+        });
         expect(delivery).toBeNull();
         await sendPost.promise;
         if (stalePost)
@@ -117,7 +189,18 @@ test("an admin previews, publishes and withdraws a Story", async ({
           handle: "@billing@social.example.test",
           actor: `https://social.example.test/api/federation/actors/${id}`,
           audience: "Public",
-          approval: delivery ? null : "reviewed",
+          postId: delivery ? (removal ? "second" : "first") : null,
+          approval: delivery
+            ? null
+            : removal
+              ? paused
+                ? "paused"
+                : "resumed"
+              : "reviewed",
+          ...(updated ? replacement : {}),
+          update: updateAvailable
+            ? { ...replacement, approval: "replacement" }
+            : undefined,
           delivery,
         },
       });
@@ -442,7 +525,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
   const publish = page.getByRole("button", { name: "Make story public" });
   await expect(publish).toBeVisible();
   await publish.click();
-  const link = page.getByRole("link", { name: "Checkout" });
+  const link = page.getByRole("link", { name: "Checkout", exact: true });
   await expect(link).toHaveAttribute("href", publication.url);
   await page.reload();
   await expect(link).toBeVisible();
@@ -483,6 +566,17 @@ test("an admin previews, publishes and withdraws a Story", async ({
     "href",
     permalink,
   );
+  const pauseButton = page.getByRole("button", { name: "Pause federation" });
+  await pauseButton.click();
+  const resumeButton = page.getByRole("button", { name: "Resume federation" });
+  await expect(resumeButton).toBeEnabled();
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toBeDisabled();
+  await resumeButton.press("Enter");
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toBeEnabled();
   await post.getByRole("button", { name: "Cancel" }).click();
   await expect(post).toHaveCount(0);
   await share.click();
@@ -499,9 +593,74 @@ test("an admin previews, publishes and withdraws a Story", async ({
   delivery = { pending: 0, retrying: 0, sent: 1, cancelled: 0 };
   await page.clock.fastForward(11000);
   await expect(post.getByText("Sent: 1")).toBeVisible();
+  installationPaused = true;
+  await page.clock.fastForward(11000);
+  await expect(
+    page.getByText("Federation is paused across this installation."),
+  ).toBeVisible();
+  await expect(resumeButton).toBeDisabled();
+  installationPaused = false;
+  await page.clock.fastForward(11000);
+  await expect(pauseButton).toBeEnabled();
   await expect(
     post.getByRole("button", { name: "Share publicly" }),
   ).toHaveCount(0);
+  updateAvailable = true;
+  await page.clock.fastForward(11000);
+  await expect(post.getByText("Pay later.")).toBeVisible();
+  await expect(post.getByText("Pay now.")).toBeVisible();
+  await expect(
+    post.getByRole("link", { name: replacement.permalink }),
+  ).toHaveAttribute("href", replacement.permalink);
+  await expect(post.getByText(/copies/)).toBeVisible();
+  await post.getByRole("button", { name: "Close" }).click();
+  await share.press("Enter");
+  stalePost = true;
+  const update = post.getByRole("button", { name: "Update publicly" });
+  await pauseButton.press("Enter");
+  await expect(update).toBeDisabled();
+  await resumeButton.click();
+  await expect(update).toBeEnabled();
+  await update.press("Enter");
+  await expect(post.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  sendUpdate.resolve();
+  await expect(post.getByRole("alert")).toBeVisible();
+  stalePost = false;
+  await update.click();
+  await expect(post.getByText("Pay now.")).toHaveCount(0);
+  await expect(post.getByText("Pending: 1")).toBeVisible();
+  await expect(post.getByRole("link")).toHaveAttribute(
+    "href",
+    replacement.permalink,
+  );
+  await expect(update).toHaveCount(0);
+  await pauseButton.press("Enter");
+  await expect(resumeButton).toBeEnabled();
+  const remove = post.getByRole("button", { name: "Remove post" });
+  await remove.press("Enter");
+  await expect(post.getByText("Confirm removal")).toBeVisible();
+  await post.getByRole("button", { name: "Cancel" }).click();
+  await remove.click();
+  await post.getByRole("button", { name: "Confirm removal" }).press("Enter");
+  await expect(page.getByText("Request pending")).toBeVisible();
+  await expect(page.getByText("Removed locally")).toBeVisible();
+  await expect(link).toBeVisible();
+  removal = "failed";
+  await page.clock.fastForward(11000);
+  await expect(page.getByText("Request failed")).toBeVisible();
+  await page.getByRole("button", { name: "Retry request" }).press("Enter");
+  await expect(page.getByText("Request pending")).toBeVisible();
+  removal = "accepted";
+  await page.clock.fastForward(11000);
+  await expect(page.getByText("Request accepted")).toBeVisible();
+  await expect(
+    post.getByRole("link", { name: replacement.permalink }),
+  ).toBeVisible();
+  const reshare = post.getByRole("button", { name: "Share publicly" });
+  await expect(reshare).toBeDisabled();
+  await resumeButton.click();
+  await reshare.click();
+  await expect(post.getByText("Pending: 1")).toBeVisible();
   await page.getByRole("button", { name: "Disable discovery" }).click();
   await expect(
     page.getByRole("button", { name: "Enable discovery" }),

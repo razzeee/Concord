@@ -11,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { blockTarget, peerBlocked } from "./federation-blocks.js";
 import { verifyPeer } from "./federation-peer.js";
+import { pauseStatus } from "./federation-pause.js";
 import type { federationSettings } from "./federation.js";
 import { workspaceIsPublic } from "@werkli/auth/federation";
 import { receiveReply, replyActivity } from "./remote-replies.js";
@@ -166,6 +167,7 @@ export async function registerWorkspaceInbox(
           await tx.execute(
             sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
           );
+          if (active && (await pauseStatus(tx, workspaceId)).paused) return 403;
           if (await peerBlocked(tx, workspaceId, actor)) return 403;
           const owner = and(
             eq(follows.workspaceId, workspaceId),

@@ -12,4 +12,5 @@ export const PutApiWorkspacesWorkspaceIdFederation200FollowersItemAcceptance = {
   pending: 'pending',
   sent: 'sent',
   retrying: 'retrying',
+  cancelled: 'cancelled',
 } as const;
