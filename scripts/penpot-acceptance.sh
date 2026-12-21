@@ -22,6 +22,8 @@ cleanup() {
 trap cleanup EXIT
 # Reset only this reserved project. Never use the normal compose file or host DB.
 "${COMPOSE[@]}" down --volumes --remove-orphans
+"${COMPOSE[@]}" create
+docker cp "$ROOT/apps/web/nginx.conf" "$("${COMPOSE[@]}" ps -aq callback):/tmp/default.conf.template"
 "${COMPOSE[@]}" up --detach
 # Streaming also works when the Docker daemon cannot see the CLI's filesystem.
 tar -C "$ROOT" --exclude=.git --exclude=.scratch --exclude=.env --exclude='.env.*' --exclude=test-results --exclude=playwright-report -cf - . | "${COMPOSE[@]}" exec -T receiver tar -xf - -C /workspace

@@ -464,12 +464,19 @@ try {
       assert.deepEqual(await runs(), []);
     }
     await checkWrite(saved.context, saved.input);
+    async function checkPending(request) {
+      const { pendingQuestions } = await view(request);
+      assert.deepEqual(
+        pendingQuestions.map((question) => ({ factual: false, ...question })),
+        [{ factual: false, ...saved.pending }],
+      );
+    }
     if (phase === "upgrade" || phase === "rollback") {
       const request = await workbenchRequest(session, ["workbench:read"]);
-      assert.deepEqual((await view(request)).pendingQuestions, [saved.pending]);
+      await checkPending(request);
     } else if (phase === "answer") {
       const request = await workbenchRequest(session, writeScopes);
-      assert.deepEqual((await view(request)).pendingQuestions, [saved.pending]);
+      await checkPending(request);
       await request(
         `/${threadId}/questions/${saved.pending.taskId}/respond`,
         200,

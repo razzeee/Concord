@@ -134,9 +134,10 @@ docker compose run --rm \
   -e BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD" \
   api node packages/auth/dist/bootstrap.js
 if [[ ${1:-} == --published ]]; then
-  pnpm --filter @werkli/git test:forgejo
+  forgejo_status=0
+  pnpm --filter @werkli/git test:forgejo || forgejo_status=$?
   pnpm test:e2e
-  exit
+  exit "$forgejo_status"
 fi
 pnpm exec playwright test --config playwright.command-runtime.config.ts --retries=0
 pnpm test:e2e
