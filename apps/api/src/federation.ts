@@ -1,11 +1,11 @@
 import {
-  createHmac,
   createPrivateKey,
   createPublicKey,
   generateKeyPair,
 } from "node:crypto";
 import { isIP } from "node:net";
 import { promisify } from "node:util";
+import { federationPassphrase as passphrase } from "@werkli/auth";
 import {
   type createDatabase,
   federationHandles as handles,
@@ -22,6 +22,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { visibleProject } from "./public-projects.js";
 import type { SafeExternalUrlOptions } from "@werkli/git";
 import { verifyPeer } from "./federation-peer.js";
+import { registerPersonalInbox } from "./personal-inbox.js";
 import { peerBlocked } from "./federation-blocks.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -76,12 +77,6 @@ export function federationSettings(
       );
     },
   };
-}
-
-function passphrase(secret: string, identifier: string) {
-  const key = Buffer.from(secret, "base64");
-  if (key.length !== 32) throw new Error("Missing encryption key");
-  return createHmac("sha256", key).update(`federation:${identifier}`).digest();
 }
 
 export async function reserveSigningKey(secret: string, identifier: string) {
@@ -221,12 +216,13 @@ export async function registerDiscovery(
         settings.lookup,
         blocked,
       );
-      if (!actor || (await blocked(actor))) return reply.code(403).send();
+      if (!actor || (await blocked(actor.owner))) return reply.code(403).send();
     }
     return reply
       .type(response.headers.get("content-type")!)
       .send(await response.text());
   }
+  await registerPersonalInbox(app, db, settings);
   app.get("/.well-known/webfinger", { schema: { hide: true } }, discover);
   app.get(
     "/api/federation/actors/:identifier",

@@ -1532,6 +1532,29 @@ export const publicProjectSchema = z.object({
   revision: idSchema,
   url: z.string(),
 });
+export const workspaceLookupSchema = z.strictObject({
+  address: z.string().trim().min(1).max(2048),
+});
+export const remoteWorkspaceSchema = z.strictObject({
+  actor: z.string().max(2048),
+  inbox: z.string().max(2048),
+  handle: z.string().max(300),
+  name: z.string().min(1).max(200),
+});
+
+export const changeFollowingSchema = z.strictObject({
+  action: z.enum(["follow", "unfollow", "retry"]),
+  previous: idSchema.nullable(),
+  workspace: remoteWorkspaceSchema,
+});
+export const followingSchema = z.array(
+  z.object({
+    id: idSchema,
+    workspace: remoteWorkspaceSchema,
+    status: z.enum(["pending", "accepted", "rejected", "unfollowed"]),
+    delivery: z.enum(["queued", "sent", "failed"]),
+  }),
+);
 const federationBlock = z.object({
   kind: z.enum(["actor", "domain"]),
   target: z.string().trim().min(1).max(2048),

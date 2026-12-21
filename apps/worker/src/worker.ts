@@ -82,6 +82,10 @@ const stopWorker = await startWorker(
     batchPublisher: createRunnerBatchPublisher(runnerUrl, runnerToken),
     gitForgeProviderFactory: createGitForgeProvider,
     encryptionKey: repositoryEncryptionKey,
+    ...(process.env.WERKLI_FEDERATION === "self-hosted" &&
+    process.env.WEB_ORIGIN?.startsWith("https://")
+      ? { federationOrigin: process.env.WEB_ORIGIN }
+      : {}),
     analysisAdapter:
       process.env.WERKLI_ALLOW_DETERMINISTIC_ADAPTER === "true"
         ? createDeterministicCommandAnalysisAdapter()

@@ -450,6 +450,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@fedify/fedify':
+        specifier: ^2.4.7
+        version: 2.4.7
       '@werkli/agents':
         specifier: workspace:*
         version: link:../../packages/agents

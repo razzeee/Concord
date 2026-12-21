@@ -16,7 +16,7 @@ import {
   test,
   vi,
 } from "vitest";
-import { createHmac, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7597,15 +7597,254 @@ integration("walking-skeleton API", () => {
   const personalPath = "/api/account/federation";
   const socialDomain = "social.example.test";
   const socialProxy = { host: socialDomain, "x-forwarded-proto": "https" };
-  const socialServer = () =>
+  const socialServer = (
+    lookup?: NonNullable<
+      Parameters<typeof createApp>[0]["federation"]
+    >["lookup"],
+  ) =>
     createApp({
       databaseUrl: databaseUrl!,
       webOrigin: `https://${socialDomain}`,
       cookieSecure: true,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
-      federation: { enabled: true, trustedProxy: "127.0.0.1" },
+      federation: { enabled: true, trustedProxy: "127.0.0.1", lookup },
       logger: false,
     });
+
+  test("remote workspace discovery, signed delivery and acknowledgements stay with the initiating account", async () => {
+    const cookie = await signIn();
+    const server = await socialServer(async (host) => [
+      {
+        address: host === "peer.example" ? "93.184.216.34" : "10.0.0.1",
+        family: 4,
+      },
+    ]);
+    onTestFinished(async () => server.close());
+    const headers = { ...socialProxy, cookie };
+    const actor = "https://peer.example/groups/roads";
+    const handle = "@roads@peer.example";
+    const inbox = `${actor}/inbox`;
+    const group = {
+      id: actor,
+      type: "Group",
+      preferredUsername: "roads",
+      name: "Roads",
+      inbox,
+    };
+    const finger = {
+      subject: "acct:roads@peer.example",
+      links: [{ rel: "self", href: actor, type: "application/activity+json" }],
+    };
+    const fetchPeer = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        expect(init?.redirect).toBe("error");
+        if (url === actor) return Response.json(group);
+        expect(new URL(String(url)).searchParams.get("resource")).toBe(
+          finger.subject,
+        );
+        return Response.json(finger);
+      });
+    onTestFinished(() => {
+      fetchPeer.mockRestore();
+    });
+    const url = `${personalPath}/following`;
+    const deliver = (fail = false) =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            `
+        import {createDatabase} from "@werkli/database";
+        import {deliverRemoteFollow} from "./src/remote-workspace-follows.ts";
+        const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
+        const sent=[];
+        globalThis.fetch=async (url,init)=>{
+          sent.push({url,body:JSON.parse(init.body),signature:init.headers.get("signature")});
+          if(process.argv[1]==="fail")throw new Error("Peer disconnected");
+          return new Response(null,{status:202});
+        };
+        await deliverRemoteFollow(db,Buffer.alloc(32,7).toString("base64"),{
+          origin:"https://social.example.test",lookup:async()=>[{address:"93.184.216.34",family:4}]
+        });
+        await pool.end();
+        console.log(JSON.stringify(sent));
+      `,
+            fail ? "fail" : "ok",
+          ],
+          {
+            cwd: new URL("../../worker/", import.meta.url),
+            encoding: "utf8",
+            timeout: 15000,
+          },
+        ),
+      );
+    const lookup = (address: string) =>
+      server.inject({ method: "POST", url, headers, payload: { address } });
+    expect((await lookup(handle)).statusCode).toBe(403);
+    expect(fetchPeer).not.toHaveBeenCalled();
+    const identity = await server.inject({
+      method: "PUT",
+      url: personalPath,
+      headers,
+      payload: { handle: "ada", enabled: true, previous: null },
+    });
+    expect(identity.statusCode).toBe(200);
+    for (const address of [handle, actor]) {
+      const result = await lookup(address);
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json()).toEqual({ actor, handle, name: "Roads", inbox });
+    }
+    for (const invalid of [
+      { type: "Person" },
+      { inbox: "https://other.example/private" },
+      { preferredUsername: "wrong" },
+    ]) {
+      fetchPeer.mockResolvedValueOnce(Response.json({ ...group, ...invalid }));
+      expect((await lookup(actor)).statusCode).toBe(400);
+    }
+    fetchPeer.mockClear();
+    expect(
+      (await lookup("https://internal.example/groups/roads")).statusCode,
+    ).toBe(400);
+    expect(fetchPeer).not.toHaveBeenCalled();
+    const workspace = { actor, handle, name: "Roads", inbox };
+    const change = (
+      action: string,
+      previous: string | null,
+      target = workspace,
+    ) =>
+      server.inject({
+        method: "PUT",
+        url,
+        headers,
+        payload: { action, previous, workspace: target },
+      });
+    const list = async (cookie: string) =>
+      (
+        await server.inject({ url, headers: { ...socialProxy, cookie } })
+      ).json();
+    expect(
+      (
+        await change("follow", null, {
+          ...workspace,
+          inbox: "https://peer.example/other",
+        })
+      ).statusCode,
+    ).toBe(409);
+    const result = await change("follow", null);
+    expect(result.statusCode, result.body).toBe(200);
+    const [pending] = result.json();
+    expect(pending).toMatchObject({ workspace, status: "pending" });
+    expect(await list(await signIn())).toEqual([pending]);
+    expect(await list(await signIn("unrelated@example.com"))).toEqual([]);
+    expect((await change("follow", null)).statusCode).toBe(409);
+    expect((await change("unfollow", pending.id)).json()[0].status).toBe(
+      "unfollowed",
+    );
+    const [again] = (await change("follow", pending.id)).json();
+    expect(again.id).not.toBe(pending.id);
+    expect((await change("unfollow", pending.id)).statusCode).toBe(409);
+    const [lost] = deliver(true);
+    expect(lost).toMatchObject({
+      url: inbox,
+      body: { type: "Follow", object: actor },
+      signature: expect.stringContaining("#main-key"),
+    });
+    expect((await list(cookie))[0].delivery).toBe("failed");
+    expect((await change("retry", again.id)).statusCode).toBe(200);
+    expect(deliver()[0].body).toEqual(lost.body);
+    again.delivery = "sent";
+    const fingerResult = await server.inject({
+      url: `/.well-known/webfinger?resource=acct:ada@${socialDomain}`,
+      headers: { ...socialProxy, accept: "application/jrd+json" },
+    });
+    const person = fingerResult
+      .json()
+      .links.find((link: { rel: string }) => link.rel === "self").href;
+    const path = `${new URL(person).pathname}/inbox`;
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    });
+    const key = {
+      owner: actor,
+      id: `${actor}#main-key`,
+      publicKeyPem: publicKey.export({ format: "pem", type: "spki" }),
+    };
+    fetchPeer.mockImplementation(async (url) =>
+      Response.json(url === actor ? { ...group, publicKey: key } : finger),
+    );
+    const acknowledge = (id: string, type: string, tamper = false) => {
+      const payload = JSON.stringify({
+        id: `${actor}/responses/${id}/${type}`,
+        type,
+        actor,
+        object: {
+          type: "Follow",
+          id: `${person}/follows/${id}`,
+          actor: person,
+          object: actor,
+        },
+      });
+      const digest = `SHA-256=${createHash("sha256").update(payload).digest("base64")}`;
+      const date = new Date().toUTCString();
+      const message = `(request-target): post ${path}\nhost: ${socialDomain}\ndate: ${date}\ndigest: ${digest}`;
+      const signature = sign(
+        "sha256",
+        Buffer.from(message),
+        privateKey,
+      ).toString("base64");
+      return server.inject({
+        method: "POST",
+        url: path,
+        payload: tamper ? `${payload} ` : payload,
+        headers: {
+          ...socialProxy,
+          date,
+          digest,
+          "content-type": "application/activity+json",
+          signature: `keyId="${key.id}",algorithm="rsa-sha256",headers="(request-target) host date digest",signature="${signature}"`,
+        },
+      });
+    };
+    expect((await acknowledge(again.id, "Accept", true)).statusCode).toBe(403);
+    expect((await acknowledge(pending.id, "Accept")).statusCode).toBe(202);
+    expect(await list(cookie)).toEqual([again]);
+    expect((await acknowledge(again.id, "Reject")).statusCode).toBe(202);
+    expect((await acknowledge(again.id, "Accept")).statusCode).toBe(202);
+    expect((await list(cookie))[0].status).toBe("rejected");
+    const [third] = (await change("follow", again.id)).json();
+    expect((await acknowledge(third.id, "Accept")).statusCode).toBe(202);
+    expect((await list(cookie))[0].status).toBe("accepted");
+    expect((await change("unfollow", third.id)).statusCode).toBe(200);
+    const block = await server.inject({
+      method: "PUT",
+      url: "/api/admin/federation/blocks",
+      headers,
+      payload: {
+        kind: "domain",
+        target: "peer.example",
+        reason: "Spam",
+        blocked: true,
+        previous: 0,
+      },
+    });
+    expect(block.statusCode).toBe(200);
+    fetchPeer.mockClear();
+    expect((await lookup(handle)).statusCode).toBe(400);
+    expect((await acknowledge(third.id, "Accept")).statusCode).toBe(403);
+    expect(fetchPeer).not.toHaveBeenCalled();
+    expect(deliver()).toEqual([]);
+    expect((await list(cookie))[0]).toMatchObject({
+      status: "unfollowed",
+      delivery: "failed",
+    });
+    expect((await change("retry", third.id)).statusCode).toBe(409);
+  }, 30000);
 
   test("personal handles are optional, unique and retired when the account is deleted", async () => {
     const email = "author@example.com";

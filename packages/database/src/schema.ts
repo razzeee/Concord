@@ -478,6 +478,48 @@ export const workspaces = pgTable(
   ],
 );
 
+export const remoteWorkspaceFollows = pgTable(
+  "remote_workspace_follows",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actor: text("actor").notNull(),
+    inbox: text("inbox").notNull(),
+    handle: text("handle").notNull(),
+    name: text("name").notNull(),
+    current: boolean("current").default(true).notNull(),
+    status: text("status")
+      .$type<"pending" | "accepted" | "rejected" | "unfollowed">()
+      .default("pending")
+      .notNull(),
+    delivery: text("delivery")
+      .$type<"queued" | "sent" | "failed">()
+      .default("queued")
+      .notNull(),
+    attempt: uuid("attempt"),
+    availableAt: timestamp("available_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    acknowledgement: text("acknowledgement"),
+    changedAt: timestamp("changed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("current_remote_workspace_follow")
+      .on(t.userId, t.actor)
+      .where(sql`${t.current}`),
+    index("queued_remote_workspace_follows")
+      .on(t.availableAt)
+      .where(sql`${t.delivery} = 'queued'`),
+    uniqueIndex("remote_workspace_acknowledgement")
+      .on(t.actor, t.acknowledgement)
+      .where(sql`${t.acknowledgement} is not null`),
+  ],
+);
+
 export const federationBlocks = pgTable(
   "federation_blocks",
   {

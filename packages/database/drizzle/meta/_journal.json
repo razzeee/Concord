@@ -603,6 +603,13 @@
       "when": 1797349333238,
       "tag": "0085_federation_blocks",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797349333239,
+      "tag": "0086_remote_workspace_follows",
+      "breakpoints": true
     }
   ]
 }

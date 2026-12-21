@@ -20,9 +20,21 @@ import {
   changeFederationSchema,
   changeFederationBlockSchema,
   changePersonalIdentitySchema,
+  workspaceLookupSchema,
+  changeFollowingSchema,
 } from "@werkli/contracts";
-import { blockStatus, blockTarget, changeBlock } from "./federation-blocks.js";
-import { federationHandles, federationConsents } from "@werkli/database";
+import {
+  blockStatus,
+  blockTarget,
+  changeBlock,
+  peerBlocked,
+} from "./federation-blocks.js";
+import {
+  federationHandles,
+  federationConsents,
+  remoteWorkspaceFollows as follows,
+} from "@werkli/database";
+import { resolveWorkspace } from "./remote-workspaces.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { generateModelText } from "@werkli/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
@@ -793,7 +805,7 @@ export async function createApp(options: AppOptions) {
       const isRead = method === "GET" || method === "HEAD";
       return (
         routeUrl === "/api/reports" ||
-        routeUrl === "/api/account/federation" ||
+        routeUrl.startsWith("/api/account/federation") ||
         routeUrl.startsWith("/api/account/suggestions/") ||
         routeUrl.startsWith("/api/discussions/") ||
         (!isRead && routeUrl.startsWith("/api/account/")) ||
@@ -853,10 +865,10 @@ export async function createApp(options: AppOptions) {
     app.setErrorHandler((error, request, reply) => {
       const privateParticipation =
         request.routeOptions.url?.endsWith("/federation/blocks") ||
-        request.routeOptions.url === "/api/account/federation" ||
+        request.routeOptions.url?.startsWith("/api/account/federation") ||
         request.routeOptions.url ===
           "/api/workspaces/:workspaceId/federation" ||
-        request.routeOptions.url === "/api/federation/actors/:identifier" ||
+        request.routeOptions.url?.startsWith("/api/federation/actors/") ||
         request.routeOptions.url === "/.well-known/webfinger" ||
         request.routeOptions.url === "/api/reports" ||
         request.routeOptions.url?.startsWith("/api/discussions/") ||
@@ -7451,6 +7463,164 @@ export async function createApp(options: AppOptions) {
         settings,
         options.repositoryEncryptionKey,
       );
+    const followingPath = "/api/account/federation/following";
+    app.get(followingPath, following);
+    app.put(
+      followingPath,
+      { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+      following,
+    );
+    app.post(
+      followingPath,
+      { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+      following,
+    );
+    async function following(request: FastifyRequest, reply: FastifyReply) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const mine = and(eq(follows.userId, user.id), eq(follows.current, true));
+      const list = (source: SqlExecutor) =>
+        source
+          .select({
+            id: follows.id,
+            workspace: {
+              actor: follows.actor,
+              inbox: follows.inbox,
+              name: follows.name,
+              handle: follows.handle,
+            },
+            status: follows.status,
+            delivery: follows.delivery,
+          })
+          .from(follows)
+          .where(mine)
+          .orderBy(follows.handle);
+      if (request.method === "GET" || request.method === "HEAD")
+        return list(db);
+      const owner = eq(federationHandles.userId, user.id);
+      const [identity] = await db
+        .select({
+          enabled: federationHandles.enabled,
+          origin: federationHandles.origin,
+        })
+        .from(federationHandles)
+        .where(owner);
+      if (
+        !identity?.enabled ||
+        identity.origin !== settings.origin ||
+        !settings.operatorEnabled ||
+        !settings.originReady ||
+        !settings.trusted(request)
+      )
+        throw new HttpError(
+          403,
+          "identity_disabled",
+          "Enable your personal identity to follow workspaces.",
+        );
+      const lookup = (address: string) =>
+        resolveWorkspace(db, settings, address).catch(() => {
+          throw new HttpError(
+            400,
+            "invalid_workspace",
+            "Could not verify this workspace. Check the handle or actor URL.",
+          );
+        });
+      if (request.method === "POST")
+        return lookup(workspaceLookupSchema.parse(request.body).address);
+      const { workspace, previous, action } = changeFollowingSchema.parse(
+        request.body,
+      );
+      const stale = new HttpError(
+        409,
+        "following_changed",
+        "Check the workspace and your current follow status.",
+      );
+      if (action === "follow") {
+        const verified = await lookup(workspace.actor);
+        if (
+          verified.handle !== workspace.handle ||
+          verified.name !== workspace.name ||
+          verified.inbox !== workspace.inbox
+        )
+          throw stale;
+      }
+      return db.transaction(async (tx) => {
+        await lockAccount(tx, request, user.id);
+        const [active] = await tx
+          .select({ enabled: federationHandles.enabled })
+          .from(federationHandles)
+          .where(and(owner, eq(federationHandles.origin, settings.origin)))
+          .for("update");
+        if (!active?.enabled) throw stale;
+        await tx.execute(
+          sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
+        );
+        const [row] = await tx
+          .select()
+          .from(follows)
+          .where(and(mine, eq(follows.actor, workspace.actor)))
+          .for("update");
+        if ((row?.id ?? null) !== previous) throw stale;
+        let targetId = row?.id;
+        if (
+          action !== "unfollow" &&
+          (await peerBlocked(tx, null, workspace.actor))
+        )
+          throw stale;
+        if (action === "follow") {
+          if (row) {
+            if (
+              row.status !== "rejected" &&
+              (row.status !== "unfollowed" || row.delivery !== "sent")
+            )
+              throw stale;
+            await tx
+              .update(follows)
+              .set({ current: false })
+              .where(eq(follows.id, row.id));
+          }
+          const [created] = await tx
+            .insert(follows)
+            .values({ ...workspace, userId: user.id })
+            .returning({ id: follows.id });
+          targetId = created!.id;
+        } else {
+          if (
+            !row ||
+            (action === "retry"
+              ? row.delivery !== "failed"
+              : row.status === "unfollowed" || row.status === "rejected")
+          )
+            throw stale;
+          const unsent =
+            action === "unfollow" &&
+            row.status === "pending" &&
+            row.attempt === null;
+          await tx
+            .update(follows)
+            .set({
+              status: action === "unfollow" ? "unfollowed" : row.status,
+              delivery: unsent ? "sent" : "queued",
+              availableAt: new Date(),
+              changedAt: new Date(),
+              attempt: row.attempt ? randomUUID() : null,
+            })
+            .where(eq(follows.id, row.id));
+        }
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: user.id,
+          action: `remote_workspace.${action}`,
+          targetType: "remote_workspace_follow",
+          targetId: targetId!,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { actor: workspace.actor },
+        });
+        return list(tx);
+      });
+    }
     app.get("/api/account/federation", personalIdentity);
     app.put("/api/account/federation", personalIdentity);
     async function personalIdentity(
@@ -7560,6 +7730,15 @@ export async function createApp(options: AppOptions) {
                 "Check your current workspace choices.",
               );
           } else if (!change.enabled) {
+            await tx
+              .update(follows)
+              .set({ delivery: "failed" })
+              .where(
+                and(
+                  eq(follows.userId, user.id),
+                  eq(follows.delivery, "queued"),
+                ),
+              );
             await tx
               .delete(federationConsents)
               .where(eq(federationConsents.userId, user.id));
