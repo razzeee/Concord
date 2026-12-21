@@ -478,6 +478,37 @@ export const workspaces = pgTable(
   ],
 );
 
+export const workspaceFollows = pgTable(
+  "workspace_follows",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    actor: text("actor").notNull(),
+    activity: text("activity").notNull(),
+    inbox: text("inbox").notNull(),
+    active: boolean("active").notNull(),
+    accepted: boolean("accepted").notNull().default(false),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttempt: timestamp("next_attempt", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique().on(t.workspaceId, t.actor, t.activity),
+    uniqueIndex("workspace_follows_active")
+      .on(t.workspaceId, t.actor)
+      .where(sql`${t.active}`),
+    index("workspace_follows_pending")
+      .on(t.nextAttempt)
+      .where(sql`${t.active} and not ${t.accepted}`),
+  ],
+);
+
 export const federationBlocks = pgTable(
   "federation_blocks",
   {

@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
+    "./federation": {
+      "types": "./dist/federation.d.ts",
+      "default": "./dist/federation.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -19,6 +23,7 @@
     "bootstrap": "tsx src/bootstrap.ts"
   },
   "dependencies": {
+    "@fedify/fedify": "^2.4.7",
     "@werkli/contracts": "workspace:*",
     "@werkli/database": "workspace:*",
     "@werkli/git": "workspace:*",

@@ -14,15 +14,19 @@ import {
   federationSettings,
   registerDiscovery,
   reserveSigningKey,
-  workspaceIsPublic,
 } from "./federation.js";
+import { visibleProject, workspaceIsPublic } from "@werkli/auth/federation";
 import {
   changeFederationSchema,
   changeFederationBlockSchema,
   changePersonalIdentitySchema,
 } from "@werkli/contracts";
 import { blockStatus, blockTarget, changeBlock } from "./federation-blocks.js";
-import { federationHandles, federationConsents } from "@werkli/database";
+import {
+  federationHandles,
+  federationConsents,
+  workspaceFollows,
+} from "@werkli/database";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { generateModelText } from "@werkli/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
@@ -36,11 +40,7 @@ import {
   reviewedSuggestionDraft,
   suggestionRetryRequestId,
 } from "./suggestion-publication.js";
-import {
-  projectSummary,
-  registerPublicProjects,
-  visibleProject,
-} from "./public-projects.js";
+import { projectSummary, registerPublicProjects } from "./public-projects.js";
 import {
   registerPublicStories,
   summary as publicStorySummary,
@@ -856,7 +856,7 @@ export async function createApp(options: AppOptions) {
         request.routeOptions.url === "/api/account/federation" ||
         request.routeOptions.url ===
           "/api/workspaces/:workspaceId/federation" ||
-        request.routeOptions.url === "/api/federation/actors/:identifier" ||
+        request.routeOptions.url?.startsWith("/api/federation/actors/") ||
         request.routeOptions.url === "/.well-known/webfinger" ||
         request.routeOptions.url === "/api/reports" ||
         request.routeOptions.url?.startsWith("/api/discussions/") ||
@@ -7852,6 +7852,19 @@ export async function createApp(options: AppOptions) {
           proxyReady,
           domain: identity ? new URL(identity.origin).host : settings.domain,
           publicWorkspace,
+          followers: await tx
+            .select({
+              actor: workspaceFollows.actor,
+              acceptance: sql<string>`case when ${workspaceFollows.accepted} then 'sent' when ${workspaceFollows.attempts} > 0 then 'retrying' else 'pending' end`,
+            })
+            .from(workspaceFollows)
+            .where(
+              and(
+                eq(workspaceFollows.workspaceId, workspaceId),
+                eq(workspaceFollows.active, true),
+              ),
+            )
+            .orderBy(workspaceFollows.actor),
         };
       });
     }

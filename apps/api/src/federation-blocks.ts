@@ -5,6 +5,7 @@ import {
   auditEvents as events,
   type createDatabase,
   federationBlocks as blocks,
+  workspaceFollows as follows,
   users,
 } from "@werkli/database";
 import type { changeFederationBlockSchema } from "@werkli/contracts";
@@ -115,6 +116,19 @@ export async function changeBlock(
         )
         .returning();
   if (!rows.length) return false;
+  if (blocked)
+    await tx
+      .update(follows)
+      .set({ active: false })
+      .where(
+        and(
+          eq(follows.active, true),
+          workspaceId ? eq(follows.workspaceId, workspaceId) : undefined,
+          kind === "actor"
+            ? eq(follows.actor, target)
+            : sql`split_part(${follows.actor}, '/', 3) = ${target}`,
+        ),
+      );
   await recordAudit(tx, {
     workspaceId,
     actorId,

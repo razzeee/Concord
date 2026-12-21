@@ -98,6 +98,14 @@ test("an admin previews, publishes and withdraws a Story", async ({
       return route.fulfill({
         json: {
           ...identity,
+          followers: identity.enabled
+            ? [
+                {
+                  actor: "https://reader.example/users/ada",
+                  acceptance: "sent",
+                },
+              ]
+            : [],
           publicWorkspace: published || projectPublished,
           domain: "social.example.test",
           operatorEnabled: true,
@@ -418,6 +426,10 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(
     page.getByText("@billing@social.example.test", { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByText("https://reader.example/users/ada"),
+  ).toBeVisible();
+  await expect(page.getByText("Acceptance sent")).toBeVisible();
   await page.getByRole("button", { name: "Disable discovery" }).click();
   await expect(
     page.getByRole("button", { name: "Enable discovery" }),

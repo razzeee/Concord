@@ -1561,6 +1561,12 @@ export const federationBlocksSchema = z.object({
 });
 
 export const federationStatusSchema = z.object({
+  followers: z.array(
+    z.object({
+      actor: z.string(),
+      acceptance: z.enum(["pending", "sent", "retrying"]),
+    }),
+  ),
   operatorEnabled: z.boolean(),
   originReady: z.boolean(),
   proxyReady: z.boolean(),
@@ -1576,7 +1582,7 @@ export const changeFederationSchema = z.strictObject({
   previous: idSchema.nullable(),
 });
 export const personalIdentitySchema = federationStatusSchema
-  .omit({ publicWorkspace: true })
+  .omit({ publicWorkspace: true, followers: true })
   .extend({
     workspaces: z.array(
       z.object({

@@ -1,5 +1,4 @@
 import {
-  createHmac,
   createPrivateKey,
   createPublicKey,
   generateKeyPair,
@@ -9,9 +8,6 @@ import { promisify } from "node:util";
 import {
   type createDatabase,
   federationHandles as handles,
-  publicStoryRevisions as stories,
-  publicStoryVisible,
-  publicProjectRevisions as projects,
   users,
   workspaceAvailable,
   workspaces,
@@ -19,31 +15,13 @@ import {
 import { idSchema } from "@werkli/contracts";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { visibleProject } from "./public-projects.js";
+import { passphrase, workspaceIsPublic } from "@werkli/auth/federation";
 import type { SafeExternalUrlOptions } from "@werkli/git";
 import { verifyPeer } from "./federation-peer.js";
 import { peerBlocked } from "./federation-blocks.js";
+import { registerWorkspaceInbox } from "./workspace-inbox.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
-
-export async function workspaceIsPublic(
-  db: Pick<Database, "select" | "update" | "execute">,
-  workspaceId: string,
-) {
-  const [story] = await db
-    .select({ id: stories.id })
-    .from(stories)
-    .where(and(eq(stories.workspaceId, workspaceId), publicStoryVisible()))
-    .limit(1);
-  return (
-    !!story ||
-    !!(await visibleProject(
-      db,
-      eq(projects.workspaceId, workspaceId),
-      "discovery",
-    ))
-  );
-}
 
 export function federationSettings(
   origin: string,
@@ -76,12 +54,6 @@ export function federationSettings(
       );
     },
   };
-}
-
-function passphrase(secret: string, identifier: string) {
-  const key = Buffer.from(secret, "base64");
-  if (key.length !== 32) throw new Error("Missing encryption key");
-  return createHmac("sha256", key).update(`federation:${identifier}`).digest();
 }
 
 export async function reserveSigningKey(secret: string, identifier: string) {
@@ -221,13 +193,14 @@ export async function registerDiscovery(
         settings.lookup,
         blocked,
       );
-      if (!actor || (await blocked(actor))) return reply.code(403).send();
+      if (!actor || (await blocked(actor.owner))) return reply.code(403).send();
     }
     return reply
       .type(response.headers.get("content-type")!)
       .send(await response.text());
   }
   app.get("/.well-known/webfinger", { schema: { hide: true } }, discover);
+  await registerWorkspaceInbox(app, db, settings);
   app.get(
     "/api/federation/actors/:identifier",
     {

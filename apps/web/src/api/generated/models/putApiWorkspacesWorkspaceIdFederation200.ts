@@ -4,8 +4,10 @@
  * Werkli API
  * OpenAPI spec version: 1.0
  */
+import type { PutApiWorkspacesWorkspaceIdFederation200FollowersItem } from './putApiWorkspacesWorkspaceIdFederation200FollowersItem';
 
 export type PutApiWorkspacesWorkspaceIdFederation200 = {
+  followers: PutApiWorkspacesWorkspaceIdFederation200FollowersItem[];
   operatorEnabled: boolean;
   originReady: boolean;
   proxyReady: boolean;

@@ -99,6 +99,8 @@ services:
     image: ${WERKLI_IMAGE_PREFIX:-ghcr.io/razzeee/werkli}-worker:${WERKLI_IMAGE_TAG:-latest}
     environment:
       DATABASE_URL: *database-url
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:4180}
+      WERKLI_FEDERATION: ${WERKLI_FEDERATION:-off}
       WORKER_PORT: 4101
       WERKLI_FAIR_DISPATCH: ${WERKLI_FAIR_DISPATCH:-false}
       INTERNAL_API_URL: http://api:4100
