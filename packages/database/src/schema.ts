@@ -614,6 +614,62 @@ export const publicStoryRevisions = pgTable(
   ],
 );
 
+export const federatedStories = pgTable(
+  "federated_stories",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    storyId: uuid("story_id").notNull(),
+    revision: uuid("revision")
+      .notNull()
+      .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
+    approvedBy: uuid("approved_by")
+      .notNull()
+      .references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    identityVersion: uuid("identity_version").notNull(),
+    objectUri: text("object_uri").notNull().unique(),
+    actor: text("actor").notNull(),
+    audience: text("audience").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    permalink: text("permalink").notNull(),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("federated_stories_active")
+      .on(t.storyId)
+      .where(sql`${t.retiredAt} is null`),
+  ],
+);
+
+export const storyDeliveries = pgTable(
+  "story_deliveries",
+  {
+    postId: uuid("post_id")
+      .notNull()
+      .references(() => federatedStories.id, { onDelete: "cascade" }),
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => workspaceFollows.id, { onDelete: "cascade" }),
+    status: text("status")
+      .$type<"pending" | "retrying" | "sent" | "cancelled">()
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttempt: timestamp("next_attempt", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.postId, t.followId] }),
+    index("story_deliveries_pending")
+      .on(t.nextAttempt)
+      .where(sql`${t.status} in ('pending','retrying')`),
+  ],
+);
+
 export const suggestionPolicies = pgTable("suggestion_policies", {
   workspaceId: uuid("workspace_id")
     .primaryKey()

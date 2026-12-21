@@ -610,6 +610,13 @@
       "when": 1797349333239,
       "tag": "0086_workspace_follows",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797349333240,
+      "tag": "0087_federated_stories",
+      "breakpoints": true
     }
   ]
 }

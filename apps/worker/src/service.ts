@@ -100,7 +100,10 @@ import {
   repositoryWriteAccess,
   verifyRepositoryAccess,
 } from "@werkli/auth";
-import { deliverWorkspaceAcceptance } from "@werkli/auth/federation";
+import {
+  deliverStory,
+  deliverWorkspaceAcceptance,
+} from "@werkli/auth/federation";
 import {
   analysisExecutionProvenanceSchema,
   analysisSessionFindingSchema,
@@ -7526,7 +7529,17 @@ export async function startWorker(
               origin,
               repositoryOptions.encryptionKey,
             )
-              .catch(() => console.error("Workspace follow delivery failed"))
+              .then(() =>
+                deliverStory(
+                  db,
+                  origin,
+                  repositoryOptions.encryptionKey,
+                  decideWorkspaceAction,
+                ),
+              )
+              .catch(() =>
+                console.error("Workspace federation delivery failed"),
+              )
               .finally(() => {
                 delivering = undefined;
               });

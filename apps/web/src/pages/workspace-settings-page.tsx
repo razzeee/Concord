@@ -955,6 +955,16 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
     status.originReady &&
     status.proxyReady &&
     status.publicWorkspace;
+  const stories = werkli.useGetApiWorkspacesWorkspaceIdPublicStories(
+    workspaceId,
+    {
+      query: {
+        enabled: Boolean(ready && status?.enabled),
+        gcTime: 0,
+        refetchInterval: 10000,
+      },
+    },
+  );
   return (
     <SettingsSection
       title="Fediverse discovery"
@@ -1078,7 +1088,123 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
           ) : null}
         </form>
       ) : null}
+      {ready &&
+      status.enabled &&
+      !identity.isError &&
+      (stories.isError || stories.data?.length) ? (
+        <div className="mt-4 flex min-w-0 flex-col items-start gap-3 border-t pt-4 text-sm wrap-anywhere">
+          {stories.isError ? (
+            <RequestErrorAlert error={stories.error} />
+          ) : (
+            stories.data?.map((story) => (
+              <StoryPost
+                key={`${story.revision}-${status.version}`}
+                workspaceId={workspaceId}
+                storyId={story.id}
+                title={story.title}
+              />
+            ))
+          )}
+        </div>
+      ) : null}
     </SettingsSection>
+  );
+}
+
+function StoryPost({
+  workspaceId,
+  storyId,
+  title,
+}: {
+  workspaceId: string;
+  storyId: string;
+  title: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const preview = werkli.useGetApiWorkspacesWorkspaceIdFederationStoriesStoryId(
+    workspaceId,
+    storyId,
+    {
+      query: { enabled: open, gcTime: 0, refetchInterval: 10000, retry: false },
+    },
+  );
+  const share = werkli.usePostApiWorkspacesWorkspaceIdFederationStoriesStoryId({
+    mutation: { gcTime: 0, onSettled: () => preview.refetch() },
+  });
+  const post = preview.data;
+  if (!open)
+    return (
+      <Button
+        variant="outline"
+        className="h-auto min-h-9 max-w-full whitespace-normal"
+        onClick={() => setOpen(true)}
+      >
+        Preview post for {title}
+      </Button>
+    );
+  return (
+    <section
+      aria-label={`Fediverse post for ${title}`}
+      className="flex w-full flex-col items-start gap-2 rounded-lg border p-3 motion-safe:animate-in motion-safe:fade-in"
+    >
+      {preview.isError ? (
+        <RequestErrorAlert error={preview.error} />
+      ) : post ? (
+        <>
+          <p className="text-muted-foreground">
+            {post.handle} ({post.audience})
+          </p>
+          <strong>{post.title}</strong>
+          <p>{post.summary}</p>
+          <a className="underline underline-offset-4" href={post.permalink}>
+            {post.permalink}
+          </a>
+          {post.delivery ? (
+            <div role="status" className="flex flex-wrap gap-x-4">
+              <span>Pending: {post.delivery.pending}</span>
+              <span>Retrying: {post.delivery.retrying}</span>
+              <span>Sent: {post.delivery.sent}</span>
+              <span>Cancelled: {post.delivery.cancelled}</span>
+            </div>
+          ) : (
+            <p>
+              Current followers will receive this public post. Other servers can
+              keep copies even after you withdraw the story.
+            </p>
+          )}
+        </>
+      ) : (
+        <p role="status">Loading post…</p>
+      )}
+      {share.isError ? <RequestErrorAlert error={share.error} /> : null}
+      <div className="flex flex-wrap gap-2">
+        {post?.approval && !preview.isError ? (
+          <Button
+            disabled={share.isPending || preview.isFetching}
+            onClick={() => {
+              if (post.approval)
+                share.mutate({
+                  workspaceId,
+                  storyId,
+                  data: { approval: post.approval },
+                });
+            }}
+          >
+            {share.isPending ? "Sharing…" : "Share publicly"}
+          </Button>
+        ) : null}
+        <Button
+          variant="outline"
+          disabled={share.isPending}
+          onClick={() => {
+            share.reset();
+            setOpen(false);
+          }}
+        >
+          {post?.delivery ? "Close" : "Cancel"}
+        </Button>
+      </div>
+    </section>
   );
 }
 

@@ -1560,6 +1560,26 @@ export const federationBlocksSchema = z.object({
   ),
 });
 
+export const approveStoryShareSchema = z.strictObject({
+  approval: z.string().length(64),
+});
+export const storyShareSchema = z.object({
+  actor: z.string(),
+  handle: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  permalink: z.string(),
+  audience: z.literal("Public"),
+  approval: z.string().nullable(),
+  delivery: z
+    .object({
+      pending: z.number(),
+      retrying: z.number(),
+      sent: z.number(),
+      cancelled: z.number(),
+    })
+    .nullable(),
+});
 export const federationStatusSchema = z.object({
   followers: z.array(
     z.object({
