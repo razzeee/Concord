@@ -38,6 +38,7 @@ import {
 
 const version = 3;
 const protocol = 1;
+const staged = join(import.meta.dirname, ".personal-runner-next.mjs");
 const release = {
   name: "werkli-personal-runner",
   platform: "linux",
@@ -74,7 +75,6 @@ async function upgrade(path) {
     !verify(null, bytes, key, await readFile(`${path}.sig`))
   )
     throw new Error("Invalid release signature");
-  const staged = join(import.meta.dirname, ".personal-runner-next.mjs");
   const file = await open(
     staged,
     "wx",
@@ -105,24 +105,10 @@ async function upgrade(path) {
 }
 
 const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local/state");
-const deviceId = ["connect", "prepare"].includes(process.argv[2])
-  ? idSchema.safeParse(process.argv[3]).data
-  : undefined;
-const legacyDirectory = join(stateHome, "concord", "runners");
-const werkliDirectory = join(stateHome, "werkli", "runners");
-const legacyDevice =
-  deviceId &&
-  lstatSync(join(legacyDirectory, deviceId), { throwIfNoEntry: false });
-if (
-  legacyDevice &&
-  lstatSync(join(werkliDirectory, deviceId), { throwIfNoEntry: false })
-)
-  throw new Error("The Runner ID exists in both state directories");
-const directory = legacyDevice ? legacyDirectory : werkliDirectory;
+const runnerDirectory = (prefix) => join(stateHome, prefix, "runners");
 
-function secret(origin, id, input) {
+function secret(prefix, origin, id, input) {
   if (!process.env.DBUS_SESSION_BUS_ADDRESS) return;
-  const prefix = legacyDevice ? "concord" : "werkli";
   const command = input
     ? ["store", "--label=Werkli Personal runner"]
     : ["lookup"];
@@ -182,9 +168,11 @@ async function pair(address, deviceName = hostname()) {
   });
   if (!response.ok) throw new Error("Could not request a pairing code");
   const { id, code } = runnerPairingSchema.parse(await response.json());
+  const directory = runnerDirectory("werkli");
   await mkdir(directory, { mode: 0o700, recursive: true });
   const pem = privateKey.export({ format: "pem", type: "pkcs8" });
-  const localKey = secret(origin, id, pem) === undefined ? pem : undefined;
+  const localKey =
+    secret("werkli", origin, id, pem) === undefined ? pem : undefined;
   await writeFile(join(directory, id), JSON.stringify({ origin, localKey }), {
     mode: 0o600,
     flag: "wx",
@@ -192,17 +180,26 @@ async function pair(address, deviceName = hostname()) {
   console.log(
     `Runner ID: ${id}\nOpen ${origin}/-/settings/runners and enter this code within five minutes.\nPairing code: ${code}`,
   );
-  return { origin, id, privateKey };
+  return { origin, id, privateKey, directory };
 }
 
 async function load(id) {
+  id = idSchema.parse(id);
+  const [prefix, duplicate] = ["werkli", "concord"].filter((name) =>
+    lstatSync(join(runnerDirectory(name), id), { throwIfNoEntry: false }),
+  );
+  if (duplicate)
+    throw new Error("The Runner ID exists in both state directories");
+  if (!prefix) throw new Error("Unknown Runner ID");
+  const directory = runnerDirectory(prefix);
   const { origin, localKey } = JSON.parse(
-    await readFile(join(directory, idSchema.parse(id)), "utf8"),
+    await readFile(join(directory, id), "utf8"),
   );
   return {
     origin,
     id,
-    privateKey: createPrivateKey(localKey ?? secret(origin, id)),
+    directory,
+    privateKey: createPrivateKey(localKey ?? secret(prefix, origin, id)),
   };
 }
 
@@ -291,7 +288,7 @@ async function infer(device, turn) {
 
 function journalPath(device, threadId, operation) {
   return join(
-    directory,
+    device.directory,
     "journals",
     device.id,
     idSchema.parse(threadId),
@@ -321,9 +318,9 @@ function digest(device, row) {
   }
 }
 
-async function checkResources(kind) {
+async function checkResources(device, kind) {
   const { cpu, memoryMiB, diskMiB } = runnerReservation[kind];
-  const disk = await statfs(directory);
+  const disk = await statfs(device.directory);
   if (
     availableParallelism() < cpu ||
     process.availableMemory() < memoryMiB * 1048576 ||
@@ -333,7 +330,7 @@ async function checkResources(kind) {
 }
 
 async function runTurn(device, turn) {
-  await checkResources("turn");
+  await checkResources(device, "turn");
   if (!turn.actorId) return { text: await infer(device, turn) };
   const db = device.outbox;
   const resume = turn.resume;
@@ -563,7 +560,7 @@ async function reportCheckout(
 }
 
 async function resendCheckouts(device) {
-  for (const name of await readdir(directory)) {
+  for (const name of await readdir(device.directory)) {
     const [id, threadId, attemptId, status, extra] = name.split(".");
     if (
       id !== device.id ||
@@ -578,7 +575,7 @@ async function resendCheckouts(device) {
       threadId,
       attemptId,
       status === "finished",
-      join(directory, name),
+      join(device.directory, name),
     ).catch(() => console.error("A worktree result is still pending."));
   }
 }
@@ -587,7 +584,7 @@ async function prepare(device, threadId, repository) {
   idSchema.parse(threadId);
   const source = await realpath(repository);
   const { origin, id, privateKey } = device;
-  const root = join(directory, "worktrees", id);
+  const root = join(device.directory, "worktrees", id);
   const path = join(root, threadId);
   if (path.startsWith(`${source}/`))
     throw new Error("Choose a separate worktree root");
@@ -605,13 +602,13 @@ async function prepare(device, threadId, repository) {
       denied = [400, 403, 409].includes(response.status);
       throw new Error("Worktree request denied");
     }
-    await checkResources("worktree");
+    await checkResources(device, "worktree");
     await checkout(root, path, source);
     success = true;
   } finally {
     if (!denied) {
       const marker = join(
-        directory,
+        device.directory,
         `${id}.${threadId}.${attemptId}.${success ? "finished" : "failed"}`,
       );
       const saved = await writeFile(marker, "", { mode: 0o600, flag: "wx" })
@@ -757,10 +754,7 @@ async function run() {
   const [action, value, name] = process.argv.slice(2);
   if (action === "--version") {
     const legacyInstaller =
-      version === 3 &&
-      !value &&
-      import.meta.filename ===
-        join(import.meta.dirname, ".personal-runner-next.mjs");
+      version === 3 && !value && import.meta.filename === staged;
     console.log(
       JSON.stringify(
         legacyInstaller
@@ -844,7 +838,7 @@ async function run() {
     url.pathname = `${url.pathname.replace(/\/$/, "")}/chat/completions`;
     device.endpoint = url;
     device.model = process.env.WERKLI_RUNNER_MODEL;
-    const path = join(directory, `${device.id}.sqlite`);
+    const path = join(device.directory, `${device.id}.sqlite`);
     await (await open(path, "a", 0o600)).close();
     device.outbox = new DatabaseSync(path);
     device.outbox.exec(`CREATE TABLE IF NOT EXISTS questions (

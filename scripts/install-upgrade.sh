@@ -145,6 +145,8 @@ release "$candidate"
 resume
 compose down -v
 project=install-$(openssl rand -hex 12)
+storage=werkli
+sed -i '/^WERKLI_STORAGE_PREFIX=/d' "$dir/settings"
 sed -i "s/^WERKLI_DB_PASSWORD=.*/WERKLI_DB_PASSWORD=$(openssl rand -hex 32)/" "$dir/settings"
 start
 resume

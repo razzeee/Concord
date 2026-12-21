@@ -380,6 +380,10 @@ export function pullRequestAttribution(requester?: string) {
     : "Created by Werkli.";
 }
 
+export function formatOperationMarker(id: string) {
+  return `<!-- werkli-operation:${id} -->`;
+}
+
 export function hasOperationMarker(
   body: string | null | undefined,
   marker: string,

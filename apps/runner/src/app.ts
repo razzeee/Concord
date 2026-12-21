@@ -22,7 +22,11 @@ import {
   registerCommandRoutes,
   type CommandRunnerOptions,
 } from "./commands.js";
-import { ImportRunnerError, registerImportRoutes } from "./import.js";
+import {
+  ImportRunnerError,
+  operationTrailer,
+  registerImportRoutes,
+} from "./import.js";
 import {
   applicationRepositorySnapshotRequestSchema,
   runnerCheckoutSchema,
@@ -229,7 +233,7 @@ async function publishedBranch(
       .split("\n")
       .some(
         (line) =>
-          line === `Werkli-Operation: ${input.operationId}` ||
+          line === operationTrailer(input.operationId) ||
           line === `Concord-Operation: ${input.operationId}`,
       )
   )
@@ -360,7 +364,7 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
       "-m",
       `Publish context draft ${input.draftId}`,
       "-m",
-      `Werkli-Operation: ${input.operationId}`,
+      operationTrailer(input.operationId),
     ];
     const commitOptions = {
       cwd: directory,

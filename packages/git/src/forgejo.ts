@@ -8,6 +8,7 @@ import {
   parseRetryAt,
   parseNextLink,
   rethrowForgeConnectionError,
+  formatOperationMarker,
   hasOperationMarker,
   pullRequestBody,
   type GitForgeConnection,
@@ -518,7 +519,7 @@ export function createForgejoProvider(
     if (!operationId || /[\r\n]|-->/.test(operationId)) {
       throw new Error("Invalid Forgejo pull request operation ID");
     }
-    return `<!-- werkli-operation:${operationId} -->`;
+    return formatOperationMarker(operationId);
   };
   const findOperationPullRequest = async (
     input: GitForgePullRequestIdentity,

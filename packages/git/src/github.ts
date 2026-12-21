@@ -7,6 +7,7 @@ import {
   GitForgePullRequestRejectedError,
   GitForgeRequestError,
   parseRetryAt,
+  formatOperationMarker,
   hasOperationMarker,
   pullRequestBody,
   parseNextLink,
@@ -224,7 +225,7 @@ function repo(name: string) {
 function operationMarker(value: string) {
   if (!value || /[\r\n]|-->/.test(value))
     throw new Error("Invalid operation ID");
-  return `<!-- werkli-operation:${value} -->`;
+  return formatOperationMarker(value);
 }
 
 type GitHubInstallation = {

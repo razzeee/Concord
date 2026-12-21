@@ -25,6 +25,8 @@ record so validation states are visible. The application fixture includes
 
 ## Start, stop, and inspect
 
+Before rebuilding an existing demo that mounts `/var/lib/concord-runner`, set `WERKLI_STORAGE_PREFIX=concord` in `.env.local` to preserve absolute paths. If the database still uses the `concord` role, complete the [Concord cutover](reference-recovery.md#concord-cutover) first.
+
 Set `COMPOSE_FILE=compose.yaml:compose.build.yaml` in `.env.local` to keep using local builds. Run from the repository root:
 
 ```sh
@@ -41,7 +43,7 @@ WERKLI_BUILD_COMMIT="$(git rev-parse HEAD)" \
 ```
 
 Data lives in `concord-demo_postgres-data`, `concord-demo_forgejo-data`,
-`concord-demo_artifact-data`, and `concord-demo_runner-cache`. The stop command
+`concord-demo_artifact-data`, `concord-demo_worktree-data` and `concord-demo_runner-cache`. The stop command
 preserves these volumes. Keep `.env.local` with them because it contains the
 repository encryption key.
 

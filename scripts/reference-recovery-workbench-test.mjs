@@ -256,7 +256,13 @@ try {
     } else assert.deepEqual(persisted, [{ receipt: null }]);
     const remote = await issues();
     assert.equal(remote.length, 1);
-    assert.ok(remote[0].body.includes(`concord-request:${input.requestId}`));
+    assert.ok(
+      ["werkli", "concord"].some((prefix) =>
+        remote[0].body
+          .trimEnd()
+          .endsWith(`<!-- ${prefix}-request:${input.requestId} -->`),
+      ),
+    );
     if (phase !== "park") {
       const result = await submit();
       assert.equal(result.number, saved.issue);

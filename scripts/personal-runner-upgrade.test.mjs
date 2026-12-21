@@ -184,7 +184,9 @@ test("reconnect uses the keyring attributes for the device's state directory", (
     join(root, "werkli", "runners", id),
     JSON.stringify({ origin }),
   );
-  assert.match(run("connect", id).stderr, /both state directories/);
+  rmSync(join(root, "lookup"));
+  assert.equal(run("connect", id).status, 1);
+  assert.throws(() => readFileSync(join(root, "lookup")), { code: "ENOENT" });
 });
 
 test("the operator must change a version pin before upgrading", (t) => {
