@@ -7324,6 +7324,229 @@ integration("walking-skeleton API", () => {
     };
   }
 
+  const personalPath = "/api/account/federation";
+  const socialDomain = "social.example.test";
+  const socialProxy = { host: socialDomain, "x-forwarded-proto": "https" };
+  const socialServer = () =>
+    createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin: `https://${socialDomain}`,
+      cookieSecure: true,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      federation: { enabled: true, trustedProxy: "127.0.0.1" },
+      logger: false,
+    });
+
+  test("personal handles are optional, unique and retired when the account is deleted", async () => {
+    const email = "author@example.com";
+    const cookie = await signIn(email);
+    const other = await signIn();
+    const server = await socialServer();
+    onTestFinished(async () => server.close());
+    const claim = (cookie: string, handle: string, instance = server) =>
+      instance.inject({
+        method: "PUT",
+        url: personalPath,
+        headers: { ...socialProxy, cookie },
+        payload: { handle, enabled: true, previous: null },
+      });
+    const peer = (url: string) =>
+      server.inject({
+        url,
+        headers: {
+          ...socialProxy,
+          accept: url.startsWith("/.")
+            ? "application/jrd+json"
+            : "application/activity+json",
+        },
+      });
+    const finger = (handle: string) =>
+      peer(`/.well-known/webfinger?resource=acct:${handle}@${socialDomain}`);
+    expect((await claim(cookie, "author", app)).statusCode).toBe(403);
+    expect((await finger("author")).statusCode).toBe(404);
+    const results = await Promise.all([
+      claim(cookie, "author"),
+      claim(cookie, "writer"),
+    ]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const { handle } = results.find((r) => r.statusCode === 200)!.json();
+    expect((await claim(other, handle)).statusCode).toBe(409);
+    const rival = await signIn("rival@example.com");
+    const competing = await Promise.all([
+      claim(other, "shared"),
+      claim(rival, "shared"),
+    ]);
+    expect(competing.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const unclaimed = competing[0]!.statusCode === 409 ? other : rival;
+    const actor = (await finger(handle))
+      .json()
+      .links.find((link: { rel: string }) => link.rel === "self").href;
+    const path = new URL(actor).pathname;
+    const reverse = await peer(
+      `/.well-known/webfinger?resource=${encodeURIComponent(actor)}`,
+    );
+    expect(reverse.json().aliases).toContain(`acct:${handle}@${socialDomain}`);
+    const profile = (await peer(path)).json();
+    expect(profile).toMatchObject({
+      type: "Person",
+      id: actor,
+      preferredUsername: handle,
+      publicKey: { owner: actor },
+    });
+    for (const key of [
+      "followers",
+      "following",
+      "outbox",
+      "email",
+      "workspaces",
+    ])
+      expect(profile).not.toHaveProperty(key);
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: "/api/account/profile",
+          headers: { cookie, origin },
+          payload: { name: "New name" },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await peer(path)).json()).toMatchObject({
+      id: actor,
+      name: "New name",
+      publicKey: profile.publicKey,
+    });
+    expect((await deleteAccount(cookie, email)).statusCode).toBe(204);
+    expect((await peer(path)).statusCode).toBe(404);
+    expect((await finger(handle)).statusCode).toBe(404);
+    expect((await claim(unclaimed, handle)).statusCode).toBe(409);
+  });
+
+  test("only the author chooses a workspace and revocation survives a restart", async () => {
+    const { preview, publish, story, headers, base, workspaceId } =
+      await publicationFixture();
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    expect(
+      (await publish({ selection, approval, confirm: true })).statusCode,
+    ).toBe(200);
+    const author = await signIn("visitor@example.com");
+    const server = await socialServer();
+    onTestFinished(async () => server.close());
+    const put = (cookie: string, payload: object, url = personalPath) =>
+      server.inject({
+        method: "PUT",
+        url,
+        headers: { cookie, ...socialProxy },
+        payload,
+      });
+    const read = async (cookie: string, instance = server) =>
+      (
+        await instance.inject({
+          url: personalPath,
+          headers: { cookie, ...socialProxy },
+        })
+      ).json();
+    const roads = { handle: "roads", enabled: true, previous: null };
+    expect(
+      (await put(headers.cookie, roads, `${base}/federation`)).statusCode,
+    ).toBe(200);
+    expect((await put(author, roads)).statusCode).toBe(409);
+    const choice = { ...roads, handle: "author" };
+    const identity = (await put(author, choice)).json();
+    expect(identity.workspaces).toEqual([]);
+    const consent = { ...choice, previous: identity.version, workspaceId };
+    expect((await put(author, consent)).statusCode).toBe(404);
+    const add = () =>
+      app.inject({
+        method: "POST",
+        url: `${base}/members`,
+        headers,
+        payload: { email: "visitor@example.com", roles: ["viewer"] },
+      });
+    const member = await add();
+    expect(member.statusCode).toBe(201);
+    expect((await read(author)).workspaces).toMatchObject([
+      { id: workspaceId, allowed: false },
+    ]);
+    const grant = await put(author, consent);
+    expect(grant.json().workspaces).toMatchObject([
+      { id: workspaceId, allowed: true },
+    ]);
+    expect((await read(headers.cookie)).handle).toBeNull();
+    expect((await put(headers.cookie, consent)).statusCode).toBe(409);
+    const actor = (
+      await server.inject({
+        url: `/.well-known/webfinger?resource=acct:author@${socialDomain}`,
+        headers: { ...socialProxy, accept: "application/jrd+json" },
+      })
+    )
+      .json()
+      .links.find((link: { rel: string }) => link.rel === "self").href;
+    const profile = await server.inject({
+      url: new URL(actor).pathname,
+      headers: socialProxy,
+    });
+    expect(profile.statusCode).toBe(200);
+    expect(profile.body).not.toContain(workspaceId);
+    expect(profile.body).not.toContain("Checkout");
+    expect(
+      (
+        await put(author, {
+          ...consent,
+          enabled: false,
+          previous: grant.json().version,
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await put(author, consent)).statusCode).toBe(409);
+    const restarted = await socialServer();
+    onTestFinished(async () => restarted.close());
+    const revoked = await read(author, restarted);
+    expect(revoked.workspaces).toMatchObject([
+      { id: workspaceId, allowed: false },
+    ]);
+    expect(
+      (await put(author, { ...consent, previous: revoked.version })).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/members/${member.json().id}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await add()).statusCode).toBe(201);
+    expect((await read(author)).workspaces).toMatchObject([
+      { id: workspaceId, allowed: false },
+    ]);
+    const latest = await read(author);
+    const granted = await put(author, { ...consent, previous: latest.version });
+    const disabled = await put(author, {
+      ...choice,
+      enabled: false,
+      previous: granted.json().version,
+    });
+    expect(disabled.json()).toMatchObject({ enabled: false, workspaces: [] });
+    expect(
+      (
+        await server.inject({
+          url: new URL(actor).pathname,
+          headers: socialProxy,
+        })
+      ).statusCode,
+    ).toBe(404);
+    const restored = await put(author, {
+      ...choice,
+      previous: disabled.json().version,
+    });
+    expect(restored.json().workspaces).toMatchObject([
+      { id: workspaceId, allowed: false },
+    ]);
+  });
+
   test("federation requires both approvals and a public revision behind the trusted proxy", async () => {
     const { preview, publish, story, headers, base, workspaceId } =
       await publicationFixture();

@@ -16,8 +16,11 @@ import {
   reserveSigningKey,
   workspaceIsPublic,
 } from "./federation.js";
-import { changeFederationSchema } from "@werkli/contracts";
-import { federationHandles } from "@werkli/database";
+import {
+  changeFederationSchema,
+  changePersonalIdentitySchema,
+} from "@werkli/contracts";
+import { federationHandles, federationConsents } from "@werkli/database";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { generateModelText } from "@werkli/agents/pi-durable";
 import { contracts, discoverCatalog } from "./remote-catalog.js";
@@ -788,6 +791,7 @@ export async function createApp(options: AppOptions) {
       const isRead = method === "GET" || method === "HEAD";
       return (
         routeUrl === "/api/reports" ||
+        routeUrl === "/api/account/federation" ||
         routeUrl.startsWith("/api/account/suggestions/") ||
         routeUrl.startsWith("/api/discussions/") ||
         (!isRead && routeUrl.startsWith("/api/account/")) ||
@@ -845,6 +849,7 @@ export async function createApp(options: AppOptions) {
 
     app.setErrorHandler((error, request, reply) => {
       const privateParticipation =
+        request.routeOptions.url === "/api/account/federation" ||
         request.routeOptions.url ===
           "/api/workspaces/:workspaceId/federation" ||
         request.routeOptions.url === "/api/federation/actors/:identifier" ||
@@ -3758,6 +3763,18 @@ export async function createApp(options: AppOptions) {
             "Open Settings in each personal workspace and select Delete workspace under Workspace lifecycle. Include archived workspaces.",
           );
         await revokeUserSessions(tx, user.id);
+        await tx
+          .delete(federationConsents)
+          .where(eq(federationConsents.userId, user.id));
+        await tx
+          .update(federationHandles)
+          .set({
+            enabled: false,
+            userId: null,
+            signingKeyEncrypted: "",
+            version: randomUUID(),
+          })
+          .where(eq(federationHandles.userId, user.id));
         await revokeWorkspaceAccess(tx, null, user.id, user.id);
         await tx.execute(
           sql`delete from workspace_invitations where invited_by=${user.id} or user_id=${user.id}`,
@@ -4253,6 +4270,12 @@ export async function createApp(options: AppOptions) {
                   eq(organizationMemberships.userId, target.id),
                 ),
               );
+            await tx.execute(sql`
+              delete from federation_consents c using workspace_owners o
+              where c.workspace_id=o.workspace_id and o.organization_id=${organizationId}
+                and c.user_id=${target.id} and not exists (
+                  select from workspace_memberships m where m.workspace_id=c.workspace_id and m.user_id=c.user_id
+                )`);
           }
           await recordAudit(tx, {
             workspaceId: null,
@@ -6088,6 +6111,14 @@ export async function createApp(options: AppOptions) {
               ),
             );
           await revokeWorkspaceAccess(tx, workspaceId, memberId, user.id);
+          await tx
+            .delete(federationConsents)
+            .where(
+              and(
+                eq(federationConsents.workspaceId, workspaceId),
+                eq(federationConsents.userId, memberId),
+              ),
+            );
           await recordAudit(tx, {
             workspaceId,
             actorId: user.id,
@@ -7410,7 +7441,201 @@ export async function createApp(options: AppOptions) {
     const federationPath = "/api/workspaces/:workspaceId/federation";
     const settings = federationSettings(options.webOrigin, options.federation);
     if (settings.operatorEnabled && settings.originReady)
-      registerDiscovery(app, db, settings, options.repositoryEncryptionKey);
+      await registerDiscovery(
+        app,
+        db,
+        settings,
+        options.repositoryEncryptionKey,
+      );
+    app.get("/api/account/federation", personalIdentity);
+    app.put("/api/account/federation", personalIdentity);
+    async function personalIdentity(
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const change =
+        request.method === "PUT"
+          ? changePersonalIdentitySchema.parse(request.body)
+          : null;
+      return db.transaction(async (tx) => {
+        await lockAccount(tx, request, user.id);
+        const fields = {
+          handle: federationHandles.handle,
+          enabled: federationHandles.enabled,
+          version: federationHandles.version,
+          origin: federationHandles.origin,
+          actor: federationHandles.personalActorId,
+        };
+        const owner = eq(federationHandles.userId, user.id);
+        let [identity] = await tx
+          .select(fields)
+          .from(federationHandles)
+          .where(owner)
+          .for(change ? "update" : "share");
+        const originReady =
+          settings.originReady &&
+          (!identity || identity.origin === settings.origin);
+        const proxyReady = settings.trusted(request);
+        if (change) {
+          if (
+            change.enabled &&
+            (!settings.operatorEnabled || !originReady || !proxyReady)
+          )
+            throw new HttpError(
+              403,
+              "federation_disabled",
+              "Federation is unavailable.",
+            );
+          if (
+            change.previous !== (identity?.version ?? null) ||
+            (identity && identity.handle !== change.handle) ||
+            (change.workspaceId
+              ? !identity?.enabled
+              : change.enabled === (identity?.enabled ?? false))
+          )
+            throw new HttpError(
+              409,
+              "identity_changed",
+              "Check your current personal identity.",
+            );
+          const actor = identity?.actor ?? randomUUID();
+          const workspaceId = change.workspaceId?.toLowerCase();
+          if (workspaceId) {
+            if (change.enabled) {
+              const access = await authorizeWorkspace(
+                tx,
+                user.id,
+                workspaceId,
+                "workspace.view",
+                { indexedRead: true, forShare: true },
+              );
+              const [workspace] = await tx
+                .select({ enabled: federationHandles.enabled })
+                .from(federationHandles)
+                .where(
+                  and(
+                    eq(federationHandles.workspaceId, workspaceId),
+                    eq(federationHandles.origin, settings.origin),
+                  ),
+                )
+                .for("share");
+              if (
+                !access.capabilities.includes("product") ||
+                access.archived ||
+                !workspace?.enabled ||
+                !(await workspaceIsPublic(tx, workspaceId))
+              )
+                throw new HttpError(
+                  403,
+                  "federation_disabled",
+                  "Federation is unavailable in this workspace.",
+                );
+            }
+            const [grant] = change.enabled
+              ? await tx
+                  .insert(federationConsents)
+                  .values({ userId: user.id, workspaceId })
+                  .onConflictDoNothing()
+                  .returning()
+              : await tx
+                  .delete(federationConsents)
+                  .where(
+                    and(
+                      eq(federationConsents.userId, user.id),
+                      eq(federationConsents.workspaceId, workspaceId),
+                    ),
+                  )
+                  .returning();
+            if (!grant)
+              throw new HttpError(
+                409,
+                "consent_changed",
+                "Check your current workspace choices.",
+              );
+          } else if (!change.enabled) {
+            await tx
+              .delete(federationConsents)
+              .where(eq(federationConsents.userId, user.id));
+          }
+          [identity] = identity
+            ? await tx
+                .update(federationHandles)
+                .set({
+                  enabled: workspaceId ? true : change.enabled,
+                  version: randomUUID(),
+                })
+                .where(owner)
+                .returning(fields)
+            : await tx
+                .insert(federationHandles)
+                .values({
+                  userId: user.id,
+                  personalActorId: actor,
+                  handle: change.handle,
+                  origin: settings.origin,
+                  enabled: true,
+                  signingKeyEncrypted: await reserveSigningKey(
+                    options.repositoryEncryptionKey,
+                    `person-${actor}`,
+                  ),
+                })
+                .onConflictDoNothing()
+                .returning(fields);
+          if (!identity)
+            throw new HttpError(
+              409,
+              "reserved_handle",
+              "That handle is reserved.",
+            );
+          await recordAudit(tx, {
+            workspaceId: null,
+            actorId: user.id,
+            action: workspaceId
+              ? change.enabled
+                ? "personal_identity.allowed"
+                : "personal_identity.revoked"
+              : change.enabled
+                ? "personal_identity.enabled"
+                : "personal_identity.disabled",
+            metadata: workspaceId ? { workspaceId } : {},
+            targetType: "personal_identity",
+            targetId: actor,
+            requestId: request.id,
+            outcome: "succeeded",
+          });
+        }
+        const choices = identity?.enabled
+          ? await tx.execute<{
+              id: string;
+              name: string;
+              allowed: boolean;
+              available: boolean;
+            }>(sql`
+          select w.id, w.name, c.grant_id is not null as allowed,
+            (h.enabled and h.origin=${settings.origin} and w.archived_at is null and 'product'=any(w.capabilities)) as available
+          from workspaces w join federation_handles h on h.workspace_id=w.id
+          left join federation_consents c on c.workspace_id=w.id and c.user_id=${user.id}
+          where (h.enabled or c.grant_id is not null) and ${workspaceAvailable(sql`w.id`)}
+          and (exists (select from workspace_memberships m where m.workspace_id=w.id and m.user_id=${user.id})
+            or exists (select from workspace_owners o join organization_memberships m using (organization_id)
+              where o.workspace_id=w.id and m.user_id=${user.id}))
+          order by w.name,w.id`)
+          : null;
+        return {
+          workspaces: choices?.rows ?? [],
+          enabled: identity?.enabled ?? false,
+          handle: identity?.handle ?? null,
+          version: identity?.version ?? null,
+          operatorEnabled: settings.operatorEnabled,
+          originReady,
+          proxyReady,
+          domain: identity ? new URL(identity.origin).host : settings.domain,
+        };
+      });
+    }
     app.get(federationPath, federationStatus);
     app.put(federationPath, federationStatus);
     async function federationStatus(

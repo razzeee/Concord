@@ -1547,6 +1547,21 @@ export const changeFederationSchema = z.strictObject({
   enabled: z.boolean(),
   previous: idSchema.nullable(),
 });
+export const personalIdentitySchema = federationStatusSchema
+  .omit({ publicWorkspace: true })
+  .extend({
+    workspaces: z.array(
+      z.object({
+        id: idSchema,
+        name: z.string(),
+        allowed: z.boolean(),
+        available: z.boolean(),
+      }),
+    ),
+  });
+export const changePersonalIdentitySchema = changeFederationSchema.extend({
+  workspaceId: idSchema.optional(),
+});
 
 export const suggestionPolicySchema = z.object({
   mode: z.enum(["disabled", "first-post", "review-all", "immediate"]),

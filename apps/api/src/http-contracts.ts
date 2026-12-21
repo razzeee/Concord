@@ -338,6 +338,12 @@ export const publicContracts: Record<string, HttpContract> = {
   "GET /api/agentsview/access": read(object({ workspaceId: c.idSchema })),
   "POST /api/session/impersonation/stop": response(200, c.sessionSchema),
   "GET /api/account/theme": read(c.accountThemeSchema),
+  "GET /api/account/federation": read(c.personalIdentitySchema),
+  "PUT /api/account/federation": response(
+    200,
+    c.personalIdentitySchema,
+    c.changePersonalIdentitySchema,
+  ),
   "GET /api/account/diff-preferences": read(c.diffPreferencesSchema),
   "PATCH /api/account/diff-preferences": response(
     200,

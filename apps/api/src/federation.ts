@@ -6,14 +6,13 @@ import {
 } from "node:crypto";
 import { isIP } from "node:net";
 import { promisify } from "node:util";
-import { createFederation, importJwk, MemoryKvStore } from "@fedify/fedify";
-import { CryptographicKey, Group } from "@fedify/fedify/vocab";
 import {
   type createDatabase,
   federationHandles as handles,
   publicStoryRevisions as stories,
   publicStoryVisible,
   publicProjectRevisions as projects,
+  users,
   workspaceAvailable,
   workspaces,
 } from "@werkli/database";
@@ -71,31 +70,35 @@ export function federationSettings(
   };
 }
 
-function passphrase(secret: string, workspaceId: string) {
+function passphrase(secret: string, identifier: string) {
   const key = Buffer.from(secret, "base64");
   if (key.length !== 32) throw new Error("Missing encryption key");
-  return createHmac("sha256", key).update(`federation:${workspaceId}`).digest();
+  return createHmac("sha256", key).update(`federation:${identifier}`).digest();
 }
 
-export async function reserveSigningKey(secret: string, workspaceId: string) {
+export async function reserveSigningKey(secret: string, identifier: string) {
   const { privateKey } = await promisify(generateKeyPair)("rsa", {
     modulusLength: 2048,
     privateKeyEncoding: {
       format: "pem",
       type: "pkcs8",
       cipher: "aes-256-cbc",
-      passphrase: passphrase(secret, workspaceId),
+      passphrase: passphrase(secret, identifier),
     },
   });
   return privateKey;
 }
 
-export function registerDiscovery(
+export async function registerDiscovery(
   app: FastifyInstance,
   db: Database,
   settings: ReturnType<typeof federationSettings>,
   secret: string,
 ) {
+  const { createFederation, importJwk, MemoryKvStore } =
+    await import("@fedify/fedify");
+  const { CryptographicKey, Group, Person } =
+    await import("@fedify/fedify/vocab");
   const federation = createFederation<void>({
     kv: new MemoryKvStore(),
     origin: settings.origin,
@@ -103,27 +106,51 @@ export function registerDiscovery(
   const actorPath = "/api/federation/actors/{identifier}";
   federation
     .setActorDispatcher(actorPath, async (ctx, rawIdentifier) => {
-      const parsed = idSchema.safeParse(rawIdentifier);
+      const personal = rawIdentifier.startsWith("person-");
+      const parsed = idSchema.safeParse(
+        personal ? rawIdentifier.slice(7) : rawIdentifier,
+      );
       if (!parsed.success) return null;
-      const identifier = parsed.data.toLowerCase();
-      const [row] = await db
-        .select({
-          name: workspaces.name,
-          handle: handles.handle,
-          encrypted: handles.signingKeyEncrypted,
-        })
-        .from(handles)
-        .innerJoin(workspaces, eq(workspaces.id, handles.workspaceId))
-        .where(
-          and(
-            eq(handles.workspaceId, identifier),
-            eq(handles.origin, settings.origin),
-            eq(handles.enabled, true),
-            isNull(workspaces.archivedAt),
-            workspaceAvailable(workspaces.id),
-          ),
-        );
-      if (!row || !(await workspaceIsPublic(db, identifier))) return null;
+      const uuid = parsed.data.toLowerCase();
+      const identifier = personal ? `person-${uuid}` : uuid;
+      const active = and(
+        eq(handles.origin, settings.origin),
+        eq(handles.enabled, true),
+      );
+      const [row] = personal
+        ? await db
+            .select({
+              name: users.name,
+              handle: handles.handle,
+              encrypted: handles.signingKeyEncrypted,
+            })
+            .from(handles)
+            .innerJoin(users, eq(users.id, handles.userId))
+            .where(
+              and(
+                active,
+                eq(handles.personalActorId, uuid),
+                isNull(users.deactivatedAt),
+              ),
+            )
+        : await db
+            .select({
+              name: workspaces.name,
+              handle: handles.handle,
+              encrypted: handles.signingKeyEncrypted,
+            })
+            .from(handles)
+            .innerJoin(workspaces, eq(workspaces.id, handles.workspaceId))
+            .where(
+              and(
+                eq(handles.workspaceId, uuid),
+                active,
+                isNull(workspaces.archivedAt),
+                workspaceAvailable(workspaces.id),
+              ),
+            );
+      if (!row || (!personal && !(await workspaceIsPublic(db, uuid))))
+        return null;
       const id = ctx.getActorUri(identifier);
       try {
         const key = createPrivateKey({
@@ -134,7 +161,8 @@ export function registerDiscovery(
           { ...createPublicKey(key).export({ format: "jwk" }), alg: "RS256" },
           "public",
         );
-        return new Group({
+        const Actor = personal ? Person : Group;
+        return new Actor({
           id,
           name: row.name,
           preferredUsername: row.handle,
@@ -151,10 +179,10 @@ export function registerDiscovery(
     })
     .mapHandle(async (_, username) => {
       const [row] = await db
-        .select({ id: handles.workspaceId })
+        .select({ id: handles.workspaceId, person: handles.personalActorId })
         .from(handles)
         .where(eq(handles.handle, username));
-      return row?.id ?? null;
+      return row?.person ? `person-${row.person}` : (row?.id ?? null);
     });
   async function discover(request: FastifyRequest, reply: FastifyReply) {
     reply.header("Cache-Control", "no-store");
