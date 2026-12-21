@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loadWorkspaceMembership } from "@werkli/auth";
+import { availableComment } from "@werkli/auth/federation";
 import { decideWorkspaceAction } from "@werkli/policy";
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { parseFragment } from "parse5";
@@ -40,18 +41,6 @@ export function replyActivity(uri: z.ZodString) {
   });
 }
 
-export function availableComment() {
-  return sql`(${comments.postId} is null or (
-    exists (select from federated_stories p where p.id = ${comments.postId} and p.retired_at is null)
-    and not exists (
-      select from federation_blocks b
-      where (b.workspace_id is null or b.workspace_id = ${comments.workspaceId})
-        and ((b.kind = 'actor' and b.target = ${comments.remoteActor})
-          or (b.kind = 'domain' and b.target = split_part(${comments.remoteActor}, '/', 3)))
-    )
-  ))`;
-}
-
 type Database = ReturnType<typeof createDatabase>["db"];
 
 export async function receiveReply(
@@ -59,6 +48,7 @@ export async function receiveReply(
   workspaceId: string,
   origin: string,
   activity: z.infer<ReturnType<typeof replyActivity>>,
+  remoteInbox: string,
 ) {
   const { actor, object: note } = activity;
   if (
@@ -233,6 +223,7 @@ export async function receiveReply(
         activityUri: activity.id,
         objectUri: note.id,
         remoteActor: actor,
+        remoteInbox,
         text,
         status:
           rule.change.policy === "immediate" || trusted

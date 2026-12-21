@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { loadWorkspaceMembership } from "@werkli/auth";
 import { decideWorkspaceAction } from "@werkli/policy";
-import { availableComment } from "./remote-replies.js";
+import { availableComment, answerContext } from "@werkli/auth/federation";
 import type { federationSettings } from "./federation.js";
 import {
   idSchema,
@@ -14,6 +14,7 @@ import {
   publicStoryRevisions as revisions,
   publicStoryVisible,
   storyComments as comments,
+  storyReplyDeliveries as deliveries,
   commentDecisions as decisions,
   federationHandles as handles,
   users,
@@ -23,12 +24,18 @@ import {
 type Database = ReturnType<typeof createDatabase>["db"];
 type Reader = Pick<Database, "select">;
 
+const commentAuthor = sql<string>`coalesce(${comments.remoteActor},
+  case when ${comments.personalActor} is not null and ${users.deletedAt} is null then
+    (select '@'||handle||'@'||split_part(origin,'/',3) from federation_handles where user_id=${comments.authorId})
+  end,${users.name})`;
+
 export async function visibleComments(db: Reader, storyId: string) {
   const rows = await db
     .select({
       id: comments.id,
       replyTo: comments.replyTo,
-      author: sql<string>`coalesce(${comments.remoteActor},${users.name})`,
+      author: commentAuthor,
+      personal: sql<boolean>`${comments.personalActor} is not null`,
       remoteRevision: sql<
         string | null
       >`case when ${comments.remoteActor} is not null then ${comments.revision} end`,
@@ -48,12 +55,12 @@ export async function visibleComments(db: Reader, storyId: string) {
     )
     .orderBy(comments.createdAt, comments.id);
   const visible = new Set(rows.map((row) => row.id));
-  return rows.map((row) => ({
+  return rows.map(({ personal, ...row }) => ({
     ...row,
     replyTo: row.replyTo && visible.has(row.replyTo) ? row.replyTo : undefined,
     remoteRevision: row.remoteRevision ?? undefined,
     author:
-      !row.remoteRevision && row.author.includes("@")
+      !personal && !row.remoteRevision && row.author.includes("@")
         ? "Participant"
         : row.author,
     createdAt: row.createdAt.toISOString(),
@@ -253,10 +260,39 @@ export function registerDiscussions(
           });
           return { status: 204 };
         }
-        if (operation === "post") {
+        const input =
+          operation === "post"
+            ? postCommentSchema.parse(request.body)
+            : undefined;
+        const context =
+          (!input || input.publish) &&
+          !blocked &&
+          !locked &&
+          policy !== "disabled" &&
+          settings.operatorEnabled &&
+          settings.originReady &&
+          settings.trusted(request)
+            ? await answerContext(
+                tx,
+                settings.origin,
+                workspaceId,
+                storyId,
+                user.id,
+                decideWorkspaceAction,
+              )
+            : undefined;
+        if (input) {
           if (policy === "disabled" || locked || blocked)
             return { status: 403 };
-          const { text, replyTo } = postCommentSchema.parse(request.body);
+          const { text, replyTo, publish } = input;
+          if (
+            publish &&
+            (!context ||
+              context.identity !== publish.identity ||
+              context.post.uri !== publish.post ||
+              (replyTo && !context.thread.some((row) => row.id === replyTo)))
+          )
+            return { status: 409 };
           if (replyTo) {
             const [parent] = await tx
               .select({ id: comments.id })
@@ -283,27 +319,95 @@ export function registerDiscussions(
                       eq(comments.authorId, user.id),
                       eq(comments.reviewed, true),
                       eq(comments.status, "approved"),
+                      availableComment(),
                     ),
                   )
                   .limit(1)
               : [];
           const approved = policy === "immediate" || !!trusted;
-          await tx.insert(comments).values({
-            replyTo,
-            workspaceId,
-            storyId,
-            revision: story.revision,
-            authorId: user.id,
-            text,
-            status: approved ? "approved" : "pending",
-          });
+          const objectUri =
+            publish && context
+              ? `${context.actor}/replies/${publish.id}`
+              : undefined;
+          const [inserted] = await tx
+            .insert(comments)
+            .values({
+              ...(publish && context
+                ? {
+                    id: publish.id,
+                    objectUri,
+                    activityUri: `${objectUri}/create`,
+                    postId: context.post.id,
+                    personalActor: context.actor,
+                    grantId: context.person.grant,
+                  }
+                : {}),
+              replyTo,
+              workspaceId,
+              storyId,
+              revision: story.revision,
+              authorId: user.id,
+              text,
+              status: approved ? "approved" : "pending",
+            })
+            .onConflictDoNothing()
+            .returning({ id: comments.id });
+          if (publish && context) {
+            if (!inserted) {
+              const [existing] = await tx
+                .select()
+                .from(comments)
+                .where(eq(comments.id, publish.id));
+              if (
+                !existing ||
+                existing.authorId !== user.id ||
+                existing.postId !== context.post.id ||
+                existing.text !== text ||
+                existing.replyTo !== (replyTo ?? null) ||
+                existing.grantId !== context.person.grant
+              )
+                return { status: 409 };
+              return {
+                status: 201,
+                body: { approved: existing.status === "approved" },
+              };
+            }
+            if (!context.recipients.size)
+              context.recipients.set(context.post.actor, null);
+            await tx
+              .insert(deliveries)
+              .values(
+                [...context.recipients].map(([actor, inbox]) => ({
+                  commentId: inserted.id,
+                  actor,
+                  inbox,
+                })),
+              );
+          }
           return { status: 201, body: { approved } };
         }
+        const outgoing = await tx
+          .select({
+            id: comments.id,
+            text: comments.text,
+            status: sql<string>`case
+            when ${comments.status}='hidden' or bool_or(${deliveries.status}='cancelled') then 'cancelled'
+            when ${comments.status}='pending' then 'review'
+            when bool_or(${deliveries.status}='retrying') then 'retrying'
+            when bool_or(${deliveries.status}='pending') then 'pending'
+            when bool_and(${deliveries.inbox} is null) then 'published'
+            else 'sent' end`,
+          })
+          .from(comments)
+          .innerJoin(deliveries, eq(deliveries.commentId, comments.id))
+          .where(and(thread, eq(comments.authorId, user.id)))
+          .groupBy(comments.id)
+          .orderBy(desc(comments.createdAt));
         const queue = moderator
           ? await tx
               .select({
                 id: comments.id,
-                author: sql<string>`coalesce(${comments.remoteActor},${users.name})`,
+                author: commentAuthor,
                 authorId: comments.authorId,
                 text: comments.text,
                 status: comments.status,
@@ -329,6 +433,15 @@ export function registerDiscussions(
           status: 200,
           body: {
             title: story.title,
+            publicSend: context
+              ? {
+                  post: context.post.uri,
+                  identity: context.identity,
+                  audience: "Public",
+                  parents: context.thread.map((row) => row.id),
+                }
+              : undefined,
+            outgoing: outgoing.length ? outgoing : undefined,
             policy,
             locked,
             blocked,

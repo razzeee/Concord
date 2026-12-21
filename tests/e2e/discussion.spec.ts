@@ -1,5 +1,113 @@
 import { expect, test } from "@playwright/test";
 
+test("send a public answer only to a federated parent and follow delivery", async ({
+  page,
+}) => {
+  const id = "20000000-0000-4000-8000-000000000001";
+  const local = {
+    id: "20000000-0000-4000-8000-000000000002",
+    author: "Sam",
+    text: "What about vouchers?",
+    createdAt: "2026-12-14T12:00:00Z",
+  };
+  const remote = {
+    ...local,
+    id: "20000000-0000-4000-8000-000000000003",
+    author: "https://peer.example/users/ada",
+    text: "Can I pay by card?",
+  };
+  const identity = "@jo@social.example.test";
+  const post = "https://social.example.test/stories/checkout";
+  const text = "Yes, we accept debit and credit cards.";
+  let status = "pending";
+  let sent = "";
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => {
+      const request = route.request();
+      if (request.url().endsWith("/api/session"))
+        return route.fulfill({
+          json: {
+            user: {
+              id,
+              name: "Jo",
+              email: "jo@example.test",
+              themePreference: "system",
+              isAdministrator: false,
+            },
+            impersonation: null,
+          },
+        });
+      if (!request.url().endsWith(`/api/discussions/${id}`))
+        return route.fulfill({ json: [] });
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        expect(body).toEqual({
+          text,
+          replyTo: remote.id,
+          publish: {
+            identity,
+            post,
+            audience: "Public",
+            id: expect.any(String),
+          },
+        });
+        sent = body.publish.id;
+        return route.fulfill({ status: 201, json: { approved: true } });
+      }
+      return route.fulfill({
+        json: {
+          title: "Checkout",
+          locked: false,
+          blocked: false,
+          policy: "immediate",
+          moderation: null,
+          publicSend: {
+            identity,
+            post,
+            audience: "Public",
+            parents: [remote.id],
+          },
+          comments: [
+            local,
+            remote,
+            ...(sent
+              ? [
+                  {
+                    ...local,
+                    id: sent,
+                    text,
+                    author: identity,
+                    replyTo: remote.id,
+                  },
+                ]
+              : []),
+          ],
+          outgoing: sent ? [{ id: sent, text, status }] : [],
+        },
+      });
+    },
+  );
+  await page.goto(`/discussion/${id}`);
+  const send = page.getByRole("button", { name: "Send publicly" });
+  const reply = page.getByRole("button", { name: "Reply", exact: true });
+  await reply.first().click();
+  await expect(send).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancel reply" }).click();
+  await reply.last().click();
+  await page.getByLabel("Your comment").fill(text);
+  await expect(page.getByText(identity, { exact: false })).toBeVisible();
+  await send.press("Enter");
+  await expect(page.getByText("Public delivery pending")).toBeVisible();
+  status = "retrying";
+  await expect(
+    page.getByText("Delivery failed. Retrying automatically."),
+  ).toBeVisible();
+  status = "sent";
+  await expect(page.getByText("Public reply sent")).toBeVisible();
+  await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+});
+
 test("review remote replies separately and report a published reply privately", async ({
   page,
   context,

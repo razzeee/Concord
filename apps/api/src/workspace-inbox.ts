@@ -132,7 +132,13 @@ export async function registerWorkspaceInbox(
         if (parsed.data.type === "Create")
           return reply
             .code(
-              await receiveReply(db, workspaceId, settings.origin, parsed.data),
+              await receiveReply(
+                db,
+                workspaceId,
+                settings.origin,
+                parsed.data,
+                destination,
+              ),
             )
             .send();
         const active = parsed.data.type === "Follow";

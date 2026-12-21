@@ -26,6 +26,7 @@ import {
 import {
   deliverWorkspaceAcceptance,
   deliverStory,
+  deliverStoryReply,
   deliverStoryRemoval,
 } from "@werkli/auth/federation";
 import { decideWorkspaceAction } from "@werkli/policy";
@@ -8012,6 +8013,332 @@ integration("walking-skeleton API", () => {
       delivery: { pending: 1, retrying: 0, sent: 0, cancelled: 0 },
     });
     expect(deliveries).toEqual([]);
+  });
+
+  test("a local author explicitly sends one approved nested answer to the remote participant", async () => {
+    const {
+      server,
+      admin,
+      publication,
+      object,
+      send,
+      actor,
+      share,
+      approve,
+      deliveries,
+      webOrigin,
+      secret,
+      lookup,
+      peer,
+      key,
+      follow,
+      base,
+      setPause,
+    } = await followedWorkspace();
+    const url = `/api/discussions/${publication.id}`;
+    const read = async () =>
+      (await server.inject({ url, headers: admin })).json();
+    const moderate = async (change: object) => {
+      expect(
+        (
+          await server.inject({
+            url: `${url}/moderation`,
+            method: "POST",
+            headers: admin,
+            payload: {
+              version: (await read()).moderation.version,
+              change,
+              reason: "Discussion rules",
+            },
+          })
+        ).statusCode,
+      ).toBe(204);
+    };
+    const post = (payload: object) =>
+      server.inject({ url, method: "POST", headers: admin, payload });
+    const identity = async (previous: string | null, enabled = true) =>
+      (
+        await server.inject({
+          method: "PUT",
+          url: "/api/account/federation",
+          headers: admin,
+          payload: {
+            handle: "author",
+            previous,
+            enabled,
+            ...(previous ? { workspaceId: object.split("/").at(-1) } : {}),
+          },
+        })
+      ).json();
+    await moderate({ action: "policy", policy: "immediate" });
+    await moderate({ action: "remote-policy", policy: "immediate" });
+    await post({ text: "Earlier local comment" });
+    const grant = await identity((await identity(null)).version);
+    expect((await read()).publicSend).toBeUndefined();
+    const other = "https://peer.example/users/jo";
+    peer.mockResolvedValueOnce(
+      Response.json({
+        id: other,
+        inbox: `${other}/inbox`,
+        type: "Person",
+        publicKey: { ...key, id: `${other}#main-key`, owner: other },
+      }),
+    );
+    const unrelated = { ...follow, id: `${other}/follow`, actor: other };
+    expect((await send(unrelated, unrelated, other)).statusCode).toBe(202);
+    expect((await approve((await share()).approval)).statusCode).toBe(200);
+    const { publicSend, comments } = await read();
+    expect(publicSend).toMatchObject({
+      identity: "@author@social.example.test",
+      audience: "Public",
+      parents: [],
+    });
+    const publish = {
+      identity: publicSend.identity,
+      audience: "Public",
+      post: publicSend.post,
+      id: crypto.randomUUID(),
+    };
+    expect(
+      (await post({ text: "Private parent", replyTo: comments[0].id, publish }))
+        .statusCode,
+    ).toBe(409);
+    const to = ["https://www.w3.org/ns/activitystreams#Public"];
+    const remote = `${actor}/notes/1`;
+    expect(
+      (
+        await send({
+          type: "Create",
+          id: `${remote}/create`,
+          actor,
+          to,
+          object: {
+            type: "Note",
+            id: remote,
+            attributedTo: actor,
+            inReplyTo: publish.post,
+            to,
+            content: "Can I pay by card?",
+          },
+        })
+      ).statusCode,
+    ).toBe(202);
+    const [replyTo] = (await read()).publicSend.parents;
+    expect(replyTo).toBeTruthy();
+    await moderate({ action: "policy", policy: "review-all" });
+    const answer = { text: "Yes <debit> & credit", replyTo, publish };
+    expect((await post(answer)).json()).toEqual({ approved: false });
+    expect((await post(answer)).statusCode).toBe(201);
+    const deliver = () =>
+      deliverStoryReply(
+        database.db,
+        webOrigin,
+        secret,
+        decideWorkspaceAction,
+        lookup,
+      );
+    await deliver();
+    expect(deliveries).toHaveLength(0);
+    await moderate({ action: "approve", commentId: publish.id });
+    expect((await read()).outgoing).toMatchObject([{ status: "pending" }]);
+    await deliver();
+    expect((await read()).outgoing).toMatchObject([{ status: "retrying" }]);
+    await vi.waitFor(
+      async () => {
+        await deliver();
+        expect(deliveries).toHaveLength(2);
+      },
+      { timeout: 4000, interval: 250 },
+    );
+    const [first, second] = await Promise.all(
+      deliveries.map((request) => request.json()),
+    );
+    expect(first).toEqual(second);
+    expect(first).toMatchObject({
+      type: "Create",
+      actor: expect.stringContaining(
+        `${webOrigin}/api/federation/actors/person-`,
+      ),
+      to,
+      cc: expect.arrayContaining([actor]),
+      object: {
+        type: "Note",
+        attributedTo: first.actor,
+        inReplyTo: remote,
+        to,
+        cc: expect.arrayContaining([actor]),
+        tag: expect.arrayContaining([{ type: "Mention", href: actor }]),
+        content: "<p>Yes &lt;debit&gt; &amp; credit</p>",
+      },
+    });
+    expect(deliveries[0]!.headers.get("signature")).toContain(first.actor);
+    expect((await read()).outgoing).toMatchObject([{ status: "sent" }]);
+    expect((await read()).comments).toHaveLength(3);
+    expect((await read()).comments.at(-1)).toMatchObject({
+      author: publish.identity,
+      replyTo,
+    });
+    await moderate({ action: "policy", policy: "immediate" });
+    const queue = async () => {
+      const id = crypto.randomUUID();
+      expect(
+        (await post({ ...answer, publish: { ...publish, id } })).statusCode,
+      ).toBe(201);
+      return id;
+    };
+    await queue();
+    await moderate({ action: "lock" });
+    await deliver();
+    await moderate({ action: "unlock" });
+    await queue();
+    await setPause(true);
+    await setPause(false);
+    await deliver();
+    await queue();
+    const endpoint = `${base}/federation/blocks`;
+    for (const blocked of [true, false]) {
+      const { version: previous } = (
+        await server.inject({ url: endpoint, headers: admin })
+      ).json();
+      expect(
+        (
+          await server.inject({
+            url: endpoint,
+            headers: admin,
+            method: "PUT",
+            payload: {
+              previous,
+              kind: "actor",
+              target: actor,
+              blocked,
+              reason: "Spam",
+            },
+          })
+        ).statusCode,
+      ).toBe(200);
+      await deliver();
+    }
+    await queue();
+    await identity(grant.version, false);
+    await deliver();
+    expect(deliveries).toHaveLength(2);
+    expect(
+      peer.mock.calls.filter(
+        ([url, init]) => url === `${other}/inbox` && init?.method === "POST",
+      ),
+    ).toHaveLength(0);
+    expect(
+      (await read()).outgoing.map((row: { status: string }) => row.status),
+    ).toEqual(["cancelled", "cancelled", "cancelled", "cancelled", "sent"]);
+    expect((await read()).publicSend).toBeUndefined();
+  });
+
+  test("a local author can address the shared Story until membership ends", async () => {
+    const {
+      admin,
+      headers,
+      base,
+      object,
+      server,
+      publication,
+      parent,
+      actor,
+      send,
+      reply,
+      deliveries,
+      webOrigin,
+      secret,
+      lookup,
+    } = await sharedDiscussion();
+    const visitor = { ...admin, cookie: await signIn("visitor@example.com") };
+    const member = await app.inject({
+      method: "POST",
+      url: `${base}/members`,
+      headers,
+      payload: { email: "visitor@example.com", roles: ["viewer"] },
+    });
+    expect(member.statusCode).toBe(201);
+    const identity = async (previous: string | null) =>
+      (
+        await server.inject({
+          method: "PUT",
+          url: "/api/account/federation",
+          headers: visitor,
+          payload: {
+            handle: "author",
+            previous,
+            enabled: true,
+            ...(previous ? { workspaceId: object.split("/").at(-1) } : {}),
+          },
+        })
+      ).json();
+    const url = `/api/discussions/${publication.id}`;
+    const read = async (headers = visitor) =>
+      (await server.inject({ url, headers })).json();
+    const version = (await read(admin)).moderation.version;
+    expect(
+      (
+        await server.inject({
+          method: "POST",
+          url: `${url}/moderation`,
+          headers: admin,
+          payload: {
+            version,
+            change: { action: "policy", policy: "immediate" },
+            reason: "Open discussion",
+          },
+        })
+      ).statusCode,
+    ).toBe(204);
+    const person = await identity(null);
+    expect((await read()).publicSend).toBeUndefined();
+    await identity(person.version);
+    await send(reply("Can I use a gift card?"));
+    const publish = () =>
+      server.inject({
+        method: "POST",
+        url,
+        headers: visitor,
+        payload: {
+          text: "We accept gift cards",
+          publish: {
+            id: crypto.randomUUID(),
+            post: parent,
+            identity: "@author@social.example.test",
+            audience: "Public",
+          },
+        },
+      });
+    expect((await publish()).statusCode).toBe(201);
+    const deliver = () =>
+      deliverStoryReply(
+        database.db,
+        webOrigin,
+        secret,
+        decideWorkspaceAction,
+        lookup,
+      );
+    await deliver();
+    expect(await deliveries[1]!.json()).toMatchObject({
+      object: {
+        inReplyTo: parent,
+        cc: expect.arrayContaining([actor, object]),
+      },
+    });
+    expect((await publish()).statusCode).toBe(201);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${base}/members/${member.json().id}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
+    await deliver();
+    expect(deliveries).toHaveLength(2);
+    expect((await read()).publicSend).toBeUndefined();
+    expect((await publish()).statusCode).toBe(409);
   });
 
   test("signed public replies enter a separate workspace review queue", async () => {

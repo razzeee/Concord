@@ -1761,7 +1761,13 @@ export const commentPolicySchema = z.enum([
   "review-all",
   "immediate",
 ]);
+const publicAnswerSchema = z.strictObject({
+  identity: z.string(),
+  audience: z.literal("Public"),
+  post: z.string().url(),
+});
 export const postCommentSchema = z.strictObject({
+  publish: publicAnswerSchema.extend({ id: idSchema }).optional(),
   replyTo: idSchema.optional(),
   text: z.string().trim().min(1).max(4000),
 });
@@ -1791,6 +1797,25 @@ export const storyCommentSchema = z.object({
 export const commentStatusSchema = z.enum(["pending", "approved", "hidden"]);
 export type CommentStatus = z.infer<typeof commentStatusSchema>;
 export const discussionSchema = z.object({
+  publicSend: publicAnswerSchema
+    .extend({ parents: idSchema.array() })
+    .optional(),
+  outgoing: z
+    .array(
+      z.object({
+        id: idSchema,
+        text: z.string(),
+        status: z.enum([
+          "review",
+          "pending",
+          "retrying",
+          "sent",
+          "published",
+          "cancelled",
+        ]),
+      }),
+    )
+    .optional(),
   title: z.string(),
   policy: commentPolicySchema,
   locked: z.boolean(),

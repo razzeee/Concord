@@ -8,10 +8,10 @@
 
 **Classification:** local-acceptance
 
-**Status:** ready-for-agent
+**Status:** completed
 
 Follow the [local acceptance requirements](../spec.md#local-acceptance). Test observable behavior through the API and worker with disposable PostgreSQL and a controlled peer. Cover changed views in Playwright on desktop and narrow screens.
 
-- [ ] Keep ordinary comments local. Offer a separate explicit public send showing the enabled Personal identity and audience only for shared Stories and visible federated parents. Never export past comments or local-only parents.
-- [ ] Send the approved reply with the immediate parent URI, mention and participant addressing. Verify the controlled peer receives a nested reply and unrelated workspace followers receive nothing.
-- [ ] Apply normal posting and moderation rules. Recheck consent, locks, permissions and blocks before delivery and retry. Show pending, failed and successful states without duplicating comments.
+- [x] Keep ordinary comments local. Offer a separate explicit public send showing the enabled Personal identity and audience only for shared Stories and visible federated parents. Never export past comments or local-only parents.
+- [x] Send the approved reply with the immediate parent URI, mention and participant addressing. Verify the controlled peer receives a nested reply and unrelated workspace followers receive nothing.
+- [x] Apply normal posting and moderation rules. Recheck consent, locks, permissions and blocks before delivery and retry. Show pending, failed and successful states without duplicating comments.

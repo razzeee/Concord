@@ -842,6 +842,9 @@ export const storyComments = pgTable(
       .references(() => publicStoryRevisions.id, { onDelete: "cascade" }),
     authorId: uuid("author_id").references(() => users.id),
     remoteActor: text("remote_actor"),
+    remoteInbox: text("remote_inbox"),
+    personalActor: text("personal_actor"),
+    grantId: uuid("grant_id"),
     objectUri: text("object_uri").unique(),
     activityUri: text("activity_uri").unique(),
     postId: uuid("post_id").references(() => federatedStories.id, {
@@ -856,6 +859,26 @@ export const storyComments = pgTable(
   },
   (t) => [index("story_comments_thread").on(t.storyId, t.createdAt)],
 );
+export const storyReplyDeliveries = pgTable(
+  "story_reply_deliveries",
+  {
+    commentId: uuid("comment_id")
+      .notNull()
+      .references(() => storyComments.id, { onDelete: "cascade" }),
+    actor: text("actor").notNull(),
+    inbox: text("inbox"),
+    status: text("status")
+      .$type<"pending" | "retrying" | "sent" | "cancelled">()
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttempt: timestamp("next_attempt", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.commentId, t.actor] })],
+);
+
 export const commentDecisions = pgTable(
   "comment_decisions",
   {
