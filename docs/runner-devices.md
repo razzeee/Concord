@@ -34,7 +34,9 @@ node scripts/personal-runner.mjs upgrade /path/to/release.mjs
 node scripts/personal-runner.mjs connect RUNNER_ID
 ```
 
-The CLI verifies the signature before it runs the staged script with `--version`. It replaces the installed file in one rename only if the new Linux Personal runner starts, speaks the installed protocol and passes the version checks. If an interruption leaves `scripts/.personal-runner-next.mjs`, confirm no upgrade is running before removing that file. After a rejection, reconnect with the existing CLI. To undo a completed upgrade, stop the CLI, restore the saved script and any previous pin, then reconnect with the same device ID.
+The CLI verifies the signature before it runs the staged script with `--version`. It replaces the installed file in one rename only if the new Linux Personal runner starts, speaks the installed protocol and passes the version checks. If an interruption leaves `scripts/.personal-runner-next.mjs`, confirm no upgrade is running before removing that file. After a rejection, reconnect with the existing CLI.
+
+To roll back to version 2, stop the CLI and restore the saved script and previous pin. Reconnect only devices paired before the upgrade, using their original IDs. For devices paired with version 3, keep the `werkli/runners` directory and keyring entries intact. Reconnect them with version 3 or later when the matching server is available.
 
 ## Limit new work
 

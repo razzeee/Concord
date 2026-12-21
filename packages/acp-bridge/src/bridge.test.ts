@@ -13,6 +13,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { createAcpBridge } from "./bridge.js";
 import { consumeSseStream } from "./werkli-client.js";
 import { parseBridgeConfig } from "./config.js";
+import { stripWorktreePaths } from "./paths.js";
 
 test("delivers split UTF-8 events with CR and CRLF delimiters in order", async () => {
   const bytes = new TextEncoder().encode(
@@ -764,6 +765,67 @@ describe("ACP session/list", () => {
 });
 
 describe("ACP session/load replay, live SSE streaming, and path stripping", () => {
+  test.each(["werkli", "concord"])(
+    "strips only complete local %s worktree paths",
+    (prefix) => {
+      const root = `/${prefix}-worktrees/demo`;
+      const checkout = `${root}/threads/task/worktree`;
+      const text = [
+        `https://docs.example${root}/barely.txt`,
+        `https://docs.example/O'Neil${checkout}/README`,
+        `${root}/barely.txt`,
+        `${root}/bare,backup.txt`,
+        `${checkout}.json`,
+        `${checkout}[1].json`,
+        `${checkout}'s-copy.json`,
+        `${checkout}].json`,
+        `${checkout}).txt`,
+        `${checkout}:2026.json`,
+        `${checkout})[1].json`,
+      ].join(" ");
+      const context = { workspaceId: "demo", threadId: "task" };
+      expect(
+        stripWorktreePaths(
+          `[root](${checkout})[docs](https://docs.example)`,
+          context,
+        ),
+      ).toBe("[root](.)[docs](https://docs.example)");
+      expect(
+        stripWorktreePaths(
+          JSON.stringify({ cwd: checkout, ok: true }),
+          context,
+        ),
+      ).toBe('{"cwd":".","ok":true}');
+      expect(
+        stripWorktreePaths(
+          `|[docs](https://docs.example)|${checkout}/README|`,
+          context,
+        ),
+      ).toBe("|[docs](https://docs.example)|README|");
+      expect(
+        stripWorktreePaths(
+          `[docs](https://docs.example)![plot](${checkout}/plot.png)`,
+          context,
+        ),
+      ).toBe("[docs](https://docs.example)![plot](plot.png)");
+      expect(
+        stripWorktreePaths(
+          `[docs](https://docs.example)[file](${checkout}/README) in ${checkout}.`,
+          context,
+        ),
+      ).toBe("[docs](https://docs.example)[file](README) in ..");
+      expect(
+        stripWorktreePaths(
+          `${text} ${root}/bare/HEAD ${checkout}/src/a.ts`,
+          context,
+        ),
+      ).toBe(`${text} HEAD src/a.ts`);
+      expect(
+        stripWorktreePaths(text, { ...context, knownPrefixes: [checkout] }),
+      ).toBe(text);
+    },
+  );
+
   const servers: FakeWerkliServer[] = [];
   afterEach(async () => {
     while (servers.length > 0) {

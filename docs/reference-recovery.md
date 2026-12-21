@@ -221,15 +221,25 @@ docker compose run --rm --no-deps api node packages/database/dist/migrate.js
 
 If the migration fails or a journal, revision or artifact differs, stop the
 candidate. Save its logs and volumes. Follow the [restore drill](#restore-drill)
-with a fresh project and the pre-upgrade bundle. Start the previous release
-against the restored stores. Never point the old API at the migrated database.
+with a fresh project and the pre-upgrade bundle. Keep the previous worker
+stopped until you reconcile Forgejo. Never point the old API at the migrated database.
 If anyone wrote data after backup, keep both projects offline until you have
 accounted for those changes and any external effects.
+
+Before restarting the previous worker, check for Forgejo repositories created
+after the backup. Compare the repository IDs, owners and exact
+`werkli-workspace:<workspace ID>:<kind>` descriptions with the restored
+workspace records. The old worker treats a Werkli marker as a name conflict
+and can create a second repository. If the restored records lack a repository,
+keep provisioning paused. Resume that job only on a compatible Werkli release
+with its matching database schema. Verify that it reused the original
+repository ID before reopening access.
 
 On either path, restore optional services and check runner receipts first.
 For command guests, complete the [offline journal check](runner-host.md#upgrade-or-restore)
 before starting the runner.
-Start the application behind the traffic block. Use the published `WEB_PORT`
+Start the application behind the traffic block. On rollback, use the previous
+release with the restored stores. Use the published `WEB_PORT`
 from the deployment environment. The web health check probes API liveness,
 so also check the web page and API readiness through Nginx.
 
