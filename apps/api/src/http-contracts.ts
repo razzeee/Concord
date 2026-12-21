@@ -798,6 +798,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.changeFederationBlockSchema,
   ),
   "GET /federation": read(c.federationStatusSchema),
+  "GET /federation/stories/:storyId": read(c.storyShareSchema),
+  "POST /federation/stories/:storyId": response(
+    200,
+    c.storyShareSchema,
+    c.approveStoryShareSchema,
+  ),
   "PUT /federation": response(
     200,
     c.federationStatusSchema,

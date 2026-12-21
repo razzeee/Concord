@@ -15,9 +15,14 @@ import {
   registerDiscovery,
   reserveSigningKey,
 } from "./federation.js";
-import { visibleProject, workspaceIsPublic } from "@werkli/auth/federation";
+import {
+  eligibleWorkspaceFollow,
+  visibleProject,
+  workspaceIsPublic,
+} from "@werkli/auth/federation";
 import {
   changeFederationSchema,
+  approveStoryShareSchema,
   changeFederationBlockSchema,
   changePersonalIdentitySchema,
   workspaceLookupSchema,
@@ -31,6 +36,8 @@ import {
 } from "./federation-blocks.js";
 import {
   federationHandles,
+  federatedStories,
+  storyDeliveries,
   federationConsents,
   remoteWorkspaceFollows as follows,
   remoteStories,
@@ -51,6 +58,7 @@ import {
   suggestionRetryRequestId,
 } from "./suggestion-publication.js";
 import { projectSummary, registerPublicProjects } from "./public-projects.js";
+import { publicStoryRevisionPath } from "./public-pages.js";
 import {
   registerPublicStories,
   summary as publicStorySummary,
@@ -809,6 +817,7 @@ export async function createApp(options: AppOptions) {
         (!isRead && routeUrl.startsWith("/api/account/")) ||
         routeUrl.endsWith("/git-forge/personal") ||
         routeUrl.endsWith("/federation/blocks") ||
+        routeUrl.includes("/federation/stories/") ||
         (!isRead && routeUrl.endsWith("/federation")) ||
         routeUrl.endsWith("/schedules/:scheduleId/webhook") ||
         (!isRead &&
@@ -863,6 +872,7 @@ export async function createApp(options: AppOptions) {
     app.setErrorHandler((error, request, reply) => {
       const privateParticipation =
         request.routeOptions.url?.endsWith("/federation/blocks") ||
+        request.routeOptions.url?.includes("/federation/stories/") ||
         request.routeOptions.url?.startsWith("/api/account/federation") ||
         request.routeOptions.url ===
           "/api/workspaces/:workspaceId/federation" ||
@@ -7823,6 +7833,156 @@ export async function createApp(options: AppOptions) {
       });
     }
     app.get(federationPath, federationStatus);
+    const sharePath = `${federationPath}/stories/:storyId`;
+    app.get(sharePath, storyShare);
+    app.post(sharePath, storyShare);
+    async function storyShare(request: FastifyRequest, reply: FastifyReply) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const params = request.params as { workspaceId: string; storyId: string };
+      const workspaceId = idSchema.parse(params.workspaceId).toLowerCase();
+      const storyId = idSchema.parse(params.storyId).toLowerCase();
+      const change =
+        request.method === "POST"
+          ? approveStoryShareSchema.parse(request.body)
+          : null;
+      return db.transaction(async (tx) => {
+        if (change)
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+        await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup", {
+          indexedRead: true,
+          forShare: !!change,
+        });
+        if (
+          !settings.operatorEnabled ||
+          !settings.originReady ||
+          !settings.trusted(request)
+        )
+          throw new HttpError(
+            403,
+            "federation_disabled",
+            "Federation is unavailable.",
+          );
+        const [row] = await tx
+          .select({
+            revision: publications.id,
+            document: publications.document,
+            handle: federationHandles.handle,
+            version: federationHandles.version,
+          })
+          .from(publications)
+          .innerJoin(
+            federationHandles,
+            eq(federationHandles.workspaceId, publications.workspaceId),
+          )
+          .where(
+            and(
+              eq(publications.workspaceId, workspaceId),
+              eq(publications.storyId, storyId),
+              publicStoryVisible(),
+              eq(federationHandles.enabled, true),
+              eq(federationHandles.origin, settings.origin),
+            ),
+          )
+          .orderBy(desc(publications.sequence))
+          .limit(1)
+          .for("share");
+        if (!row)
+          throw new HttpError(
+            404,
+            "not_found",
+            "This public story is unavailable.",
+          );
+        const fields = {
+          actor: `${settings.origin}/api/federation/actors/${workspaceId}`,
+          handle: `@${row.handle}@${settings.domain}`,
+          title: row.document.title,
+          summary: Array.from(row.document.text.trim().split(/\r?\n/)[0] ?? "")
+            .slice(0, 280)
+            .join(""),
+          permalink:
+            settings.origin + publicStoryRevisionPath(storyId, row.revision),
+          audience: "Public" as const,
+        };
+        const approval = createHash("sha256")
+          .update(JSON.stringify([user.id, row.version, fields]))
+          .digest("hex");
+        const [existing] = await tx
+          .select()
+          .from(federatedStories)
+          .where(
+            and(
+              eq(federatedStories.storyId, storyId),
+              isNull(federatedStories.retiredAt),
+            ),
+          );
+        let post = existing;
+        if (change) {
+          if (existing || change.approval !== approval)
+            throw new HttpError(
+              409,
+              "story_changed",
+              "Check the latest story and sharing status.",
+            );
+          const id = randomUUID();
+          [post] = await tx
+            .insert(federatedStories)
+            .values({
+              id,
+              storyId,
+              revision: row.revision,
+              approvedBy: user.id,
+              identityVersion: row.version,
+              objectUri: `${fields.actor}/stories/${id}`,
+              actor: fields.actor,
+              audience: "https://www.w3.org/ns/activitystreams#Public",
+              title: fields.title,
+              summary: fields.summary,
+              permalink: fields.permalink,
+            })
+            .returning();
+          await tx.execute(sql`
+            insert into story_deliveries(post_id,follow_id)
+            select ${id}, id from workspace_follows
+            where workspace_id=${workspaceId} and ${eligibleWorkspaceFollow()}
+          `);
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            requestId: request.id,
+            action: "federation.story_shared",
+            targetType: "federated_story",
+            targetId: id,
+            outcome: "succeeded",
+            metadata: { revision: row.revision },
+          });
+        }
+        if (!post) return { ...fields, approval, delivery: null };
+        const delivery = { pending: 0, retrying: 0, sent: 0, cancelled: 0 };
+        const counts = await tx
+          .select({
+            status: storyDeliveries.status,
+            total: sql<number>`count(*)::int`,
+          })
+          .from(storyDeliveries)
+          .where(eq(storyDeliveries.postId, post.id))
+          .groupBy(storyDeliveries.status);
+        for (const count of counts) delivery[count.status] = count.total;
+        return {
+          ...fields,
+          title: post.title,
+          summary: post.summary,
+          permalink: post.permalink,
+          approval: null,
+          delivery,
+        };
+      });
+    }
     app.put(federationPath, federationStatus);
     for (const workspace of [true, false]) {
       const path = workspace
@@ -8537,6 +8697,32 @@ export async function createApp(options: AppOptions) {
         )
         .returning({ id: publications.id, storyId: publications.storyId });
       if (!rows.length) return;
+      const retired = await tx
+        .update(federatedStories)
+        .set({ retiredAt: new Date() })
+        .where(
+          and(
+            inArray(
+              federatedStories.revision,
+              rows.map((row) => row.id),
+            ),
+            isNull(federatedStories.retiredAt),
+          ),
+        )
+        .returning({ id: federatedStories.id });
+      if (retired.length)
+        await tx
+          .update(storyDeliveries)
+          .set({ status: "cancelled" })
+          .where(
+            and(
+              inArray(
+                storyDeliveries.postId,
+                retired.map((post) => post.id),
+              ),
+              inArray(storyDeliveries.status, ["pending", "retrying"]),
+            ),
+          );
       await tx
         .delete(jobOutbox)
         .where(

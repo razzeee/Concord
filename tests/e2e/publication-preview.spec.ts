@@ -13,6 +13,16 @@ test("an admin previews, publishes and withdraws a Story", async ({
     url: "/api/public/stories/checkout",
   };
   let published = false;
+  const permalink = `https://social.example.test${publication.url}?revision=one`;
+  const loadPost = Promise.withResolvers<void>();
+  const sendPost = Promise.withResolvers<void>();
+  let stalePost = true;
+  let delivery: {
+    pending: number;
+    retrying: number;
+    sent: number;
+    cancelled: number;
+  } | null = null;
   let blocked = false;
   let blockVersion = 0;
   let identity: {
@@ -54,7 +64,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
     [`${base}/workbench/threads`]: [],
     [`${base}/git-forge`]: null,
   };
-  await page.route("**/api/**", (route) => {
+  await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (!path.startsWith("/api/")) return route.continue();
@@ -81,6 +91,34 @@ test("an admin previews, publishes and withdraws a Story", async ({
             ...(blocked ? [{ scope: "workspace", kind: "actor", target }] : []),
           ],
           history: [],
+        },
+      });
+    }
+    if (path === `${base}/federation/stories/checkout`) {
+      await loadPost.promise;
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual({ approval: "reviewed" });
+        expect(delivery).toBeNull();
+        await sendPost.promise;
+        if (stalePost)
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: { message: "Check the latest story and sharing status." },
+            },
+          });
+        delivery = { pending: 1, retrying: 0, sent: 0, cancelled: 0 };
+      }
+      return route.fulfill({
+        json: {
+          title: "Checkout",
+          summary: "Pay now.",
+          permalink,
+          handle: "@billing@social.example.test",
+          actor: `https://social.example.test/api/federation/actors/${id}`,
+          audience: "Public",
+          approval: delivery ? null : "reviewed",
+          delivery,
         },
       });
     }
@@ -430,6 +468,40 @@ test("an admin previews, publishes and withdraws a Story", async ({
     page.getByText("https://reader.example/users/ada"),
   ).toBeVisible();
   await expect(page.getByText("Acceptance sent")).toBeVisible();
+  const share = page.getByRole("button", { name: "Preview post for Checkout" });
+  await share.press("Enter");
+  const post = page.getByRole("region", {
+    name: "Fediverse post for Checkout",
+  });
+  await expect(post.getByText("Loading post…")).toBeVisible();
+  loadPost.resolve();
+  await expect(post.getByText(/copies/)).toBeVisible();
+  await expect(post).toContainText("@billing@social.example.test");
+  await expect(post).toContainText("Public");
+  await expect(post).toContainText("Pay now.");
+  await expect(post.getByRole("link", { name: permalink })).toHaveAttribute(
+    "href",
+    permalink,
+  );
+  await post.getByRole("button", { name: "Cancel" }).click();
+  await expect(post).toHaveCount(0);
+  await share.click();
+  await post.getByRole("button", { name: "Share publicly" }).press("Enter");
+  await expect(post.getByRole("button", { name: "Sharing…" })).toBeDisabled();
+  sendPost.resolve();
+  await expect(post.getByRole("alert")).toBeVisible();
+  stalePost = false;
+  await post.getByRole("button", { name: "Share publicly" }).click();
+  await expect(post.getByText("Pending: 1")).toBeVisible();
+  delivery = { pending: 0, retrying: 1, sent: 0, cancelled: 0 };
+  await page.clock.fastForward(11000);
+  await expect(post.getByText("Retrying: 1")).toBeVisible();
+  delivery = { pending: 0, retrying: 0, sent: 1, cancelled: 0 };
+  await page.clock.fastForward(11000);
+  await expect(post.getByText("Sent: 1")).toBeVisible();
+  await expect(
+    post.getByRole("button", { name: "Share publicly" }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Disable discovery" }).click();
   await expect(
     page.getByRole("button", { name: "Enable discovery" }),

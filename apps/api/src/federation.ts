@@ -15,7 +15,12 @@ import {
 import { idSchema } from "@werkli/contracts";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { passphrase, workspaceIsPublic } from "@werkli/auth/federation";
+import {
+  passphrase,
+  storyRecipient,
+  workspaceIsPublic,
+} from "@werkli/auth/federation";
+import { decideWorkspaceAction } from "@werkli/policy";
 import type { SafeExternalUrlOptions } from "@werkli/git";
 import { verifyPeer } from "./federation-peer.js";
 import { registerPersonalInbox } from "./personal-inbox.js";
@@ -203,6 +208,49 @@ export async function registerDiscovery(
   await registerPersonalInbox(app, db, settings);
   app.get("/.well-known/webfinger", { schema: { hide: true } }, discover);
   await registerWorkspaceInbox(app, db, settings);
+  app.get<{ Params: { workspaceId: string; postId: string } }>(
+    "/api/federation/actors/:workspaceId/stories/:postId",
+    {
+      schema: { hide: true },
+      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+    },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const { workspaceId, postId } = request.params;
+      if (
+        !settings.trusted(request) ||
+        !idSchema.safeParse(workspaceId).success ||
+        !idSchema.safeParse(postId).success ||
+        request.url !==
+          `/api/federation/actors/${workspaceId}/stories/${postId}`
+      )
+        return reply.code(404).send();
+      const peer = await verifyPeer(
+        settings.origin,
+        request.url,
+        request.headers,
+        settings.lookup,
+        (actor) => peerBlocked(db, workspaceId, actor),
+      );
+      if (!peer) return reply.code(403).send();
+      const note = await db.transaction(
+        async (tx) =>
+          (
+            await storyRecipient(
+              tx,
+              settings.origin,
+              settings.origin + request.url,
+              { actor: peer.owner },
+              decideWorkspaceAction,
+            )
+          )?.note,
+      );
+      if (!note) return reply.code(404).send();
+      return reply
+        .type("application/activity+json")
+        .send({ "@context": "https://www.w3.org/ns/activitystreams", ...note });
+    },
+  );
   app.get(
     "/api/federation/actors/:identifier",
     {
