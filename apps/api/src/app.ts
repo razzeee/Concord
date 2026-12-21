@@ -1,4 +1,5 @@
 import { registerAccountPreferenceRoutes } from "./account-preferences.js";
+import { approveStoryPost } from "./approve-story-post.js";
 import { registerDiscussions } from "./discussions.js";
 import { verifyPublishedGaps } from "./gap-verification.js";
 import { deliveryGapAccess } from "./delivery-gap-access.js";
@@ -15,11 +16,7 @@ import {
   registerDiscovery,
   reserveSigningKey,
 } from "./federation.js";
-import {
-  eligibleWorkspaceFollow,
-  visibleProject,
-  workspaceIsPublic,
-} from "@werkli/auth/federation";
+import { visibleProject, workspaceIsPublic } from "@werkli/auth/federation";
 import {
   changeFederationSchema,
   approveStoryShareSchema,
@@ -7903,9 +7900,6 @@ export async function createApp(options: AppOptions) {
             settings.origin + publicStoryRevisionPath(storyId, row.revision),
           audience: "Public" as const,
         };
-        const approval = createHash("sha256")
-          .update(JSON.stringify([user.id, row.version, fields]))
-          .digest("hex");
         const [existing] = await tx
           .select()
           .from(federatedStories)
@@ -7915,47 +7909,38 @@ export async function createApp(options: AppOptions) {
               isNull(federatedStories.retiredAt),
             ),
           );
-        let post = existing;
-        if (change) {
-          if (existing || change.approval !== approval)
-            throw new HttpError(
-              409,
-              "story_changed",
-              "Check the latest story and sharing status.",
-            );
-          const id = randomUUID();
-          [post] = await tx
-            .insert(federatedStories)
-            .values({
-              id,
+        const approval = createHash("sha256")
+          .update(
+            JSON.stringify([
+              user.id,
+              row.version,
+              fields,
+              existing?.id,
+              existing?.revision,
+            ]),
+          )
+          .digest("hex");
+        if (
+          change &&
+          (existing?.revision === row.revision || change.approval !== approval)
+        )
+          throw new HttpError(
+            409,
+            "story_changed",
+            "Check the latest story and sharing status.",
+          );
+        const post = change
+          ? await approveStoryPost(tx, workspaceId, request.id, existing, {
               storyId,
+              actor: fields.actor,
               revision: row.revision,
               approvedBy: user.id,
               identityVersion: row.version,
-              objectUri: `${fields.actor}/stories/${id}`,
-              actor: fields.actor,
-              audience: "https://www.w3.org/ns/activitystreams#Public",
               title: fields.title,
               summary: fields.summary,
               permalink: fields.permalink,
             })
-            .returning();
-          await tx.execute(sql`
-            insert into story_deliveries(post_id,follow_id)
-            select ${id}, id from workspace_follows
-            where workspace_id=${workspaceId} and ${eligibleWorkspaceFollow()}
-          `);
-          await recordAudit(tx, {
-            workspaceId,
-            actorId: user.id,
-            requestId: request.id,
-            action: "federation.story_shared",
-            targetType: "federated_story",
-            targetId: id,
-            outcome: "succeeded",
-            metadata: { revision: row.revision },
-          });
-        }
+          : existing;
         if (!post) return { ...fields, approval, delivery: null };
         const delivery = { pending: 0, retrying: 0, sent: 0, cancelled: 0 };
         const counts = await tx
@@ -7972,6 +7957,15 @@ export async function createApp(options: AppOptions) {
           title: post.title,
           summary: post.summary,
           permalink: post.permalink,
+          update:
+            post.revision === row.revision
+              ? undefined
+              : {
+                  title: fields.title,
+                  summary: fields.summary,
+                  permalink: fields.permalink,
+                  approval,
+                },
           approval: null,
           delivery,
         };

@@ -670,6 +670,7 @@ export const federatedStories = pgTable(
     approvedAt: timestamp("approved_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
     identityVersion: uuid("identity_version").notNull(),
     objectUri: text("object_uri").notNull().unique(),
     actor: text("actor").notNull(),
@@ -695,6 +696,7 @@ export const storyDeliveries = pgTable(
     followId: uuid("follow_id")
       .notNull()
       .references(() => workspaceFollows.id, { onDelete: "cascade" }),
+    isUpdate: boolean("is_update").notNull().default(false),
     status: text("status")
       .$type<"pending" | "retrying" | "sent" | "cancelled">()
       .notNull()

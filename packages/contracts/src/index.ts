@@ -1594,6 +1594,13 @@ export const storyShareSchema = z.object({
   permalink: z.string(),
   audience: z.literal("Public"),
   approval: z.string().nullable(),
+  update: approveStoryShareSchema
+    .extend({
+      title: z.string(),
+      summary: z.string(),
+      permalink: z.string(),
+    })
+    .optional(),
   delivery: z
     .object({
       pending: z.number(),
