@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { FederationBlocks } from "./federation-blocks";
+import { FederationPause, useFederationPause } from "./federation-pause";
 import { Link, Navigate } from "@tanstack/react-router";
 import type { AbuseReport } from "@werkli/contracts";
 import * as werkli from "@/api/generated/werkli";
@@ -389,6 +390,7 @@ export function ReportsPage() {
       refetchInterval: 10000,
     },
   });
+  const pause = useFederationPause(undefined, allowed);
   if (session.isPending) return null;
   if (!allowed) return <Navigate to="/" replace />;
   const openCount = reports.data?.filter((report) => !report.decision).length;
@@ -406,6 +408,7 @@ export function ReportsPage() {
         </Button>
       </div>
       {managing && <Suspensions refresh={() => void reports.refetch()} />}
+      <FederationPause query={pause} />
       <details
         className="my-4 max-w-2xl text-sm"
         onToggle={(event) => setBlocksOpen(event.currentTarget.open)}

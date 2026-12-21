@@ -1547,10 +1547,18 @@ export const changeFollowingSchema = z.strictObject({
   previous: idSchema.nullable(),
   workspace: remoteWorkspaceSchema,
 });
+const remoteStorySchema = z.object({
+  objectUri: z.string(),
+  title: z.string(),
+  summary: z.string(),
+  permalink: z.string(),
+});
+export type RemoteStory = z.infer<typeof remoteStorySchema>;
 export const followingSchema = z.array(
   z.object({
     id: idSchema,
     workspace: remoteWorkspaceSchema,
+    stories: z.array(remoteStorySchema),
     status: z.enum(["pending", "accepted", "rejected", "unfollowed"]),
     delivery: z.enum(["queued", "sent", "failed"]),
   }),
@@ -1559,6 +1567,17 @@ const federationBlock = z.object({
   kind: z.enum(["actor", "domain"]),
   target: z.string().trim().min(1).max(2048),
 });
+export const federationPauseSchema = z.object({
+  paused: z.boolean(),
+  installationPaused: z.boolean(),
+  version: z.string(),
+  changedBy: z.string().nullable(),
+});
+export const changeFederationPauseSchema = z.strictObject({
+  paused: z.boolean(),
+  previous: z.string().max(73),
+});
+
 export const changeFederationBlockSchema = z.strictObject({
   ...federationBlock.shape,
   blocked: z.boolean(),
@@ -1595,6 +1614,13 @@ export const storyShareSchema = z.object({
   permalink: z.string(),
   audience: z.literal("Public"),
   approval: z.string().nullable(),
+  update: approveStoryShareSchema
+    .extend({
+      title: z.string(),
+      summary: z.string(),
+      permalink: z.string(),
+    })
+    .optional(),
   delivery: z
     .object({
       pending: z.number(),
@@ -1630,7 +1656,7 @@ export const federationStatusSchema = z.object({
   followers: z.array(
     z.object({
       actor: z.string(),
-      acceptance: z.enum(["pending", "sent", "retrying"]),
+      acceptance: z.enum(["pending", "sent", "retrying", "cancelled"]),
     }),
   ),
   operatorEnabled: z.boolean(),

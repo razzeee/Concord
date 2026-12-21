@@ -128,27 +128,36 @@ export async function deliverRemoteFollow(
       )
       .limit(1);
     if (blocked) return false;
-    const [active] = await db
-      .select({ id: follows.id })
-      .from(follows)
-      .where(owned);
-    if (!active) return false;
-    const response = await fetchPinnedExternalUrl(
-      inbox,
-      {
-        method: "POST",
-        headers: signed.headers,
-        body,
-        signal: AbortSignal.timeout(5000),
-      },
-      lookup ? { lookup } : {},
-    );
-    await response.body?.cancel();
-    return response.ok && !response.redirected;
+    return db.transaction(async (tx) => {
+      const [active] = await tx
+        .select({ id: follows.id })
+        .from(follows)
+        .where(owned)
+        .for("update");
+      if (!active) return false;
+      const response = await fetchPinnedExternalUrl(
+        inbox,
+        {
+          method: "POST",
+          headers: signed.headers,
+          body,
+          signal: AbortSignal.timeout(5000),
+        },
+        lookup ? { lookup } : {},
+      );
+      await response.body?.cancel();
+      if (!response.ok || response.redirected) return false;
+      await tx
+        .update(follows)
+        .set({ delivery: "sent", changedAt: new Date() })
+        .where(owned);
+      return true;
+    });
   }
   const sent = await send().catch(() => false);
+  if (sent) return;
   await db
     .update(follows)
-    .set({ delivery: sent ? "sent" : "failed", changedAt: new Date() })
+    .set({ delivery: "failed", changedAt: new Date() })
     .where(owned);
 }

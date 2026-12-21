@@ -9,8 +9,10 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { peerBlocked } from "./federation-blocks.js";
+import { pauseStatus } from "./federation-pause.js";
 import { verifyPeer } from "./federation-peer.js";
 import type { federationSettings } from "./federation.js";
+import { receiveStory, storyActivity } from "./remote-stories.js";
 
 const uri = z.string().max(2048).url();
 const acknowledgement = z.object({
@@ -62,20 +64,13 @@ export async function registerPersonalInbox(
         } catch {
           return reply.code(400).send();
         }
-        const parsed = acknowledgement.safeParse(raw);
+        const parsed = z.union([acknowledgement, storyActivity]).safeParse(raw);
         if (!parsed.success) return reply.code(400).send();
-        const { actor, id, type, object } = parsed.data;
-        const local = settings.origin + path;
-        const follow = typeof object === "string" ? object : object.id;
-        const prefix = `${local}/follows/`;
-        const cycle = idSchema.safeParse(follow.slice(prefix.length));
+        const activity = parsed.data;
+        const { actor, id } = activity;
         if (
-          !follow.startsWith(prefix) ||
-          !cycle.success ||
           id.length + actor.length > 2500 ||
-          new URL(id).origin !== new URL(actor).origin ||
-          (typeof object !== "string" &&
-            (object.actor !== local || object.object !== actor))
+          new URL(id).origin !== new URL(actor).origin
         )
           return reply.code(400).send();
         const peer = await verifyPeer(
@@ -83,7 +78,10 @@ export async function registerPersonalInbox(
           request.url,
           request.headers,
           settings.lookup,
-          (owner) => peerBlocked(db, null, owner),
+          (owner) =>
+            owner !== actor
+              ? Promise.resolve(true)
+              : peerBlocked(db, null, owner),
           body,
         );
         if (peer?.owner !== actor) return reply.code(403).send();
@@ -102,10 +100,35 @@ export async function registerPersonalInbox(
             )
             .for("share");
           if (!owner) return 404;
+          if (
+            activity.type === "Accept" &&
+            (await pauseStatus(tx, null)).paused
+          )
+            return 403;
           await tx.execute(
             sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
           );
           if (await peerBlocked(tx, null, actor)) return 403;
+          if (
+            activity.type === "Create" ||
+            activity.type === "Update" ||
+            activity.type === "Delete"
+          )
+            return peer.type === "Group"
+              ? receiveStory(tx, owner.id, activity)
+              : 403;
+          const { type, object } = activity;
+          const local = settings.origin + path;
+          const follow = typeof object === "string" ? object : object.id;
+          const prefix = `${local}/follows/`;
+          const cycle = idSchema.safeParse(follow.slice(prefix.length));
+          if (
+            !follow.startsWith(prefix) ||
+            !cycle.success ||
+            (typeof object !== "string" &&
+              (object.actor !== local || object.object !== actor))
+          )
+            return 400;
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${actor}),hashtext(${id}))`,
           );

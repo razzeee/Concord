@@ -18,6 +18,7 @@ import type {
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
+  RemoteStory,
   OrganizationRole,
   RunnerSettings,
   RunnerJob,
@@ -520,6 +521,41 @@ export const remoteWorkspaceFollows = pgTable(
   ],
 );
 
+export const remoteStories = pgTable(
+  "remote_stories",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => remoteWorkspaceFollows.id, { onDelete: "cascade" }),
+    objectUri: text("object_uri").notNull(),
+    version: timestamp("version", { withTimezone: true }).notNull(),
+    story: jsonb("story").$type<RemoteStory>(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.objectUri] }),
+    index("remote_stories_follow").on(t.followId, t.version),
+  ],
+);
+
+export const remoteStoryActivities = pgTable(
+  "remote_story_activities",
+  {
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => remoteWorkspaceFollows.id, { onDelete: "cascade" }),
+    activity: text("activity").notNull(),
+    objectUri: text("object_uri").notNull(),
+    kind: text("kind").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.followId, t.activity] })],
+);
+
 export const workspaceFollows = pgTable(
   "workspace_follows",
   {
@@ -532,6 +568,9 @@ export const workspaceFollows = pgTable(
     inbox: text("inbox").notNull(),
     active: boolean("active").notNull(),
     accepted: boolean("accepted").notNull().default(false),
+    acceptanceCancelled: boolean("acceptance_cancelled")
+      .notNull()
+      .default(false),
     attempts: integer("attempts").notNull().default(0),
     nextAttempt: timestamp("next_attempt", { withTimezone: true })
       .notNull()
@@ -549,6 +588,21 @@ export const workspaceFollows = pgTable(
       .on(t.nextAttempt)
       .where(sql`${t.active} and not ${t.accepted}`),
   ],
+);
+
+export const federationPauses = pgTable(
+  "federation_pauses",
+  {
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    version: uuid("version").defaultRandom().primaryKey(),
+    paused: boolean("paused").notNull(),
+    changedBy: uuid("changed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [unique().on(t.workspaceId).nullsNotDistinct()],
 );
 
 export const federationBlocks = pgTable(
@@ -670,6 +724,7 @@ export const federatedStories = pgTable(
     approvedAt: timestamp("approved_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
     identityVersion: uuid("identity_version").notNull(),
     objectUri: text("object_uri").notNull().unique(),
     actor: text("actor").notNull(),
@@ -696,8 +751,9 @@ export const storyDeliveries = pgTable(
       .notNull()
       .references(() => workspaceFollows.id, { onDelete: "cascade" }),
     removal: text("removal").$type<"pending" | "failed" | "accepted">(),
+    isUpdate: boolean("is_update").notNull().default(false),
     status: text("status")
-      .$type<"pending" | "retrying" | "sent" | "cancelled">()
+      .$type<"pending" | "retrying" | "sent" | "cancelled" | "skipped">()
       .notNull()
       .default("pending"),
     attempts: integer("attempts").notNull().default(0),
