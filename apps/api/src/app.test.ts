@@ -8280,15 +8280,137 @@ integration("walking-skeleton API", () => {
     lookup?: NonNullable<
       Parameters<typeof createApp>[0]["federation"]
     >["lookup"],
+    domain = socialDomain,
   ) =>
     createApp({
       databaseUrl: databaseUrl!,
-      webOrigin: `https://${socialDomain}`,
+      webOrigin: `https://${domain}`,
       cookieSecure: true,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
       federation: { enabled: true, trustedProxy: "127.0.0.1", lookup },
       logger: false,
     });
+
+  function deliverFollow(domain: string, fail = false) {
+    return JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+        import {createDatabase} from "@werkli/database";
+        import {deliverRemoteFollow} from "./src/remote-workspace-follows.ts";
+        const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
+        const sent=[];
+        globalThis.fetch=async (url,init)=>{
+          sent.push({url,body:init.body,headers:Object.fromEntries(init.headers)});
+          if(process.argv[1]==="fail")throw new Error("Peer disconnected");
+          return new Response(null,{status:202});
+        };
+        await deliverRemoteFollow(db,Buffer.alloc(32,7).toString("base64"),{
+          origin:process.argv[2],lookup:async()=>[{address:"93.184.216.34",family:4}]
+        });
+        await pool.end();
+        console.log(JSON.stringify(sent));
+      `,
+          fail ? "fail" : "ok",
+          `https://${domain}`,
+        ],
+        {
+          cwd: new URL("../../worker/", import.meta.url),
+          encoding: "utf8",
+          timeout: 15000,
+        },
+      ),
+    );
+  }
+
+  test("the personal inbox reads the signed Story delivered by a followed workspace", async () => {
+    const publisher = await followedWorkspace();
+    const domain = "reader.example.test";
+    const reader = await socialServer(publisher.lookup, domain);
+    onTestFinished(async () => reader.close());
+    const headers = {
+      ...socialProxy,
+      host: domain,
+      cookie: await signIn("reader@example.com"),
+    };
+    const identity = await reader.inject({
+      method: "PUT",
+      url: personalPath,
+      headers,
+      payload: { handle: "ada", enabled: true, previous: null },
+    });
+    expect(identity.statusCode, identity.body).toBe(200);
+    publisher.peer.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      const server = url.host === domain ? reader : publisher.server;
+      const result = await server.inject({
+        method: request.method === "POST" ? "POST" : "GET",
+        url: url.pathname + url.search,
+        headers: {
+          ...socialProxy,
+          host: url.host,
+          ...Object.fromEntries(request.headers),
+        },
+        ...(request.body ? { payload: await request.text() } : {}),
+      });
+      return new Response(result.body, { status: result.statusCode });
+    });
+    const url = `${personalPath}/following`;
+    const lookup = await reader.inject({
+      method: "POST",
+      url,
+      headers,
+      payload: { address: publisher.object },
+    });
+    expect(lookup.statusCode, lookup.body).toBe(200);
+    const workspace = lookup.json();
+    const follow = await reader.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: { action: "follow", previous: null, workspace },
+    });
+    expect(follow.statusCode, follow.body).toBe(200);
+    const [request] = deliverFollow(domain);
+    const response = await publisher.server.inject({
+      method: "POST",
+      url: new URL(request.url).pathname,
+      headers: { ...publisher.proxy, ...request.headers },
+      payload: request.body,
+    });
+    expect(response.statusCode, response.body).toBe(202);
+    await deliverWorkspaceAcceptance(
+      database.db,
+      publisher.webOrigin,
+      publisher.secret,
+      publisher.lookup,
+    );
+    const list = async () => (await reader.inject({ url, headers })).json();
+    expect(await list()).toMatchObject([{ status: "accepted", stories: [] }]);
+    const { approval, permalink } = await publisher.share();
+    expect((await publisher.approve(approval)).statusCode).toBe(200);
+    await publisher.deliverPost();
+    expect((await publisher.share()).delivery.sent).toBe(1);
+    expect(await list()).toMatchObject([
+      {
+        workspace,
+        stories: [
+          {
+            objectUri: expect.stringContaining(`${publisher.object}/stories/`),
+            title: "Checkout",
+            summary: "Pay now.",
+            permalink,
+          },
+        ],
+      },
+    ]);
+  }, 30000);
 
   test("remote workspace discovery, signed delivery and acknowledgements stay with the initiating account", async () => {
     const cookie = await signIn();
@@ -8330,40 +8452,7 @@ integration("walking-skeleton API", () => {
       fetchPeer.mockRestore();
     });
     const url = `${personalPath}/following`;
-    const deliver = (fail = false) =>
-      JSON.parse(
-        execFileSync(
-          process.execPath,
-          [
-            "--import",
-            "tsx",
-            "--input-type=module",
-            "-e",
-            `
-        import {createDatabase} from "@werkli/database";
-        import {deliverRemoteFollow} from "./src/remote-workspace-follows.ts";
-        const {db,pool}=createDatabase(process.env.TEST_DATABASE_URL);
-        const sent=[];
-        globalThis.fetch=async (url,init)=>{
-          sent.push({url,body:JSON.parse(init.body),signature:init.headers.get("signature")});
-          if(process.argv[1]==="fail")throw new Error("Peer disconnected");
-          return new Response(null,{status:202});
-        };
-        await deliverRemoteFollow(db,Buffer.alloc(32,7).toString("base64"),{
-          origin:"https://social.example.test",lookup:async()=>[{address:"93.184.216.34",family:4}]
-        });
-        await pool.end();
-        console.log(JSON.stringify(sent));
-      `,
-            fail ? "fail" : "ok",
-          ],
-          {
-            cwd: new URL("../../worker/", import.meta.url),
-            encoding: "utf8",
-            timeout: 15000,
-          },
-        ),
-      );
+    const deliver = (fail = false) => deliverFollow(socialDomain, fail);
     const lookup = (address: string) =>
       server.inject({ method: "POST", url, headers, payload: { address } });
     expect((await lookup(handle)).statusCode).toBe(403);
@@ -8431,11 +8520,12 @@ integration("walking-skeleton API", () => {
     expect(again.id).not.toBe(pending.id);
     expect((await change("unfollow", pending.id)).statusCode).toBe(409);
     const [lost] = deliver(true);
-    expect(lost).toMatchObject({
-      url: inbox,
-      body: { type: "Follow", object: actor },
-      signature: expect.stringContaining("#main-key"),
+    expect(lost.url).toBe(inbox);
+    expect(JSON.parse(lost.body)).toMatchObject({
+      type: "Follow",
+      object: actor,
     });
+    expect(lost.headers.signature).toContain("#main-key");
     expect((await list(cookie))[0].delivery).toBe("failed");
     expect((await change("retry", again.id)).statusCode).toBe(200);
     expect(deliver()[0].body).toEqual(lost.body);
