@@ -9,5 +9,5 @@ export type GetApiWorkspacesWorkspaceIdWebSearch200Provider = typeof GetApiWorks
 
 
 export const GetApiWorkspacesWorkspaceIdWebSearch200Provider = {
-  tavily: 'tavily',
+  searxng: 'searxng',
 } as const;

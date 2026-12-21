@@ -64,6 +64,7 @@ describe.skipIf(!databaseUrl)("Remote MCP catalog", () => {
   };
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
   function peer(tools: unknown[], onInitialize?: () => Promise<void>) {
     const calls: Request[] = [];
@@ -154,43 +155,40 @@ describe.skipIf(!databaseUrl)("Remote MCP catalog", () => {
     await database.pool.end();
   });
 
-  test("only administrators can select, rotate or disable a workspace search provider", async () => {
+  test("only administrators can enable or disable search, and enabling requires a configured endpoint", async () => {
+    vi.stubEnv("WERKLI_SEARXNG_URL", "");
     const endpoint = url.replace("remote-connections", "web-search");
     const read = () =>
       app.inject({ method: "GET", url: endpoint, headers: { cookie } });
-    const save = (version: number, key: string | null, session = cookie) =>
+    const save = (version: number, enabled: boolean, session = cookie) =>
       app.inject({
         method: "PUT",
         url: endpoint,
         headers: { cookie: session },
-        payload: key
-          ? { version, provider: "tavily", credential: key }
-          : { version, provider: null },
+        payload: { version, provider: enabled ? "searxng" : null },
       });
     expect((await read()).json()).toEqual({
       version: 0,
       provider: null,
-      credentialRef: null,
-      rotatedAt: null,
+      endpoint: null,
     });
-    expect((await save(0, credential, engineer)).statusCode).toBe(403);
-    const first = await save(0, credential);
-    expect(first.json()).toMatchObject({
+    expect((await save(0, true)).statusCode).toBe(503);
+    vi.stubEnv("WERKLI_SEARXNG_URL", "http://searxng:8080");
+    expect((await save(0, true, engineer)).statusCode).toBe(403);
+    const first = await save(0, true);
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual({
       version: 1,
-      provider: "tavily",
-      credentialRef: expect.any(String),
-      rotatedAt: expect.any(String),
+      provider: "searxng",
+      endpoint: "http://searxng:8080/search",
     });
-    expect(first.body).not.toContain(credential);
     expect((await read()).json()).toEqual(first.json());
-    expect((await save(0, null)).statusCode).toBe(409);
-    expect((await save(1, "replacement")).json().credentialRef).not.toBe(
-      first.json().credentialRef,
-    );
-    expect((await save(2, null)).json()).toMatchObject({
-      version: 3,
+    expect((await save(0, false)).statusCode).toBe(409);
+    vi.stubEnv("WERKLI_SEARXNG_URL", "");
+    expect((await save(1, false)).json()).toEqual({
+      version: 2,
       provider: null,
-      credentialRef: null,
+      endpoint: null,
     });
   });
 

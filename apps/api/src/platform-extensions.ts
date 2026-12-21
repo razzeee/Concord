@@ -18,7 +18,11 @@ import { disclosureDigest } from "./schedule-disclosures.js";
 import { inspectLinkedPull } from "./workbench-pr-guide.js";
 import { writeWorkbenchCommitMessage } from "./workbench-commit-message.js";
 import { webFetch, runWebFetch } from "./workbench-fetch.js";
-import { webSearch, runWebSearch } from "./workbench-web-search.js";
+import {
+  webSearch,
+  runWebSearch,
+  searxngEndpoint,
+} from "./workbench-web-search.js";
 import {
   enabledReads,
   granted,
@@ -12175,7 +12179,10 @@ export function registerPlatformExtensionRoutes(
       if (name.startsWith("skill:") && limits.has("skill"))
         return "Skill tool disabled";
       if (thread.disabledTools.includes(name)) return "Disabled in this thread";
-      if (name === webSearch.name && user.searchProvider !== "tavily")
+      if (
+        name === webSearch.name &&
+        (user.searchProvider !== "searxng" || !searxngEndpoint())
+      )
         return "Web search disabled in this workspace";
       if (limits.has(name)) return "Disabled by profile";
       const action = workbenchActions.get(name);
@@ -17505,15 +17512,7 @@ export function registerPlatformExtensionRoutes(
             return respond(
               await runWebFetch(db, args, scope, approval.allowed),
             );
-          return respond(
-            await runWebSearch(
-              db,
-              args,
-              scope,
-              options.encryptionKey,
-              approval.allowed,
-            ),
-          );
+          return respond(await runWebSearch(db, args, scope, approval.allowed));
         }
         if (followupTools.some((tool) => tool.name === toolName))
           return await executeFollowup(ctx, source, toolName, args, requestId);

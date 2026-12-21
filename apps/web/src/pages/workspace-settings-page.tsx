@@ -125,43 +125,44 @@ function WorkspaceStorage({ workspaceId }: { workspaceId: string }) {
 function WebSearchSettings({ workspaceId }: { workspaceId: string }) {
   const { data, error, refetch } =
     werkli.useGetApiWorkspacesWorkspaceIdWebSearch(workspaceId);
-  const [saving, setSaving] = useState(false);
-  async function save(credential: string | null) {
+  const saveSearch = werkli.usePutApiWorkspacesWorkspaceIdWebSearch({
+    mutation: {
+      onSettled: async () => {
+        await refetch();
+      },
+    },
+  });
+  async function save(provider: "searxng" | null) {
     if (!data) return;
-    setSaving(true);
     try {
-      await werkli.putApiWorkspacesWorkspaceIdWebSearch(
+      await saveSearch.mutateAsync({
         workspaceId,
-        credential === null
-          ? { provider: null, version: data.version }
-          : { provider: "tavily", credential, version: data.version },
-      );
+        data: { provider, version: data.version },
+      });
       toast({
-        title:
-          credential === null
-            ? "Web search disabled"
-            : data.provider
-              ? "Tavily key replaced"
-              : "Web search enabled",
+        title: provider ? "Web search enabled" : "Web search disabled",
       });
     } catch {
       toast({
         title:
           "Could not save web search settings. Review the current settings and try again.",
       });
-    } finally {
-      await refetch();
-      setSaving(false);
     }
   }
   return (
     <SettingsSection
       title="Web search"
-      description="A participant approves each query and optional domain before Workbench sends them to https://api.tavily.com. Agents can fetch public pages without a search key."
+      description="Workbench asks a participant to approve each search query before sending it to SearXNG. Agents can still fetch public pages when search is disabled."
       badge={
         data ? (
-          <Badge variant={data.provider ? "secondary" : "outline"}>
-            {data.provider ? "Enabled" : "Disabled"}
+          <Badge
+            variant={data.provider && data.endpoint ? "secondary" : "outline"}
+          >
+            {!data.endpoint
+              ? "Unavailable"
+              : data.provider
+                ? "Enabled"
+                : "Disabled"}
           </Badge>
         ) : null
       }
@@ -171,50 +172,31 @@ function WebSearchSettings({ workspaceId }: { workspaceId: string }) {
           Retry loading search settings
         </Button>
       ) : data ? (
-        <form
-          key={data.version}
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save(
-              String(new FormData(event.currentTarget).get("credential")),
-            );
-          }}
-        >
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="tavily-key">Tavily API key</FieldLabel>
-              <Input
-                id="tavily-key"
-                name="credential"
-                type="password"
-                autoComplete="new-password"
-                required
-                disabled={saving}
-              />
-              {data.rotatedAt && (
-                <p className="text-xs text-muted-foreground">
-                  Key updated <RelativeTime iso={data.rotatedAt} />
-                </p>
-              )}
-            </Field>
-          </FieldGroup>
+        <div className="flex flex-col gap-4">
+          <p className="text-sm wrap-anywhere text-muted-foreground">
+            {data.endpoint
+              ? `Search endpoint: ${data.endpoint}`
+              : "An installation administrator needs to configure SearXNG."}
+          </p>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={saving}>
-              {data.provider ? "Replace key" : "Enable Tavily"}
-            </Button>
-            {data.provider && (
+            {data.provider ? (
               <Button
                 variant="outline"
-                type="button"
-                disabled={saving}
+                disabled={saveSearch.isPending}
                 onClick={() => void save(null)}
               >
                 Disable search
               </Button>
+            ) : (
+              <Button
+                disabled={!data.endpoint || saveSearch.isPending}
+                onClick={() => void save("searxng")}
+              >
+                Enable search
+              </Button>
             )}
           </div>
-        </form>
+        </div>
       ) : null}
     </SettingsSection>
   );

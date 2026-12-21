@@ -4,6 +4,7 @@
  * Werkli API
  * OpenAPI spec version: 1.0
  */
+import type { PutApiWorkspacesWorkspaceIdWebSearchBodyProvider } from './putApiWorkspacesWorkspaceIdWebSearchBodyProvider';
 
 export type PutApiWorkspacesWorkspaceIdWebSearchBody = {
   /**
@@ -11,18 +12,5 @@ export type PutApiWorkspacesWorkspaceIdWebSearchBody = {
      * @maximum 9007199254740991
      */
   version: number;
-  provider: 'tavily';
-  /**
-     * @maxLength 4096
-     * @pattern ^(?!(?:werkli|concord)_(?:pat|mcp)_)[A-Za-z0-9._~+/-]+=*$
-     */
-  credential: string;
-} | {
-  /**
-     * @minimum 0
-     * @maximum 9007199254740991
-     */
-  version: number;
-  /** @nullable */
-  provider: null;
+  provider: PutApiWorkspacesWorkspaceIdWebSearchBodyProvider;
 };

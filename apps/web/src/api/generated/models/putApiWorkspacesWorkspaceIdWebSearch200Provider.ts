@@ -9,5 +9,5 @@ export type PutApiWorkspacesWorkspaceIdWebSearch200Provider = typeof PutApiWorks
 
 
 export const PutApiWorkspacesWorkspaceIdWebSearch200Provider = {
-  tavily: 'tavily',
+  searxng: 'searxng',
 } as const;

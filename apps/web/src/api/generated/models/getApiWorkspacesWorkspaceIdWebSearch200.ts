@@ -13,6 +13,5 @@ export type GetApiWorkspacesWorkspaceIdWebSearch200 = {
      */
   version: number;
   provider: GetApiWorkspacesWorkspaceIdWebSearch200Provider;
-  credentialRef: string | null;
-  rotatedAt: string | null;
+  endpoint: string | null;
 };

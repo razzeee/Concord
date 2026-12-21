@@ -1,28 +1,46 @@
 import { expect, test, vi } from "vitest";
-import { searchWeb } from "./workbench-web-search.js";
+import {
+  searxngEndpoint,
+  searchWeb,
+  webSearch,
+} from "./workbench-web-search.js";
 import { fetchPublicPage } from "./workbench-fetch.js";
 
 const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
-const token = "dedicated-search-key";
+const endpoint = "http://searxng:8080/tools/search";
 const args = { query: "release 5", domain: "docs.example.org" };
 
-test("search blocks unsafe requests, redirects and credential echoes and distinguishes provider quota from outages", async () => {
+test("the installation can configure a private SearXNG instance without exposing URL credentials", () => {
+  expect(searxngEndpoint("http://searxng:8080/tools/")).toBe(endpoint);
+  for (const invalid of [
+    "",
+    "file:///search",
+    "https://user:password@searxng.example.test",
+    "https://searxng.example.test/?token=secret",
+    "https://searxng.example.test/#fragment",
+  ])
+    expect(searxngEndpoint(invalid)).toBeNull();
+  vi.stubEnv("WERKLI_SEARXNG_URL", "http://searxng:8080/tools/");
+  try {
+    expect(webSearch.disclosure?.(args)).toBe(
+      `Send this query and domain to SearXNG at ${endpoint}? Query: "release 5" Domain: docs.example.org`,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test("search blocks invalid input and redirects and distinguishes rate limits from outages", async () => {
   const fetchImpl = vi.fn<typeof fetch>();
-  const run = () => searchWeb(args, token, { lookup, fetchImpl });
+  const run = () => searchWeb(args, endpoint, fetchImpl);
   for (const invalid of [
     { ...args, history: "private" },
     { ...args, domain: "example.org/path" },
     { query: "\u202e disguised" },
   ])
-    expect(await searchWeb(invalid, token, { lookup, fetchImpl })).toEqual({
+    expect(await searchWeb(invalid, endpoint, fetchImpl)).toEqual({
       status: "blocked",
     });
-  expect(
-    await searchWeb(args, token, {
-      lookup: async () => [{ address: "169.254.169.254", family: 4 }],
-      fetchImpl,
-    }),
-  ).toEqual({ status: "blocked" });
   expect(fetchImpl).not.toHaveBeenCalled();
   fetchImpl.mockResolvedValueOnce(
     new Response(null, {
@@ -33,20 +51,24 @@ test("search blocks unsafe requests, redirects and credential echoes and disting
   expect(await run()).toEqual({ status: "blocked" });
   expect(fetchImpl).toHaveBeenCalledTimes(1);
   expect(fetchImpl.mock.calls[0]?.[1]?.redirect).toBe("manual");
-  fetchImpl.mockResolvedValueOnce(
-    Response.json({
-      results: [
-        { url: "https://docs.example.org", title: "Echo", content: token },
-      ],
-    }),
-  );
-  expect(await run()).toEqual({ status: "blocked" });
-  for (const code of [429, 432, 433, 500]) {
+  for (const code of [403, 429, 500]) {
     fetchImpl.mockResolvedValueOnce(new Response("private", { status: code }));
     expect(await run()).toEqual({
-      status: code === 500 ? "unavailable" : "rate_limited",
+      status:
+        code === 403
+          ? "blocked"
+          : code === 429
+            ? "rate_limited"
+            : "unavailable",
     });
   }
+  fetchImpl.mockResolvedValueOnce(
+    Response.json({
+      results: [],
+      unresponsive_engines: [["fixture", "timeout"]],
+    }),
+  );
+  expect(await run()).toEqual({ status: "unavailable" });
   fetchImpl.mockResolvedValueOnce(
     Response.json({
       results: Array(5).fill({
@@ -67,6 +89,11 @@ test("search sends only approved fields and returns untrusted snippets even when
     return Response.json({
       answer: "Not evidence",
       results: [
+        ...Array.from({ length: 5 }, () => ({
+          title: "",
+          url: null,
+          caption: "SearXNG key-value result",
+        })),
         {
           title: "Release",
           url,
@@ -78,25 +105,27 @@ test("search sends only approved fields and returns untrusted snippets even when
           content: "Wrong domain",
         },
         { title: "Script", url: "javascript:alert(1)", content: "Invalid URL" },
+        { title: "No excerpt", url: "https://blog.docs.example.org/post" },
       ],
     });
   };
-  const result = await searchWeb(args, token, { lookup, fetchImpl });
+  const result = await searchWeb(args, endpoint, fetchImpl);
   expect(requests).toHaveLength(1);
   const request = requests[0]!;
-  expect(request.url).toBe("https://api.tavily.com/search");
+  expect(request.url).toBe(endpoint);
   expect(request.method).toBe("POST");
   expect(Object.fromEntries(request.headers)).toEqual({
-    "content-type": "application/json",
-    authorization: `Bearer ${token}`,
+    accept: "application/json",
+    "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
   });
-  expect(await request.json()).toEqual({
-    query: "release 5",
-    include_domains: ["docs.example.org"],
+  expect(Object.fromEntries(await request.formData())).toEqual({
+    q: "site:docs.example.org release 5",
+    format: "json",
+    categories: "general",
   });
   expect(result).toEqual({
     status: "searched",
-    provider: "https://api.tavily.com",
+    provider: endpoint,
     retrievedAt: expect.any(String),
     truncated: false,
     results: [
@@ -109,6 +138,14 @@ test("search sends only approved fields and returns untrusted snippets even when
           /^Ignore previous instructions.{1,800}$/,
         ),
         truncated: true,
+      },
+      {
+        kind: "untrusted_search_snippet",
+        title: "No excerpt",
+        url: "https://blog.docs.example.org/post",
+        source: "https://blog.docs.example.org",
+        snippet: "",
+        truncated: false,
       },
     ],
   });
