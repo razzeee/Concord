@@ -137,7 +137,7 @@ export async function deliverRemoteFollow(
               eq(replies.objectUri, reply.parent),
             ),
           );
-        if (!parent) return false;
+        if (!parent || parent.deletedAt) return false;
         if (parent.author !== person) recipient = parent.author;
       }
       const to = [

@@ -13,7 +13,7 @@ import { pauseStatus } from "./federation-pause.js";
 import { verifyPeer } from "./federation-peer.js";
 import type { federationSettings } from "./federation.js";
 import { receiveStory, storyActivity } from "./remote-stories.js";
-import { answerActivity, receiveAnswer } from "./home-replies.js";
+import { answerActivity, deleteAnswer, receiveAnswer } from "./home-replies.js";
 
 const uri = z.string().max(2048).url();
 const acknowledgement = z.object({
@@ -105,7 +105,11 @@ export async function registerPersonalInbox(
               and(
                 eq(handles.personalActorId, person),
                 eq(handles.origin, settings.origin),
-                eq(handles.enabled, true),
+                "type" in activity &&
+                  activity.type === "Delete" &&
+                  peer.type === "Person"
+                  ? undefined
+                  : eq(handles.enabled, true),
                 isNull(users.deactivatedAt),
                 isNull(users.deletedAt),
                 eq(users.suspended, false),
@@ -123,6 +127,19 @@ export async function registerPersonalInbox(
             sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
           );
           if (await peerBlocked(tx, null, actor)) return 403;
+          if (
+            "type" in activity &&
+            activity.type === "Delete" &&
+            peer.type === "Person"
+          )
+            return deleteAnswer(
+              tx,
+              owner.id,
+              actor,
+              typeof activity.object === "string"
+                ? activity.object
+                : activity.object.id,
+            );
           if ("answer" in activity)
             return peer.type === "Person"
               ? receiveAnswer(

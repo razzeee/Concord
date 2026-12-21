@@ -38,16 +38,26 @@ export function RemoteDiscussion({
   });
   const children = new Map<string, Reply[]>();
   for (const reply of story.replies) {
-    const siblings = children.get(reply.parent) ?? [];
+    const parent = reply.parent ?? story.objectUri;
+    const siblings = children.get(parent) ?? [];
     siblings.push(reply);
-    children.set(reply.parent, siblings);
+    children.set(parent, siblings);
   }
-  function branch(parent: string, depth: number): React.ReactNode {
+  const composing =
+    draft &&
+    (draft.parent === story.objectUri ||
+      story.replies.some((item) => item.objectUri === draft.parent));
+  function branch(
+    parent: string,
+    depth: number,
+    canReply = true,
+  ): React.ReactNode {
     const replies = children.get(parent);
     const current = draft?.parent === parent ? draft : undefined;
     return (
       <>
         {active &&
+          canReply &&
           (current ? (
             <form
               className="my-2 flex flex-col gap-2 motion-safe:animate-in motion-safe:fade-in"
@@ -104,7 +114,7 @@ export function RemoteDiscussion({
               </div>
             </form>
           ) : (
-            !draft && (
+            !composing && (
               <Button
                 size="sm"
                 variant="outline"
@@ -144,12 +154,13 @@ export function RemoteDiscussion({
                     }
                   </p>
                 )}
-                {active && reply.delivery === "failed" && (
+                {active && reply.parent && reply.delivery === "failed" && (
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={send.isPending}
                     onClick={() =>
+                      reply.parent &&
                       send.mutate({
                         data: {
                           followId,
@@ -166,8 +177,11 @@ export function RemoteDiscussion({
                     Retry public reply
                   </Button>
                 )}
-                {(!reply.delivery || reply.delivery === "sent") &&
-                  branch(reply.objectUri, depth + 1)}
+                {branch(
+                  reply.objectUri,
+                  depth + 1,
+                  !reply.delivery || reply.delivery === "sent",
+                )}
               </li>
             ))}
           </ul>

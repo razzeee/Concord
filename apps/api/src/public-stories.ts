@@ -17,7 +17,7 @@ import {
 import { containsSecret } from "./publication-preview.js";
 import { reviewedSuggestionDraft } from "./suggestion-publication.js";
 import { visibleComments } from "./discussions.js";
-import { availableComment } from "./remote-replies.js";
+import { availableComment } from "@werkli/auth/federation";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   idSchema,

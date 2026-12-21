@@ -8,6 +8,10 @@ import {
   federationHandles as handles,
   federatedStories as posts,
   storyDeliveries as deliveries,
+  storyComments as comments,
+  storyReplyDeliveries as answers,
+  federationConsents as grants,
+  commentDecisions as decisions,
   users,
   workspaceAvailable,
   workspaceFollows as follows,
@@ -18,7 +22,7 @@ import {
   repositoryConnections as connections,
   workspaces,
 } from "@werkli/database";
-import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { loadWorkspaceMembership } from "./index.js";
 import { contextVisibility } from "./repository-access.js";
 
@@ -231,7 +235,7 @@ type Membership = NonNullable<
 type Decide = (
   roles: Membership["roles"],
   capabilities: Membership["capabilities"],
-  action: "workspace.setup",
+  action: "workspace.setup" | "workspace.view",
   archived: boolean,
   organization: Membership["organizationRole"],
 ) => { outcome: string };
@@ -331,6 +335,286 @@ export async function storyRecipient(
     ...(updatedAt ? { updated: updatedAt.toISOString() } : {}),
   };
   return { note, follow: row.follow, key: row.key };
+}
+
+export function availableComment() {
+  return sql`(${comments.postId} is null or (
+    ${comments.remoteDeletedAt} is null and
+    exists (select from federated_stories p where p.id = ${comments.postId} and p.retired_at is null)
+    and not exists (
+      select from federation_blocks b
+      where (b.workspace_id is null or b.workspace_id = ${comments.workspaceId})
+        and ((b.kind = 'actor' and b.target in (${comments.remoteActor},${comments.personalActor},${comments.remoteInbox}))
+          or (b.kind = 'domain' and b.target = split_part(coalesce(${comments.remoteActor},${comments.personalActor}), '/', 3)))
+    )
+  ))`;
+}
+
+export async function answerContext(
+  tx: Transaction,
+  origin: string,
+  workspaceId: string,
+  storyId: string,
+  userId: string,
+  decide: Decide,
+) {
+  const [person] = await tx
+    .select({
+      key: handles.signingKeyEncrypted,
+      handle: handles.handle,
+      id: handles.personalActorId,
+      grant: grants.grantId,
+    })
+    .from(grants)
+    .innerJoin(handles, eq(handles.userId, grants.userId))
+    .innerJoin(users, eq(users.id, grants.userId))
+    .where(
+      and(
+        eq(grants.workspaceId, workspaceId),
+        eq(grants.userId, userId),
+        eq(handles.origin, origin),
+        eq(handles.enabled, true),
+        isNull(users.deactivatedAt),
+        isNull(users.deletedAt),
+        eq(users.suspended, false),
+      ),
+    )
+    .for("share");
+  if (!person?.id) return;
+  await tx.execute(
+    sql`select pg_advisory_xact_lock_shared(hashtext('federation_blocks'))`,
+  );
+  await tx.execute(
+    sql`select pg_advisory_xact_lock_shared(hashtext('federation_pauses'))`,
+  );
+  const [post] = await tx
+    .select({
+      id: posts.id,
+      uri: posts.objectUri,
+      actor: posts.actor,
+      approvedBy: posts.approvedBy,
+    })
+    .from(posts)
+    .innerJoin(stories, eq(stories.id, posts.revision))
+    .innerJoin(handles, eq(handles.workspaceId, stories.workspaceId))
+    .innerJoin(users, eq(users.id, posts.approvedBy))
+    .where(
+      and(
+        eq(posts.storyId, storyId),
+        eq(stories.workspaceId, workspaceId),
+        isNull(posts.retiredAt),
+        publicStoryVisible(),
+        workspaceAvailable(stories.workspaceId),
+        eq(handles.enabled, true),
+        eq(handles.origin, origin),
+        isNull(users.deactivatedAt),
+        isNull(users.deletedAt),
+        eq(users.suspended, false),
+        sql`not exists(select from federation_pauses where paused and (workspace_id is null or workspace_id=${workspaceId}))`,
+      ),
+    )
+    .for("share");
+  if (!post) return;
+  for (const [id, action] of [
+    [userId, "workspace.view"],
+    [post.approvedBy, "workspace.setup"],
+  ] as const) {
+    const access = await loadWorkspaceMembership(tx, id, workspaceId, {
+      forShare: true,
+      includeOrganization: true,
+    });
+    if (
+      !access ||
+      access.archived ||
+      !access.capabilities.includes("product") ||
+      decide(
+        access.roles,
+        access.capabilities,
+        action,
+        access.archived,
+        access.organizationRole,
+      ).outcome !== "allow"
+    )
+      return;
+  }
+  const thread = await tx
+    .select({
+      id: comments.id,
+      uri: comments.objectUri,
+      actor: comments.remoteActor,
+      personal: comments.personalActor,
+      inbox: comments.remoteInbox,
+    })
+    .from(comments)
+    .innerJoin(stories, eq(stories.id, comments.revision))
+    .where(
+      and(
+        eq(comments.postId, post.id),
+        eq(comments.status, "approved"),
+        publicStoryVisible(),
+        availableComment(),
+        sql`(${comments.remoteActor} is null or ${comments.remoteInbox} is not null)`,
+      ),
+    )
+    .orderBy(comments.createdAt);
+  const actor = `${origin}/api/federation/actors/person-${person.id}`;
+  const recipients = new Map<string, string | null>();
+  for (const row of thread) {
+    if (row.actor && row.inbox) recipients.set(row.actor, row.inbox);
+  }
+  return {
+    person,
+    post,
+    thread,
+    actor,
+    recipients,
+    identity: `@${person.handle}@${new URL(origin).host}`,
+  };
+}
+
+export async function deliverStoryReply(
+  db: Database,
+  origin: string,
+  secret: string,
+  decide: Decide,
+  lookup?: SafeExternalUrlOptions["lookup"],
+) {
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock_shared(hashtext('federation_pauses'))`,
+    );
+    const [row] = await tx
+      .select({ delivery: answers, comment: comments })
+      .from(answers)
+      .innerJoin(comments, eq(comments.id, answers.commentId))
+      .where(
+        and(
+          inArray(answers.status, ["pending", "retrying"]),
+          lte(answers.nextAttempt, sql`now()`),
+          sql`${comments.status} <> 'pending'`,
+        ),
+      )
+      .orderBy(answers.nextAttempt)
+      .limit(1)
+      .for("update", { of: answers, skipLocked: true });
+    if (!row) return;
+    const { comment, delivery } = row;
+    const { workspaceId, storyId, authorId } = comment;
+    const [workspace] = await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .for("share", { skipLocked: true });
+    if (!workspace) return;
+    const context = authorId
+      ? await answerContext(tx, origin, workspaceId, storyId, authorId, decide)
+      : undefined;
+    const history = await tx
+      .select({ change: decisions.change })
+      .from(decisions)
+      .where(
+        and(
+          eq(decisions.workspaceId, workspaceId),
+          sql`(${decisions.change}->>'action'='policy' or (${decisions.storyId}=${storyId} and ${decisions.change}->>'action' in ('lock','unlock')) or ${decisions.change}->>'authorId'=${authorId})`,
+        ),
+      )
+      .orderBy(desc(decisions.sequence));
+    const rule = history.find(
+      ({ change }) => change.action === "policy",
+    )?.change;
+    const locked =
+      history.find(
+        ({ change }) => change.action === "lock" || change.action === "unlock",
+      )?.change.action === "lock";
+    const blocked =
+      history.find(({ change }) => "authorId" in change)?.change.action ===
+      "block";
+    const parent = comment.replyTo
+      ? context?.thread.find((item) => item.id === comment.replyTo)
+      : context?.post;
+    let status: typeof delivery.status = "cancelled";
+    if (
+      context &&
+      context.person.grant === comment.grantId &&
+      context.actor === comment.personalActor &&
+      context.thread.some((item) => item.id === comment.id) &&
+      parent?.uri &&
+      rule?.action === "policy" &&
+      rule.policy !== "disabled" &&
+      !locked &&
+      !blocked
+    ) {
+      const { actor, person, post, recipients } = context;
+      if (!delivery.inbox && delivery.actor === post.actor) status = "sent";
+      else if (
+        delivery.inbox &&
+        recipients.get(delivery.actor) === delivery.inbox
+      ) {
+        const targets = await tx
+          .select({ actor: answers.actor })
+          .from(answers)
+          .where(eq(answers.commentId, comment.id))
+          .orderBy(answers.actor);
+        const cc = targets
+          .map((target) => target.actor)
+          .filter((target) => recipients.has(target));
+        const immediate =
+          parent.actor ?? ("personal" in parent ? parent.personal : null);
+        if (immediate && immediate !== actor && !cc.includes(immediate))
+          cc.push(immediate);
+        const to = ["https://www.w3.org/ns/activitystreams#Public"];
+        const content = comment.text
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll("\n", "<br>");
+        const body = JSON.stringify({
+          "@context": "https://www.w3.org/ns/activitystreams",
+          type: "Create",
+          id: comment.activityUri,
+          actor,
+          to,
+          cc,
+          object: {
+            type: "Note",
+            id: comment.objectUri,
+            attributedTo: actor,
+            inReplyTo: parent.uri,
+            to,
+            cc,
+            tag: cc.map((href) => ({ type: "Mention", href })),
+            content: `<p>${content}</p>`,
+            published: comment.createdAt.toISOString(),
+          },
+        });
+        status = (await sendSignedActivity(
+          person.key,
+          secret,
+          `person-${person.id}`,
+          actor,
+          delivery.inbox,
+          body,
+          lookup,
+        ))
+          ? "sent"
+          : "retrying";
+      }
+    }
+    const delay = Math.min(3600, 2 ** delivery.attempts);
+    await tx
+      .update(answers)
+      .set({
+        status,
+        attempts: delivery.attempts + 1,
+        nextAttempt: sql`now()+${delay} * interval '1 second'`,
+      })
+      .where(
+        and(
+          eq(answers.commentId, comment.id),
+          eq(answers.actor, delivery.actor),
+        ),
+      );
+  });
 }
 
 export async function deliverStoryRemoval(

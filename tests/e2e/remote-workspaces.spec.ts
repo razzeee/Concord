@@ -25,7 +25,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const replies: {
       id: string;
       author: string;
-      parent: string;
+      parent: string | null;
       text: string;
       objectUri: string;
       delivery: string | null;
@@ -239,6 +239,22 @@ for (const colorScheme of ["light", "dark"] as const) {
       timeout: 10000,
     });
     await capture("updated");
+    replies.splice(1, 1, {
+      ...replies[0]!,
+      id: crypto.randomUUID(),
+      objectUri: "https://social.example.test/people/ada/replies/2",
+      parent: null,
+      text: "I crossed safely today.",
+      delivery: "failed",
+    });
+    await expect(section.getByText("I crossed safely today.")).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(answer).toHaveCount(0);
+    await expect(
+      section.getByRole("button", { name: "Retry public reply" }),
+    ).toHaveCount(0);
+    await capture("parent-removed");
     stories.pop();
     await expect(revision).toHaveCount(0, { timeout: 10000 });
     await capture("removed");

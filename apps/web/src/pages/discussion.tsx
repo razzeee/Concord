@@ -26,6 +26,15 @@ const policies = {
   immediate: "Comments appear immediately.",
 };
 
+const deliveryLabels = {
+  review: "Public reply awaiting review",
+  pending: "Public delivery pending",
+  retrying: "Delivery failed. Retrying automatically.",
+  sent: "Public reply sent",
+  published: "Published here. No remote participants.",
+  cancelled: "Public delivery stopped",
+};
+
 export default function DiscussionPage({ storyId }: { storyId: string }) {
   const session = werkli.useGetApiSession(sessionOptions);
   const query = werkli.useGetApiDiscussionsStoryId(storyId, {
@@ -37,6 +46,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
     },
   });
   const post = werkli.usePostApiDiscussionsStoryId();
+  const sendId = useRef<string | null>(null);
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<string>();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -45,6 +55,37 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
     discussion?.comments.map((comment) => [comment.id, comment]),
   );
   const parent = replyTo && visible.get(replyTo);
+  const audience = discussion?.publicSend;
+  const canSend = audience && (!replyTo || audience.parents.includes(replyTo));
+  function submit(publicly: boolean) {
+    const publish =
+      publicly && audience
+        ? {
+            post: audience.post,
+            identity: audience.identity,
+            audience: audience.audience,
+            id: (sendId.current ??= crypto.randomUUID()),
+          }
+        : undefined;
+    post.mutate(
+      {
+        storyId,
+        data: {
+          text,
+          ...(replyTo ? { replyTo } : {}),
+          ...(publish ? { publish } : {}),
+        },
+      },
+      {
+        onSuccess: () => {
+          setText("");
+          setReplyTo(undefined);
+          sendId.current = null;
+        },
+        onSettled: () => void query.refetch(),
+      },
+    );
+  }
   const canReply =
     discussion &&
     !discussion.locked &&
@@ -81,6 +122,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
             disabled={post.isPending}
             onClick={() => {
               setReplyTo(id);
+              sendId.current = null;
               post.reset();
               input.current?.focus();
             }}
@@ -132,16 +174,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                   className="flex flex-col gap-3"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    post.mutate(
-                      { storyId, data: replyTo ? { text, replyTo } : { text } },
-                      {
-                        onSuccess: () => {
-                          setText("");
-                          setReplyTo(undefined);
-                        },
-                        onSettled: () => void query.refetch(),
-                      },
-                    );
+                    submit(false);
                   }}
                 >
                   {replyTo && (
@@ -160,6 +193,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                         disabled={post.isPending}
                         onClick={() => {
                           setReplyTo(undefined);
+                          sendId.current = null;
                           post.reset();
                           input.current?.focus();
                         }}
@@ -179,6 +213,7 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                       disabled={post.isPending}
                       onChange={(event) => {
                         setText(event.target.value);
+                        sendId.current = null;
                         post.reset();
                       }}
                     />
@@ -190,9 +225,13 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                         !text.trim() || post.isPending || (!!replyTo && !parent)
                       }
                     >
-                      {replyTo ? "Post reply" : "Post comment"}
+                      {canSend
+                        ? "Post locally"
+                        : replyTo
+                          ? "Post reply"
+                          : "Post comment"}
                     </Button>
-                    {post.isSuccess && (
+                    {post.isSuccess && !post.variables?.data.publish && (
                       <span role="status">
                         {post.data.approved
                           ? "Comment posted"
@@ -205,10 +244,47 @@ export default function DiscussionPage({ storyId }: { storyId: string }) {
                       </span>
                     )}
                   </div>
+                  {canSend && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+                      <div className="flex-1 basis-64 text-sm">
+                        <p>
+                          Public reply as <strong>{audience.identity}</strong>
+                        </p>
+                        <p className="text-muted-foreground">
+                          Anyone can read it. Other servers can keep a copy.
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={!text.trim() || post.isPending}
+                        onClick={() => submit(true)}
+                      >
+                        Send publicly
+                      </Button>
+                    </div>
+                  )}
                 </form>
               )}
             </>
           )}
+          {discussion.outgoing?.map((row) => (
+            <p key={row.id} role="status" className="text-sm">
+              <span
+                key={row.status}
+                className="motion-safe:animate-in motion-safe:fade-in"
+              >
+                {deliveryLabels[row.status]}
+              </span>{" "}
+              {visible.has(row.id) ? (
+                <a className="underline" href={`#comment-${row.id}`}>
+                  View reply
+                </a>
+              ) : (
+                row.text
+              )}
+            </p>
+          ))}
           {discussion.moderation ? (
             <Moderation
               commentLinks={commentLinks}

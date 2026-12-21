@@ -7,7 +7,7 @@ import {
   remoteReplies as replies,
   remoteStoryActivities as receipts,
 } from "@werkli/database";
-import { and, eq, isNotNull, or, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { parseFragment } from "parse5";
 import { plainText } from "./remote-stories.js";
@@ -37,6 +37,50 @@ export const answerActivity = z.object({
     content: z.string().max(16000),
   }),
 });
+
+export async function deleteAnswer(
+  tx: Transaction,
+  userId: string,
+  actor: string,
+  objectUri: string,
+) {
+  if (!objectUri.startsWith(`${actor}/`)) return 403;
+  const [target] = await tx
+    .select({ followId: follows.id })
+    .from(follows)
+    .innerJoin(replies, eq(replies.followId, follows.id))
+    .where(
+      and(
+        eq(follows.userId, userId),
+        eq(replies.objectUri, objectUri),
+        eq(replies.author, actor),
+        isNull(replies.delivery),
+        isNull(replies.deletedAt),
+      ),
+    )
+    .for("update");
+  if (!target) return 202;
+  await tx
+    .update(replies)
+    .set({ content: "", deletedAt: new Date() })
+    .where(
+      and(
+        eq(replies.followId, target.followId),
+        eq(replies.objectUri, objectUri),
+      ),
+    );
+  await tx
+    .update(replies)
+    .set({ delivery: "failed" })
+    .where(
+      and(
+        eq(replies.followId, target.followId),
+        eq(replies.parent, objectUri),
+        eq(replies.delivery, "queued"),
+      ),
+    );
+  return 202;
+}
 
 export async function receiveAnswer(
   tx: Transaction,
@@ -80,6 +124,7 @@ export async function receiveAnswer(
     .where(
       and(
         eq(replies.objectUri, object.inReplyTo),
+        isNull(replies.deletedAt),
         eq(follows.userId, userId),
         eq(follows.current, true),
         eq(follows.status, "accepted"),
@@ -197,7 +242,8 @@ export async function queueReply(
     .where(and(eq(replies.followId, followId), eq(replies.objectUri, parent)));
   if (
     previous &&
-    ((previous.delivery && previous.delivery !== "sent") ||
+    (previous.deletedAt ||
+      (previous.delivery && previous.delivery !== "sent") ||
       (previous.author !== author &&
         (await peerBlocked(tx, null, previous.author))))
   )
@@ -252,8 +298,19 @@ export async function queueReply(
   return 200;
 }
 
-export const thread = sql`jsonb_build_object('replies',coalesce((select jsonb_agg(jsonb_build_object(
- 'id',r.id,'objectUri',r.object_uri,'author',r.author,'parent',r.parent,'text',r.content,'delivery',r.delivery,'mentioned',r.mentioned
-) order by r.created_at,r.id) from ${replies} r where r.follow_id=${stories.followId} and r.story_uri=${stories.objectUri}
-and not exists (select from federation_blocks b where b.workspace_id is null and
-((b.kind='actor' and b.target=r.author) or (b.kind='domain' and b.target=split_part(r.author,'/',3))))),'[]'::jsonb))`;
+export const thread = sql`jsonb_build_object('replies', coalesce((
+  with visible as (
+    select * from ${replies} r
+    where r.follow_id = ${stories.followId} and r.story_uri = ${stories.objectUri}
+      and r.deleted_at is null and not exists (
+        select from federation_blocks b where b.workspace_id is null and
+          ((b.kind='actor' and b.target=r.author) or (b.kind='domain' and b.target=split_part(r.author,'/',3)))
+      )
+  )
+  select jsonb_agg(jsonb_build_object(
+    'id', r.id, 'objectUri', r.object_uri, 'author', r.author,
+    'parent', case when r.parent = r.story_uri or p.id is not null then r.parent end,
+    'text', r.content, 'delivery', r.delivery, 'mentioned', r.mentioned
+  ) order by r.created_at, r.id)
+  from visible r left join visible p on p.object_uri = r.parent
+), '[]'::jsonb))`;

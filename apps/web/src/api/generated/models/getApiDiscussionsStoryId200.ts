@@ -6,9 +6,13 @@
  */
 import type { GetApiDiscussionsStoryId200CommentsItem } from './getApiDiscussionsStoryId200CommentsItem';
 import type { GetApiDiscussionsStoryId200Moderation } from './getApiDiscussionsStoryId200Moderation';
+import type { GetApiDiscussionsStoryId200OutgoingItem } from './getApiDiscussionsStoryId200OutgoingItem';
 import type { GetApiDiscussionsStoryId200Policy } from './getApiDiscussionsStoryId200Policy';
+import type { GetApiDiscussionsStoryId200PublicSend } from './getApiDiscussionsStoryId200PublicSend';
 
 export type GetApiDiscussionsStoryId200 = {
+  publicSend?: GetApiDiscussionsStoryId200PublicSend;
+  outgoing?: GetApiDiscussionsStoryId200OutgoingItem[];
   title: string;
   policy: GetApiDiscussionsStoryId200Policy;
   locked: boolean;

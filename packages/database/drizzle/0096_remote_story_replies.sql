@@ -7,6 +7,7 @@ CREATE TABLE remote_story_replies (
   parent text NOT NULL,
   author text NOT NULL,
   content text NOT NULL,
+  deleted_at timestamptz,
   mentioned boolean NOT NULL DEFAULT false,
   delivery text,
   attempt uuid,

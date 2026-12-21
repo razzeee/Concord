@@ -72,6 +72,12 @@ export async function changePause(
     .onConflictDoUpdate({ target: pauses.workspaceId, set: values });
   if (change.paused) {
     await tx.execute(sql`
+      update story_reply_deliveries d set status = 'cancelled'
+      from story_comments c where d.comment_id = c.id
+        and d.status in ('pending','retrying')
+        and (${workspaceId}::uuid is null or c.workspace_id = ${workspaceId})
+    `);
+    await tx.execute(sql`
       update story_deliveries d set status = 'skipped'
       from workspace_follows f where d.follow_id = f.id
         and d.status in ('pending','retrying')

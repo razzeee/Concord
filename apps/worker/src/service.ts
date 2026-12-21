@@ -106,6 +106,7 @@ import {
 } from "@werkli/auth";
 import {
   deliverStory,
+  deliverStoryReply,
   deliverStoryRemoval,
   deliverWorkspaceAcceptance,
 } from "@werkli/auth/federation";
@@ -7565,6 +7566,15 @@ export async function startWorker(
                   origin,
                   repositoryOptions.encryptionKey,
                   decideWorkspaceAction,
+                ),
+              )
+              .then(() =>
+                deliverStoryReply(
+                  db,
+                  origin,
+                  repositoryOptions.encryptionKey,
+                  decideWorkspaceAction,
+                  repositoryOptions.federationLookup,
                 ),
               )
               .catch(() =>
