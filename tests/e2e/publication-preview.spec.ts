@@ -64,6 +64,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
     [`${base}/workbench/threads`]: [],
     [`${base}/git-forge`]: null,
   };
+  let removal: "pending" | "failed" | "accepted" | null = null;
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -94,10 +95,41 @@ test("an admin previews, publishes and withdraws a Story", async ({
         },
       });
     }
+    if (path === `${base}/federation/stories/posts/removals`) {
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual(
+          removal
+            ? { action: "retry", postId: "first", followId: "reader" }
+            : { action: "remove", postId: "first" },
+        );
+        delivery = null;
+        removal = "pending";
+      }
+      return route.fulfill({
+        json: removal
+          ? [
+              {
+                postId: "first",
+                title: "Checkout",
+                retiredAt: "2026-10-12T10:00:00Z",
+                recipients: [
+                  {
+                    actor: "https://reader.example/users/ada",
+                    followId: "reader",
+                    status: removal,
+                  },
+                ],
+              },
+            ]
+          : [],
+      });
+    }
     if (path === `${base}/federation/stories/checkout`) {
       await loadPost.promise;
       if (request.method() === "POST") {
-        expect(request.postDataJSON()).toEqual({ approval: "reviewed" });
+        expect(request.postDataJSON()).toEqual({
+          approval: removal ? "fresh" : "reviewed",
+        });
         expect(delivery).toBeNull();
         await sendPost.promise;
         if (stalePost)
@@ -117,7 +149,8 @@ test("an admin previews, publishes and withdraws a Story", async ({
           handle: "@billing@social.example.test",
           actor: `https://social.example.test/api/federation/actors/${id}`,
           audience: "Public",
-          approval: delivery ? null : "reviewed",
+          postId: delivery ? (removal ? "second" : "first") : null,
+          approval: delivery ? null : removal ? "fresh" : "reviewed",
           delivery,
         },
       });
@@ -442,7 +475,7 @@ test("an admin previews, publishes and withdraws a Story", async ({
   const publish = page.getByRole("button", { name: "Make story public" });
   await expect(publish).toBeVisible();
   await publish.click();
-  const link = page.getByRole("link", { name: "Checkout" });
+  const link = page.getByRole("link", { name: "Checkout", exact: true });
   await expect(link).toHaveAttribute("href", publication.url);
   await page.reload();
   await expect(link).toBeVisible();
@@ -502,6 +535,26 @@ test("an admin previews, publishes and withdraws a Story", async ({
   await expect(
     post.getByRole("button", { name: "Share publicly" }),
   ).toHaveCount(0);
+  const remove = post.getByRole("button", { name: "Remove post" });
+  await remove.press("Enter");
+  await expect(post.getByText("Confirm removal")).toBeVisible();
+  await post.getByRole("button", { name: "Cancel" }).click();
+  await remove.click();
+  await post.getByRole("button", { name: "Confirm removal" }).press("Enter");
+  await expect(page.getByText("Request pending")).toBeVisible();
+  await expect(page.getByText("Removed locally")).toBeVisible();
+  await expect(link).toBeVisible();
+  removal = "failed";
+  await page.clock.fastForward(11000);
+  await expect(page.getByText("Request failed")).toBeVisible();
+  await page.getByRole("button", { name: "Retry request" }).press("Enter");
+  await expect(page.getByText("Request pending")).toBeVisible();
+  removal = "accepted";
+  await page.clock.fastForward(11000);
+  await expect(page.getByText("Request accepted")).toBeVisible();
+  await expect(post.getByRole("link", { name: permalink })).toBeVisible();
+  await post.getByRole("button", { name: "Share publicly" }).click();
+  await expect(post.getByText("Pending: 1")).toBeVisible();
   await page.getByRole("button", { name: "Disable discovery" }).click();
   await expect(
     page.getByRole("button", { name: "Enable discovery" }),

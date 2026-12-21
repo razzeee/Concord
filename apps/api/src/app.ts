@@ -23,6 +23,7 @@ import {
 import {
   changeFederationSchema,
   approveStoryShareSchema,
+  changeStoryRemovalSchema,
   changeFederationBlockSchema,
   changePersonalIdentitySchema,
   workspaceLookupSchema,
@@ -7827,6 +7828,130 @@ export async function createApp(options: AppOptions) {
       });
     }
     app.get(federationPath, federationStatus);
+    const removalsPath = `${federationPath}/stories/posts/removals`;
+    app.get(removalsPath, storyRemovals);
+    app.post(removalsPath, storyRemovals);
+    async function storyRemovals(request: FastifyRequest, reply: FastifyReply) {
+      reply.header("Cache-Control", "private, no-store");
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const workspaceId = idSchema.parse(
+        (request.params as { workspaceId: string }).workspaceId,
+      );
+      const change =
+        request.method === "POST"
+          ? changeStoryRemovalSchema.parse(request.body)
+          : null;
+      return db.transaction(async (tx) => {
+        if (change)
+          await tx
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("update");
+        const access = await authorizeWorkspace(
+          tx,
+          user.id,
+          workspaceId,
+          "workspace.setup",
+          { indexedRead: true, forShare: !!change, allowArchived: true },
+        );
+        if (
+          !access.capabilities.includes("product") ||
+          !settings.operatorEnabled ||
+          !settings.originReady ||
+          !settings.trusted(request)
+        )
+          throw new HttpError(
+            403,
+            "federation_disabled",
+            "Federation is unavailable.",
+          );
+        const scope = and(
+          eq(publications.workspaceId, workspaceId),
+          eq(
+            federatedStories.actor,
+            `${settings.origin}/api/federation/actors/${workspaceId}`,
+          ),
+        );
+        if (change) {
+          const [post] = await tx
+            .select({
+              id: federatedStories.id,
+              retiredAt: federatedStories.retiredAt,
+            })
+            .from(federatedStories)
+            .innerJoin(
+              publications,
+              eq(publications.id, federatedStories.revision),
+            )
+            .where(and(scope, eq(federatedStories.id, change.postId)))
+            .for("update");
+          const conflict = new HttpError(
+            409,
+            "story_changed",
+            "Check the latest sharing status.",
+          );
+          if (!post) throw conflict;
+          if (change.action === "remove") {
+            if (post.retiredAt) throw conflict;
+            await retirePosts(tx, eq(federatedStories.id, post.id));
+          } else {
+            const [retry] = await tx
+              .update(storyDeliveries)
+              .set({ removal: "pending" })
+              .where(
+                and(
+                  eq(storyDeliveries.postId, post.id),
+                  eq(storyDeliveries.followId, change.followId),
+                  eq(storyDeliveries.removal, "failed"),
+                ),
+              )
+              .returning({ id: storyDeliveries.followId });
+            if (!retry) throw conflict;
+          }
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            requestId: request.id,
+            action:
+              change.action === "remove"
+                ? "federation.story_removed"
+                : "federation.removal_retried",
+            targetType: "federated_story",
+            targetId: post.id,
+            outcome: "succeeded",
+            metadata:
+              change.action === "retry" ? { followId: change.followId } : {},
+          });
+        }
+        return tx
+          .select({
+            postId: federatedStories.id,
+            title: federatedStories.title,
+            retiredAt: sql`to_json(${federatedStories.retiredAt})`,
+            recipients: sql`coalesce(json_agg(json_build_object(
+            'followId', ${workspaceFollows.id}, 'actor', ${workspaceFollows.actor}, 'status', ${storyDeliveries.removal}
+          ) order by ${workspaceFollows.actor}) filter (where ${storyDeliveries.removal} is not null), '[]'::json)`,
+          })
+          .from(federatedStories)
+          .innerJoin(
+            publications,
+            eq(publications.id, federatedStories.revision),
+          )
+          .leftJoin(
+            storyDeliveries,
+            eq(storyDeliveries.postId, federatedStories.id),
+          )
+          .leftJoin(
+            workspaceFollows,
+            eq(workspaceFollows.id, storyDeliveries.followId),
+          )
+          .where(and(scope, isNotNull(federatedStories.retiredAt)))
+          .groupBy(federatedStories.id)
+          .orderBy(desc(federatedStories.retiredAt));
+      });
+    }
     const sharePath = `${federationPath}/stories/:storyId`;
     app.get(sharePath, storyShare);
     app.post(sharePath, storyShare);
@@ -7903,8 +8028,14 @@ export async function createApp(options: AppOptions) {
             settings.origin + publicStoryRevisionPath(storyId, row.revision),
           audience: "Public" as const,
         };
+        const [history] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(federatedStories)
+          .where(eq(federatedStories.storyId, storyId));
         const approval = createHash("sha256")
-          .update(JSON.stringify([user.id, row.version, fields]))
+          .update(
+            JSON.stringify([user.id, row.version, fields, history?.count]),
+          )
           .digest("hex");
         const [existing] = await tx
           .select()
@@ -7956,7 +8087,7 @@ export async function createApp(options: AppOptions) {
             metadata: { revision: row.revision },
           });
         }
-        if (!post) return { ...fields, approval, delivery: null };
+        if (!post) return { ...fields, approval, delivery: null, postId: null };
         const delivery = { pending: 0, retrying: 0, sent: 0, cancelled: 0 };
         const counts = await tx
           .select({
@@ -7970,6 +8101,7 @@ export async function createApp(options: AppOptions) {
         return {
           ...fields,
           title: post.title,
+          postId: post.id,
           summary: post.summary,
           permalink: post.permalink,
           approval: null,
@@ -8691,32 +8823,13 @@ export async function createApp(options: AppOptions) {
         )
         .returning({ id: publications.id, storyId: publications.storyId });
       if (!rows.length) return;
-      const retired = await tx
-        .update(federatedStories)
-        .set({ retiredAt: new Date() })
-        .where(
-          and(
-            inArray(
-              federatedStories.revision,
-              rows.map((row) => row.id),
-            ),
-            isNull(federatedStories.retiredAt),
-          ),
-        )
-        .returning({ id: federatedStories.id });
-      if (retired.length)
-        await tx
-          .update(storyDeliveries)
-          .set({ status: "cancelled" })
-          .where(
-            and(
-              inArray(
-                storyDeliveries.postId,
-                retired.map((post) => post.id),
-              ),
-              inArray(storyDeliveries.status, ["pending", "retrying"]),
-            ),
-          );
+      await retirePosts(
+        tx,
+        inArray(
+          federatedStories.revision,
+          rows.map((row) => row.id),
+        ),
+      );
       await tx
         .delete(jobOutbox)
         .where(
@@ -8737,6 +8850,26 @@ export async function createApp(options: AppOptions) {
           outcome: "succeeded",
           metadata: { revision: row.id },
         });
+    }
+    async function retirePosts(tx: Transaction, filter: ReturnType<typeof eq>) {
+      const retired = await tx
+        .update(federatedStories)
+        .set({ retiredAt: new Date() })
+        .where(and(filter, isNull(federatedStories.retiredAt)))
+        .returning({ id: federatedStories.id });
+      if (retired.length)
+        await tx
+          .update(storyDeliveries)
+          .set({
+            status: sql`case when ${storyDeliveries.status} in ('pending','retrying') then 'cancelled' else ${storyDeliveries.status} end`,
+            removal: "pending",
+          })
+          .where(
+            inArray(
+              storyDeliveries.postId,
+              retired.map((post) => post.id),
+            ),
+          );
     }
     app.delete(
       "/api/workspaces/:workspaceId/public-stories/:storyId/:revision",

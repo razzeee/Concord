@@ -624,6 +624,13 @@
       "when": 1797349333241,
       "tag": "0088_federated_stories",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1797349333242,
+      "tag": "0089_story_removals",
+      "breakpoints": true
     }
   ]
 }

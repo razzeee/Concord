@@ -695,6 +695,7 @@ export const storyDeliveries = pgTable(
     followId: uuid("follow_id")
       .notNull()
       .references(() => workspaceFollows.id, { onDelete: "cascade" }),
+    removal: text("removal").$type<"pending" | "failed" | "accepted">(),
     status: text("status")
       .$type<"pending" | "retrying" | "sent" | "cancelled">()
       .notNull()
@@ -706,6 +707,9 @@ export const storyDeliveries = pgTable(
   },
   (t) => [
     primaryKey({ columns: [t.postId, t.followId] }),
+    index("story_removals_pending")
+      .on(t.postId)
+      .where(sql`${t.removal} = 'pending'`),
     index("story_deliveries_pending")
       .on(t.nextAttempt)
       .where(sql`${t.status} in ('pending','retrying')`),

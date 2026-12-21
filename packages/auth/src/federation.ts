@@ -25,15 +25,16 @@ import { contextVisibility } from "./repository-access.js";
 type Database = ReturnType<typeof createDatabase>["db"];
 
 export function eligibleWorkspaceFollow() {
-  return and(
-    eq(follows.active, true),
-    sql`not exists (
+  return and(eq(follows.active, true), unblockedRecipient());
+}
+
+function unblockedRecipient() {
+  return sql<boolean>`not exists (
       select from federation_blocks b
       where (b.workspace_id is null or b.workspace_id = ${follows.workspaceId})
         and ((b.kind = 'actor' and b.target = ${follows.actor})
           or (b.kind = 'domain' and b.target = split_part(${follows.actor}, '/', 3)))
-    )`,
-  );
+    )`;
 }
 
 export async function visibleProject(
@@ -327,6 +328,78 @@ export async function storyRecipient(
     published: approvedAt.toISOString(),
   };
   return { note, follow: row.follow, key: row.key };
+}
+
+export async function deliverStoryRemoval(
+  db: Database,
+  origin: string,
+  secret: string,
+  lookup?: SafeExternalUrlOptions["lookup"],
+) {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({
+        postId: posts.id,
+        followId: follows.id,
+        workspaceId: follows.workspaceId,
+        inbox: follows.inbox,
+        actor: posts.actor,
+        uri: posts.objectUri,
+        key: handles.signingKeyEncrypted,
+        allowed: unblockedRecipient(),
+      })
+      .from(deliveries)
+      .innerJoin(posts, eq(posts.id, deliveries.postId))
+      .innerJoin(stories, eq(stories.id, posts.revision))
+      .innerJoin(
+        follows,
+        and(
+          eq(follows.id, deliveries.followId),
+          eq(follows.workspaceId, stories.workspaceId),
+        ),
+      )
+      .innerJoin(handles, eq(handles.workspaceId, stories.workspaceId))
+      .where(
+        and(
+          eq(deliveries.removal, "pending"),
+          sql`${posts.retiredAt} is not null`,
+          eq(handles.origin, origin),
+        ),
+      )
+      .orderBy(posts.retiredAt)
+      .limit(1)
+      .for("update", { of: deliveries, skipLocked: true });
+    if (!row) return;
+    const body = JSON.stringify({
+      "@context": "https://www.w3.org/ns/activitystreams",
+      id: `${row.uri}/delete`,
+      type: "Delete",
+      actor: row.actor,
+      object: row.uri,
+      to: "https://www.w3.org/ns/activitystreams#Public",
+    });
+    const accepted =
+      row.allowed &&
+      row.actor === `${origin}/api/federation/actors/${row.workspaceId}` &&
+      (await sendSignedActivity(
+        row.key,
+        secret,
+        row.workspaceId,
+        row.actor,
+        row.inbox,
+        body,
+        lookup,
+      ));
+    await tx
+      .update(deliveries)
+      .set({ removal: accepted ? "accepted" : "failed" })
+      .where(
+        and(
+          eq(deliveries.postId, row.postId),
+          eq(deliveries.followId, row.followId),
+        ),
+      );
+  });
 }
 
 export async function deliverStory(

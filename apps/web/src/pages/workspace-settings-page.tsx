@@ -1107,7 +1107,84 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
           )}
         </div>
       ) : null}
+      {status?.handle &&
+      status.operatorEnabled &&
+      status.originReady &&
+      status.proxyReady &&
+      !identity.isError ? (
+        <StoryRemovals workspaceId={workspaceId} />
+      ) : null}
     </SettingsSection>
+  );
+}
+
+function StoryRemovals({ workspaceId }: { workspaceId: string }) {
+  const history =
+    werkli.useGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals(
+      workspaceId,
+      {
+        query: { gcTime: 0, refetchInterval: 10000, retry: false },
+      },
+    );
+  const retry =
+    werkli.usePostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals({
+      mutation: { gcTime: 0, onSettled: () => history.refetch() },
+    });
+  if (history.isError) return <RequestErrorAlert error={history.error} />;
+  if (!history.data?.length) return null;
+  return (
+    <section
+      aria-label="Post removals"
+      className="mt-4 flex min-w-0 flex-col gap-3 border-t pt-4 text-sm wrap-anywhere motion-safe:animate-in motion-safe:fade-in"
+    >
+      <strong>Post removals</strong>
+      <p className="text-muted-foreground">
+        Other servers can keep copies even after they accept a removal request.
+      </p>
+      {history.data.map(({ postId, title, retiredAt, recipients }) => (
+        <div key={postId} className="flex flex-col gap-2">
+          <strong>{title}</strong>
+          <p>
+            <span>Removed locally</span> ·{" "}
+            <time dateTime={retiredAt}>
+              {new Date(retiredAt).toLocaleString()}
+            </time>
+          </p>
+          {!recipients.length ? <p>No known recipients.</p> : null}
+          {recipients.map(({ followId, actor, status }) => (
+            <div
+              key={followId}
+              className="flex flex-wrap items-center justify-between gap-2"
+            >
+              <span dir="ltr">{actor}</span>
+              <span role="status">
+                {status === "accepted"
+                  ? "Request accepted"
+                  : status === "failed"
+                    ? "Request failed"
+                    : "Request pending"}
+              </span>
+              {status === "failed" ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={retry.isPending}
+                  onClick={() =>
+                    retry.mutate({
+                      workspaceId,
+                      data: { action: "retry", postId, followId },
+                    })
+                  }
+                >
+                  Retry request
+                </Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ))}
+      {retry.isError ? <RequestErrorAlert error={retry.error} /> : null}
+    </section>
   );
 }
 
@@ -1121,6 +1198,8 @@ function StoryPost({
   title: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const client = useQueryClient();
   const preview = werkli.useGetApiWorkspacesWorkspaceIdFederationStoriesStoryId(
     workspaceId,
     storyId,
@@ -1131,7 +1210,26 @@ function StoryPost({
   const share = werkli.usePostApiWorkspacesWorkspaceIdFederationStoriesStoryId({
     mutation: { gcTime: 0, onSettled: () => preview.refetch() },
   });
+  const remove =
+    werkli.usePostApiWorkspacesWorkspaceIdFederationStoriesPostsRemovals({
+      mutation: {
+        gcTime: 0,
+        onSettled: async () => {
+          setConfirmId(null);
+          await Promise.all([
+            preview.refetch(),
+            client.invalidateQueries({
+              queryKey:
+                werkli.getGetApiWorkspacesWorkspaceIdFederationStoriesPostsRemovalsQueryKey(
+                  workspaceId,
+                ),
+            }),
+          ]);
+        },
+      },
+    });
   const post = preview.data;
+  const confirming = !!confirmId && confirmId === post?.postId;
   if (!open)
     return (
       <Button
@@ -1177,7 +1275,35 @@ function StoryPost({
         <p role="status">Loading post…</p>
       )}
       {share.isError ? <RequestErrorAlert error={share.error} /> : null}
+      {remove.isError ? <RequestErrorAlert error={remove.error} /> : null}
+      {confirming ? (
+        <p>
+          This ends the conversation and asks other servers to remove the post.
+          The story stays public here. Sharing it again starts a new
+          conversation.
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-2">
+        {post?.postId && !preview.isError ? (
+          <Button
+            variant={confirming ? "destructive" : "outline"}
+            disabled={remove.isPending || preview.isFetching}
+            onClick={() => {
+              if (confirming)
+                remove.mutate({
+                  workspaceId,
+                  data: { action: "remove", postId: confirmId },
+                });
+              else setConfirmId(post.postId);
+            }}
+          >
+            {remove.isPending
+              ? "Removing…"
+              : confirming
+                ? "Confirm removal"
+                : "Remove post"}
+          </Button>
+        ) : null}
         {post?.approval && !preview.isError ? (
           <Button
             disabled={share.isPending || preview.isFetching}
@@ -1195,13 +1321,15 @@ function StoryPost({
         ) : null}
         <Button
           variant="outline"
-          disabled={share.isPending}
+          disabled={share.isPending || remove.isPending}
           onClick={() => {
             share.reset();
-            setOpen(false);
+            remove.reset();
+            setConfirmId(null);
+            if (!confirming) setOpen(false);
           }}
         >
-          {post?.delivery ? "Close" : "Cancel"}
+          {post?.delivery && !confirming ? "Close" : "Cancel"}
         </Button>
       </div>
     </section>

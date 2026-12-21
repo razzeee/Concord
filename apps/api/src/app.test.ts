@@ -26,6 +26,7 @@ import {
 import {
   deliverWorkspaceAcceptance,
   deliverStory,
+  deliverStoryRemoval,
 } from "@werkli/auth/federation";
 import { decideWorkspaceAction } from "@werkli/policy";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -7732,6 +7733,13 @@ integration("walking-skeleton API", () => {
       );
     const share = async () =>
       (await server.inject({ url: endpoint, headers: admin })).json();
+    const removals = (payload?: object, cookie = admin.cookie) =>
+      server.inject({
+        method: payload ? "POST" : "GET",
+        url: `${url}/stories/posts/removals`,
+        headers: { ...admin, cookie },
+        ...(payload ? { payload } : {}),
+      });
     const approve = (approval: string, cookie = admin.cookie) =>
       server.inject({
         method: "POST",
@@ -7742,6 +7750,15 @@ integration("walking-skeleton API", () => {
     return {
       server,
       share,
+      removals,
+      deliverRemoval: () =>
+        deliverStoryRemoval(database.db, webOrigin, secret, lookup),
+      republish: async () =>
+        publish({
+          selection,
+          approval: (await preview({ selection })).json().fingerprint,
+          confirm: true,
+        }),
       approve,
       read,
       deliverPost,
@@ -7784,6 +7801,7 @@ integration("walking-skeleton API", () => {
       title: "Checkout",
       summary: "Pay now.",
       permalink: `${webOrigin}${publication.url}?revision=${publication.revision}`,
+      postId: null,
       approval: expect.any(String),
       delivery: null,
     });
@@ -7836,6 +7854,31 @@ integration("walking-skeleton API", () => {
     expect(deliveries).toEqual([]);
   });
 
+  async function signedStoryActivity(request: Request, publicKey: string) {
+    const signature = request.headers.get("signature")!;
+    const message = /headers="([^"]+)"/
+      .exec(signature)![1]!
+      .split(" ")
+      .map(
+        (name) =>
+          `${name}: ${name === "(request-target)" ? "post /users/ada/inbox" : request.headers.get(name)}`,
+      )
+      .join("\n");
+    expect(
+      verify(
+        "sha256",
+        Buffer.from(message),
+        publicKey,
+        Buffer.from(/signature="([^"]+)"/.exec(signature)![1]!, "base64"),
+      ),
+    ).toBe(true);
+    const body = await request.text();
+    expect(request.headers.get("digest")).toBe(
+      `SHA-256=${createHash("sha256").update(body).digest("base64")}`,
+    );
+    return JSON.parse(body);
+  }
+
   test("a signed Story Create survives lost acknowledgement and restart until unfollow", async () => {
     const {
       share,
@@ -7873,28 +7916,10 @@ integration("walking-skeleton API", () => {
     );
     const posts = new Map();
     for (const request of deliveries) {
-      const signature = request.headers.get("signature")!;
-      const message = /headers="([^"]+)"/
-        .exec(signature)![1]!
-        .split(" ")
-        .map(
-          (name) =>
-            `${name}: ${name === "(request-target)" ? "post /users/ada/inbox" : request.headers.get(name)}`,
-        )
-        .join("\n");
-      expect(
-        verify(
-          "sha256",
-          Buffer.from(message),
-          profile.publicKey.publicKeyPem,
-          Buffer.from(/signature="([^"]+)"/.exec(signature)![1]!, "base64"),
-        ),
-      ).toBe(true);
-      const body = await request.text();
-      expect(request.headers.get("digest")).toBe(
-        `SHA-256=${createHash("sha256").update(body).digest("base64")}`,
+      const activity = await signedStoryActivity(
+        request,
+        profile.publicKey.publicKeyPem,
       );
-      const activity = JSON.parse(body);
       expect(activity).toEqual({
         "@context": "https://www.w3.org/ns/activitystreams",
         type: "Create",
@@ -7943,6 +7968,151 @@ integration("walking-skeleton API", () => {
     await deliverPost();
     expect(deliveries).toHaveLength(2);
     expect((await read(url)).statusCode).toBe(404);
+  });
+
+  test("retiring a shared post keeps the page public and invalidates earlier approvals", async () => {
+    const {
+      share,
+      approve,
+      removals,
+      send,
+      follow,
+      deliverPost,
+      deliveries,
+      read,
+      server,
+      proxy,
+      publication,
+    } = await followedWorkspace();
+    await send(follow);
+    const preview = await share();
+    await approve(preview.approval);
+    await deliverPost();
+    const uri = (await deliveries[0]!.json()).object.id;
+    const postId = uri.split("/").at(-1);
+    const change = { postId, action: "remove" };
+    expect(
+      (await removals(change, await signIn("visitor@example.com"))).statusCode,
+    ).toBe(404);
+    expect((await removals(change)).statusCode).toBe(200);
+    expect((await removals(change)).statusCode).toBe(409);
+    expect((await read(new URL(uri).pathname)).statusCode).toBe(404);
+    expect(
+      (await server.inject({ url: publication.url, headers: proxy }))
+        .statusCode,
+    ).toBe(200);
+    expect((await approve(preview.approval)).statusCode).toBe(409);
+    expect((await approve((await share()).approval)).statusCode).toBe(200);
+    expect((await share()).permalink).toBe(preview.permalink);
+    expect((await share()).postId).not.toBe(postId);
+  });
+
+  test("a withdrawn post retries the same signed Delete after restart and stays retired after republication", async () => {
+    const {
+      share,
+      approve,
+      send,
+      read,
+      follow,
+      deliverPost,
+      deliverRemoval,
+      deliveries,
+      server,
+      admin,
+      base,
+      publication,
+      proxy,
+      restart,
+      removals,
+      republish,
+      object,
+      path,
+    } = await followedWorkspace();
+    const profile = (await server.inject({ url: path, headers: proxy })).json();
+    await send(follow);
+    const { approval } = await share();
+    await approve(approval);
+    await deliverPost();
+    const create = await deliveries.shift()!.json();
+    const uri = create.object.id;
+    expect(
+      (
+        await server.inject({
+          method: "DELETE",
+          url: `${base}/public-stories/${publication.id}/${publication.revision}`,
+          headers: admin,
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect((await read(new URL(uri).pathname)).statusCode).toBe(404);
+    expect(
+      (await server.inject({ url: publication.url, headers: proxy }))
+        .statusCode,
+    ).toBe(404);
+    await restart();
+    const history = async () => (await removals()).json();
+    expect(await history()).toMatchObject([
+      { recipients: [{ actor: follow.actor, status: "pending" }] },
+    ]);
+    await deliverRemoval();
+    const [
+      {
+        postId,
+        recipients: [recipient],
+      },
+    ] = await history();
+    expect(recipient.status).toBe("failed");
+    const retry = { action: "retry", postId, followId: recipient.followId };
+    const restarted = await restart();
+    expect((await removals(retry)).statusCode).toBe(200);
+    await deliverRemoval();
+    expect((await removals(retry)).statusCode).toBe(409);
+    expect(await history()).toMatchObject([
+      { recipients: [{ status: "accepted" }] },
+    ]);
+    expect(deliveries).toHaveLength(2);
+    for (const request of deliveries) {
+      expect(
+        await signedStoryActivity(request, profile.publicKey.publicKeyPem),
+      ).toMatchObject({
+        type: "Delete",
+        actor: object,
+        id: `${uri}/delete`,
+        object: uri,
+      });
+    }
+    const next = await republish();
+    expect(next.json().url).toBe(publication.url);
+    expect((await approve(approval)).statusCode).toBe(409);
+    expect((await approve((await share()).approval)).statusCode).toBe(200);
+    await deliverPost();
+    expect(deliveries).toHaveLength(3);
+    const fresh = await deliveries[2]!.json();
+    expect(fresh.type).toBe("Create");
+    expect(fresh.object.id).not.toBe(uri);
+    expect((await read(new URL(uri).pathname)).statusCode).toBe(404);
+    await send({
+      type: "Create",
+      id: `${follow.actor}/late`,
+      actor: follow.actor,
+      object: {
+        type: "Note",
+        id: `${follow.actor}/late-note`,
+        attributedTo: follow.actor,
+        inReplyTo: uri,
+        to: create.to,
+        content: "Late reply",
+      },
+    });
+    const page = await restarted.inject({
+      url: publication.url,
+      headers: proxy,
+    });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).not.toContain("Late reply");
+    expect((await read(new URL(uri).pathname)).statusCode).toBe(404);
+    await deliverPost();
+    expect(deliveries).toHaveLength(3);
   });
 
   test("removing the approving administrator stops Story reads and retries", async () => {

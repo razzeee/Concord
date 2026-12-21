@@ -1587,6 +1587,7 @@ export const approveStoryShareSchema = z.strictObject({
   approval: z.string().length(64),
 });
 export const storyShareSchema = z.object({
+  postId: idSchema.nullable(),
   actor: z.string(),
   handle: z.string(),
   title: z.string(),
@@ -1603,6 +1604,28 @@ export const storyShareSchema = z.object({
     })
     .nullable(),
 });
+export const changeStoryRemovalSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("remove"), postId: idSchema }),
+  z.strictObject({
+    action: z.literal("retry"),
+    postId: idSchema,
+    followId: idSchema,
+  }),
+]);
+export const storyRemovalsSchema = z.array(
+  z.object({
+    postId: idSchema,
+    title: z.string(),
+    retiredAt: z.string(),
+    recipients: z.array(
+      z.object({
+        followId: idSchema,
+        actor: z.string(),
+        status: z.enum(["pending", "failed", "accepted"]),
+      }),
+    ),
+  }),
+);
 export const federationStatusSchema = z.object({
   followers: z.array(
     z.object({
