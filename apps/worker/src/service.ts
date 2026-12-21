@@ -104,6 +104,7 @@ import {
   repositoryWriteAccess,
   verifyRepositoryAccess,
 } from "@werkli/auth";
+import { deliverWorkspaceAcceptance } from "@werkli/auth/federation";
 import {
   analysisExecutionProvenanceSchema,
   analysisSessionFindingSchema,
@@ -7536,8 +7537,27 @@ export async function startWorker(
         });
     }, 1000);
 
+    let delivering: Promise<void> | undefined;
+    const origin = repositoryOptions?.federationOrigin;
+    const federationInterval =
+      origin && repositoryOptions
+        ? setInterval(() => {
+            if (delivering) return;
+            delivering = deliverWorkspaceAcceptance(
+              db,
+              origin,
+              repositoryOptions.encryptionKey,
+            )
+              .catch(() => console.error("Workspace follow delivery failed"))
+              .finally(() => {
+                delivering = undefined;
+              });
+          }, 1000)
+        : undefined;
     return async () => {
+      clearInterval(federationInterval);
       clearInterval(outboxInterval);
+      await delivering;
       await dispatching;
       await remoteFollowDelivery;
       await healthServer?.close();

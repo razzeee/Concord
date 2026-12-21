@@ -16,7 +16,14 @@ import {
   test,
   vi,
 } from "vitest";
-import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  generateKeyPairSync,
+  sign,
+  verify,
+} from "node:crypto";
+import { deliverWorkspaceAcceptance } from "@werkli/auth/federation";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7592,6 +7599,261 @@ integration("walking-skeleton API", () => {
     await update(installation, false);
     expect((await read(first.path)).statusCode).toBe(200);
     expect((await read(personalPath)).statusCode).toBe(200);
+  });
+
+  test("workspace follows survive replay and restart without sending a backlog", async () => {
+    const webOrigin = "https://social.example.test";
+    const proxy = { host: "social.example.test", "x-forwarded-proto": "https" };
+    const actor = "https://peer.example/users/ada";
+    const inbox = `${actor}/inbox`;
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    });
+    const key = {
+      owner: actor,
+      id: `${actor}#main-key`,
+      publicKeyPem: publicKey.export({ type: "spki", format: "pem" }),
+    };
+    const deliveries: Request[] = [];
+    const peer = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        if (url === inbox) {
+          deliveries.push(new Request(url, init));
+          return new Response(null, {
+            status: deliveries.length === 1 ? 503 : 202,
+          });
+        }
+        expect(url).toBe(actor);
+        return Response.json({
+          id: actor,
+          type: "Person",
+          inbox,
+          publicKey: key,
+        });
+      });
+    onTestFinished(() => {
+      peer.mockRestore();
+    });
+    const secret = Buffer.alloc(32, 7).toString("base64");
+    const lookup = async () => [
+      { address: "93.184.216.34", family: 4 as const },
+    ];
+    const start = () =>
+      createApp({
+        databaseUrl: databaseUrl!,
+        webOrigin,
+        cookieSecure: true,
+        logger: false,
+        repositoryEncryptionKey: secret,
+        federation: { enabled: true, trustedProxy: "127.0.0.1", lookup },
+      });
+    let server = await start();
+    onTestFinished(async () => server.close());
+    const { preview, publish, story, headers, base, workspaceId } =
+      await publicationFixture("roads");
+    const selection = [story.id];
+    const approval = (await preview({ selection })).json().fingerprint;
+    expect(
+      (await publish({ selection, approval, confirm: true })).statusCode,
+    ).toBe(200);
+    const url = `${base}/federation`;
+    const admin = { ...proxy, cookie: headers.cookie, origin: webOrigin };
+    expect(
+      (
+        await server.inject({
+          method: "PUT",
+          url,
+          headers: admin,
+          payload: { handle: "roads", enabled: true, previous: null },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const status = async () =>
+      (await server.inject({ url, headers: admin })).json();
+    const path = `/api/federation/actors/${workspaceId}`;
+    const object = webOrigin + path;
+    const follow = { id: `${actor}/follows/1`, type: "Follow", actor, object };
+    function send(activity: object, signed = activity) {
+      const date = new Date().toUTCString();
+      const digest = `SHA-256=${createHash("sha256").update(JSON.stringify(signed)).digest("base64")}`;
+      const message = `(request-target): post ${path}/inbox\nhost: ${proxy.host}\ndate: ${date}\ndigest: ${digest}`;
+      const signature = sign(
+        "sha256",
+        Buffer.from(message),
+        privateKey,
+      ).toString("base64");
+      return server.inject({
+        method: "POST",
+        url: `${path}/inbox`,
+        headers: {
+          ...proxy,
+          date,
+          digest,
+          "content-type": "application/activity+json",
+          signature: `keyId="${key.id}",algorithm="rsa-sha256",headers="(request-target) host date digest",signature="${signature}"`,
+        },
+        payload: JSON.stringify(activity),
+      });
+    }
+    expect(
+      (await send({ ...follow, object: `${object}/other` })).statusCode,
+    ).toBe(400);
+    expect(
+      (await send({ ...follow, actor: "https://peer.example/users/eve" }))
+        .statusCode,
+    ).toBe(403);
+    expect(peer).not.toHaveBeenCalled();
+    peer.mockResolvedValueOnce(
+      Response.json({
+        id: actor,
+        type: "Person",
+        inbox: "https://internal.example/inbox",
+        publicKey: key,
+      }),
+    );
+    expect((await send(follow)).statusCode).toBe(403);
+    expect((await send(follow)).statusCode).toBe(202);
+    await server.close();
+    server = await start();
+    expect((await send(follow)).statusCode).toBe(202);
+    expect((await status()).followers).toEqual([
+      { actor, acceptance: "pending" },
+    ]);
+    expect((await server.inject({ url, headers: proxy })).statusCode).toBe(401);
+    const visitor = { ...proxy, cookie: await signIn("visitor@example.com") };
+    expect((await server.inject({ url, headers: visitor })).statusCode).toBe(
+      404,
+    );
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${base}/members`,
+          headers,
+          payload: { email: "visitor@example.com", roles: ["viewer"] },
+        })
+      ).statusCode,
+    ).toBe(201);
+    expect((await server.inject({ url, headers: visitor })).statusCode).toBe(
+      403,
+    );
+    const profile = await server.inject({ url: path, headers: proxy });
+    expect(profile.body).not.toContain(actor);
+    const deliver = () =>
+      deliverWorkspaceAcceptance(database.db, webOrigin, secret, lookup);
+    await deliver();
+    expect((await status()).followers).toEqual([
+      { actor, acceptance: "retrying" },
+    ]);
+    await vi.waitFor(
+      async () => {
+        await deliver();
+        expect(deliveries).toHaveLength(2);
+      },
+      { timeout: 3500, interval: 250 },
+    );
+    expect((await status()).followers).toEqual([{ actor, acceptance: "sent" }]);
+    await deliver();
+    expect(deliveries).toHaveLength(2);
+    const acceptance = (await deliveries[0]!.clone().json()).id;
+    for (const request of deliveries) {
+      expect(request.method).toBe("POST");
+      const signature = request.headers.get("signature")!;
+      expect(signature).toContain(`keyId="${object}#main-key"`);
+      const message = /headers="([^"]+)"/
+        .exec(signature)![1]!
+        .split(" ")
+        .map(
+          (name) =>
+            `${name}: ${name === "(request-target)" ? "post /users/ada/inbox" : request.headers.get(name)}`,
+        )
+        .join("\n");
+      expect(
+        verify(
+          "sha256",
+          Buffer.from(message),
+          profile.json().publicKey.publicKeyPem,
+          Buffer.from(/signature="([^"]+)"/.exec(signature)![1]!, "base64"),
+        ),
+      ).toBe(true);
+      const body = await request.text();
+      expect(request.headers.get("digest")).toBe(
+        `SHA-256=${createHash("sha256").update(body).digest("base64")}`,
+      );
+      expect(JSON.parse(body)).toEqual({
+        "@context": "https://www.w3.org/ns/activitystreams",
+        type: "Accept",
+        actor: object,
+        id: acceptance,
+        to: actor,
+        object: follow,
+      });
+    }
+    const undo = { type: "Undo", id: `${actor}/undo/1`, actor, object: follow };
+    expect((await send(undo, follow)).statusCode).toBe(403);
+    expect(
+      (await send({ ...undo, actor: "https://peer.example/users/eve" }))
+        .statusCode,
+    ).toBe(403);
+    expect((await status()).followers).toHaveLength(1);
+    expect((await send(undo)).statusCode).toBe(202);
+    expect((await send(follow)).statusCode).toBe(409);
+    expect((await status()).followers).toEqual([]);
+    const next = { ...follow, id: `${actor}/follows/2` };
+    expect(
+      (await send({ ...undo, id: `${actor}/undo/2`, object: next.id }))
+        .statusCode,
+    ).toBe(202);
+    expect((await send(next)).statusCode).toBe(409);
+    const refollow = { ...follow, id: `${actor}/follows/3` };
+    const concurrent = await Promise.all([send(refollow), send(refollow)]);
+    expect(concurrent.map((response) => response.statusCode)).toEqual([
+      202, 202,
+    ]);
+    expect((await send(undo)).statusCode).toBe(202);
+    expect((await status()).followers).toHaveLength(1);
+    await deliver();
+    expect(deliveries).toHaveLength(3);
+    expect(await deliveries[2]!.json()).toMatchObject({
+      type: "Accept",
+      id: expect.not.stringMatching(acceptance),
+      object: refollow,
+    });
+    const pending = { ...follow, id: `${actor}/follows/4` };
+    expect((await send(pending)).statusCode).toBe(202);
+    expect(
+      (await send({ ...undo, id: `${actor}/undo/4`, object: pending }))
+        .statusCode,
+    ).toBe(202);
+    await deliver();
+    expect(deliveries).toHaveLength(3);
+    const last = { ...follow, id: `${actor}/follows/5` };
+    expect((await send(last)).statusCode).toBe(202);
+    const blocks = `${url}/blocks`;
+    const previous = (
+      await server.inject({ url: blocks, headers: admin })
+    ).json().version;
+    expect(
+      (
+        await server.inject({
+          method: "PUT",
+          url: blocks,
+          headers: admin,
+          payload: {
+            kind: "domain",
+            target: "peer.example",
+            reason: "Spam",
+            previous,
+            blocked: true,
+          },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await send(refollow)).statusCode).toBe(403);
+    expect((await status()).followers).toEqual([]);
+    await deliver();
+    expect(deliveries).toHaveLength(3);
   });
 
   const personalPath = "/api/account/federation";

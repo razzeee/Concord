@@ -63904,6 +63904,30 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "followers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "actor": {
+                            "type": "string"
+                          },
+                          "acceptance": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "sent",
+                              "retrying"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "actor",
+                          "acceptance"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "operatorEnabled": {
                       "type": "boolean"
                     },
@@ -63945,6 +63969,7 @@
                     }
                   },
                   "required": [
+                    "followers",
                     "operatorEnabled",
                     "originReady",
                     "proxyReady",
@@ -64102,6 +64127,30 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "followers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "actor": {
+                            "type": "string"
+                          },
+                          "acceptance": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "sent",
+                              "retrying"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "actor",
+                          "acceptance"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "operatorEnabled": {
                       "type": "boolean"
                     },
@@ -64143,6 +64192,7 @@
                     }
                   },
                   "required": [
+                    "followers",
                     "operatorEnabled",
                     "originReady",
                     "proxyReady",

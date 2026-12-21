@@ -5,13 +5,9 @@ import {
 } from "node:crypto";
 import { isIP } from "node:net";
 import { promisify } from "node:util";
-import { federationPassphrase as passphrase } from "@werkli/auth";
 import {
   type createDatabase,
   federationHandles as handles,
-  publicStoryRevisions as stories,
-  publicStoryVisible,
-  publicProjectRevisions as projects,
   users,
   workspaceAvailable,
   workspaces,
@@ -19,32 +15,14 @@ import {
 import { idSchema } from "@werkli/contracts";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { visibleProject } from "./public-projects.js";
+import { passphrase, workspaceIsPublic } from "@werkli/auth/federation";
 import type { SafeExternalUrlOptions } from "@werkli/git";
 import { verifyPeer } from "./federation-peer.js";
 import { registerPersonalInbox } from "./personal-inbox.js";
 import { peerBlocked } from "./federation-blocks.js";
+import { registerWorkspaceInbox } from "./workspace-inbox.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
-
-export async function workspaceIsPublic(
-  db: Pick<Database, "select" | "update" | "execute">,
-  workspaceId: string,
-) {
-  const [story] = await db
-    .select({ id: stories.id })
-    .from(stories)
-    .where(and(eq(stories.workspaceId, workspaceId), publicStoryVisible()))
-    .limit(1);
-  return (
-    !!story ||
-    !!(await visibleProject(
-      db,
-      eq(projects.workspaceId, workspaceId),
-      "discovery",
-    ))
-  );
-}
 
 export function federationSettings(
   origin: string,
@@ -224,6 +202,7 @@ export async function registerDiscovery(
   }
   await registerPersonalInbox(app, db, settings);
   app.get("/.well-known/webfinger", { schema: { hide: true } }, discover);
+  await registerWorkspaceInbox(app, db, settings);
   app.get(
     "/api/federation/actors/:identifier",
     {

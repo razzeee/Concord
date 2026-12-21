@@ -1012,9 +1012,35 @@ function FederationSection({ workspaceId }: { workspaceId: string }) {
             <p>Publish a story or project progress to enable discovery.</p>
           ) : null}
           {status.handle ? (
-            <strong>
-              @{status.handle}@{status.domain}
-            </strong>
+            <>
+              <strong>
+                @{status.handle}@{status.domain}
+              </strong>
+              <div className="w-full space-y-1">
+                <p className="font-medium">
+                  Followers: {status.followers.length}
+                </p>
+                {status.followers.length > 0 && (
+                  <ul className="max-h-48 overflow-auto text-xs">
+                    {status.followers.map(({ actor, acceptance }) => (
+                      <li
+                        key={actor}
+                        className="flex flex-wrap justify-between gap-x-3 py-1"
+                      >
+                        <span dir="ltr">{actor}</span>
+                        <span className="text-muted-foreground">
+                          {acceptance === "sent"
+                            ? "Acceptance sent"
+                            : acceptance === "retrying"
+                              ? "Retrying acceptance"
+                              : "Acceptance pending"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </>
           ) : ready ? (
             <Field>
               <FieldLabel htmlFor="workspace-handle">

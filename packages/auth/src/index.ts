@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { hash, verify } from "argon2";
 import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -18,12 +18,6 @@ import {
   type createDatabase,
 } from "@werkli/database";
 import { verifyRepositoryAccess } from "./repository-access.js";
-
-export function federationPassphrase(secret: string, identifier: string) {
-  const key = Buffer.from(secret, "base64");
-  if (key.length !== 32) throw new Error("Missing encryption key");
-  return createHmac("sha256", key).update(`federation:${identifier}`).digest();
-}
 export * from "./repository-access.js";
 export { activateRepositoryAccess } from "./repository-activation.js";
 

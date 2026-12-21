@@ -1,6 +1,6 @@
 import { createPrivateKey, randomUUID } from "node:crypto";
 import { importJwk, signRequest } from "@fedify/fedify";
-import { federationPassphrase } from "@werkli/auth";
+import { passphrase } from "@werkli/auth/federation";
 import {
   type createDatabase,
   remoteWorkspaceFollows as follows,
@@ -93,7 +93,7 @@ export async function deliverRemoteFollow(
     );
     const key = createPrivateKey({
       key: identity.key,
-      passphrase: federationPassphrase(secret, identifier),
+      passphrase: passphrase(secret, identifier),
     });
     const signer = await importJwk(
       { ...key.export({ format: "jwk" }), alg: "RS256" },

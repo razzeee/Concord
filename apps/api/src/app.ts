@@ -14,8 +14,8 @@ import {
   federationSettings,
   registerDiscovery,
   reserveSigningKey,
-  workspaceIsPublic,
 } from "./federation.js";
+import { visibleProject, workspaceIsPublic } from "@werkli/auth/federation";
 import {
   changeFederationSchema,
   changeFederationBlockSchema,
@@ -33,6 +33,7 @@ import {
   federationHandles,
   federationConsents,
   remoteWorkspaceFollows as follows,
+  workspaceFollows,
 } from "@werkli/database";
 import { resolveWorkspace } from "./remote-workspaces.js";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
@@ -48,11 +49,7 @@ import {
   reviewedSuggestionDraft,
   suggestionRetryRequestId,
 } from "./suggestion-publication.js";
-import {
-  projectSummary,
-  registerPublicProjects,
-  visibleProject,
-} from "./public-projects.js";
+import { projectSummary, registerPublicProjects } from "./public-projects.js";
 import {
   registerPublicStories,
   summary as publicStorySummary,
@@ -8031,6 +8028,19 @@ export async function createApp(options: AppOptions) {
           proxyReady,
           domain: identity ? new URL(identity.origin).host : settings.domain,
           publicWorkspace,
+          followers: await tx
+            .select({
+              actor: workspaceFollows.actor,
+              acceptance: sql<string>`case when ${workspaceFollows.accepted} then 'sent' when ${workspaceFollows.attempts} > 0 then 'retrying' else 'pending' end`,
+            })
+            .from(workspaceFollows)
+            .where(
+              and(
+                eq(workspaceFollows.workspaceId, workspaceId),
+                eq(workspaceFollows.active, true),
+              ),
+            )
+            .orderBy(workspaceFollows.actor),
         };
       });
     }
