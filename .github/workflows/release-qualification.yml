@@ -102,7 +102,8 @@ jobs:
         run: |
           git switch --detach "$REVISION"
           git restore --source="$GITHUB_SHA" -- \
-            scripts/acceptance.sh scripts/reference-recovery-workbench-test.mjs \
+            scripts/acceptance.sh scripts/reference-recovery-test.sh \
+            scripts/reference-recovery-workbench-test.mjs \
             scripts/penpot-acceptance.{sh,mjs} compose.penpot-test.yaml \
             packages/git/src/forgejo.integration.test.ts
       - uses: ./.github/actions/setup
