@@ -86,10 +86,12 @@ node --env-file="$dir/source.env" scripts/reference-recovery-design-test.mjs see
 file_id=$(cat "$dir/file-id")
 encrypted=$(cat "$dir/encrypted-token")
 checksum=$(sha256sum "$dir/design.json" | cut -d' ' -f1)
+forgejo_address=127.0.0.1:
 start_forgejo() {
   "$engine" run -d --name "${1}_git" -e FORGEJO__database__DB_TYPE=sqlite3 -e FORGEJO__security__INSTALL_LOCK=true \
-    -p 127.0.0.1::3000 -v "${1}_forgejo-data:/data" "${FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo:11.0.8}" >/dev/null
-  forgejo_url="http://$("$engine" port "${1}_git" 3000/tcp)"
+    -p "$forgejo_address:3000" -v "${1}_forgejo-data:/data" "${FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo:11.0.8}" >/dev/null
+  forgejo_address=$("$engine" port "${1}_git" 3000/tcp)
+  forgejo_url="http://$forgejo_address"
   curl --retry 40 --retry-all-errors --retry-delay 1 -fsS "$forgejo_url/api/healthz" >/dev/null
 }
 start_forgejo "$src"

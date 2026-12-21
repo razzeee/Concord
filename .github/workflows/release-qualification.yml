@@ -96,15 +96,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Use the selected release with the current qualification tests
+      - &qualification-tests
+        name: Use the selected release with the current qualification tests
         env:
           REVISION: ${{ inputs.revision }}
         run: |
           git switch --detach "$REVISION"
           git restore --source="$GITHUB_SHA" -- \
-            scripts/acceptance.sh scripts/reference-recovery-workbench-test.mjs \
+            scripts/acceptance.sh scripts/reference-recovery-test.sh \
+            scripts/reference-recovery-workbench-test.mjs \
             scripts/penpot-acceptance.{sh,mjs} compose.penpot-test.yaml \
-            packages/git/src/forgejo.integration.test.ts
+            packages/git/src/forgejo.integration.test.ts scripts/forgejo-acceptance-bootstrap.sh \
+            tests/e2e/{account-theme,bulk-story-edit,draft-ids,organizations,walking-skeleton}.spec.ts \
+            tests/e2e/workspace-navigation.ts
       - uses: ./.github/actions/setup
       - run: pnpm build
       - if: matrix.suite == 'recovery'
@@ -139,8 +143,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ inputs.revision }}
+          fetch-depth: 0
           persist-credentials: false
+      - *qualification-tests
       - uses: ./.github/actions/setup
       - run: pnpm build
       - run: pnpm exec playwright install chromium

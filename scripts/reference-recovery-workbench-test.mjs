@@ -201,6 +201,7 @@ try {
   const base = `/api/workspaces/${workspace.id}`;
   async function checkWrite(context, input) {
     const [forge] = await db.select().from(gitForgeConnections);
+    assert.equal(forge.baseUrl, process.env.FIXTURE_FORGE_URL);
     const token = decryptRepositoryCredential(
       forge.apiTokenEncrypted,
       key,
@@ -445,10 +446,6 @@ try {
       }),
     );
   } else {
-    await pool.query(
-      "update git_forge_connections set base_url=$1 where workspace_id=$2",
-      [process.env.FIXTURE_FORGE_URL, workspace.id],
-    );
     const session = await createSession(db, saved.participantId);
     async function runs() {
       const detail = await api.inject({

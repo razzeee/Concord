@@ -9492,6 +9492,7 @@ integration("workspace worker durability", () => {
     _type: string,
     baseUrl: string,
     token: string,
+    canWrite = token !== "personal",
   ): ForgejoProvider {
     return {
       ...createForgejoProvider(baseUrl, token),
@@ -9502,7 +9503,7 @@ integration("workspace worker durability", () => {
           fullName: "worker/context",
           cloneUrl: `${baseUrl}/worker/context.git`,
           defaultBranch: "main",
-          permissions: { pull: true, push: token !== "personal", admin: false },
+          permissions: { pull: true, push: canWrite, admin: false },
         },
       ],
     };
@@ -10358,6 +10359,115 @@ integration("workspace worker durability", () => {
     });
   }
 
+  function privateWebhook(
+    ...args: Parameters<typeof processForgejoWebhookDelivery>
+  ) {
+    return withRepositoryVerification(
+      {
+        encryptionKey,
+        provider: (type, baseUrl, token) =>
+          personalProvider(type, baseUrl, token, true),
+      },
+      () => processForgejoWebhookDelivery(...args),
+    );
+  }
+
+  test.each([
+    "account",
+    "membership",
+    "source",
+    "request",
+    "capability",
+    "write permission",
+  ])(
+    "private review webhooks require the original requester's current %s",
+    async (change) => {
+      const fixture = await createReviewPublication();
+      await protectSource();
+      const [review] = await database.db.select().from(contextReviews);
+      const job = {
+        connectionId: fixture.forgejoConnection.id,
+        deliveryId: "private-approval",
+      };
+      await database.db.insert(gitForgeWebhookDeliveries).values({
+        ...job,
+        event: "pull_request_approved",
+        checksum: "a".repeat(64),
+        rawBody: JSON.stringify({
+          ...JSON.parse(
+            pullRequestPayload({
+              action: "opened",
+              id: 91,
+              number: 12,
+              headBranch: review!.headBranch,
+              headRevision: fixture.headRevision,
+              baseRevision: fixture.baseRevision,
+            }),
+          ),
+          action: "reviewed",
+          review: { type: "approve", content: "Looks good" },
+        }),
+      });
+      if (change === "account") await database.db.delete(personalGitAccounts);
+      if (change === "membership")
+        await database.db.delete(workspaceMemberships);
+      if (change === "source")
+        await database.db
+          .update(repositoryConnections)
+          .set({ sourceGeneration: 99 });
+      if (change === "request") await database.db.delete(jobOutbox);
+      if (change === "capability")
+        await database.db.update(workspaces).set({ capabilities: ["core"] });
+      const approval =
+        change === "write permission"
+          ? withRepositoryVerification(
+              { encryptionKey, provider: personalProvider },
+              () =>
+                processForgejoWebhookDelivery(
+                  database.db,
+                  job,
+                  "approve",
+                  vi.fn(),
+                  encryptionKey,
+                ),
+            )
+          : privateWebhook(database.db, job, "approve", vi.fn(), encryptionKey);
+      await expect(approval).rejects.toThrow("Repository access unavailable");
+      expect(await database.db.select().from(contextReviews)).toMatchObject([
+        { state: "open" },
+      ]);
+    },
+  );
+
+  test("a private push from another base cannot use an open review's requester", async () => {
+    const fixture = await createReviewPublication();
+    await protectSource();
+    const job = {
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId: "unrelated-push",
+    };
+    await database.db.insert(gitForgeWebhookDeliveries).values({
+      ...job,
+      event: "push",
+      checksum: "b".repeat(64),
+      rawBody: JSON.stringify({
+        ref: "refs/heads/main",
+        before: "9".repeat(40),
+        after: "4".repeat(40),
+        repository: { id: 84, updated_at: "2026-09-03T11:00:00.000Z" },
+        head_commit: { timestamp: "2026-09-03T11:00:00.000Z" },
+      }),
+    });
+    const resolver = vi.fn<RepositoryResolver>();
+    await expect(
+      privateWebhook(database.db, job, "unrelated", resolver, encryptionKey),
+    ).rejects.toThrow("Repository access unavailable");
+    expect(resolver).not.toHaveBeenCalled();
+    expect(await database.db.select().from(repositoryRevisions)).toHaveLength(
+      0,
+    );
+  });
+
   test.each(["feature", "story"] as const)(
     "Forgejo review webhooks approve, reject, stale, and close a correlated review without publishing its draft for %s",
     async (type) => {
@@ -10372,6 +10482,7 @@ integration("workspace worker durability", () => {
         })
         .where(eq(contextReviews.id, review!.id));
       const resolver = vi.fn<RepositoryResolver>();
+      if (type === "story") await protectSource();
       const events = [
         {
           deliveryId: "approved",
@@ -10441,6 +10552,20 @@ integration("workspace worker durability", () => {
           }),
           expected: "closed",
         },
+        {
+          deliveryId: "reopened",
+          event: "pull_request",
+          rawBody: pullRequestPayload({
+            action: "reopened",
+            id: 91,
+            number: 12,
+            headBranch: review!.headBranch,
+            headRevision: fixture.headRevision,
+            baseRevision: fixture.baseRevision,
+            sourceTimestamp: "2026-09-03T11:04:00.000Z",
+          }),
+          expected: "open",
+        },
       ] as const;
 
       for (const event of events) {
@@ -10451,7 +10576,7 @@ integration("workspace worker durability", () => {
           rawBody: event.rawBody,
           checksum: "a".repeat(64),
         });
-        await processForgejoWebhookDelivery(
+        await privateWebhook(
           database.db,
           {
             connectionId: fixture.forgejoConnection.id,
@@ -10740,10 +10865,21 @@ integration("workspace worker durability", () => {
   test.each([
     { type: "feature", order: "merge-first" },
     { type: "story", order: "push-first" },
+    { type: "story", order: "merge-first", protectedSource: true },
+    { type: "feature", order: "push-first", protectedSource: true },
+    {
+      type: "feature",
+      order: "push-first",
+      protectedSource: true,
+      revokeDuringRead: true,
+    },
   ] as const)(
-    "a merged Forgejo review reads the exact merge revision and publishes once for $type, $order",
-    async ({ type, order }) => {
+    "a merged Forgejo review reads the exact merge revision and publishes once when authorized: %o",
+    async (scenario) => {
+      const { type, order } = scenario;
       const fixture = await createReviewPublication(undefined, type);
+      const tracked = "protectedSource" in scenario;
+      if (tracked) await protectSource();
       const [review] = await database.db.select().from(contextReviews);
       await database.db
         .update(contextReviews)
@@ -10772,15 +10908,19 @@ integration("workspace worker durability", () => {
           }),
           checksum: "b".repeat(64),
         });
-      const reader = vi.fn<RepositorySnapshotReader>(async () => ({
-        revision: mergeRevision,
-        files: [{ path: fixture.path, content: fixture.content }],
-      }));
+      const reader = vi.fn<RepositorySnapshotReader>(async () => {
+        if ("revokeDuringRead" in scenario)
+          await database.db.delete(personalGitAccounts);
+        return {
+          revision: mergeRevision,
+          files: [{ path: fixture.path, content: fixture.content }],
+        };
+      });
       const job = { connectionId: fixture.forgejoConnection.id, deliveryId };
 
       if (order === "merge-first") {
         await insertMerge();
-        await processForgejoWebhookDelivery(
+        await privateWebhook(
           database.db,
           job,
           "merge-job",
@@ -10815,7 +10955,7 @@ integration("workspace worker durability", () => {
         revision: mergeRevision,
         sourceTimestamp: "2026-09-03T11:00:00.000Z",
       }));
-      await processForgejoWebhookDelivery(
+      await privateWebhook(
         database.db,
         {
           connectionId: fixture.forgejoConnection.id,
@@ -10826,15 +10966,29 @@ integration("workspace worker durability", () => {
         encryptionKey,
         reader,
       );
-      if (order === "push-first") await insertMerge();
-      await processForgejoWebhookDelivery(
+      if (order === "push-first") {
+        if (tracked) expect(resolver).not.toHaveBeenCalled();
+        await insertMerge();
+      }
+      const publication = privateWebhook(
         database.db,
         job,
         "merge-duplicate",
-        vi.fn(),
+        resolver,
         encryptionKey,
         reader,
       );
+      if ("revokeDuringRead" in scenario) {
+        await expect(publication).rejects.toThrow(
+          "Repository access unavailable",
+        );
+        expect(reader).toHaveBeenCalledOnce();
+        expect(await database.db.select().from(contextDrafts)).toMatchObject([
+          { status: "reviewing", publishedRevision: null },
+        ]);
+        return;
+      }
+      await publication;
 
       expect(reader).toHaveBeenCalledOnce();
       expect(reader).toHaveBeenCalledWith({
@@ -10869,6 +11023,10 @@ integration("workspace worker durability", () => {
           expect.objectContaining({
             queue: "context-reindex",
             payload: {
+              ...(tracked && {
+                requestedByUserId: userId,
+                action: "product.use",
+              }),
               workspaceId,
               connectionId: fixture.repository.id,
               generation: fixture.repository.generation,
