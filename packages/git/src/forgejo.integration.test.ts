@@ -236,6 +236,11 @@ integration("Forgejo provider integration", () => {
       expect.objectContaining({ id: created.id, number: created.number }),
     ]);
 
+    await expect
+      .poll(async () => (await api("GET", `pulls/${created.number}`)).json(), {
+        timeout: 10_000,
+      })
+      .toMatchObject({ mergeable: true });
     await api("POST", `pulls/${created.number}/merge`, { Do: "merge" });
     const recovered = await createForgejoProvider(
       url!,

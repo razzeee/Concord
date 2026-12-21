@@ -96,12 +96,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Select the matching application and tests
+      - name: Use the selected release with the current qualification tests
         env:
           REVISION: ${{ inputs.revision }}
         run: |
-          cp scripts/acceptance.sh "$RUNNER_TEMP/acceptance.sh"
           git switch --detach "$REVISION"
+          git restore --source="$GITHUB_SHA" -- \
+            scripts/acceptance.sh scripts/reference-recovery-workbench-test.mjs \
+            scripts/penpot-acceptance.{sh,mjs} compose.penpot-test.yaml \
+            packages/git/src/forgejo.integration.test.ts
       - uses: ./.github/actions/setup
       - run: pnpm build
       - if: matrix.suite == 'recovery'
@@ -117,7 +120,7 @@ jobs:
         name: Desktop, narrow and live Forgejo tests
         run: |
           pnpm exec playwright install --with-deps chromium
-          bash "$RUNNER_TEMP/acceptance.sh" --published
+          bash scripts/acceptance.sh --published
 
   kvm:
     if: inputs.kvm

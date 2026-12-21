@@ -34,7 +34,7 @@ services:
       PENPOT_REDIS_URI: redis://redis/0
       PENPOT_OBJECTS_STORAGE_BACKEND: fs
       PENPOT_OBJECTS_STORAGE_FS_DIRECTORY: /opt/data/assets
-      PENPOT_SSRF_ALLOWED_HOSTS: receiver
+      PENPOT_SSRF_ALLOWED_HOSTS: callback
     depends_on:
       penpot-postgres:
         condition: service_healthy
@@ -74,6 +74,9 @@ services:
       - werkli-db:/var/lib/postgresql
   receiver:
     image: node:26-bookworm
+    networks:
+      default:
+        aliases: [api]
     working_dir: /workspace
     command: sleep infinity
     volumes:
@@ -86,6 +89,13 @@ services:
     depends_on:
       werkli-postgres:
         condition: service_healthy
+  callback:
+    image: nginx:1.30-alpine
+    depends_on: [receiver]
+    environment:
+      AGENTSVIEW_AUTH_TOKEN: ""
+      NGINX_ENVSUBST_TEMPLATE_DIR: /tmp
+      NGINX_ENVSUBST_FILTER: ^AGENTSVIEW_AUTH_TOKEN$
 
 volumes:
   runner-workspace:

@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  applicationIndexRuns,
   createDatabase,
   gitForgeConnections,
   workspaces,
@@ -149,28 +150,60 @@ if (park) {
         webhookSecretEncrypted: encrypt("unused"),
       })
       .returning();
-    await db.insert(repositoryConnections).values([
-      {
-        workspaceId,
-        kind: "context",
-        url: `${prefix}-runner/context`,
-        ref: "main",
-        currentRevision: context,
-        status: "current",
+    const repositories = await db
+      .insert(repositoryConnections)
+      .values([
+        {
+          workspaceId,
+          kind: "context",
+          url: `${prefix}-runner/context`,
+          ref: "main",
+          currentRevision: context,
+          status: "current",
+        },
+        {
+          workspaceId,
+          kind: "primary_application",
+          url: repo.clone_url,
+          ref: "main",
+          currentRevision: branch.commit.id,
+          status: "current",
+          gitForgeConnectionId: connection.id,
+          externalRepositoryId: repo.id,
+          fullName: repo.full_name,
+          defaultBranch: "main",
+        },
+      ])
+      .returning();
+    const application = repositories.find(
+      (r) => r.kind === "primary_application",
+    );
+    await db.insert(applicationIndexRuns).values({
+      workspaceId,
+      connectionId: application.id,
+      revision: application.currentRevision,
+      sourceUrl: application.url,
+      sourceRef: application.ref,
+      sourceFullName: application.fullName,
+      sourceGeneration: application.sourceGeneration,
+      jobId: "installation",
+      status: "completed",
+      current: true,
+      completedAt: new Date(),
+      coverage: {
+        totalFileCount: 0,
+        indexedFileCount: 0,
+        excludedFileCount: 0,
+        exclusionCounts: {
+          binary: 0,
+          oversized: 0,
+          generated: 0,
+          ignored: 0,
+          policyDenied: 0,
+          symlink: 0,
+        },
       },
-      {
-        workspaceId,
-        kind: "primary_application",
-        url: repo.clone_url,
-        ref: "main",
-        currentRevision: branch.commit.id,
-        status: "current",
-        gitForgeConnectionId: connection.id,
-        externalRepositoryId: repo.id,
-        fullName: repo.full_name,
-        defaultBranch: "main",
-      },
-    ]);
+    });
     const [profile] = await db
       .insert(workspaceAgentProfiles)
       .values({
@@ -421,7 +454,7 @@ if (phase === "answer") {
       ["queued", "running", "completed", "starting", "pending"].includes(
         runs[0].status,
       ),
-      runs[0].status,
+      runs[0].statusReason ?? runs[0].status,
     );
     return runs[0].status === "completed" && runs[0].worktreeCleaned;
   });
