@@ -1,11 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-pnpm test:isolation
-export KVM_GID=$(stat -c %g /dev/kvm)
-export COMPOSE_FILE=compose.yaml:compose.build.yaml:compose.runner-kvm.yaml:compose.command-acceptance.yaml
-export ACCEPTANCE_PROXY_TOKEN="${ACCEPTANCE_PROXY_TOKEN:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')}"
-export COMMAND_PROXY_URL="http://127.0.0.1:${COMMAND_PROXY_PORT:-4103}"
+override=
+case ${1:-} in
+  --published)
+    WERKLI_IMAGE_TAG=$(git rev-parse HEAD)
+    COMPOSE_PROJECT_NAME="werkli-browser-$(openssl rand -hex 12)"
+    export WERKLI_IMAGE_TAG COMPOSE_PROJECT_NAME
+    override=$(mktemp)
+    export COMPOSE_FILE="compose.yaml:$override"
+    cat > "$override" <<'YAML'
+services:
+  api:
+    environment:
+      WERKLI_ALLOW_DETERMINISTIC_ADAPTER: "true"
+  worker:
+    environment:
+      WERKLI_ALLOW_DETERMINISTIC_ADAPTER: "true"
+YAML
+    ;;
+  "")
+    pnpm test:isolation
+    export KVM_GID=$(stat -c %g /dev/kvm)
+    export COMPOSE_FILE=compose.yaml:compose.build.yaml:compose.runner-kvm.yaml:compose.command-acceptance.yaml
+    export ACCEPTANCE_PROXY_TOKEN="${ACCEPTANCE_PROXY_TOKEN:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')}"
+    export COMMAND_PROXY_URL="http://127.0.0.1:${COMMAND_PROXY_PORT:-4103}"
+    ;;
+  *) exit 2 ;;
+esac
 
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-werkli-acceptance}"
 export RUNNER_TOKEN="${RUNNER_TOKEN:-acceptance-runner-token-long-enough}"
@@ -31,18 +53,27 @@ cleanup() {
     return
   fi
   docker compose down --volumes --remove-orphans
+  if [[ -n $override ]]; then rm -f "$override"; fi
 }
 trap cleanup EXIT
 
-docker compose down --volumes --remove-orphans
+if [[ ${1:-} == --published ]]; then
+  docker compose pull api worker runner web
+else
+  docker compose down --volumes --remove-orphans
+fi
 docker compose up --wait forgejo postgres
 source scripts/forgejo-acceptance-bootstrap.sh
 export PROVISIONING_FORGEJO_URL="$FORGEJO_INTERNAL_URL"
 export PROVISIONING_FORGEJO_TOKEN="$FORGEJO_TEST_TOKEN"
-docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
-DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@postgres:5432/werkli" \
-  docker compose run --rm --build --no-deps -e DATABASE_URL runner node scripts/command-journal.mjs fresh
-docker compose up --build --wait
+if [[ ${1:-} == --published ]]; then
+  docker compose up --no-build --wait
+else
+  docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
+  DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@postgres:5432/werkli" \
+    docker compose run --rm --build --no-deps -e DATABASE_URL runner node scripts/command-journal.mjs fresh
+  docker compose up --build --wait
+fi
 running_services="$(docker compose ps --status running --services)"
 for service in postgres forgejo api worker runner web; do
   case $'\n'"$running_services"$'\n' in
@@ -51,10 +82,12 @@ for service in postgres forgejo api worker runner web; do
   esac
 done
 
-docker compose exec -T runner node --input-type=module -e '
-  const response = await fetch("http://localhost:4102/capabilities", {headers: {authorization: `Bearer ${process.env.RUNNER_TOKEN}`}});
-  if (!(await response.json()).execution) throw Error("Command guests unavailable");
-'
+if [[ ${1:-} != --published ]]; then
+  docker compose exec -T runner node --input-type=module -e '
+    const response = await fetch("http://localhost:4102/capabilities", {headers: {authorization: `Bearer ${process.env.RUNNER_TOKEN}`}});
+    if (!(await response.json()).execution) throw Error("Command guests unavailable");
+  '
+fi
 
 docker compose exec -T api node --input-type=module -e '
   const reference = await fetch("http://web:8080/api/openapi.json");
@@ -100,6 +133,11 @@ docker compose run --rm \
   -e BOOTSTRAP_EMAIL="$MEMBER_EMAIL" \
   -e BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD" \
   api node packages/auth/dist/bootstrap.js
+if [[ ${1:-} == --published ]]; then
+  pnpm --filter @werkli/git test:forgejo
+  pnpm test:e2e
+  exit
+fi
 pnpm exec playwright test --config playwright.command-runtime.config.ts --retries=0
 pnpm test:e2e
 
