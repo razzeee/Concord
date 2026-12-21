@@ -18,6 +18,7 @@ import type {
   PublicationPreview,
   GapAssessment,
   ProjectProgress,
+  RemoteStory,
   OrganizationRole,
   RunnerSettings,
   RunnerJob,
@@ -518,6 +519,41 @@ export const remoteWorkspaceFollows = pgTable(
       .on(t.actor, t.acknowledgement)
       .where(sql`${t.acknowledgement} is not null`),
   ],
+);
+
+export const remoteStories = pgTable(
+  "remote_stories",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => remoteWorkspaceFollows.id, { onDelete: "cascade" }),
+    objectUri: text("object_uri").notNull(),
+    version: timestamp("version", { withTimezone: true }).notNull(),
+    story: jsonb("story").$type<RemoteStory>(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.objectUri] }),
+    index("remote_stories_follow").on(t.followId, t.version),
+  ],
+);
+
+export const remoteStoryActivities = pgTable(
+  "remote_story_activities",
+  {
+    followId: uuid("follow_id")
+      .notNull()
+      .references(() => remoteWorkspaceFollows.id, { onDelete: "cascade" }),
+    activity: text("activity").notNull(),
+    objectUri: text("object_uri").notNull(),
+    kind: text("kind").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.followId, t.activity] })],
 );
 
 export const workspaceFollows = pgTable(

@@ -7875,12 +7875,14 @@ integration("walking-skeleton API", () => {
 
   test("remote workspace discovery, signed delivery and acknowledgements stay with the initiating account", async () => {
     const cookie = await signIn();
-    const server = await socialServer(async (host) => [
-      {
-        address: host === "peer.example" ? "93.184.216.34" : "10.0.0.1",
-        family: 4,
-      },
-    ]);
+    const start = () =>
+      socialServer(async (host) => [
+        {
+          address: host === "peer.example" ? "93.184.216.34" : "10.0.0.1",
+          family: 4,
+        },
+      ]);
+    let server = await start();
     onTestFinished(async () => server.close());
     const headers = { ...socialProxy, cookie };
     const actor = "https://peer.example/groups/roads";
@@ -8040,18 +8042,23 @@ integration("walking-skeleton API", () => {
     fetchPeer.mockImplementation(async (url) =>
       Response.json(url === actor ? { ...group, publicKey: key } : finger),
     );
-    const acknowledge = (id: string, type: string, tamper = false) => {
-      const payload = JSON.stringify({
-        id: `${actor}/responses/${id}/${type}`,
-        type,
-        actor,
-        object: {
-          type: "Follow",
-          id: `${person}/follows/${id}`,
-          actor: person,
-          object: actor,
+    const acknowledge = (id: string, type: string, tamper = false) =>
+      send(
+        {
+          id: `${actor}/responses/${id}/${type}`,
+          type,
+          actor,
+          object: {
+            type: "Follow",
+            id: `${person}/follows/${id}`,
+            actor: person,
+            object: actor,
+          },
         },
-      });
+        tamper,
+      );
+    const send = (activity: unknown, tamper = false) => {
+      const payload = JSON.stringify(activity);
       const digest = `SHA-256=${createHash("sha256").update(payload).digest("base64")}`;
       const date = new Date().toUTCString();
       const message = `(request-target): post ${path}\nhost: ${socialDomain}\ndate: ${date}\ndigest: ${digest}`;
@@ -8082,23 +8089,176 @@ integration("walking-skeleton API", () => {
     const [third] = (await change("follow", again.id)).json();
     expect((await acknowledge(third.id, "Accept")).statusCode).toBe(202);
     expect((await list(cookie))[0].status).toBe("accepted");
-    expect((await change("unfollow", third.id)).statusCode).toBe(200);
-    const block = await server.inject({
-      method: "PUT",
-      url: "/api/admin/federation/blocks",
-      headers,
-      payload: {
-        kind: "domain",
-        target: "peer.example",
-        reason: "Spam",
-        blocked: true,
-        previous: 0,
+    const to = "https://www.w3.org/ns/activitystreams#Public";
+    const objectUri = `${actor}/stories/${crypto.randomUUID()}`;
+    const permalink = `https://peer.example/api/public/stories/${crypto.randomUUID()}?revision=${crypto.randomUUID()}`;
+    const note = {
+      type: "Note",
+      id: objectUri,
+      to,
+      attributedTo: actor,
+      name: "Crossings",
+      content: `<p>Crossings</p><p>Walk &amp; <strong>ride</strong><script>leak()</script></p><p><a href="${permalink}">${permalink}</a></p>`,
+      url: permalink,
+      published: new Date().toISOString(),
+    };
+    const create = {
+      id: `${objectUri}/create`,
+      type: "Create",
+      actor,
+      to,
+      object: note,
+    };
+    expect((await send(create)).statusCode).toBe(202);
+    const stories = async () => (await list(cookie))[0].stories;
+    expect(await stories()).toEqual([
+      { objectUri, title: "Crossings", summary: "Walk & ride", permalink },
+    ]);
+    const other = {
+      ...socialProxy,
+      cookie: await signIn("unrelated@example.com"),
+    };
+    expect(await list(other.cookie)).toEqual([]);
+    expect(
+      (
+        await server.inject({
+          method: "PUT",
+          url,
+          headers: other,
+          payload: { action: "unfollow", previous: third.id, workspace },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await server.inject({
+          method: "POST",
+          url: path,
+          headers: other,
+          payload: create,
+        })
+      ).statusCode,
+    ).toBeGreaterThanOrEqual(400);
+    expect(
+      (await server.inject({ url: "/api/workspaces", headers })).json(),
+    ).toEqual([]);
+    expect(
+      (
+        await server.inject({
+          url: new URL(permalink).pathname,
+          headers: socialProxy,
+        })
+      ).statusCode,
+    ).toBe(404);
+    const newRevision = new URL(permalink);
+    newRevision.searchParams.set("revision", crypto.randomUUID());
+    const update = {
+      ...create,
+      id: `${objectUri}/update`,
+      type: "Update",
+      object: {
+        ...note,
+        name: "Bridges",
+        url: newRevision.href,
+        content: `<p>Bridges</p><p>Walk across the river.</p><p><a href="${newRevision.href}">${newRevision.href}</a></p>`,
+        updated: new Date(Date.now() + 1000).toISOString(),
+      },
+    };
+    for (const invalid of [
+      { ...update, to: person, cc: [to] },
+      { ...update, object: { ...update.object, to: person } },
+      { ...update, object: { ...update.object, attributedTo: person } },
+      { ...update, object: { ...update.object, url: "javascript:alert(1)" } },
+      { ...update, actor: "https://peer.example/groups/other" },
+    ])
+      expect((await send(invalid)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await send(update, true)).statusCode).toBe(403);
+    fetchPeer.mockResolvedValueOnce(
+      Response.json({ ...group, type: "Person", publicKey: key }),
+    );
+    expect((await send(update)).statusCode).toBe(403);
+    expect((await send(update)).statusCode).toBe(202);
+    const edited = [
+      {
+        objectUri,
+        title: "Bridges",
+        summary: "Walk across the river.",
+        permalink: newRevision.href,
+      },
+    ];
+    expect(await stories()).toEqual(edited);
+    await server.close();
+    server = await start();
+    await send(create);
+    await send({
+      ...update,
+      object: {
+        ...update.object,
+        name: "Duplicate",
+        updated: new Date(Date.now() + 5000).toISOString(),
       },
     });
-    expect(block.statusCode).toBe(200);
+    await send({
+      ...update,
+      id: `${objectUri}/stale`,
+      object: { ...note, updated: note.published },
+    });
+    expect(await stories()).toEqual(edited);
+    const remove = {
+      ...create,
+      type: "Delete",
+      id: `${objectUri}/delete`,
+      object: objectUri,
+    };
+    expect((await send(remove)).statusCode).toBe(202);
+    await send({ ...create, id: `${objectUri}/recreate` });
+    await send({ ...update, id: `${objectUri}/late` });
+    expect(await stories()).toEqual([]);
+    const next = `${actor}/stories/${crypto.randomUUID()}`;
+    const fresh = {
+      ...create,
+      id: `${next}/create`,
+      object: { ...note, id: next, published: new Date().toISOString() },
+    };
+    await send({ ...remove, id: `${next}/delete`, object: next });
+    await send(fresh);
+    expect(await stories()).toEqual([]);
+    const later = `${actor}/stories/${crypto.randomUUID()}`;
+    const late = {
+      ...create,
+      id: `${later}/create`,
+      object: { ...note, id: later, published: new Date().toISOString() },
+    };
+    const setBlock = async (blocked: boolean, previous: number) => {
+      const result = await server.inject({
+        method: "PUT",
+        url: "/api/admin/federation/blocks",
+        headers,
+        payload: {
+          kind: "domain",
+          target: "peer.example",
+          reason: blocked ? "Spam" : "Reviewed",
+          blocked,
+          previous,
+        },
+      });
+      expect(result.statusCode).toBe(200);
+      return result.json().version;
+    };
+    const blocked = await setBlock(true, 0);
+    fetchPeer.mockClear();
+    expect((await send(late)).statusCode).toBe(403);
+    expect(fetchPeer).not.toHaveBeenCalled();
+    expect(await stories()).toEqual([]);
+    const restored = await setBlock(false, blocked);
+    expect((await change("unfollow", third.id)).statusCode).toBe(200);
+    expect((await send(late)).statusCode).toBe(403);
+    expect(await stories()).toEqual([]);
+    await setBlock(true, restored);
     fetchPeer.mockClear();
     expect((await lookup(handle)).statusCode).toBe(400);
     expect((await acknowledge(third.id, "Accept")).statusCode).toBe(403);
+    expect((await send(late)).statusCode).toBe(403);
     expect(fetchPeer).not.toHaveBeenCalled();
     expect(deliver()).toEqual([]);
     expect((await list(cookie))[0]).toMatchObject({

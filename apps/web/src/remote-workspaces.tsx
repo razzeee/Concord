@@ -138,7 +138,7 @@ export function RemoteWorkspaces({
       )}
       {change.isPending && <p role="status">Saving...</p>}
       <ul className="divide-y" aria-live="polite">
-        {rows.map(({ id, workspace, status, delivery }) => {
+        {rows.map(({ id, workspace, status, delivery, stories }) => {
           const stopped = status === "unfollowed";
           const failed = delivery === "failed";
           const label = failed
@@ -194,6 +194,27 @@ export function RemoteWorkspaces({
                     Unfollow
                   </Button>
                 )
+              )}
+              {stories.length > 0 && (
+                <ul className="w-full min-w-0 space-y-3">
+                  {stories.map(({ objectUri, title, summary, permalink }) => (
+                    <li
+                      key={objectUri}
+                      className="border-s-2 ps-3 wrap-anywhere"
+                    >
+                      <a
+                        href={permalink}
+                        rel="noreferrer"
+                        className="font-semibold underline underline-offset-4"
+                      >
+                        <bdi>{title}</bdi>
+                      </a>
+                      <p dir="auto" className="mt-1 text-muted-foreground">
+                        {summary}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
               )}
             </li>
           );
