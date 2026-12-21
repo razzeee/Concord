@@ -60,6 +60,22 @@ other_private_repository="$(create_repository "$FORGEJO_ADMIN_USERNAME" "$FORGEJ
 export FORGEJO_CONTEXT_REPOSITORY_ID="$(node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).id' <<<"$context_repository")"
 export FORGEJO_CONTEXT_REPOSITORY_NAME
 export FORGEJO_CONTEXT_REPOSITORY_FULL_NAME="$FORGEJO_TEST_USERNAME/$FORGEJO_CONTEXT_REPOSITORY_NAME"
+export FORGEJO_REVIEW_REPOSITORY_PREFIX="$FORGEJO_TEST_USERNAME/review-repository"
+repositories=("$FORGEJO_CONTEXT_REPOSITORY_FULL_NAME")
+for project in desktop narrow; do
+  forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" POST /user/repos \
+    "{\"name\":\"review-repository-$project\",\"private\":false,\"default_branch\":\"main\"}" >/dev/null
+  repositories+=("$FORGEJO_REVIEW_REPOSITORY_PREFIX-$project")
+done
+docker compose exec -T -u git forgejo forgejo admin user create \
+  --username werkli-author --password "$FORGEJO_TEST_PASSWORD" \
+  --email forgejo-author@example.com --must-change-password=false
+for repository in "${repositories[@]}"; do
+  forgejo_api "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_PASSWORD" PUT \
+    "/repos/$repository/collaborators/werkli-author" '{"permission":"write"}' >/dev/null
+done
+FORGEJO_PERSONAL_TOKEN="$(forgejo_api werkli-author "$FORGEJO_TEST_PASSWORD" POST /users/werkli-author/tokens '{"name":"werkli-author","scopes":["all"]}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).sha1')"
+export FORGEJO_PERSONAL_TOKEN
 export FORGEJO_APPLICATION_REPOSITORY_ID="$(node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).id' <<<"$application_repository")"
 export FORGEJO_APPLICATION_REPOSITORY_NAME
 export FORGEJO_APPLICATION_REPOSITORY_FULL_NAME="$FORGEJO_TEST_USERNAME/$FORGEJO_APPLICATION_REPOSITORY_NAME"
@@ -74,7 +90,8 @@ git -C "$fixture_directory" config user.email fixture@example.com
 git -C "$fixture_directory" config user.name "Acceptance Fixture"
 git -C "$fixture_directory" add .
 git -C "$fixture_directory" commit --quiet -m "Add canonical context fixture"
-authenticated_host_url="${FORGEJO_HOST_URL/http:\/\//http:\/\/$FORGEJO_TEST_USERNAME:$FORGEJO_TEST_TOKEN@}"
-git -C "$fixture_directory" remote add origin "$authenticated_host_url/$FORGEJO_CONTEXT_REPOSITORY_FULL_NAME.git"
-git -C "$fixture_directory" push --quiet origin main
+for repository in "${repositories[@]}"; do
+  GIT_AUTH_HEADER="Authorization: Basic $(printf '%s:%s' "$FORGEJO_TEST_USERNAME" "$FORGEJO_TEST_TOKEN" | openssl base64 -A)" \
+    git -C "$fixture_directory" --config-env=http.extraHeader=GIT_AUTH_HEADER push --quiet "$FORGEJO_HOST_URL/$repository.git" main
+done
 rm -rf "$fixture_directory"

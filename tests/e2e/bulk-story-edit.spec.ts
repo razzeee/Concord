@@ -219,7 +219,7 @@ test("bulk edits publish one batch and report concurrent draft changes", async (
       publicationMode: "direct",
       paths,
       changes: {
-        owners: [user.email],
+        owners: [user.id],
         status: "approved",
         feature: "payments",
       },

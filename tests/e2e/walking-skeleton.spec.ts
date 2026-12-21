@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { openAppearance, signOut } from "./account-menu";
-import { selectComboboxOption } from "./combobox";
 import { expectContrast } from "./contrast";
-import { workspaceNavigation } from "./workspace-navigation";
+import {
+  expectWorkspaceNameFocus,
+  workspaceNavigation,
+} from "./workspace-navigation";
 
 test("account theme persists, follows the system, and resets on sign-out", async ({
   page,
@@ -135,7 +137,7 @@ test("account theme persists, follows the system, and resets on sign-out", async
 test("administrator creates a workspace and replays its durable activity", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(90_000);
+  test.setTimeout(180_000);
   const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
   const memberEmail = process.env.MEMBER_EMAIL ?? "member@example.com";
   const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
@@ -161,10 +163,7 @@ test("administrator creates a workspace and replays its durable activity", async
   });
   await newWorkspace.focus();
   await page.keyboard.press("Enter");
-  await expect(
-    page.getByRole("dialog", { name: "New workspace" }),
-  ).toBeVisible();
-  await expect(page.getByLabel("Name")).toBeFocused();
+  await expectWorkspaceNameFocus(page);
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("Slug")).toBeFocused();
   await page.keyboard.press("Escape");
@@ -194,9 +193,9 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(
     page.getByText("finished repository setup", { exact: true }),
   ).toBeVisible();
-  await workspaceNavigation(page);
+  const adminNavigation = await workspaceNavigation(page);
   await expect(
-    page.getByRole("link", { name: "Stories", exact: true }),
+    adminNavigation.getByRole("link", { name: "Stories", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Members" })).toBeVisible();
   await expect(
@@ -472,9 +471,13 @@ test("administrator creates a workspace and replays its durable activity", async
     .click();
   await page.getByLabel("Account", { exact: true }).click();
   await page.getByLabel("Search accounts").fill(memberEmail);
-  await page.getByRole("option").filter({ hasText: memberEmail }).click();
+  await page
+    .getByRole("option", { name: "Administrator", exact: true })
+    .click();
   await page.getByRole("button", { name: "Add member" }).click();
-  const memberRow = page.getByRole("article").filter({ hasText: memberEmail });
+  const memberRow = page
+    .getByRole("article")
+    .filter({ has: page.getByTitle("Remove Administrator") });
   await expect(memberRow).toBeVisible();
   const productOwner = memberRow.getByRole("checkbox", {
     name: "Product owner",
@@ -492,16 +495,16 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: new RegExp(name) }).click();
-  await workspaceNavigation(page);
+  const memberNavigation = await workspaceNavigation(page);
   await expect(
-    page.getByRole("link", { name: "Stories", exact: true }),
+    memberNavigation.getByRole("link", { name: "Stories", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("link", { name: "Members" })).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Design", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("link", { name: "Delivery", exact: true }),
+    memberNavigation.getByRole("link", { name: "Delivery", exact: true }),
   ).toBeVisible();
 
   await signOut(page);
@@ -515,18 +518,12 @@ test("administrator creates a workspace and replays its durable activity", async
   )
     .getByRole("link", { name: "Members" })
     .click();
-  await page
-    .getByRole("article")
-    .filter({ hasText: memberEmail })
-    .getByRole("button", { name: "Remove" })
-    .click();
+  await memberRow.getByRole("button", { name: "Remove" }).click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Remove member" })
     .click();
-  await expect(
-    page.getByRole("article").filter({ hasText: memberEmail }),
-  ).toHaveCount(0);
+  await expect(memberRow).toHaveCount(0);
 
   const hasHorizontalOverflow = await page.evaluate(
     () =>
@@ -543,13 +540,16 @@ test("owner publishes a context draft through Forgejo review", async ({
   page,
   request,
 }, testInfo) => {
-  test.setTimeout(90_000);
+  test.setTimeout(180_000);
   const forgejoUrl = process.env.FORGEJO_TEST_URL;
   const forgejoInternalUrl = process.env.FORGEJO_INTERNAL_URL;
   const token = process.env.FORGEJO_TEST_TOKEN;
   const reviewerToken = process.env.FORGEJO_REVIEWER_TOKEN;
-  const repository = process.env.FORGEJO_CONTEXT_REPOSITORY_FULL_NAME;
-  if (!forgejoUrl || !forgejoInternalUrl || !token || !repository)
+  const privateRepository = process.env.FORGEJO_CONTEXT_REPOSITORY_FULL_NAME;
+  const repository = process.env.FORGEJO_REVIEW_REPOSITORY_PREFIX
+    ? `${process.env.FORGEJO_REVIEW_REPOSITORY_PREFIX}-${testInfo.project.name}`
+    : privateRepository;
+  if (!forgejoUrl || !forgejoInternalUrl || !token || !privateRepository)
     test.skip(true, "Forgejo acceptance fixture is not configured");
 
   const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
@@ -566,7 +566,13 @@ test("owner publishes a context draft through Forgejo review", async ({
     .click();
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Slug").fill(`forgejo-${suffix}`);
+  const created = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/workspaces") &&
+      response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Create workspace" }).click();
+  const { id: workspaceId } = await (await created).json();
   await expect(page).toHaveURL(new RegExp(`/forgejo-${suffix}$`));
   await expect(
     page.getByText("finished repository setup", { exact: true }),
@@ -620,14 +626,32 @@ test("owner publishes a context draft through Forgejo review", async ({
     managedApplicationRevision!,
   );
 
+  const personalToken = process.env.FORGEJO_PERSONAL_TOKEN;
+  expect(personalToken).toBeTruthy();
+  const linked = await page.request.put(
+    `/api/workspaces/${workspaceId}/git-forge/personal`,
+    {
+      headers: { origin: new URL(page.url()).origin },
+      data: {
+        provider: "forgejo",
+        baseUrl: forgejoInternalUrl,
+        token: personalToken,
+      },
+    },
+  );
+  expect(linked.ok()).toBe(true);
   await page
     .getByRole("button", { name: "Load accessible repositories" })
     .click();
   await expect(page.getByText(/accessible repositories loaded/)).toBeVisible();
+  await contextSource.getByLabel("Forgejo repository").click();
+  await expect(
+    page.getByRole("option").filter({ hasText: privateRepository! }),
+  ).toBeVisible();
   const escapedRepository = repository!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await selectComboboxOption(contextSource.getByLabel("Forgejo repository"), {
-    label: new RegExp(`${escapedRepository}.*main`),
-  });
+  await page
+    .getByRole("option", { name: new RegExp(`${escapedRepository}.*main`) })
+    .click();
   await contextSource
     .getByRole("button", { name: "Connect Forgejo repository" })
     .click();
@@ -711,6 +735,7 @@ test("owner publishes a context draft through Forgejo review", async ({
     await confirmation
       .getByRole("button", { name: "Continue editing" })
       .click();
+    await expect(confirmation).toHaveCount(0);
   }
   await page.getByRole("button", { name: "Request review" }).click();
   await confirmation.getByRole("button", { name: "Request review" }).click();

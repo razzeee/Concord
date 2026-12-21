@@ -46,6 +46,7 @@ export TEST_DATABASE_URL="postgres://werkli:${WERKLI_DB_PASSWORD}@127.0.0.1:${PO
 export WEB_ORIGIN="${WEB_ORIGIN:-http://localhost:${WEB_PORT}}"
 export PLAYWRIGHT_BASE_URL="${PLAYWRIGHT_BASE_URL:-$WEB_ORIGIN}"
 export FORGEJO_PORT="${FORGEJO_PORT:-3000}"
+tls=$(mktemp -d)
 
 cleanup() {
   status=$?
@@ -53,9 +54,47 @@ cleanup() {
     return
   fi
   docker compose down --volumes --remove-orphans
+  rm -rf "$tls"
   if [[ -n $override ]]; then rm -f "$override"; fi
 }
 trap cleanup EXIT
+
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=forgejo \
+  -addext 'subjectAltName=DNS:forgejo,IP:127.0.0.1' \
+  -keyout "$tls/key.pem" -out "$tls/cert.pem" 2>/dev/null
+chmod 644 "$tls/key.pem"
+export FORGEJO_INTERNAL_URL=https://forgejo:3000
+export FORGEJO_HOST_URL="https://127.0.0.1:$FORGEJO_PORT"
+export NODE_EXTRA_CA_CERTS="$tls/cert.pem" GIT_SSL_CAINFO="$tls/cert.pem" CURL_CA_BUNDLE="$tls/cert.pem"
+export COMPOSE_FILE="$COMPOSE_FILE:$tls/forgejo.yaml"
+cat > "$tls/forgejo.yaml" <<YAML
+services:
+  forgejo:
+    environment:
+      FORGEJO__server__PROTOCOL: https
+      FORGEJO__server__ROOT_URL: https://forgejo:3000/
+      FORGEJO__server__CERT_FILE: /cert.pem
+      FORGEJO__server__KEY_FILE: /key.pem
+    volumes:
+      - $tls/cert.pem:/cert.pem:ro
+      - $tls/key.pem:/key.pem:ro
+    healthcheck:
+      test: ["CMD", "curl", "--cacert", "/cert.pem", "-f", "https://127.0.0.1:3000/api/healthz"]
+  api:
+    environment:
+      PENPOT_BASE_URL: ""
+      NODE_EXTRA_CA_CERTS: /cert.pem
+    volumes: &trust
+      - $tls/cert.pem:/cert.pem:ro
+  worker:
+    environment:
+      NODE_EXTRA_CA_CERTS: /cert.pem
+    volumes: *trust
+  runner:
+    environment:
+      GIT_SSL_CAINFO: /cert.pem
+    volumes: *trust
+YAML
 
 if [[ ${1:-} == --published ]]; then
   docker compose pull api worker runner web
