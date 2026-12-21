@@ -326,9 +326,12 @@ describe("createGitLabProvider", () => {
         ...identity,
         matchOperationOnly: true,
         title: "Import Stories",
-        body: "",
+        body: "<!-- concord-operation: import-42 -->",
       }),
     ).resolves.toMatchObject({ number: 13 });
+    expect(fetchMock.mock.calls[4]?.[1]?.body).toContain(
+      "<!-- werkli-operation: import-42 -->",
+    );
     await expect(
       provider.ensurePullRequest({
         ...identity,

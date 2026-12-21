@@ -1833,7 +1833,7 @@ describe.skipIf(!url)(
         expect(refused.statusCode, refused.body).toBe(502);
         const lost = await push();
         expect(lost.statusCode, lost.body).toBe(502);
-        expect(remoteBody).toContain("<!-- concord-operation:");
+        expect(remoteBody).toContain("<!-- werkli-operation:");
         const other = await push(teammateCookie);
         expect(other.statusCode, other.body).toBe(409);
         expect(other.json().error.code).toBe("pull_request_unconfirmed");

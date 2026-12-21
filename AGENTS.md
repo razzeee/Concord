@@ -88,7 +88,7 @@ Before handoff, run [no-comments](.agents/skills/no-comments/SKILL.md) on the so
 
 Issues are local Markdown files under `.scratch/<feature>/`. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
 
-For Werkli's product intent, read [Concord-context](https://github.com/razzeee/Concord-context) at the revision pinned by the task or the workspace's authoritative revision. Cite the commit SHA. Run `pnpm context:check <repository>` to validate a local context checkout, including uncommitted changes.
+For Werkli's product intent, read [Werkli-context](https://github.com/razzeee/Werkli-context) at the revision pinned by the task or the workspace's authoritative revision. Cite the commit SHA. Run `pnpm context:check <repository>` to validate a local context checkout, including uncommitted changes.
 
 ### Triage labels
 

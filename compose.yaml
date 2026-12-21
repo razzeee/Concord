@@ -69,15 +69,16 @@ services:
       RUNNER_URL: http://runner:4102
       RUNNER_TOKEN: ${RUNNER_TOKEN:?Set RUNNER_TOKEN in .env}
       RUNNER_VERIFICATION_TOKEN: ${RUNNER_VERIFICATION_TOKEN:-}
-      WERKLI_ARTIFACT_DIR: /var/lib/concord-artifacts
+      WERKLI_WORKTREE_ROOT: /var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-worktrees
+      WERKLI_ARTIFACT_DIR: /var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-artifacts
       WERKLI_STORAGE_WARNINGS: ${WERKLI_STORAGE_WARNINGS:-false}
       WERKLI_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS: ${WERKLI_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS:-}
       WERKLI_WEB_FETCH_ALLOWED_ORIGINS: ${WERKLI_WEB_FETCH_ALLOWED_ORIGINS:-}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-4100}:4100"
     volumes:
-      - worktree-data:/var/lib/concord-worktrees
-      - artifact-data:/var/lib/concord-artifacts
+      - worktree-data:/var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-worktrees
+      - artifact-data:/var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-artifacts
     depends_on:
       postgres:
         condition: service_healthy
@@ -112,9 +113,9 @@ services:
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://api:4100}
       PROVISIONING_FORGEJO_URL: ${PROVISIONING_FORGEJO_URL:-${PROVISIONING_FORGEJO_TOKEN:+http://forgejo:3000}}
       PROVISIONING_FORGEJO_TOKEN: ${PROVISIONING_FORGEJO_TOKEN:-}
-      WERKLI_ARTIFACT_DIR: /var/lib/concord-artifacts
+      WERKLI_ARTIFACT_DIR: /var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-artifacts
     volumes:
-      - artifact-data:/var/lib/concord-artifacts
+      - artifact-data:/var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-artifacts
     depends_on:
       api:
         condition: service_healthy
@@ -145,15 +146,15 @@ services:
       RUNNER_SIGNING_KEYS_JSON: ${RUNNER_SIGNING_KEYS_JSON:-}
       RUNNER_VERIFICATION_TOKEN: ${RUNNER_VERIFICATION_TOKEN:-}
       INTERNAL_API_URL: http://api:4100
-      RUNNER_CHECKOUT_ROOT: /var/lib/concord-runner
+      RUNNER_CHECKOUT_ROOT: /var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-runner
       RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS: ${RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS:-http://forgejo:3000}
       RUNNER_ALLOW_LOCAL_REPOSITORIES: ${RUNNER_ALLOW_LOCAL_REPOSITORIES:-false}
-      WERKLI_ARTIFACT_DIR: /var/lib/concord-artifacts
+      WERKLI_ARTIFACT_DIR: /var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-artifacts
     expose:
       - "4102"
     volumes:
-      - runner-cache:/var/lib/concord-runner
-      - artifact-data:/var/lib/concord-artifacts
+      - runner-cache:/var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-runner
+      - artifact-data:/var/lib/${WERKLI_STORAGE_PREFIX:-werkli}-artifacts
     healthcheck:
       test:
         [

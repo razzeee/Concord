@@ -19,6 +19,8 @@ for revision in "$previous" "$candidate"; do
   done
 done
 
+storage=werkli
+if git grep -q /var/lib/concord-runner "$previous" -- compose.yaml; then storage=concord; fi
 dir=$(mktemp -d)
 project=install-$(openssl rand -hex 12)
 compose() {
@@ -56,6 +58,7 @@ services:
     command: ["node", "--input-type=module", "-e", "await import('data:text/javascript;base64,${MODEL_SCRIPT}')"]
 YAML
 cat >"$dir/settings" <<EOF
+WERKLI_STORAGE_PREFIX=$storage
 MODEL_TAG=$previous
 MODEL_PREFIX=$(brand "$previous")
 $(brand "$previous" | tr '[:lower:]' '[:upper:]')_DB_PASSWORD=$(openssl rand -hex 32)
@@ -90,7 +93,7 @@ up() {
   compose up --wait --no-build --pull never "$@" >/dev/null
 }
 fixture() {
-  compose exec -T api node --input-type=module - "$@" <scripts/install-upgrade.mjs
+  compose exec -T -e WERKLI_STORAGE_PREFIX="$storage" api node --input-type=module - "$@" <scripts/install-upgrade.mjs
 }
 start() {
   up postgres runner api web model forgejo worker
@@ -107,17 +110,17 @@ git add .
 git -c user.email=fixture@example.test -c user.name=Fixture commit -qm Initial
 git config receive.denyCurrentBranch updateInstead
 SH
-  fixture park "$(compose exec -T runner git -C /var/lib/concord-runner/context rev-parse HEAD)"
+  fixture park "$(compose exec -T runner git -C /var/lib/${storage}-runner/context rev-parse HEAD)"
 }
 resume() {
   up postgres runner api web
   fixture compare
   up worker
   fixture answer
-  compose exec -T runner git -C /var/lib/concord-runner/context show HEAD:context/product/features/refunds.md | grep -Fx 'Refund policy.'
+  compose exec -T runner git -C /var/lib/${storage}-runner/context show HEAD:context/product/features/refunds.md | grep -Fx 'Refund policy.'
   compose stop worker web api runner
   up runner api web worker
-  fixture reopen "$(compose exec -T runner git -C /var/lib/concord-runner/context rev-parse HEAD)"
+  fixture reopen "$(compose exec -T runner git -C /var/lib/${storage}-runner/context rev-parse HEAD)"
   compose exec -T runner sh -eu <<'SH'
 cd "$RUNNER_CHECKOUT_ROOT/context"
 test "$(git rev-list --count HEAD)" = 3
@@ -142,6 +145,8 @@ release "$candidate"
 resume
 compose down -v
 project=install-$(openssl rand -hex 12)
+storage=werkli
+sed -i '/^WERKLI_STORAGE_PREFIX=/d' "$dir/settings"
 sed -i "s/^WERKLI_DB_PASSWORD=.*/WERKLI_DB_PASSWORD=$(openssl rand -hex 32)/" "$dir/settings"
 start
 resume

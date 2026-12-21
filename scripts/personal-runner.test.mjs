@@ -26,7 +26,7 @@ test("checkout failures and lost claim responses retry only signed results", asy
   const threadId = randomUUID();
   const lost = randomUUID();
   const noMarker = randomUUID();
-  const state = join(root, "concord", "runners");
+  const state = join(root, "werkli", "runners");
   let reconnecting = false;
   let retries = 0;
   const server = createServer(async (req, res) => {

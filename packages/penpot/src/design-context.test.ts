@@ -24,7 +24,7 @@ test.each([undefined, "", "   "])(
   "uses the artifact volume for an unset or blank root: %s",
   (value) => {
     expect(artifactRoot({ WERKLI_ARTIFACT_DIR: value })).toBe(
-      "/var/lib/concord-artifacts",
+      "/var/lib/werkli-artifacts",
     );
   },
 );

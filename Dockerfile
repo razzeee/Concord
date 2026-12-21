@@ -23,15 +23,15 @@ COPY --from=build /app/apps ./apps
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/tests ./tests
 COPY --from=build /app/scripts ./scripts
-RUN mkdir -p /var/lib/concord-artifacts && chown -R 1000:1000 /app /var/lib/concord-artifacts
+RUN mkdir -p /var/lib/werkli-artifacts && chown -R 1000:1000 /app /var/lib/werkli-artifacts
 USER 1000:1000
 
 FROM runtime AS api
 USER root
 RUN apk add --no-cache git flock \
-    && flock -x -w 0 3 3</var/lib/concord-artifacts \
-    && mkdir -p /var/lib/concord-worktrees/scoped-agentsview \
-    && chown -R 1000:1000 /var/lib/concord-worktrees
+    && flock -x -w 0 3 3</var/lib/werkli-artifacts \
+    && mkdir -p /var/lib/werkli-worktrees/scoped-agentsview \
+    && chown -R 1000:1000 /var/lib/werkli-worktrees
 USER 1000:1000
 EXPOSE 4100
 CMD ["sh", "-c", "node packages/database/dist/migrate.js && node --enable-source-maps apps/api/dist/server.js"]
@@ -42,8 +42,8 @@ CMD ["node", "--enable-source-maps", "apps/worker/dist/worker.js"]
 FROM runtime AS runner
 USER root
 RUN apk add --no-cache git util-linux qemu-system-x86_64 util-linux-misc e2fsprogs coreutils tar \
-    && mkdir -p /var/lib/concord-runner \
-    && chown node:node /var/lib/concord-runner
+    && mkdir -p /var/lib/werkli-runner \
+    && chown node:node /var/lib/werkli-runner
 USER node
 RUN node --input-type=module -e 'import { requireCommandHostTools } from "./apps/runner/dist/command-host-tools.js"; await requireCommandHostTools()'
 EXPOSE 4102

@@ -16,7 +16,8 @@ import { encryptRepositoryCredential } from "./packages/git/dist/index.js";
 
 const [phase, context] = process.argv.slice(2);
 const park = phase === "park";
-const receipt = "/var/lib/concord-worktrees/install.json";
+const prefix = `/var/lib/${process.env.WERKLI_STORAGE_PREFIX}`;
+const receipt = `${prefix}-worktrees/install.json`;
 const saved = park ? {} : JSON.parse(await readFile(receipt));
 const password = "private-fixture";
 function client() {
@@ -152,7 +153,7 @@ if (park) {
       {
         workspaceId,
         kind: "context",
-        url: "/var/lib/concord-runner/context",
+        url: `${prefix}-runner/context`,
         ref: "main",
         currentRevision: context,
         status: "current",

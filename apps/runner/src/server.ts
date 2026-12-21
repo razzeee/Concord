@@ -13,7 +13,7 @@ import {
 await initReporting("runner");
 const token = process.env.RUNNER_TOKEN;
 if (!token) throw new Error("RUNNER_TOKEN is required");
-const checkoutRoot = process.env.RUNNER_CHECKOUT_ROOT ?? "/tmp/concord-runner";
+const checkoutRoot = process.env.RUNNER_CHECKOUT_ROOT ?? "/tmp/werkli-runner";
 const trustedHttpOrigins =
   process.env.RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS?.split(",").filter(
     Boolean,

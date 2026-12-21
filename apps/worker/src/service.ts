@@ -1920,7 +1920,7 @@ async function processWorkspaceProvisioning(
           .replace(/^-+|-+$/g, "")
           .slice(0, 70) || data.workspaceId.slice(0, 8);
       const suffix = kind === "context" ? "context" : "application";
-      const marker = `concord-workspace:${data.workspaceId}:${kind}`;
+      const marker = `werkli-workspace:${data.workspaceId}:${kind}`;
       let repository: GitForgeWorkspaceRepository;
       try {
         repository = await provider.ensureWorkspaceRepository({

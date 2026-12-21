@@ -716,8 +716,28 @@ describe("repository runner", () => {
     await exec("git", ["branch", "-m", published.branch, legacyBranch], {
       cwd: fixture.directory,
     });
+    const git = (args: string[]) =>
+      exec("git", args, { cwd: fixture.directory });
+    const message = (await git(["log", "-1", "--format=%B", legacyBranch]))
+      .stdout;
+    expect(message).toContain(`Werkli-Operation: ${payload.operationId}`);
+    const legacyRevision = (
+      await git([
+        "commit-tree",
+        `${legacyBranch}^{tree}`,
+        "-p",
+        fixture.revision,
+        "-m",
+        message.replace("Werkli-Operation:", "Concord-Operation:"),
+      ])
+    ).stdout.trim();
+    await git(["update-ref", `refs/heads/${legacyBranch}`, legacyRevision]);
     const recovered = await publish();
-    expect(recovered.json()).toEqual({ ...published, branch: legacyBranch });
+    expect(recovered.json()).toEqual({
+      ...published,
+      branch: legacyBranch,
+      revision: legacyRevision,
+    });
     expect(
       (
         await exec("git", ["branch", "--list", published.branch], {

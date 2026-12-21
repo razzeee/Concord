@@ -226,7 +226,7 @@ integration("Forgejo provider integration", () => {
             pullHead?.ref === head &&
             pullBase?.ref === base &&
             typeof value.body === "string" &&
-            value.body.includes(`<!-- concord-operation:${operationId} -->`)
+            value.body.includes(`<!-- werkli-operation:${operationId} -->`)
           );
         }),
       );

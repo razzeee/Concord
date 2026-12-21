@@ -8,6 +8,8 @@ import {
   parseRetryAt,
   parseNextLink,
   rethrowForgeConnectionError,
+  formatOperationMarker,
+  hasOperationMarker,
   pullRequestBody,
   type GitForgeConnection,
   type GitForgeCoreProvider,
@@ -517,7 +519,7 @@ export function createForgejoProvider(
     if (!operationId || /[\r\n]|-->/.test(operationId)) {
       throw new Error("Invalid Forgejo pull request operation ID");
     }
-    return `<!-- concord-operation:${operationId} -->`;
+    return formatOperationMarker(operationId);
   };
   const findOperationPullRequest = async (
     input: GitForgePullRequestIdentity,
@@ -536,7 +538,7 @@ export function createForgejoProvider(
         if (
           pullRequest.head.ref === input.head &&
           pullRequest.base.ref === input.base &&
-          pullRequestWithBody.body.includes(marker)
+          hasOperationMarker(pullRequestWithBody.body, marker)
         )
           return pullRequest;
       }
@@ -1117,7 +1119,12 @@ function parseManagedRepository(
 ): ForgejoRepository {
   const repository = parseRepository(value);
   if (!isRecord(value)) throw new ForgejoError("git_forge_unavailable");
-  if (value.private !== true || value.description !== marker)
+  if (
+    value.private !== true ||
+    (value.description !== marker &&
+      value.description !==
+        marker.replace(/^werkli-workspace:/, "concord-workspace:"))
+  )
     throw new ForgejoRepositoryNameConflict();
   if (!repository.permissions.admin || !repository.permissions.push)
     throw new ForgejoError("git_forge_credential_revoked");

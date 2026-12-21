@@ -61,8 +61,9 @@ export function resolveWorktreeRoot(): string {
     mkdirSync(configured, { recursive: true });
     accessSync(configured, constants.W_OK);
     return configured;
-  } catch {
-    const fallback = "/tmp/concord-worktrees";
+  } catch (error) {
+    if (process.env.WERKLI_WORKTREE_ROOT) throw error;
+    const fallback = "/tmp/werkli-worktrees";
     mkdirSync(fallback, { recursive: true });
     return fallback;
   }
