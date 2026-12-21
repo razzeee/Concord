@@ -9109,6 +9109,23 @@ integration("walking-skeleton API", () => {
     await toggle(true);
     expect(deliver()).toEqual([]);
     expect((await thread()).at(-1).delivery).toBe("failed");
+    const conversation = await thread();
+    expect(
+      (
+        await send({
+          ...update,
+          id: `${objectUri}/update-after-replies`,
+          object: {
+            ...update.object,
+            name: "Open crossings",
+            updated: new Date(Date.now() + 10000).toISOString(),
+          },
+        })
+      ).statusCode,
+    ).toBe(202);
+    expect(await stories()).toMatchObject([
+      { objectUri, title: "Open crossings", replies: conversation },
+    ]);
     const remove = {
       ...create,
       type: "Delete",
